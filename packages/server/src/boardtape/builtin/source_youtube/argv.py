@@ -103,7 +103,9 @@ MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 DEFAULT_POT_BASE_URL = "http://127.0.0.1:4416"
 COMPOSE_POT_BASE_URL = "http://pot:4416"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
-_POT_BASE_URL = re.compile(r"https?://[^\s;,\\]+")
+#: No control characters, whitespace, ";", "," or backslash (see DownloadOptions), and no
+#: query or fragment: bgutil appends its paths ("/ping") to the URL.
+_POT_BASE_URL = re.compile(r"https?://[^\x00-\x20\x7f\s;,\\?#]+", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,10 @@ DENIED_OPTIONS = frozenset(
         "--print-traffic",
         "--dump-pages",
         "--verbose",
+        # hand the download to ffmpeg, which logs its input (the media URL,
+        # with pot=) at the log level the job keeps (--no-quiet)
+        "--download-sections",
+        "--hls-prefer-ffmpeg",
         # undo what the job relies on: the live/upcoming filter (extra
         # --match-filters are combined with it instead, see match_filter_args)
         # and UTF-8 output, which the parser reads (the builder passes
@@ -358,9 +364,9 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
     """Check ``args`` (see ``check_extra_args``) and take out their match filters.
 
     Returns the other arguments, as given, and the ``--match-filters`` values in
-    order, however each was spelled (``--match-filter``, ``--match-filters=F``,
-    an abbreviation). The builder combines them with its own filter
-    (``match_filter_args``).
+    order (``--match-filters F`` or ``--match-filters=F``). The builder combines
+    them with its own filter (``match_filter_args``). ``--break-match-filters``
+    values stay in the other arguments, checked the same way.
     """
     import optparse
 
@@ -401,25 +407,15 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
                     f"spell out {seen[0][2]} (not {typed}) in extra_args: an abbreviation"
                     " can mean another option in another yt-dlp version"
                 )
+            for dest, value, opt in seen:
+                if dest in _FILTER_DESTS and value is not None:
+                    _check_filter(opt, value, match_str)
             found = [value for dest, value, _opt in seen if dest == "match_filter"]
             if not found:
                 kept.extend(step)
                 continue
             if len(seen) != 1 or not isinstance(found[0], str):
                 raise _Denied(f"{arg!r}: give --match-filters on its own in extra_args")
-            if not found[0].strip():
-                raise _Denied("an empty --match-filters is not allowed in extra_args")
-            if found[0].strip() == "-":
-                raise _Denied(
-                    "--match-filters - (yt-dlp's interactive prompt, not a filter)"
-                    " is not allowed in extra_args"
-                )
-            try:
-                match_str(found[0], {}, incomplete=True)
-            except (ValueError, TypeError) as exc:
-                raise _Denied(
-                    f"--match-filters {found[0]!r} is not a valid filter: {exc}"
-                ) from None
             filters.append(found[0])
     except _Denied:
         raise
@@ -432,6 +428,30 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
         detail = detail.split("error: ", 1)[-1]
         raise ValueError(f"extra_args rejected by yt-dlp: {detail}") from None
     return tuple(kept), tuple(filters)
+
+
+#: The options whose value is a yt-dlp match filter.
+_FILTER_DESTS = frozenset({"match_filter", "breaking_match_filter"})
+
+
+def _check_filter(opt: str, value: object, match_str: Callable[..., Any]) -> None:
+    """Refuse a filter that is empty, yt-dlp's prompt, or not valid syntax.
+
+    Only the syntax is checked: a bad regular expression or a comparison of the
+    wrong type (``duration~=5``) still fails at download time.
+    """
+    if not isinstance(value, str):
+        raise _Denied(f"{opt} is not allowed in extra_args (unexpected value)")
+    if not value.strip():
+        raise _Denied(f"an empty {opt} is not allowed in extra_args")
+    if value.strip() == "-":
+        raise _Denied(
+            f"{opt} - (yt-dlp's interactive prompt, not a filter) is not allowed in extra_args"
+        )
+    try:
+        match_str(value, {}, incomplete=True)
+    except (ValueError, TypeError) as exc:
+        raise _Denied(f"{opt} {value!r} is not a valid filter: {exc}") from None
 
 
 def match_filter_args(user_filters: Sequence[str] = ()) -> list[str]:
@@ -464,6 +484,17 @@ def validate_extra_args(extra_args: object) -> tuple[str, ...]:
     return args
 
 
+def _is_pot_base_url(value: object) -> bool:
+    if not isinstance(value, str) or not _POT_BASE_URL.fullmatch(value):
+        return False
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # ValueError unless a number from 0 to 65535
+    except ValueError:  # also an unclosed IPv6 bracket
+        return False
+    return bool(parts.hostname)
+
+
 @dataclass(frozen=True)
 class DownloadOptions:
     #: bgutil PO-token server. Comes from the plugin instance config (Phase 1);
@@ -487,14 +518,11 @@ class DownloadOptions:
     def __post_init__(self) -> None:
         # Pasted into an --extractor-args value, where ";" starts another
         # argument and "," another value.
-        if not (
-            isinstance(self.pot_base_url, str)
-            and _POT_BASE_URL.fullmatch(self.pot_base_url)
-            and urlsplit(self.pot_base_url).hostname
-        ):
+        if not _is_pot_base_url(self.pot_base_url):
             raise ValueError(
-                "pot_base_url must be an http(s) URL with a host and no ';', ',',"
-                f" backslash or whitespace, not {self.pot_base_url!r}"
+                "pot_base_url must be an http(s) URL with a host, an optional port and"
+                " path, and no query, fragment, ';', ',', backslash, whitespace or"
+                f" control characters, not {self.pot_base_url!r}"
             )
         object.__setattr__(self, "extra_args", validate_extra_args(self.extra_args))
 

@@ -48,8 +48,7 @@ REVIEWED_ALLOWED_OPTIONS = _names(
     --abort-on-unavailable-fragments --keep-fragments --no-keep-fragments --buffer-size
     --resize-buffer --no-resize-buffer --http-chunk-size --test --playlist-reverse
     --no-playlist-reverse --playlist-random --lazy-playlist --no-lazy-playlist
-    --hls-prefer-native --hls-prefer-ffmpeg --hls-use-mpegts --no-hls-use-mpegts
-    --download-sections
+    --hls-prefer-native --hls-use-mpegts --no-hls-use-mpegts
     --no-batch-file --id --output-na-placeholder --autonumber-size --autonumber-start
     --restrict-filenames --no-restrict-filenames --windows-filenames
     --no-windows-filenames --trim-filenames --no-overwrites --force-overwrites

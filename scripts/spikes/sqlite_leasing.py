@@ -13,27 +13,37 @@ serves reads. Every run injects two faults into two long jobs, queued first:
   worker starts at once, so N workers compete for (nearly) the whole run;
 - the *stalled* job: its worker freezes (a blocking sleep between two
   transactions, as a blocked event loop would) for longer than the lease, then
-  carries on, to check that it can neither extend the lost lease nor finish
-  the job. Whether another worker reclaimed the job before the stall ended
-  depends on how busy the others are; either way the stalled worker must lose.
+  carries on: its next write must find the lease gone. Whether another worker
+  reclaimed the job before the stall ended depends on how busy the others
+  are; either way the stalled worker must lose.
 
 Every worker write runs in ``BEGIN IMMEDIATE`` and reads the clock once it
 holds the write lock, so a wait for the lock can neither extend an expired
-lease nor shorten a new one, and event times are taken under the lock.
+lease nor shorten a new one, and event times are taken under the lock. Every
+write for a job (heartbeat, progress, completion) is an ``UPDATE ... WHERE
+FENCE``: it lands only while the writer holds an unexpired lease.
+
+A live run reaches only some of those guards, so ``fence_check`` first tests
+each one directly: for each fenced write, a row where exactly one condition
+fails (and one where none does), and a lease that runs out while the write
+waits for the lock. After each run, ``audit_fencing`` replays every job's
+events: each fenced write must come from the lease holder, within its lease,
+and no lease may be taken before the last one ran out.
 
 A run passes when no transaction failed with "database is locked" (workers
 and API alike), every job completed exactly once and ran once, except the two
-fault jobs (twice each), only the stalled worker lost a lease (once), neither
-fault job was reclaimed before its lease expired, every worker but the victim
-exited cleanly, every SSE client got every event (the same ids, in order), and
-every API read answered within 5 s. A job leased a third time aborts the run
-at once. Workers save their counters and samples after every lease, job and
-lock error, so a killed worker loses only the progress and heartbeat timings
-of the job it was killed on. Needs at least two workers.
+fault jobs (twice each), only the stalled worker lost a lease (once), the
+audit found nothing, neither fault job was reclaimed before its lease expired,
+every worker but the victim exited cleanly, every SSE client got every event
+(the same ids, in order), and every API read answered within 5 s. A job
+leased a third time aborts the run at once. Workers save their counters and
+samples after every lease, job and lock error, so a killed worker loses only
+the progress and heartbeat timings of the job it was killed on. Needs at least two workers.
 
     .venv/bin/python scripts/spikes/sqlite_leasing.py --workers 2,4,8 --clients 10,50
 
-Prints one JSON object per run and writes them all to --out. This is a spike
+Prints the fence check, then one JSON object per run, and writes them all to
+--out; exits non-zero if any check or run failed. This is a spike
 harness, not product code: the jobs table here is a prototype, not schema 0001.
 """
 
@@ -85,7 +95,8 @@ CREATE TABLE jobs (
   attempts INTEGER NOT NULL DEFAULT 0,
   lease_owner TEXT,
   lease_expires REAL,
-  heartbeat_at REAL
+  heartbeat_at REAL,
+  progress_at REAL
 );
 CREATE INDEX jobs_claim ON jobs (status, lease_expires);
 CREATE TABLE job_events (
@@ -158,7 +169,7 @@ def save(stats: dict[str, Any], out: str) -> None:
 def new_stats() -> dict[str, Any]:
     samples = ("lease", "lease_empty", "complete", "heartbeat", "event")
     counters = {"lock_errors": 0, "lost_leases": 0, "completed": 0, "stalled": 0}
-    return {k: [] for k in samples} | counters
+    return {k: [] for k in samples} | counters | {"lost_at": []}
 
 
 def exit_with_parent() -> None:
@@ -194,6 +205,110 @@ def worker_main(db: str, name: str, out: str) -> None:
         save(stats, out)
 
 
+# ---- lease statements (each runs in one BEGIN IMMEDIATE transaction: run_write) ----
+
+#: A write for a job lands only while the writer holds an unexpired lease on it.
+FENCE = "id = :id AND lease_owner = :w AND status = 'running' AND lease_expires >= :now"
+
+
+async def run_write(engine: Any, stmt: Any, params: dict[str, Any]) -> Any:
+    """Run ``stmt`` in one ``BEGIN IMMEDIATE`` transaction.
+
+    ``stmt`` reads the clock itself: by then the write lock is held, so a wait
+    for the lock can neither extend an expired lease nor shorten a new one.
+    """
+    from boardtape.db.engine import immediate
+
+    async with engine.connect() as conn:
+        conn = await immediate(conn)
+        async with conn.begin():
+            return await stmt(conn, params)
+
+
+async def event(conn: Any, p: dict[str, Any]) -> None:
+    """Log an event, at ``p["t"]`` (the statement's clock) or now."""
+    from sqlalchemy import text
+
+    await conn.execute(
+        text("INSERT INTO job_events (job_id, kind, worker, at) VALUES (:id, :k, :w, :t)"),
+        {**p, "t": p.get("t", time.time())},
+    )
+
+
+async def claim(conn: Any, p: dict[str, Any]) -> tuple[int, int, int] | None:
+    from sqlalchemy import text
+
+    p = {**p, "now": time.time()}  # the write lock is held: see run_write()
+    row = (
+        await conn.execute(
+            text(
+                "SELECT id, duration_ms, attempts FROM jobs WHERE status = 'queued'"
+                " OR (status = 'running' AND lease_expires < :now) ORDER BY id LIMIT 1"
+            ),
+            p,
+        )
+    ).first()
+    if row is None:
+        return None
+    await conn.execute(
+        text(
+            "UPDATE jobs SET status = 'running', lease_owner = :w,"
+            " lease_expires = :now + :lease, heartbeat_at = :now, attempts = attempts + 1"
+            " WHERE id = :id"
+        ),
+        {**p, "id": row[0]},
+    )
+    await event(conn, {"id": row[0], "k": "leased", "w": p["w"], "t": p["now"]})
+    return row[0], row[1], row[2] + 1
+
+
+async def beat(conn: Any, p: dict[str, Any]) -> int:
+    from sqlalchemy import text
+
+    now = time.time()
+    result = await conn.execute(
+        text(f"UPDATE jobs SET lease_expires = :now + :lease, heartbeat_at = :now WHERE {FENCE}"),
+        {**p, "now": now},
+    )
+    if result.rowcount == 1:  # no event for a lease it no longer holds
+        await event(conn, {**p, "k": "heartbeat", "t": now})
+    return result.rowcount
+
+
+async def progress(conn: Any, p: dict[str, Any]) -> int:
+    """Progress is a column of the job (ADR-0002): fenced like every other job write."""
+    from sqlalchemy import text
+
+    now = time.time()
+    result = await conn.execute(
+        text(f"UPDATE jobs SET progress_at = :now WHERE {FENCE}"), {**p, "now": now}
+    )
+    if result.rowcount == 1:
+        await event(conn, {**p, "k": "progress", "t": now})
+    return result.rowcount
+
+
+async def finish(conn: Any, p: dict[str, Any]) -> bool:
+    from sqlalchemy import text
+
+    now = time.time()
+    result = await conn.execute(
+        text(f"UPDATE jobs SET status = 'done', lease_owner = NULL WHERE {FENCE}"),
+        {**p, "now": now},
+    )
+    if result.rowcount != 1:
+        return False
+    await conn.execute(
+        text("INSERT INTO completions (job_id, worker, attempt) VALUES (:id, :w, :a)"), p
+    )
+    await event(conn, {**p, "k": "done", "t": now})
+    return True
+
+
+#: The fenced writes a worker makes while it holds a lease.
+FENCED = {"heartbeat": beat, "progress": progress, "complete": finish}
+
+
 async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
     from sqlalchemy import text
     from sqlalchemy.exc import OperationalError
@@ -204,10 +319,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
     save(stats, out)
 
     async def write(kind: str, stmt: Any, params: dict[str, Any]) -> Any:
-        """Run one BEGIN IMMEDIATE transaction; time it; count lock errors (and retry).
-
-        ``stmt`` reads the clock itself: by then the write lock is held.
-        """
+        """Run one write (``run_write``); time it; count lock errors (and retry)."""
         global _stall
         if _stall and "id" in params:  # in a job, between transactions: no lock held
             _stall = False
@@ -221,10 +333,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
         while True:
             start = time.monotonic()
             try:
-                async with engine.connect() as conn:
-                    conn = await immediate(conn)
-                    async with conn.begin():
-                        result = await stmt(conn, params)
+                result = await run_write(engine, stmt, params)
                 if kind == "lease" and result is None:
                     kind = "lease_empty"  # a poll that found no job: not a lease
                 stats[kind].append(time.monotonic() - start)
@@ -235,83 +344,17 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
                 stats["lock_errors"] += 1
                 save(stats, out)
 
-    async def claim(conn: Any, p: dict[str, Any]) -> tuple[int, int, int] | None:
-        p = {**p, "now": time.time()}  # the write lock is held: see write()
-        row = (
-            await conn.execute(
-                text(
-                    "SELECT id, duration_ms, attempts FROM jobs WHERE status = 'queued'"
-                    " OR (status = 'running' AND lease_expires < :now) ORDER BY id LIMIT 1"
-                ),
-                p,
-            )
-        ).first()
-        if row is None:
-            return None
-        await conn.execute(
-            text(
-                "UPDATE jobs SET status = 'running', lease_owner = :w,"
-                " lease_expires = :now + :lease, heartbeat_at = :now, attempts = attempts + 1"
-                " WHERE id = :id"
-            ),
-            {**p, "id": row[0]},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO job_events (job_id, kind, worker, at) VALUES (:id, 'leased', :w, :t)"
-            ),
-            {"id": row[0], "w": p["w"], "t": p["now"]},
-        )
-        return row[0], row[1], row[2] + 1
-
-    async def event(conn: Any, p: dict[str, Any]) -> None:
-        await conn.execute(
-            text("INSERT INTO job_events (job_id, kind, worker, at) VALUES (:id, :k, :w, :t)"),
-            {**p, "t": time.time()},
-        )
-
-    async def beat(conn: Any, p: dict[str, Any]) -> int:
-        result = await conn.execute(
-            text(
-                "UPDATE jobs SET lease_expires = :now + :lease, heartbeat_at = :now"
-                " WHERE id = :id AND lease_owner = :w AND status = 'running'"
-                " AND lease_expires >= :now"  # an expired lease is lost, even if unclaimed
-            ),
-            {**p, "now": time.time()},
-        )
-        if result.rowcount == 1:  # no heartbeat event for a lease it no longer holds
-            await event(conn, {**p, "k": "heartbeat"})
-        return result.rowcount
-
-    async def finish(conn: Any, p: dict[str, Any]) -> bool:
-        result = await conn.execute(
-            text(
-                "UPDATE jobs SET status = 'done', lease_owner = NULL"
-                " WHERE id = :id AND lease_owner = :w AND status = 'running'"
-                " AND lease_expires >= :now"
-            ),
-            {**p, "now": time.time()},
-        )
-        if result.rowcount != 1:
-            return False
-        await conn.execute(
-            text("INSERT INTO completions (job_id, worker, attempt) VALUES (:id, :w, :a)"), p
-        )
-        await event(conn, {**p, "k": "done"})
-        return True
-
-    async def remaining(conn: Any, _: dict[str, Any]) -> int:
-        return (await conn.execute(text("SELECT count(*) FROM jobs WHERE status != 'done'"))).one()[
-            0
-        ]
+    async def remaining() -> int:
+        async with engine.connect() as conn:
+            query = text("SELECT count(*) FROM jobs WHERE status != 'done'")
+            return (await conn.execute(query)).one()[0]
 
     try:
         while True:
             claimed = await write("lease", claim, {"w": name, "lease": LEASE_S})
             if claimed is None:
-                async with engine.connect() as conn:
-                    if await remaining(conn, {}) == 0:
-                        break
+                if await remaining() == 0:
+                    break
                 await asyncio.sleep(IDLE_POLL_S * (0.5 + random.random()))
                 continue
             job_id, duration_ms, attempt = claimed
@@ -319,19 +362,24 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
             p = {"id": job_id, "w": name, "lease": LEASE_S}
             deadline = time.monotonic() + duration_ms / 1000
             next_beat = time.monotonic() + HEARTBEAT_S
-            lost = False
+            lost_at = None
             while (now := time.monotonic()) < deadline:
                 if now >= next_beat:
                     if await write("heartbeat", beat, p) != 1:
-                        lost = True
+                        lost_at = "heartbeat"
                         break
-                    next_beat += HEARTBEAT_S
-                await write("event", event, {**p, "k": "progress"})
+                    next_beat = time.monotonic() + HEARTBEAT_S
+                if await write("event", progress, p) != 1:
+                    lost_at = "progress"
+                    break
                 await asyncio.sleep(min(PROGRESS_EVERY_S, max(0.0, deadline - time.monotonic())))
-            if lost or not await write("complete", finish, {**p, "a": attempt}):
-                stats["lost_leases"] += 1
-            else:
+            if lost_at is None and not await write("complete", finish, {**p, "a": attempt}):
+                lost_at = "complete"
+            if lost_at is None:
                 stats["completed"] += 1
+            else:
+                stats["lost_leases"] += 1
+                stats["lost_at"].append(lost_at)
             save(stats, out)
     finally:
         await engine.dispose()
@@ -439,11 +487,14 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
     reads: list[tuple[float, float]] = []  # (wall-clock start, seconds)
     received: list[list[int]] = [[] for _ in range(clients)]
     read_errors = 0
+    last_arrival = time.monotonic()
 
     async def stream(index: int, http: httpx.AsyncClient) -> None:
+        nonlocal last_arrival
         async with http.stream("GET", f"{base}/events") as response:
             async for line in response.aiter_lines():
                 if line.startswith("data: "):
+                    last_arrival = time.monotonic()
                     now = time.time()
                     event = json.loads(line[6:])
                     delivery.append(now - event["at"])
@@ -477,7 +528,12 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
                 pass
 
         await asyncio.to_thread(wait_for_stop)
-        await asyncio.sleep(0.5)  # let the last events arrive
+        # The workers are done: let the last events arrive (idle for 1 s, at most 30 s).
+        drain_deadline = time.monotonic() + 30
+        while time.monotonic() < drain_deadline:
+            await asyncio.sleep(0.1)
+            if time.monotonic() - last_arrival >= 1.0:
+                break
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -487,6 +543,111 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
         "read_errors": read_errors,
         "per_client": received,
     }
+
+
+# ---- fencing checks ----------------------------------------------------------------
+
+
+def fence_check(tmp: Path) -> dict[str, bool]:
+    """Each guard of each fenced write, in isolation; True where the write did as it should.
+
+    Rows are set up so exactly one condition of ``FENCE`` fails: removing that
+    condition from a statement turns its case False. The holder case shows the
+    writes do land when the lease is held. The last case holds the write lock
+    across a lease's expiry while the writes wait for it: a write that read
+    the clock before it got the lock, or did not take the lock up front
+    (deferred ``BEGIN``), would still see the lease as valid.
+    """
+    db = Path(tempfile.mkdtemp(prefix="fence-", dir=tmp)) / "jobs.sqlite"
+    con = sqlite3.connect(db, isolation_level=None)
+    con.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
+
+    def job(status: str, owner: str, expires_in: float) -> int:
+        row = con.execute(
+            "INSERT INTO jobs (status, duration_ms, attempts, lease_owner, lease_expires)"
+            " VALUES (?, 1000, 1, ?, ?)",
+            (status, owner, time.time() + expires_in),
+        ).lastrowid
+        assert row is not None
+        return row
+
+    cases = {  # (status, lease owner, lease expires in s) -> should the write land?
+        "holder": (("running", "A", 10.0), True),
+        "lease_expired": (("running", "A", -1.0), False),  # lease_expires >= :now
+        "other_owner": (("running", "B", 10.0), False),  # lease_owner = :w
+        "not_running": (("done", "A", 10.0), False),  # status = 'running'
+    }
+
+    async def check() -> dict[str, bool]:
+        from boardtape.db.engine import create_engine
+
+        engine = create_engine(url(db))
+        results: dict[str, bool] = {}
+        base = {"w": "A", "lease": LEASE_S, "a": 1}
+        try:
+            for kind, stmt in FENCED.items():
+                for case, (row, should_land) in cases.items():
+                    landed = bool(await run_write(engine, stmt, {**base, "id": job(*row)}))
+                    results[f"{kind}/{case}"] = landed == should_land
+            # The lease runs out while each write waits for the lock.
+            expires_in, hold = 0.5, 1.5
+            jobs = {kind: job("running", "A", expires_in) for kind in FENCED}
+            expires = time.time() + expires_in
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                tasks = {
+                    kind: asyncio.create_task(run_write(engine, stmt, {**base, "id": jobs[kind]}))
+                    for kind, stmt in FENCED.items()
+                }
+                await asyncio.sleep(0.1)
+                # Each is waiting for the lock, its lease still valid.
+                waiting = time.time() < expires and not any(t.done() for t in tasks.values())
+                await asyncio.sleep(hold - 0.1)
+            finally:
+                con.execute("COMMIT")
+            for kind, task in tasks.items():
+                results[f"{kind}/lock_wait_past_expiry"] = waiting and not await task
+        finally:
+            await engine.dispose()
+        return results
+
+    try:
+        return asyncio.run(check())
+    finally:
+        con.close()
+
+
+def audit_fencing(con: sqlite3.Connection) -> list[str]:
+    """Replay each job's events: every fenced write by the lease holder, within its lease.
+
+    A lease runs from its ``leased`` event to that time plus LEASE_S, extended
+    by each heartbeat. Event times are the clock the statement read under the
+    lock, the same value its guard compared. Returns the violations (at most 20).
+    """
+    problems: list[str] = []
+    holder: dict[int, tuple[str, float, bool]] = {}  # job -> (worker, expires, done)
+    for event_id, job_id, kind, worker, at in con.execute(
+        "SELECT id, job_id, kind, worker, at FROM job_events ORDER BY id"
+    ):
+        current = holder.get(job_id)
+        if kind == "leased":
+            if current is not None and not current[2] and at <= current[1]:
+                problems.append(
+                    f"event {event_id}: job {job_id} leased by {worker} before"
+                    f" {current[0]}'s lease ran out"
+                )
+            holder[job_id] = (worker, at + LEASE_S, False)
+        elif kind in ("heartbeat", "progress", "done"):
+            if current is None or current[2] or worker != current[0] or at > current[1]:
+                problems.append(
+                    f"event {event_id}: {kind} on job {job_id} by {worker}"
+                    f" without its lease ({current})"
+                )
+            elif kind == "heartbeat":
+                holder[job_id] = (worker, at + LEASE_S, False)
+            elif kind == "done":
+                holder[job_id] = (worker, current[1], True)
+    return problems[:20]
 
 
 # ---- orchestration -----------------------------------------------------------------
@@ -693,6 +854,8 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         ).fetchone()
 
     victim_row, stalled_row = fault_row(victim), fault_row(stalled_job)
+    fencing_violations = audit_fencing(con)
+    done_events = con.execute("SELECT count(*) FROM job_events WHERE kind = 'done'").fetchone()[0]
     con.close()
 
     received = client["per_client"]
@@ -711,6 +874,12 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         "completions": completions,
         "completed_by_workers": sum(s["completed"] for s in per_worker.values()),
         "lost_leases": {n: s["lost_leases"] for n, s in per_worker.items() if s["lost_leases"]},
+        # The write that found the lease gone: heartbeat, progress or complete.
+        "lost_at": {n: s["lost_at"] for n, s in per_worker.items() if s["lost_at"]},
+        # Every heartbeat, progress and done event by the lease holder, within its
+        # lease, and every lease taken after the last one ran out (audit_fencing).
+        "fencing_violations": fencing_violations,
+        "done_events": done_events,
         "lease": summary_ms(merged["lease"]),
         "lease_empty_poll": summary_ms(merged["lease_empty"]),
         "complete": summary_ms(merged["complete"]),
@@ -731,6 +900,7 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
             "killed_after_s": round(killed_at - leased_at, 2),
             "reclaimed_after_s": round(victim_reclaim[1] - killed_at, 2),
             "reclaimed_after_lease_expired_s": round(victim_reclaim[1] - victim_expires, 3),
+            "reclaimed_after_expiry": victim_reclaim[1] > victim_expires,  # not rounded
             "victim_attempts": victim_row[0],
             "victim_completed_by": victim_row[1],
         },
@@ -738,6 +908,7 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
             "stalled_worker": paused,
             "stalled_for_s": STALL_S,
             "reclaimed_after_lease_expired_s": round(stalled_reclaim[1] - stalled_expires, 3),
+            "reclaimed_after_expiry": stalled_reclaim[1] > stalled_expires,
             # Before: the worker meets another's lease. After: its own, expired and unclaimed.
             "reclaimed_before_stall_ended": stalled_reclaim[1] < stalled_at + STALL_S,
             "job_attempts": stalled_row[0],
@@ -759,16 +930,17 @@ def passed(r: dict[str, Any]) -> bool:
         and not any(r["api_errors"].values())
         and r["jobs_not_done"] == 0
         and r["jobs_run_more_than_once"] == 0
-        and r["completions"] == r["jobs"] == r["completed_by_workers"]
+        and r["completions"] == r["jobs"] == r["completed_by_workers"] == r["done_events"]
+        and not r["fencing_violations"]
         # Only the stalled worker lost a lease, once; the killed one never noticed.
         and r["lost_leases"] == {paused: 1}
         and r["sse_every_client_got_every_event"]
         and r["api_read_errors"] == 0
         and r["api_read"]["n"] >= r["api_reads_expected_min"]
-        and r["kill"]["reclaimed_after_lease_expired_s"] >= 0
+        and r["kill"]["reclaimed_after_expiry"]
         and r["kill"]["victim_attempts"] == 2
         and r["kill"]["victim_completed_by"] not in (None, killed)
-        and r["stall"]["reclaimed_after_lease_expired_s"] >= 0
+        and r["stall"]["reclaimed_after_expiry"]
         and r["stall"]["job_attempts"] == 2
         and r["stall"]["job_completed_by"] is not None
     )
@@ -789,19 +961,24 @@ def main() -> int:
         parser.error("--workers must be at least 2, --clients and --jobs at least 1")
     # SIGTERM runs the cleanup (children killed, temp dir removed) as Ctrl-C does.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    results = []
+    results: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="boardtape-leasing-") as tmp:
+        fences = fence_check(Path(tmp))
+        print(json.dumps({"fence_check": fences}), flush=True)
+        report: dict[str, Any] = {"fence_check": fences, "runs": results}
+        args.out.write_text(json.dumps(report, indent=1) + "\n")
         for workers in worker_counts:
             for clients in client_counts:
                 try:
                     result = run(workers, clients, args.jobs, args.seed, Path(tmp))
-                except RunFailed as exc:
-                    result = {"workers": workers, "sse_clients": clients, "aborted": str(exc)}
+                except Exception as exc:  # recorded, and the matrix goes on
+                    aborted = f"{type(exc).__name__}: {exc}"
+                    result = {"workers": workers, "sse_clients": clients, "aborted": aborted}
                 result["passed"] = passed(result)
                 print(json.dumps(result), flush=True)
                 results.append(result)
-                args.out.write_text(json.dumps(results, indent=1) + "\n")  # after every run
-    ok = all(r["passed"] for r in results)
+                args.out.write_text(json.dumps(report, indent=1) + "\n")  # after every run
+    ok = all(fences.values()) and all(r["passed"] for r in results)
     print("PASS" if ok else "FAIL", file=sys.stderr)
     return 0 if ok else 1
 

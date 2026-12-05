@@ -514,15 +514,43 @@ def test_output_is_utf8_whatever_the_locale() -> None:
 
 def test_user_filter_text_cannot_split_the_builders_conditions() -> None:
     """yt-dlp splits a filter on unescaped "&"; the builder's come before the user's."""
+    # Each title holds the text a misplaced or trailing backslash would swallow:
+    # "<user>&<builder's>" would read "Boiler\\&!is_live" as one regex.
+    titles = ("Boiler a&b x & !is_live", "Boiler&!is_live", "Boiler&!is_live & live_status")
     for user in ("title~=Boiler\\", "title~=a\\&b", "title~=x \\& !is_live"):
         match = _match_filter(("--match-filters", user))
-        assert match(_video("Boiler a&b x & !is_live", "is_live")) is not None
-        assert match(_video("Boiler a&b x & !is_live", "is_upcoming")) is not None
+        for title in titles:
+            assert match(_video(title, "is_live")) is not None
+            assert match(_video(title, "is_upcoming")) is not None
 
 
 def test_break_match_filters_cannot_let_a_live_stream_through() -> None:
     match = _match_filter(("--break-match-filters", "duration>?0"))
     assert match(_video("Set", "is_live")) is not None
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (("--break-match-filters", "-"), "interactive prompt"),
+        (("--break-match-filters", " "), "empty --break-match-filters"),
+        (("--break-match-filters=&",), "not a valid filter"),
+        (("--break-match-filters", "duration>?0", "--break-match-filters", "-"), "prompt"),
+    ],
+)
+def test_break_match_filters_are_checked_like_match_filters(
+    extra: tuple[str, ...], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        DownloadOptions(extra_args=extra)
+
+
+def test_valid_break_match_filters_stay_in_the_arguments() -> None:
+    assert split_match_filters(("--break-match-filters", "duration>?0")) == (
+        ("--break-match-filters", "duration>?0"),
+        (),
+    )
+    split_match_filters(("--no-break-match-filters",))
 
 
 @pytest.mark.parametrize(
@@ -535,6 +563,17 @@ def test_break_match_filters_cannot_let_a_live_stream_through() -> None:
         "ftp://pot:4416",
         "pot:4416",
         "http://",
+        # only the host check refuses these
+        "http://:4416",
+        "http:///x",
+        "http://@:1",
+        # bgutil appends "/ping" and the like: a query or fragment breaks it
+        "http://pot:4416?x=1",
+        "http://pot:4416#x",
+        "http://pot:notaport",
+        "http://pot:99999",
+        "http://[::1",
+        "http://pot\x01:4416",
     ],
 )
 def test_pot_base_url_must_be_a_plain_http_url(url: str) -> None:
@@ -542,7 +581,17 @@ def test_pot_base_url_must_be_a_plain_http_url(url: str) -> None:
         DownloadOptions(pot_base_url=url)
 
 
-@pytest.mark.parametrize("url", [DEFAULT_POT_BASE_URL, COMPOSE_POT_BASE_URL, "https://pot.lan/"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        DEFAULT_POT_BASE_URL,
+        COMPOSE_POT_BASE_URL,
+        "https://pot.lan/",
+        "HTTP://pot:4416",
+        "http://[::1]:4416",
+        "http://pot:4416/bgutil",
+    ],
+)
 def test_pot_base_url_accepts_plain_urls(url: str) -> None:
     DownloadOptions(pot_base_url=url)
 

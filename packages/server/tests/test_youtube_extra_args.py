@@ -127,6 +127,12 @@ def test_non_string_items_are_rejected():
         ("--extractor-args", "youtube:innertube_host=evil.example"),
         ("--extractor-args", "YOUTUBE:Innertube-Host=evil.example"),
         ("--extractor-args", "youtube:lang=en;innertube_host=evil.example"),
+        # the bgutil plugin's own sidecar URL: only pot_base_url may set it
+        ("--extractor-args", "youtube:getpot_bgutil_baseurl=http://169.254.169.254"),
+        ("--extractor-args", "YOUTUBE:GETPOT-BGUTIL-BASEURL=http://x"),
+        # ffmpeg as the downloader logs the media URL (with pot=)
+        ("--download-sections", "*0-inf"),
+        ("--hls-prefer-ffmpeg",),
         # trace logging writes PO tokens and JS challenge data into the job log
         ("--extractor-args", "youtube:pot_trace=true"),
         ("--extractor-args", "youtube:jsc_trace=true"),

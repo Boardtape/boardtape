@@ -237,8 +237,27 @@ jobs:
 
   # Last, once everything it announces exists. A re-run updates the release
   # (notes and files) rather than failing on it.
+  # The LGPL-2.1 corresponding source of the FFmpeg in the image, attached to the
+  # GitHub Release. The image job waits for it, so no image is pushed whose
+  # source could not be produced.
+  ffmpeg-source:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/ffmpeg-source.sh deploy/docker/Dockerfile ffmpeg-source/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-source
+          path: ffmpeg-source/
+          if-no-files-found: error
+
   github-release:
-    needs: [check, publish-server]
+    needs: [check, publish-server, ffmpeg-source]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -251,6 +270,10 @@ jobs:
         with:
           pattern: dist-*
           merge-multiple: true
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source
           path: dist/
       - name: Create or update the GitHub Release
         env:
@@ -272,7 +295,7 @@ jobs:
 
   # Not in the ghcr-latest concurrency group: only the latest job is.
   image:
-    needs: check
+    needs: [check, ffmpeg-source]
     permissions:
       contents: read
       packages: write

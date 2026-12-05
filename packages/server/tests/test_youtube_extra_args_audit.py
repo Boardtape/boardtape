@@ -62,7 +62,7 @@ REVIEWED_ALLOWED_OPTIONS = _names(
     --write-link --write-url-link --write-webloc-link --write-desktop-link
     --quiet --no-quiet --no-warnings --simulate --no-simulate --ignore-no-formats-error
     --no-ignore-no-formats-error --skip-download --force-write-archive --newline
-    --no-progress --progress --console-title --progress-delta --verbose
+    --no-progress --progress --console-title --progress-delta
     --user-agent --referer --add-headers --sleep-requests --sleep-interval
     --max-sleep-interval --sleep-subtitles
     --format --format-sort --format-sort-reset --format-sort-force
@@ -107,7 +107,8 @@ def _name(option) -> str:
     return (option._long_opts or option._short_opts)[0]
 
 
-#: ``youtube``/``youtubetab`` extractor arguments read by yt-dlp's YouTube code.
+#: ``youtube``/``youtubetab`` extractor arguments read by yt-dlp's YouTube code
+#: and by the installed yt-dlp plugins (``ie_key='youtube'``).
 #: Reviewed (yt-dlp 2026.11.23): ``innertube_host`` is the only one that names a
 #: host; ``pot_trace`` and ``jsc_trace`` log PO tokens and challenge data. All
 #: three are in DENIED_EXTRACTOR_ARGS. ``player_js_version`` is checked by yt-dlp
@@ -123,6 +124,7 @@ REVIEWED_YOUTUBE_EXTRACTOR_ARGS = frozenset(
         "comment_sort",
         "data_sync_id",
         "fetch_pot",
+        "getpot_bgutil_baseurl",  # bgutil's deprecated sidecar URL: denied
         "formats",
         "include_duplicate_formats",
         "innertube_host",
@@ -180,13 +182,24 @@ def test_allowed_extractor_arg_keys_are_the_youtube_extractors():
 
 def test_every_youtube_extractor_arg_is_reviewed():
     import yt_dlp.extractor.youtube as youtube
+    import yt_dlp_plugins
 
-    pattern = re.compile(r"(?:_configuration_arg|get_single_config_arg)\(\s*'([A-Za-z_]+)'")
+    # The extractor's own reads: _configuration_arg('name', ...).
+    positional = re.compile(r"(?:_configuration_arg|get_single_config_arg)\(\s*'([A-Za-z_]+)'")
+    # Anyone's reads of the youtube key: _configuration_arg(ie_key='youtube', key='name').
+    keyword = re.compile(
+        r"_configuration_arg\(\s*ie_key=['\"]youtube['\"],\s*key=['\"]([A-Za-z_]+)['\"]"
+    )
+    extractor = list(Path(youtube.__file__).parent.rglob("*.py"))
+    plugins = [p for root in yt_dlp_plugins.__path__ for p in Path(root).rglob("*.py")]
     found = {
+        name for path in extractor for name in positional.findall(path.read_text(encoding="utf-8"))
+    } | {
         name
-        for path in Path(youtube.__file__).parent.rglob("*.py")
-        for name in pattern.findall(path.read_text(encoding="utf-8"))
+        for path in extractor + plugins
+        for name in keyword.findall(path.read_text(encoding="utf-8"))
     }
+    assert "getpot_bgutil_baseurl" in found, "the plugin scan found nothing: update it"
     assert found, "the source scan found nothing: update the pattern"
     unreviewed = sorted(found - REVIEWED_YOUTUBE_EXTRACTOR_ARGS)
     assert not unreviewed, f"review these youtube extractor args: {unreviewed}"

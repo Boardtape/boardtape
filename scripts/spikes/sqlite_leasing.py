@@ -6,20 +6,30 @@
 Runs N worker processes against one SQLite file, through boardtape's engine and
 its connection policy (WAL, busy_timeout=5000, foreign keys, BEGIN IMMEDIATE for
 leases), while an API process streams job events over SSE to M clients and
-serves reads. Every run also SIGKILLs the worker holding a long job, to check
-that its lease expires and another worker finishes it.
+serves reads. Every run injects two faults into two long jobs, queued first:
+
+- the *victim*: its worker is SIGKILLed after its first heartbeat, to check
+  that the lease expires and another worker finishes the job; a replacement
+  worker starts at once, so N workers compete for (nearly) the whole run;
+- the *stalled* job: its worker freezes (a blocking sleep between two
+  transactions, as a blocked event loop would) for longer than the lease, then
+  carries on, to check that it can neither extend the lost lease nor finish
+  the job. Whether another worker reclaimed the job before the stall ended
+  depends on how busy the others are; either way the stalled worker must lose.
+
+Every worker write runs in ``BEGIN IMMEDIATE`` and reads the clock once it
+holds the write lock, so a wait for the lock can neither extend an expired
+lease nor shorten a new one, and event times are taken under the lock.
 
 A run passes when no transaction failed with "database is locked" (workers
-and API alike), every job completed exactly once and ran once, except the
-victim (twice: killed, then reclaimed), no worker lost a lease or used an
-expired one, the victim was reclaimed only after its lease expired, every
-worker but the victim exited cleanly, every SSE client got every event, and
-every API read answered within 5 s. The victim is queued first, so the worker
-killed on it (1.5 s in, after one heartbeat) has run nothing else, and a
-replacement worker starts at once, so N workers compete for (nearly) the whole
-run. Workers save their counters and samples after every lease, job and lock
-error, so a killed worker loses only the progress and heartbeat timings of the
-job it was killed on.
+and API alike), every job completed exactly once and ran once, except the two
+fault jobs (twice each), only the stalled worker lost a lease (once), neither
+fault job was reclaimed before its lease expired, every worker but the victim
+exited cleanly, every SSE client got every event (the same ids, in order), and
+every API read answered within 5 s. A job leased a third time aborts the run
+at once. Workers save their counters and samples after every lease, job and
+lock error, so a killed worker loses only the progress and heartbeat timings
+of the job it was killed on. Needs at least two workers.
 
     .venv/bin/python scripts/spikes/sqlite_leasing.py --workers 2,4,8 --clients 10,50
 
@@ -53,12 +63,19 @@ IDLE_POLL_S = 0.05
 PROGRESS_EVERY_S = 0.1
 SSE_POLL_S = 0.05
 VICTIM_JOB_MS = 8000
-#: When the victim's worker is killed: after its first heartbeat, between beats.
-KILL_AFTER_S = 1.5
+#: How long after the victim's first heartbeat its worker is killed (between beats).
+KILL_AFTER_BEAT_S = 0.5
+#: How long the stalled worker freezes: longer than its lease.
+STALL_S = LEASE_S + 2.0
 #: An API read slower than this counts as failed.
 READ_TIMEOUT_S = 5.0
 #: Upper bound for each orchestrator wait, so a broken run fails instead of hanging.
 WAIT_S = 60.0
+
+
+class RunFailed(Exception):
+    """The harness could not complete a run; it is recorded as aborted."""
+
 
 SCHEMA = """
 CREATE TABLE jobs (
@@ -107,14 +124,15 @@ def summary_ms(values: list[float]) -> dict[str, Any]:
     }
 
 
-def setup(path: Path, jobs: int, seed: int) -> int:
-    """Create the database and queue the jobs. Returns the victim job's id."""
+def setup(path: Path, jobs: int, seed: int) -> tuple[int, int]:
+    """Create the database and queue the jobs. Returns the victim's and the stalled job's ids."""
     rng = random.Random(seed)
     con = sqlite3.connect(path)
     con.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
     # The victim goes first: it is leased at once, so the worker killed on it
     # has run nothing else, and its expired lease is reclaimed under full load.
     victim = con.execute("INSERT INTO jobs (duration_ms) VALUES (?)", (VICTIM_JOB_MS,)).lastrowid
+    stalled = con.execute("INSERT INTO jobs (duration_ms) VALUES (?)", (VICTIM_JOB_MS,)).lastrowid
     rows = []
     for _ in range(jobs):
         # 5 % long jobs (1.5-3 s) so heartbeats happen; the rest 10-500 ms.
@@ -123,8 +141,8 @@ def setup(path: Path, jobs: int, seed: int) -> int:
     con.executemany("INSERT INTO jobs (duration_ms) VALUES (?)", rows)
     con.commit()
     con.close()
-    assert victim is not None
-    return victim
+    assert victim is not None and stalled is not None
+    return victim, stalled
 
 
 # ---- worker process --------------------------------------------------------------
@@ -139,10 +157,36 @@ def save(stats: dict[str, Any], out: str) -> None:
 
 def new_stats() -> dict[str, Any]:
     samples = ("lease", "lease_empty", "complete", "heartbeat", "event")
-    return {k: [] for k in samples} | {"lock_errors": 0, "lost_leases": 0, "completed": 0}
+    counters = {"lock_errors": 0, "lost_leases": 0, "completed": 0, "stalled": 0}
+    return {k: [] for k in samples} | counters
+
+
+def exit_with_parent() -> None:
+    """Exit if the orchestrator dies (SIGKILLed: no cleanup reached this process)."""
+    import threading
+
+    parent = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1.0)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+#: Set by SIGUSR1: freeze before the next write (see STALL_S).
+_stall = False
+
+
+def _request_stall(*_: object) -> None:
+    global _stall
+    _stall = True
 
 
 def worker_main(db: str, name: str, out: str) -> None:
+    exit_with_parent()
+    signal.signal(signal.SIGUSR1, _request_stall)
     stats = new_stats()
     try:
         asyncio.run(_worker(Path(db), name, stats, out))
@@ -159,17 +203,29 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
     engine = create_engine(url(db))
     save(stats, out)
 
-    async def write(kind: str, stmt: Any, params: dict[str, Any], *, lease: bool = False) -> Any:
-        """Run one write transaction; time it; count lock errors (and retry)."""
+    async def write(kind: str, stmt: Any, params: dict[str, Any]) -> Any:
+        """Run one BEGIN IMMEDIATE transaction; time it; count lock errors (and retry).
+
+        ``stmt`` reads the clock itself: by then the write lock is held.
+        """
+        global _stall
+        if _stall and "id" in params:  # in a job, between transactions: no lock held
+            _stall = False
+            stats["stalled"] += 1
+            async with engine.connect() as conn:
+                conn = await immediate(conn)
+                async with conn.begin():
+                    await event(conn, {**params, "k": "stalled"})
+            save(stats, out)
+            time.sleep(STALL_S)  # noqa: ASYNC251 -- blocks the loop, as a stuck worker would
         while True:
             start = time.monotonic()
             try:
                 async with engine.connect() as conn:
-                    if lease:
-                        conn = await immediate(conn)
+                    conn = await immediate(conn)
                     async with conn.begin():
                         result = await stmt(conn, params)
-                if lease and result is None:
+                if kind == "lease" and result is None:
                     kind = "lease_empty"  # a poll that found no job: not a lease
                 stats[kind].append(time.monotonic() - start)
                 return result
@@ -180,8 +236,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
                 save(stats, out)
 
     async def claim(conn: Any, p: dict[str, Any]) -> tuple[int, int, int] | None:
-        # The time once the write lock is held: a wait for it must not shorten the lease.
-        p = {**p, "now": time.time()}
+        p = {**p, "now": time.time()}  # the write lock is held: see write()
         row = (
             await conn.execute(
                 text(
@@ -205,7 +260,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
             text(
                 "INSERT INTO job_events (job_id, kind, worker, at) VALUES (:id, 'leased', :w, :t)"
             ),
-            {"id": row[0], "w": p["w"], "t": time.time()},
+            {"id": row[0], "w": p["w"], "t": p["now"]},
         )
         return row[0], row[1], row[2] + 1
 
@@ -224,7 +279,8 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
             ),
             {**p, "now": time.time()},
         )
-        await event(conn, {**p, "k": "heartbeat"})
+        if result.rowcount == 1:  # no heartbeat event for a lease it no longer holds
+            await event(conn, {**p, "k": "heartbeat"})
         return result.rowcount
 
     async def finish(conn: Any, p: dict[str, Any]) -> bool:
@@ -251,7 +307,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
 
     try:
         while True:
-            claimed = await write("lease", claim, {"w": name, "lease": LEASE_S}, lease=True)
+            claimed = await write("lease", claim, {"w": name, "lease": LEASE_S})
             if claimed is None:
                 async with engine.connect() as conn:
                     if await remaining(conn, {}) == 0:
@@ -292,6 +348,7 @@ def server_main(db: str, port: int) -> None:
 
     from boardtape.db.engine import create_engine
 
+    exit_with_parent()
     engine = create_engine(url(Path(db)))
     subscribers: set[asyncio.Queue[tuple[int, str]]] = set()
     errors = {"poll": 0, "summary": 0}
@@ -379,8 +436,8 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
 
     base = f"http://127.0.0.1:{port}"
     delivery: list[float] = []
-    reads: list[float] = []
-    received = [0] * clients
+    reads: list[tuple[float, float]] = []  # (wall-clock start, seconds)
+    received: list[list[int]] = [[] for _ in range(clients)]
     read_errors = 0
 
     async def stream(index: int, http: httpx.AsyncClient) -> None:
@@ -388,21 +445,24 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
             async for line in response.aiter_lines():
                 if line.startswith("data: "):
                     now = time.time()
-                    delivery.append(now - json.loads(line[6:])["at"])
-                    received[index] += 1
+                    event = json.loads(line[6:])
+                    delivery.append(now - event["at"])
+                    received[index].append(event["id"])
 
     async def reader(http: httpx.AsyncClient) -> None:
         nonlocal read_errors
         while True:
-            start = time.monotonic()
+            wall, start = time.time(), time.monotonic()
             try:
-                response = await http.get(f"{base}/summary", timeout=READ_TIMEOUT_S)
-            except httpx.HTTPError:  # timeouts included
+                # The whole request, not each phase as httpx's timeout does.
+                async with asyncio.timeout(READ_TIMEOUT_S):
+                    response = await http.get(f"{base}/summary")
+            except (httpx.HTTPError, TimeoutError):
                 read_errors += 1
             else:
                 if response.status_code != 200:
                     read_errors += 1
-                reads.append(time.monotonic() - start)
+                reads.append((wall, time.monotonic() - start))
             await asyncio.sleep(0.2)
 
     limits = httpx.Limits(max_connections=clients + 4)
@@ -445,7 +505,7 @@ def wait_for(port: int, server: Any, timeout: float = 20) -> None:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 return
         time.sleep(0.05)
-    raise SystemExit(f"API did not start on port {port}")
+    raise RunFailed(f"API did not start on port {port}")
 
 
 def wait_until(what: str, check: Any, alive: Any) -> Any:
@@ -453,7 +513,7 @@ def wait_until(what: str, check: Any, alive: Any) -> Any:
     deadline = time.monotonic() + WAIT_S
     while (value := check()) is None:
         if time.monotonic() > deadline or not alive():
-            raise SystemExit(f"gave up waiting for {what}")
+            raise RunFailed(f"gave up waiting for {what}")
         time.sleep(0.02)
     return value
 
@@ -480,7 +540,7 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
     ctx = mp.get_context("spawn")
     work = Path(tempfile.mkdtemp(prefix=f"w{workers}c{clients}-", dir=tmp))
     db = work / "jobs.sqlite"
-    victim = setup(db, jobs, seed)
+    victim, stalled_job = setup(db, jobs, seed)
     port = free_port()
     stop = ctx.Event()
     client_out = work / "clients.json"
@@ -499,7 +559,7 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         wait_for(port, server)
         client_proc.start()
         wait_for_subscribers(port, clients, client_proc)
-        started = time.monotonic()
+        started, started_wall = time.monotonic(), time.time()
         for proc in procs.values():
             proc.start()
 
@@ -509,21 +569,37 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         con = sqlite3.connect(db, timeout=5)
         db_con = con
 
-        def victim_owner() -> str | None:
+        def first_event(
+            job: int, kind: str, *, by: str | None = None, nth: int = 1
+        ) -> tuple[str, float] | None:
+            """The job's ``nth`` event of ``kind`` (by ``by``, if given): (worker, at)."""
             row = db_con.execute(
-                "SELECT lease_owner FROM jobs WHERE id = ? AND status = 'running'", (victim,)
+                "SELECT worker, at FROM job_events WHERE job_id = ? AND kind = ?"
+                " AND (? IS NULL OR worker = ?) ORDER BY id LIMIT 1 OFFSET ?",
+                (job, kind, by, by, nth - 1),
             ).fetchone()
-            return row[0] if row and row[0] else None
+            return (row[0], row[1]) if row else None
 
-        killed = wait_until("a worker to lease the victim job", victim_owner, any_alive)
-        time.sleep(KILL_AFTER_S)  # mid-job, after its first heartbeat
+        def lease_expires(job: int) -> float:
+            return db_con.execute("SELECT lease_expires FROM jobs WHERE id = ?", (job,)).fetchone()[
+                0
+            ]
+
+        # Fault 1: kill the victim's worker after its first heartbeat.
+        killed, leased_at = wait_until(
+            "a worker to lease the victim job", lambda: first_event(victim, "leased"), any_alive
+        )
+        wait_until(
+            "the victim's first heartbeat",
+            lambda: first_event(victim, "heartbeat", by=killed),
+            any_alive,
+        )
+        time.sleep(KILL_AFTER_BEAT_S)
         procs[killed].kill()  # SIGKILL: no cleanup, no lease release
         killed_at = time.time()
         procs[killed].join(timeout=10)
         # The lease as the dead worker left it: nobody may reclaim it earlier.
-        expires_at = con.execute(
-            "SELECT lease_expires FROM jobs WHERE id = ?", (victim,)
-        ).fetchone()[0]
+        victim_expires = lease_expires(victim)
         # A fresh worker takes its place, so N workers compete for the whole run.
         replacement = f"{killed}r"
         names.append(replacement)
@@ -534,27 +610,49 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         )
         procs[replacement].start()
 
-        def reclaimed() -> float | None:
-            row = db_con.execute(
-                "SELECT at FROM job_events WHERE job_id = ? AND kind = 'leased' AND worker != ?"
-                " ORDER BY id LIMIT 1",
-                (victim, killed),
-            ).fetchone()
-            return row[0] if row else None
+        # Fault 2: freeze the stalled job's worker for longer than its lease.
+        paused, _ = wait_until(
+            "a worker to lease the stalled job",
+            lambda: first_event(stalled_job, "leased"),
+            any_alive,
+        )
+        pid = procs[paused].pid
+        assert pid is not None
+        os.kill(pid, signal.SIGUSR1)  # stalls before its next write (worker_main)
+        _, stalled_at = wait_until(
+            "the worker to stall", lambda: first_event(stalled_job, "stalled"), any_alive
+        )
+        stalled_expires = lease_expires(stalled_job)
 
-        reclaimed_at = wait_until("another worker to reclaim the victim", reclaimed, any_alive)
+        victim_reclaim = wait_until(
+            "another worker to reclaim the victim",
+            lambda: first_event(victim, "leased", nth=2),
+            any_alive,
+        )
+        stalled_reclaim = wait_until(
+            "another worker to reclaim the stalled job",
+            # Any worker: the stalled one may lease it again itself, as a new attempt.
+            lambda: first_event(stalled_job, "leased", nth=2),
+            any_alive,
+        )
 
-        deadline = time.monotonic() + 600
-        for proc in procs.values():
-            proc.join(timeout=max(0.0, deadline - time.monotonic()))
-        if any_alive():
-            raise SystemExit("workers still running after 600 s")
+        # Wait for the rest, but fail fast if a job is leased a third time (a broken
+        # reclaim rule would re-lease it until the deadline) or the run overruns.
+        total_s = db_con.execute("SELECT sum(duration_ms) FROM jobs").fetchone()[0] / 1000
+        deadline = time.monotonic() + 2 * total_s / workers + 60
+        while any_alive():
+            if db_con.execute("SELECT count(*) FROM jobs WHERE attempts > 2").fetchone()[0]:
+                raise RunFailed("a job was leased more than twice")
+            if time.monotonic() > deadline:
+                raise RunFailed("workers still running past the deadline")
+            time.sleep(0.2)
         elapsed = time.monotonic() - started
+        ended_wall = time.time()
         api_errors = _get_json(f"http://127.0.0.1:{port}/errors")
         stop.set()
         client_proc.join(timeout=60)
         if client_proc.exitcode != 0:
-            raise SystemExit(f"client process failed ({client_proc.exitcode})")
+            raise RunFailed(f"client process failed ({client_proc.exitcode})")
     finally:
         if con is not None:
             con.close()
@@ -580,19 +678,25 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
 
     con = sqlite3.connect(db)
     reruns = con.execute(
-        "SELECT count(*) FROM jobs WHERE attempts != 1 AND id != ?", (victim,)
+        "SELECT count(*) FROM jobs WHERE attempts != 1 AND id NOT IN (?, ?)", (victim, stalled_job)
     ).fetchone()[0]
     not_done = con.execute("SELECT count(*) FROM jobs WHERE status != 'done'").fetchone()[0]
     total_jobs = con.execute("SELECT count(*) FROM jobs").fetchone()[0]
     completions = con.execute("SELECT count(*) FROM completions").fetchone()[0]
-    events = con.execute("SELECT count(*) FROM job_events").fetchone()[0]
-    victim_row = con.execute(
-        "SELECT attempts, (SELECT worker FROM completions WHERE job_id = ?) FROM jobs WHERE id = ?",
-        (victim, victim),
-    ).fetchone()
+    event_ids = [row[0] for row in con.execute("SELECT id FROM job_events ORDER BY id")]
+
+    def fault_row(job: int) -> tuple[int, str | None]:
+        return con.execute(
+            "SELECT attempts, (SELECT worker FROM completions WHERE job_id = ?) FROM jobs"
+            " WHERE id = ?",
+            (job, job),
+        ).fetchone()
+
+    victim_row, stalled_row = fault_row(victim), fault_row(stalled_job)
     con.close()
 
     received = client["per_client"]
+    reads = [seconds for wall, seconds in client["reads"] if started_wall <= wall <= ended_wall]
     return {
         "workers": workers,
         "sse_clients": clients,
@@ -605,33 +709,49 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         "jobs_not_done": not_done,
         "jobs_run_more_than_once": reruns,
         "completions": completions,
-        "lost_leases": sum(s["lost_leases"] for s in per_worker.values()),
+        "completed_by_workers": sum(s["completed"] for s in per_worker.values()),
+        "lost_leases": {n: s["lost_leases"] for n, s in per_worker.items() if s["lost_leases"]},
         "lease": summary_ms(merged["lease"]),
         "lease_empty_poll": summary_ms(merged["lease_empty"]),
         "complete": summary_ms(merged["complete"]),
         "heartbeat": summary_ms(merged["heartbeat"]),
         "progress_event_write": summary_ms(merged["event"]),
-        "events_written": events,
+        "events_written": len(event_ids),
         "sse_delivery": summary_ms(client["delivery"]),
-        "sse_every_client_got_every_event": all(n == events for n in received),
-        "sse_min_received": min(received) if received else 0,
-        "api_read": summary_ms(client["reads"]),
+        # Each client got exactly the database's events, in order: none lost, none twice.
+        "sse_every_client_got_every_event": all(ids == event_ids for ids in received),
+        "sse_min_received": min((len(ids) for ids in received), default=0),
+        # Only reads made while the workers ran; the reader calls /summary every 0.2 s,
+        # and at least half that many must answer.
+        "api_read": summary_ms(reads),
         "api_read_errors": client["read_errors"],
-        # The reader calls /summary every 0.2 s: at least half that many must answer.
         "api_reads_expected_min": int(elapsed / 0.2 / 2),
         "kill": {
             "killed_worker": killed,
-            "killed_after_s": KILL_AFTER_S,
-            "reclaimed_after_s": round(reclaimed_at - killed_at, 2),
-            "reclaimed_after_lease_expired_s": round(reclaimed_at - expires_at, 3),
+            "killed_after_s": round(killed_at - leased_at, 2),
+            "reclaimed_after_s": round(victim_reclaim[1] - killed_at, 2),
+            "reclaimed_after_lease_expired_s": round(victim_reclaim[1] - victim_expires, 3),
             "victim_attempts": victim_row[0],
             "victim_completed_by": victim_row[1],
+        },
+        "stall": {
+            "stalled_worker": paused,
+            "stalled_for_s": STALL_S,
+            "reclaimed_after_lease_expired_s": round(stalled_reclaim[1] - stalled_expires, 3),
+            # Before: the worker meets another's lease. After: its own, expired and unclaimed.
+            "reclaimed_before_stall_ended": stalled_reclaim[1] < stalled_at + STALL_S,
+            "job_attempts": stalled_row[0],
+            "job_leased_again_by": stalled_reclaim[0],
+            "job_completed_by": stalled_row[1],
         },
     }
 
 
 def passed(r: dict[str, Any]) -> bool:
+    if "aborted" in r:
+        return False
     killed = r["kill"]["killed_worker"]
+    paused = r["stall"]["stalled_worker"]
     return (
         not r["worker_stats_missing"]
         and all(code == (-9 if name == killed else 0) for name, code in r["worker_exits"].items())
@@ -639,14 +759,18 @@ def passed(r: dict[str, Any]) -> bool:
         and not any(r["api_errors"].values())
         and r["jobs_not_done"] == 0
         and r["jobs_run_more_than_once"] == 0
-        and r["completions"] == r["jobs"]
-        and r["lost_leases"] == 0
+        and r["completions"] == r["jobs"] == r["completed_by_workers"]
+        # Only the stalled worker lost a lease, once; the killed one never noticed.
+        and r["lost_leases"] == {paused: 1}
         and r["sse_every_client_got_every_event"]
         and r["api_read_errors"] == 0
         and r["api_read"]["n"] >= r["api_reads_expected_min"]
         and r["kill"]["reclaimed_after_lease_expired_s"] >= 0
         and r["kill"]["victim_attempts"] == 2
         and r["kill"]["victim_completed_by"] not in (None, killed)
+        and r["stall"]["reclaimed_after_lease_expired_s"] >= 0
+        and r["stall"]["job_attempts"] == 2
+        and r["stall"]["job_completed_by"] is not None
     )
 
 
@@ -660,15 +784,19 @@ def main() -> int:
     args = parser.parse_args()
     worker_counts = [int(n) for n in args.workers.split(",")]
     client_counts = [int(n) for n in args.clients.split(",")]
-    if min(worker_counts) < 1 or min(client_counts) < 1 or args.jobs < 1:
-        parser.error("--workers, --clients and --jobs must be at least 1")
+    if min(worker_counts) < 2 or min(client_counts) < 1 or args.jobs < 1:
+        # One worker can't reclaim its own stalled job.
+        parser.error("--workers must be at least 2, --clients and --jobs at least 1")
     # SIGTERM runs the cleanup (children killed, temp dir removed) as Ctrl-C does.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     results = []
     with tempfile.TemporaryDirectory(prefix="boardtape-leasing-") as tmp:
         for workers in worker_counts:
             for clients in client_counts:
-                result = run(workers, clients, args.jobs, args.seed, Path(tmp))
+                try:
+                    result = run(workers, clients, args.jobs, args.seed, Path(tmp))
+                except RunFailed as exc:
+                    result = {"workers": workers, "sse_clients": clients, "aborted": str(exc)}
                 result["passed"] = passed(result)
                 print(json.dumps(result), flush=True)
                 results.append(result)

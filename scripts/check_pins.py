@@ -93,7 +93,7 @@ def exact_pin(requirements: list[str], name: str) -> str | None:
 
 
 def major(version: str) -> str:
-    m = re.match(r"^v?(\d+)\.", version)
+    m = re.match(r"^v?([0-9]+)\.", version)
     if not m:
         raise ValueError(f"cannot read a major version from {version!r}")
     return m.group(1)
@@ -101,7 +101,7 @@ def major(version: str) -> str:
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
 #: The bgutil sidecar: an exact release of the -deno flavour, with its index digest.
-SIDECAR_TAG = re.compile(r"\d+\.\d+\.\d+-deno@sha256:[0-9a-f]{64}")
+SIDECAR_TAG = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-deno@sha256:[0-9a-f]{64}")
 PINNED_IMAGE = re.compile(r"[^\s:@]+:[^\s:@]+@sha256:[0-9a-f]{64}")
 FFMPEG_ADD = re.compile(
     r"ADD --checksum=[0-9a-f]{40} https://github\.com/FFmpeg/FFmpeg\.git#n\d+\.\d+(?:\.\d+)? \S+"

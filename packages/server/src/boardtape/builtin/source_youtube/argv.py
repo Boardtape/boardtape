@@ -30,6 +30,9 @@ silently.
 - options only: no positional arguments (an extra URL such as ``--geo-bypass
   http://169.254.169.254/``), no bare ``--`` (it would turn the rest into URLs)
   and no option left without its value (it would swallow the builder's ``--``);
+- long options spelled out: an abbreviation is checked against the yt-dlp
+  Boardtape imports, but resolved again by the ``yt-dlp`` that runs, which on a
+  bare-metal install may be another version with other options;
 - no option in ``DENIED_OPTIONS``, however it is spelled: any alias, a short
   cluster (``-xo FILE``), ``--opt=value`` or an optparse prefix abbreviation.
   The check runs on the option object yt-dlp resolves, before its action runs;
@@ -43,8 +46,8 @@ silently.
 - ``--match-filters`` is taken out of ``extra_args`` and combined with the
   builder's live/upcoming filter (``match_filter_args``): yt-dlp downloads a
   video that passes *any* of its ``--match-filters``, so a filter passed as it
-  is would let a live stream through. Not ``-`` (an interactive prompt) and
-  not empty.
+  is would let a live stream through. Each filter must parse (``match_str``);
+  ``-``, yt-dlp's interactive prompt, is not a filter.
 
 Denied are options that run programs or load code, read or write files outside
 the workdir, load config, change where output or the cookie jar goes (or drop
@@ -52,7 +55,7 @@ the configured cookies), send traffic to other hosts (proxies, SponsorBlock, a
 forced generic extractor) or weaken TLS; options that write text to stdout,
 where it could mimic the job's marker lines (``--print``,
 ``--progress-template``, ``--get-*``, ``--dump-json``, ``--list-*``), or put
-secrets in the job log (``--print-traffic``, ``--dump-pages``); options
+secrets in the job log (``--print-traffic``, ``--dump-pages``, ``--verbose``); options
 that rewrite yt-dlp's internal fields (``--parse-metadata`` can set
 ``__finaldir`` or ``filepath``, moving files anywhere); and options that undo
 what the job relies on: ``--no-match-filters`` (drops the live/upcoming
@@ -85,6 +88,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from boardtape_sdk.errors import PluginError
 
@@ -99,6 +103,7 @@ MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 DEFAULT_POT_BASE_URL = "http://127.0.0.1:4416"
 COMPOSE_POT_BASE_URL = "http://pot:4416"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
+_POT_BASE_URL = re.compile(r"https?://[^\s;,\\]+")
 
 
 @dataclass(frozen=True)
@@ -231,9 +236,13 @@ DENIED_OPTIONS = frozenset(
         "--dump-json",
         "--dump-single-json",
         "--print-json",
-        # secrets in the job log (request headers with cookies, raw pages)
+        # secrets in the job log (request headers with cookies, raw pages;
+        # --verbose logs each media URL, whose pot= is the PO token, and
+        # ffmpeg's command line with it). DownloadOptions.verbose is the
+        # operator's switch for debugging.
         "--print-traffic",
         "--dump-pages",
+        "--verbose",
         # undo what the job relies on: the live/upcoming filter (extra
         # --match-filters are combined with it instead, see match_filter_args)
         # and UTF-8 output, which the parser reads (the builder passes
@@ -265,12 +274,20 @@ ALLOWED_EXTRACTOR_ARG_KEYS = frozenset({"youtube", "youtubetab"})
 #:   header, to an arbitrary host;
 #: - ``pot_trace`` and ``jsc_trace`` switch the PO-token and JS-challenge
 #:   providers to trace logging, which writes the minted PO tokens, their cache
-#:   keys (visitor data, data sync id) and the challenge data into the job log.
+#:   keys (visitor data, data sync id) and the challenge data into the job log;
+#: - ``getpot_bgutil_baseurl`` is the bgutil HTTP provider's deprecated sidecar
+#:   URL (2.0.2 refuses it with a warning; an older one would use it).
 #:
-#: Reviewed against yt-dlp 2026.11.23 (``tests/test_youtube_extra_args_audit.py``
-#: lists every ``youtube:`` argument the extractor reads).
+#: Reviewed against yt-dlp 2026.11.23 and bgutil 2.0.2
+#: (``tests/test_youtube_extra_args_audit.py`` lists every ``youtube:`` argument
+#: the extractor and the installed plugins read).
 DENIED_EXTRACTOR_ARGS = frozenset(
-    {("youtube", "innertube_host"), ("youtube", "pot_trace"), ("youtube", "jsc_trace")}
+    {
+        ("youtube", "innertube_host"),
+        ("youtube", "pot_trace"),
+        ("youtube", "jsc_trace"),
+        ("youtube", "getpot_bgutil_baseurl"),
+    }
 )
 
 #: The bgutil script PO-token providers (Node and Deno) run
@@ -291,7 +308,7 @@ def _option_names(option: Any) -> frozenset[str]:
     return frozenset(option._long_opts) | frozenset(option._short_opts)
 
 
-def _guard(option: Any, seen: list[tuple[str, object]]) -> Callable[..., Any]:
+def _guard(option: Any, seen: list[tuple[str, object, str]]) -> Callable[..., Any]:
     process = option.process
 
     def guarded(opt: str, value: object, values: object, parser: object) -> Any:
@@ -300,7 +317,7 @@ def _guard(option: Any, seen: list[tuple[str, object]]) -> Callable[..., Any]:
         result = process(opt, value, values, parser)
         if option.dest == "extractor_args":
             _check_extractor_args(opt, getattr(values, "extractor_args", None))
-        seen.append((option.dest, value))
+        seen.append((option.dest, value, opt))
         return result
 
     return guarded
@@ -328,7 +345,13 @@ def check_extra_args(args: Sequence[str]) -> None:
     ``--version`` never takes effect, even during the check. Nothing is read
     from disk: config files are only loaded by ``parseOpts``, not the parser.
     """
+    _not_a_string(args, "extra_args")
     split_match_filters(args)
+
+
+def _not_a_string(args: object, what: str) -> None:
+    if isinstance(args, str | bytes):
+        raise TypeError(f"{what} must be a sequence of strings, not a single string")
 
 
 def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -342,9 +365,11 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
     import optparse
 
     from yt_dlp.options import create_parser  # slow import: only when needed
+    from yt_dlp.utils import match_str
 
+    _not_a_string(args, "extra_args")
     parser = create_parser()
-    seen: list[tuple[str, object]] = []
+    seen: list[tuple[str, object, str]] = []
     for option in parser._get_all_options():
         option.process = _guard(option, seen)
     args = tuple(args)
@@ -370,7 +395,13 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
             else:
                 parser._process_short_opts(rargs, values)
             step = args[start : len(args) - len(rargs)]
-            found = [value for dest, value in seen if dest == "match_filter"]
+            typed = arg.split("=", 1)[0]
+            if arg.startswith("--") and seen and typed != seen[0][2]:
+                raise _Denied(
+                    f"spell out {seen[0][2]} (not {typed}) in extra_args: an abbreviation"
+                    " can mean another option in another yt-dlp version"
+                )
+            found = [value for dest, value, _opt in seen if dest == "match_filter"]
             if not found:
                 kept.extend(step)
                 continue
@@ -380,11 +411,21 @@ def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str
                 raise _Denied("an empty --match-filters is not allowed in extra_args")
             if found[0].strip() == "-":
                 raise _Denied(
-                    "--match-filters - (ask before each download) is not allowed in extra_args"
+                    "--match-filters - (yt-dlp's interactive prompt, not a filter)"
+                    " is not allowed in extra_args"
                 )
+            try:
+                match_str(found[0], {}, incomplete=True)
+            except (ValueError, TypeError) as exc:
+                raise _Denied(
+                    f"--match-filters {found[0]!r} is not a valid filter: {exc}"
+                ) from None
             filters.append(found[0])
     except _Denied:
         raise
+    except optparse.AmbiguousOptionError as exc:
+        # optparse lists every candidate: hundreds of names for a short prefix
+        raise ValueError(f"extra_args rejected by yt-dlp: ambiguous option {exc.opt_str}") from None
     except optparse.OptParseError as exc:
         # yt-dlp's message is "<usage>\n<prog>: error: <detail>"
         detail = (str(exc).strip().splitlines() or [type(exc).__name__])[-1]
@@ -401,6 +442,7 @@ def match_filter_args(user_filters: Sequence[str] = ()) -> list[str]:
     So each user filter gets ``MATCH_FILTER`` in front: the video must be
     neither live nor upcoming, and pass at least one of the user's filters.
     """
+    _not_a_string(user_filters, "user_filters")
     if not user_filters:
         return ["--match-filters", MATCH_FILTER]
     return [arg for f in user_filters for arg in ("--match-filters", f"{MATCH_FILTER} & {f}")]
@@ -435,12 +477,25 @@ class DownloadOptions:
     sleep_interval: float = 5
     max_sleep_interval: float = 15
     simulate: bool = False
+    #: yt-dlp's debug log. It contains each media URL, whose ``pot=`` is the PO
+    #: token: an operator's switch for debugging, refused in ``extra_args``.
     verbose: bool = False
     #: Escape hatch for emergencies, configured per plugin instance. Checked by
     #: ``check_extra_args`` (yt-dlp's parser plus ``DENIED_OPTIONS``).
     extra_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        # Pasted into an --extractor-args value, where ";" starts another
+        # argument and "," another value.
+        if not (
+            isinstance(self.pot_base_url, str)
+            and _POT_BASE_URL.fullmatch(self.pot_base_url)
+            and urlsplit(self.pot_base_url).hostname
+        ):
+            raise ValueError(
+                "pot_base_url must be an http(s) URL with a host and no ';', ',',"
+                f" backslash or whitespace, not {self.pot_base_url!r}"
+            )
         object.__setattr__(self, "extra_args", validate_extra_args(self.extra_args))
 
 

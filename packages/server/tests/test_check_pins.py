@@ -251,6 +251,7 @@ DIGEST = "@sha256:" + "a" * 64
         ("1.2.3-deno", "1.2.0", "is not X.Y.Z-deno"),  # no digest
         ("latest", "1.2.0", "is not X.Y.Z-deno"),  # no major: reported, not raised
         ("1.2.3-deno@sha256:" + "A" * 64, "1.2.0", "is not X.Y.Z-deno"),
+        ("\u0661.2.3-deno" + DIGEST, "1.2.0", "is not X.Y.Z-deno"),  # ASCII digits only
     ],
 )
 def test_sidecar_tag(pins: ModuleType, tag: str, plugin: str | None, problem: str | None) -> None:

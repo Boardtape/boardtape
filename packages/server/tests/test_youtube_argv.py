@@ -457,7 +457,6 @@ def test_user_match_filters_cannot_let_a_live_stream_through() -> None:
     [
         ("--match-filters", "title~=Boiler"),
         ("--match-filters=title~=Boiler",),
-        ("--match-filter", "title~=Boiler"),  # an optparse abbreviation
     ],
 )
 def test_match_filters_are_taken_out_however_spelled(extra: tuple[str, ...]) -> None:
@@ -485,8 +484,15 @@ def test_match_filter_args() -> None:
     [
         (("--no-match-filters",), "--no-match-filters is not allowed"),
         (("--no-match-filter",), "is not allowed"),  # abbreviated
-        (("--match-filters", "-"), "ask before each download"),
-        (("--match-filters", " - "), "ask before each download"),
+        (("--match-filters", "-"), "interactive prompt"),
+        (("--match-filters", " - "), "interactive prompt"),
+        (("--match-filters", "&"), "not a valid filter"),
+        (("--match-filters", "duration>3600 & "), "not a valid filter"),
+        (("--match-filter", "title~=Boiler"), "spell out --match-filters"),
+        (("--limit-r", "1M"), "spell out --limit-rate"),
+        (("--limit-r=1M",), "spell out --limit-rate"),
+        (("-v",), "-v is not allowed"),
+        (("--verbose",), "--verbose is not allowed"),
         (("--match-filters=",), "empty --match-filters"),
         (("--match-filters", "  "), "empty --match-filters"),
         (("--encoding", "utf-16"), "--encoding is not allowed"),
@@ -504,3 +510,50 @@ def test_output_is_utf8_whatever_the_locale() -> None:
     argv = download_argv(URL, WORK, markers=MARKERS)
     opts: Any = yt_dlp.parse_options(argv).ydl_opts
     assert opts["encoding"] == "utf-8"
+
+
+def test_user_filter_text_cannot_split_the_builders_conditions() -> None:
+    """yt-dlp splits a filter on unescaped "&"; the builder's come before the user's."""
+    for user in ("title~=Boiler\\", "title~=a\\&b", "title~=x \\& !is_live"):
+        match = _match_filter(("--match-filters", user))
+        assert match(_video("Boiler a&b x & !is_live", "is_live")) is not None
+        assert match(_video("Boiler a&b x & !is_live", "is_upcoming")) is not None
+
+
+def test_break_match_filters_cannot_let_a_live_stream_through() -> None:
+    match = _match_filter(("--break-match-filters", "duration>?0"))
+    assert match(_video("Set", "is_live")) is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://pot:4416;disable_innertube=1",
+        "http://pot:4416,http://evil",
+        "http://pot:4416 ",
+        "http://pot\\:4416",
+        "ftp://pot:4416",
+        "pot:4416",
+        "http://",
+    ],
+)
+def test_pot_base_url_must_be_a_plain_http_url(url: str) -> None:
+    with pytest.raises(ValueError, match="pot_base_url"):
+        DownloadOptions(pot_base_url=url)
+
+
+@pytest.mark.parametrize("url", [DEFAULT_POT_BASE_URL, COMPOSE_POT_BASE_URL, "https://pot.lan/"])
+def test_pot_base_url_accepts_plain_urls(url: str) -> None:
+    DownloadOptions(pot_base_url=url)
+
+
+def test_an_ambiguous_option_gets_a_short_message() -> None:
+    with pytest.raises(ValueError, match="ambiguous option") as info:
+        DownloadOptions(extra_args=("--=x",))
+    assert len(str(info.value)) < 200
+
+
+@pytest.mark.parametrize("call", [split_match_filters, match_filter_args])
+def test_a_single_string_is_refused(call) -> None:
+    with pytest.raises(TypeError, match="not a single string"):
+        call("--no-mtime")

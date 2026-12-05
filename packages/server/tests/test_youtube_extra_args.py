@@ -221,7 +221,7 @@ def test_malformed_options_are_rejected(args: tuple[str, ...]):
         ("-fbestaudio",),  # -f takes a value: "bestaudio" is not a cluster of flags
         ("-r50K",),
         ("-4",),
-        ("-v",),
+        ("-q",),
         ("--extractor-args", "youtube:player_client=web"),
         ("--extractor-args=YouTube:player_client=web,mweb;lang=en",),
         ("--extractor-args", "youtubetab:skip=webpage", "--extractor-args", "youtube:lang=en"),

@@ -17,10 +17,15 @@ All notable changes to this project are documented here. The format follows [Kee
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
 
+### Removed
+
+- `PROGRESS_PREFIX`, `PROGRESS_TEMPLATE` and `AFTER_MOVE_PREFIX` in `boardtape.builtin.source_youtube.argv`: the marker prefixes now come from each job's `StdoutMarkers`.
+
 ### Security
 
 - The yt-dlp argument builder takes a per-job `StdoutMarkers`: the `[boardtape:progress]` and `[boardtape:file]` lines now carry a random token. yt-dlp prints a skipped live stream's raw title on stdout, so a title with a line break could otherwise have posed as the finished-file line. `download_argv` and `prepare_download` now require `markers=`. The token is left out of the object's `repr`, so it doesn't end up in logs.
-- `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) is refused.
+- `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) and an empty `--match-filters` are refused. New helpers: `split_match_filters` and `match_filter_args`.
+- `extra_args` refuses `--verbose` (its debug log holds media URLs with the PO token), abbreviated long options (another yt-dlp version may resolve them to another option), a `--match-filters` that doesn't parse, and `--extractor-args youtube:getpot_bgutil_baseurl` (the bgutil plugin's deprecated sidecar URL). `pot_base_url` must be a plain http(s) URL, since it is pasted into an `--extractor-args` value.
 
 ## [0.1.0a1] - 2026-12-05
 

@@ -195,4 +195,4 @@ Both PyPI projects have **pending trusted publishers**. A pending publisher does
 - **Deno and the challenge solver.** In the same image, yt-dlp solved YouTube's JavaScript challenges with Deno 2.9.8 and downloaded (ADR-0005, progress spike).
 - **No architecture-specific code.** Nothing in `packages/*/src` looks at the CPU architecture.
 
-*Not covered:* a Raspberry Pi 5, which is much slower than an M5. The remux is mostly a file copy, so expect it to depend on the storage more than the CPU. amd64 is covered by CI, which runs the whole suite and the image smoke test on amd64 runners.
+*Not covered:* a Raspberry Pi 5, which is much slower than an M5. The remux is mostly a file copy, so expect it to depend on the storage more than the CPU. amd64 is covered by CI: the whole suite on amd64 runners (with Ubuntu's ffmpeg, not the image's), and the image smoke test, which includes a chapter remux with the image's ffmpeg, on both amd64 and arm64 runners.

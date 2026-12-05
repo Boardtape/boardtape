@@ -12,8 +12,8 @@ Pillow:
 
 Generates a 2-hour 128 kbit/s AAC file (a sine tone), embeds 40 chapters,
 checks the duration and the chapters (start, end, title) with ffprobe, writes
-them again (a no-op), sets tags, checks that the chapters survived, and
-normalises a 1920x1080 artwork. Prints one JSON line
+them again (a no-op), sets tags, checks the duration and chapters again, and
+normalises a 1920x1080 artwork (checking it decodes as a 1080x1080 JPEG). Prints one JSON line
 and exits 1 if a check failed. Writing the chapters again is given the probed
 chapters, so it times the comparison that makes it a no-op. Run it in a
 throwaway container: it leaves the 116 MB set behind.
@@ -31,13 +31,27 @@ from pathlib import Path
 
 from PIL import Image
 
-from boardtape.media.probe import Chapter, probe
+from boardtape.media.probe import Chapter, ProbeResult, probe
 from boardtape.renditions.artwork import ArtworkPolicy, normalize_artwork
 from boardtape.renditions.mp4_chapters import write_chapters
 from boardtape.renditions.tags import apply_tags
 
 DURATION_S = 7200
 CHAPTERS = 40
+
+
+def matches(probed: ProbeResult, chapters: list[Chapter]) -> bool:
+    """The probed file has the expected duration and chapters (start, end, title)."""
+    return (
+        abs(probed.duration - DURATION_S) < 1.0
+        and len(probed.chapters) == len(chapters)
+        and all(
+            abs(got.start - want.start) < 0.01
+            and abs(got.end - want.end) < 0.01
+            and got.title == want.title
+            for got, want in zip(probed.chapters, chapters, strict=True)
+        )
+    )
 
 
 def timed(results: dict[str, object], key: str, start: float) -> None:
@@ -75,13 +89,7 @@ def main(argv: list[str]) -> int:
     probed = probe(audio)
     timed(results, "probe_s", start)
     results["duration_s"] = round(probed.duration, 2)
-    results["duration_ok"] = abs(probed.duration - DURATION_S) < 1.0
-    results["chapters_ok"] = len(probed.chapters) == CHAPTERS and all(
-        abs(got.start - want.start) < 0.01
-        and abs(got.end - want.end) < 0.01
-        and got.title == want.title
-        for got, want in zip(probed.chapters, chapters, strict=True)
-    )
+    results["chapters_ok"] = matches(probed, chapters)
 
     start = time.perf_counter()
     results["remux_again_changed"] = write_chapters(
@@ -94,7 +102,7 @@ def main(argv: list[str]) -> int:
     results["tags_changed"] = apply_tags(audio, tags)
     timed(results, "tags_s", start)
     results["tags_again_changed"] = apply_tags(audio, tags)
-    results["chapters_kept_after_tags"] = len(probe(audio).chapters) == CHAPTERS
+    results["chapters_kept_after_tags"] = matches(probe(audio), chapters)
 
     image = Image.radial_gradient("L").resize((1920, 1080)).convert("RGB")
     buffer = io.BytesIO()
@@ -103,17 +111,22 @@ def main(argv: list[str]) -> int:
     artwork = normalize_artwork(buffer.getvalue(), ArtworkPolicy())
     timed(results, "artwork_s", start)
     results["artwork"] = [artwork.width, artwork.height, len(artwork.data)]
+    with Image.open(io.BytesIO(artwork.data)) as decoded:
+        decoded.load()  # the JPEG decodes, at the size it claims
+        results["artwork_ok"] = (
+            decoded.format == "JPEG"
+            and decoded.size == (artwork.width, artwork.height) == (1080, 1080)  # square crop
+        )
 
     print(json.dumps(results, ensure_ascii=False))
     ok = (
         results["remux_changed"] is True
-        and results["duration_ok"] is True
         and results["chapters_ok"] is True
         and results["remux_again_changed"] is False
         and results["tags_changed"] is True
         and results["tags_again_changed"] is False
         and results["chapters_kept_after_tags"] is True
-        and max(artwork.width, artwork.height) <= ArtworkPolicy().max_edge
+        and results["artwork_ok"] is True
     )
     return 0 if ok else 1
 

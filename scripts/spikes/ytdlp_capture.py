@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import errno
 import json
+import math
 import os
 import re
 import signal
@@ -118,7 +119,10 @@ def parse(
         rest = rest[1:]
     if delay and not isinstance(cancel, re.Pattern):
         raise SystemExit("--delay applies only to --cancel after:REGEX")
-    if kill_after <= 0 or delay < 0 or (isinstance(cancel, float) and cancel < 0):
+    times = [kill_after, delay] + ([cancel] if isinstance(cancel, float) else [])
+    if not all(math.isfinite(t) for t in times):
+        raise SystemExit("times must be finite numbers")
+    if kill_after <= 0 or min(times) < 0:
         raise SystemExit("times must not be negative (and --kill-after above zero)")
     return name, url, cancel, kill_after, delay, rest
 
@@ -127,8 +131,9 @@ def main(argv: list[str]) -> int:
     name, url, cancel, kill_after, delay, extra = parse(argv)
     out = Path("/out")
     work = Path("/data/work") / name
-    work.mkdir(parents=True)  # a fresh workdir: nothing to resume
+    # Checked before the workdir exists, so a rejected argument leaves nothing behind.
     options = DownloadOptions(pot_base_url=COMPOSE_POT_BASE_URL, extra_args=tuple(extra))
+    work.mkdir(parents=True)  # a fresh workdir: nothing to resume
     command = ["yt-dlp", *prepare_download(url, work, options, markers=StdoutMarkers.new())]
     env = subprocess_env(work, os.environ)
     # A SIGTERM to this script (docker stop) unwinds through the finally below,
@@ -140,40 +145,49 @@ def main(argv: list[str]) -> int:
     pattern = cancel if isinstance(cancel, re.Pattern) else None
     signals: list[tuple[str, float]] = []
     triggered = None
+    record_errors: list[str] = []
+    proc: subprocess.Popen[str] | None = None
+    threads: list[threading.Thread] = []
     # Lines are written as they arrive, so an interrupted run keeps its recording.
     with open(out / f"{name}.jsonl", "w", encoding="utf-8") as record:
         start = time.monotonic()
-        proc = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",  # an undecodable byte must not stop a pump (and fill the pipe)
-            env=env,
-            cwd=work,
-            start_new_session=True,
-        )
 
         def pump(stream: IO[str], fd: str) -> None:
+            # Keeps reading whatever happens to the recording: a pump that stopped
+            # would leave yt-dlp blocked on a full pipe.
             for line in stream:
                 line = line.rstrip("\n")
                 entry = {"t": round(time.monotonic() - start, 3), "fd": fd, "line": line}
                 with lock:
                     if record.closed:  # gave up waiting for this pump
                         return
-                    record.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                    record.flush()
+                    try:
+                        record.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                        record.flush()
+                    except OSError as exc:  # a full or failing /out
+                        if len(record_errors) < 10:
+                            record_errors.append(f"{fd}: {exc!r}")
                 if pattern and pattern.search(line):
                     trigger.set()
 
-        assert proc.stdout is not None and proc.stderr is not None
-        threads = [
-            threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
-            threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True),
-        ]
-        for thread in threads:
-            thread.start()
         try:
+            proc = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",  # what --encoding utf-8 makes yt-dlp write
+                errors="replace",  # an undecodable byte must not stop a pump (and fill the pipe)
+                env=env,
+                cwd=work,
+                start_new_session=True,
+            )
+            assert proc.stdout is not None and proc.stderr is not None
+            threads = [
+                threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
+                threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True),
+            ]
+            for thread in threads:
+                thread.start()
             if pattern:
                 while proc.poll() is None and not trigger.wait(0.1):
                     pass
@@ -201,7 +215,7 @@ def main(argv: list[str]) -> int:
                 wait_group(proc.pid, 5.0, start)
         finally:
             # On any way out (an exception, SIGTERM, Ctrl-C) nothing is left running.
-            if group_alive(proc.pid):
+            if proc is not None and group_alive(proc.pid):
                 kill_group(proc.pid, signal.SIGKILL)
             for thread in threads:
                 thread.join(timeout=5.0)
@@ -219,6 +233,7 @@ def main(argv: list[str]) -> int:
         "signals": signals,
         "triggered": triggered,
         "group_exited_after": group_exited_after,
+        "record_errors": record_errors,
         "elapsed": round(time.monotonic() - start, 2),
         "left": left,
     }

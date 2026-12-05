@@ -179,6 +179,8 @@ class LineReader:
         self._after_cr = False  # the last chunk ended in "\r"
 
     def feed(self, chunk: str) -> list[str]:
+        if not chunk:  # an EOF read or a decoder with nothing to give yet
+            return []
         if self._after_cr and chunk.startswith("\n"):
             chunk = chunk[1:]  # the "\n" of a "\r\n" split across chunks
         self._after_cr = chunk.endswith("\r")
@@ -193,7 +195,7 @@ class LineReader:
 
     def close(self) -> list[str]:
         rest = [self._take("")] if self._buffer or self._overflow else []
-        self._buffer, self._overflow = "", False
+        self._buffer, self._overflow, self._after_cr = "", False, False
         return rest
 
     def _take(self, piece: str, *, keep: bool = False) -> str:
@@ -286,6 +288,8 @@ def _float(value: object) -> float | None:
 
 
 def _int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if 0 <= value <= _MAX_INT else None  # exact: no float on the way
     number = _float(value)
     # total_bytes_estimate is a float ("9963269.42857143").
     if number is None or number > _MAX_INT:

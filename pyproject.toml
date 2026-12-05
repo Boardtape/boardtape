@@ -48,7 +48,8 @@ filterwarnings = [
   "error::DeprecationWarning:boardtape.*",
   "error::DeprecationWarning:boardtape_sdk.*",
   # Raised when fastapi.testclient imports Starlette's TestClient, not by our
-  # code. Remove once FastAPI/Starlette settle what the test client runs on.
+  # code. Remove once FastAPI/Starlette settle what the test client runs on, or
+  # once httpx2 (which the warning suggests, not yet vetted here) is a dev dependency.
   "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
 ]
 

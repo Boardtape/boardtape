@@ -402,3 +402,26 @@ def test_line_reader_bounds_long_lines() -> None:
     reader.feed("y" * (MAX_LINE * 3))
     assert len(reader._buffer) == MAX_LINE + 1  # memory stays bounded
     assert reader.feed("\n") == ["y" * (MAX_LINE + 1)]
+
+
+def test_line_reader_ignores_empty_chunks() -> None:
+    reader = LineReader()
+    lines = [line for chunk in ("a\r", "", "\nb") for line in reader.feed(chunk)]
+    assert lines + reader.close() == ["a", "b"]
+
+
+def test_line_reader_starts_afresh_after_close() -> None:
+    reader = LineReader()
+    assert reader.feed("a\r") == ["a"]
+    assert reader.close() == []
+    assert reader.feed("\nb\n") == ["", "b"]
+
+
+def test_byte_counts_are_kept_exactly() -> None:
+    from boardtape.builtin.source_youtube.progress import _int
+
+    assert _int(2**63 - 1) == 2**63 - 1
+    assert _int(2**53 + 1) == 2**53 + 1
+    assert _int(2**63) is None
+    assert _int(-1) is None
+    assert _int(True) is None

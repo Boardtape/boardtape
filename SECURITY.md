@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Boardtape is a pre-release. Only the latest pre-release (`0.1.0a1`, once published), and `main`, get security fixes. 0.x releases come with no security guarantees: they aren't meant for real use or for exposure to untrusted networks. Reports are still welcome, and we fix what they find.
+Boardtape is a pre-release. Only the latest pre-release (now `0.1.0a1`), and `main`, get security fixes. 0.x releases come with no security guarantees: they aren't meant for real use or for exposure to untrusted networks. Reports are still welcome, and we fix what they find.
 
 ## Reporting a vulnerability
 

@@ -6,7 +6,7 @@
 
 Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
 
-> **Status: Phase 0 (bootstrap). The first pre-release, `0.1.0a1` (not published yet), is not for real use.**
+> **Status: Phase 0 (bootstrap). The first pre-release, `0.1.0a1`, is not for real use.**
 > - The repository, licensing, CI and the core ported from the prototype are in place.
 > - Nothing is usable end to end yet. The API serves only a health check and a placeholder page. Nothing is downloaded, imported or published.
 > - There is no authentication yet. Keep an instance on a trusted network.
@@ -130,7 +130,7 @@ docker compose exec boardtape boardtape migrate   # create the database
 
 Then open `http://127.0.0.1:8000/` on the same machine.
 
-- **Version.** `.env.example` pins `BOARDTAPE_VERSION=0.1.0a1`. Until that pre-release is published on GHCR the pull fails; build the image locally instead (below). Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
+- **Version.** `.env.example` pins `BOARDTAPE_VERSION=0.1.0a1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
 - **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. If you run the image without Compose, mount both yourself (`-v`). The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete.
 - **Port.** Compose publishes the port on `127.0.0.1` only (`BOARDTAPE_BIND` in `.env`), so other machines can't reach it.
 - **Building locally.** `docker compose -f compose.yaml -f compose.build.yaml up -d --build` builds the image from this checkout and tags it `boardtape:dev`.

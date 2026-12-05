@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [0.1.0a1] - Unreleased
+## [0.1.0a1] - 2026-12-05
 
 The first pre-release: a Phase 0 bootstrap that claims the package names on PyPI and the image name on GHCR. It is not usable yet.
 

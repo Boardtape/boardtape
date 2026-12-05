@@ -3,7 +3,7 @@
 
 [project]
 name = "boardtape"
-version = "0.1.0.dev0"
+version = "0.1.0a1"
 description = "Open-source archive for live performances: DJ sets, concerts, festival streams"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -27,7 +27,7 @@ classifiers = [
 # Lower bounds are tested: CI's dependency-range workflow runs the suite with
 # every direct dependency at its floor (uv --resolution lowest-direct).
 dependencies = [
-  "boardtape-sdk==0.1.0.dev0",     # lockstep with this package's version (the release workflow checks)
+  "boardtape-sdk==0.1.0a1",        # lockstep with this package's version (the release workflow checks)
   "fastapi>=0.135",                # built-in fastapi.sse.EventSourceResponse
   "uvicorn[standard]>=0.35",
   "sqlalchemy[asyncio]>=2.1",

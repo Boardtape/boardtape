@@ -3,7 +3,7 @@
 
 [project]
 name = "boardtape-sdk"
-version = "0.1.0.dev0"
+version = "0.1.0a1"
 description = "Plugin SDK for Boardtape, the open-source live-performance archive"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

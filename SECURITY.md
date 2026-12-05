@@ -50,7 +50,7 @@ These count as security issues today:
 - **Host checks.** Any way past the `Host` check, such as DNS rebinding.
 - **Cross-site requests.** Any way for another site to make a browser send an unsafe request that Boardtape accepts.
 - **Path traversal.** Any way for the storage helpers to escape the configured import roots or the library root, or to follow a symlink planted in the library.
-- **yt-dlp.** Any way past the `extra_args` checks (`DENIED_OPTIONS` and the `--extractor-args` allowlist), any way for Boardtape's settings or the host's environment to reach the yt-dlp subprocess, and any cookie value that `scrub_info_json()` leaves in an `info.json` file. No job runs yt-dlp yet, but these checks are in the code and Phase 1 will rely on them.
+- **yt-dlp.** Any way past the `extra_args` checks (`DENIED_OPTIONS`, the `--extractor-args` allowlist and the combined `--match-filters`), any way for Boardtape's settings or the host's environment to reach the yt-dlp subprocess, any cookie value that `scrub_info_json()` leaves in an `info.json` file, and any way for text from a video (a title, say) to pass as one of the job's progress or file marker lines. No job runs yt-dlp yet, but these checks are in the code and Phase 1 will rely on them.
 - **Secrets in output.** Any log line, error message or response that shows a password, a token or a secret file's content.
 - **The image and Compose setup.** Anything that lets the container gain privileges or write outside `/data`, `/library` and `/tmp`.
 

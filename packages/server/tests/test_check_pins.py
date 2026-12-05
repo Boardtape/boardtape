@@ -221,3 +221,42 @@ def test_compose_example_names_the_release(pins: ModuleType) -> None:
     assert pins.compose_version("0.1.0a2", "0.1.0a1")
     # Between releases the tree is a development version, never published.
     assert pins.compose_version("0.1.0.dev0", "0.1.0a1") == []
+
+
+@pytest.mark.parametrize(
+    ("tag", "ok"),
+    [
+        ("2.0.2-deno@sha256:" + "a" * 64, True),
+        ("2.0.2@sha256:" + "a" * 64, False),  # bare tags are the Node image
+        ("2.0.2-node@sha256:" + "a" * 64, False),
+        ("deno@sha256:" + "a" * 64, False),  # moving tag
+        ("2.0.2-deno", False),
+        ("2.0.2-deno@sha256:" + "a" * 63, False),
+    ],
+)
+def test_sidecar_tag_is_an_exact_deno_release(pins: ModuleType, tag: str, ok: bool) -> None:
+    assert bool(pins.SIDECAR_TAG.fullmatch(tag)) is ok
+
+
+DIGEST = "@sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("tag", "plugin", "problem"),
+    [
+        ("1.2.3-deno" + DIGEST, "1.2.0", None),
+        ("1.2.3-deno" + DIGEST, None, None),  # uv.lock lacks it: reported elsewhere
+        ("2.0.0-deno" + DIGEST, "1.2.0", "major differs"),
+        ("1.2.3" + DIGEST, "1.2.0", "is not X.Y.Z-deno"),  # bare: the Node image
+        ("1.2.3-deno", "1.2.0", "is not X.Y.Z-deno"),  # no digest
+        ("latest", "1.2.0", "is not X.Y.Z-deno"),  # no major: reported, not raised
+        ("1.2.3-deno@sha256:" + "A" * 64, "1.2.0", "is not X.Y.Z-deno"),
+        ("\u0661.2.3-deno" + DIGEST, "1.2.0", "is not X.Y.Z-deno"),  # ASCII digits only
+    ],
+)
+def test_sidecar_tag(pins: ModuleType, tag: str, plugin: str | None, problem: str | None) -> None:
+    errors = pins.sidecar_tag_errors(tag, plugin)
+    if problem is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1 and problem in errors[0]

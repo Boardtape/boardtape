@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output, and `LineReader`, which splits the raw stream into bounded lines on `\n`, `\r\n` or a lone `\r`.
+- `scripts/spikes/`: the harnesses for the Phase 0 spikes (SQLite leasing with SSE readers, yt-dlp output capture, the 2-hour rendition benchmark).
+
+### Changed
+
+- The Compose PO-token sidecar now uses the Deno flavour of the bgutil image, `2.0.2-deno` (ADR-0005). **Upgrading:** a `.env` copied from 0.1.0a1's `.env.example` still sets `BGUTIL_IMAGE_TAG` to the old Node image; copy the new value from `.env.example`, or delete the line to use the Compose default.
+- Four of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002 and ADR-0005, and the Phase 1 work they found is in ADR-0006.
+- `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
+- `download_argv` and `prepare_download` refuse a relative workdir.
+- The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
+
+### Removed
+
+- `PROGRESS_PREFIX`, `PROGRESS_TEMPLATE` and `AFTER_MOVE_PREFIX` in `boardtape.builtin.source_youtube.argv`: the marker prefixes now come from each job's `StdoutMarkers`.
+
+### Security
+
+- The yt-dlp argument builder takes a per-job `StdoutMarkers`: the `[boardtape:progress]` and `[boardtape:file]` lines now carry a random token. yt-dlp prints a skipped live stream's raw title on stdout, so a title with a line break could otherwise have posed as the finished-file line. `download_argv` and `prepare_download` now require `markers=`. The token is left out of the object's `repr`, so it doesn't end up in logs.
+- `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) and an empty `--match-filters` are refused. New helpers: `split_match_filters` and `match_filter_args`.
+- `extra_args` refuses `--verbose` (its debug log holds media URLs with the PO token), `--download-sections` and `--hls-prefer-ffmpeg` (ffmpeg's log names the media URL), abbreviated long options (another yt-dlp version may resolve them to another option), a `--match-filters` or `--break-match-filters` that is empty, yt-dlp's prompt (`-`) or not valid syntax, and `--extractor-args youtube:getpot_bgutil_baseurl` (the bgutil plugin's deprecated sidecar URL). `pot_base_url` must be a plain http(s) URL with a host and no query or fragment, since it is pasted into an `--extractor-args` value.
+
 ## [0.1.0a1] - 2026-12-05
 
 The first pre-release: a Phase 0 bootstrap that claims the package names on PyPI and the image name on GHCR. It is not usable yet.

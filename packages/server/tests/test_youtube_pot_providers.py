@@ -16,8 +16,11 @@ import pytest
 from boardtape.builtin.source_youtube.argv import (
     SCRIPT_POT_DISABLED_HOME,
     DownloadOptions,
+    StdoutMarkers,
     download_argv,
 )
+
+MARKERS = StdoutMarkers.new()
 
 URL = "https://www.youtube.com/watch?v=SyntheticA1"
 
@@ -69,7 +72,9 @@ def test_script_providers_are_disabled_and_run_nothing(
 ):
     from yt_dlp_plugins.extractor.getpot_bgutil_script import BgUtilScriptPTPBase
 
-    argv = download_argv(URL, tmp_path / "job", DownloadOptions(pot_base_url="http://pot:4416"))
+    argv = download_argv(
+        URL, tmp_path / "job", DownloadOptions(pot_base_url="http://pot:4416"), markers=MARKERS
+    )
     ydl, extractor_args, director = _director_for(argv)
     with ydl:
         assert extractor_args["youtubepot-bgutilscript"] == {
@@ -93,7 +98,7 @@ def test_the_planted_server_would_run_without_the_override(
     tmp_path: Path, planted_script_server: list[list[str]]
 ):
     """Sanity check for the test above: drop the override and the script provider runs."""
-    argv = download_argv(URL, tmp_path / "job")
+    argv = download_argv(URL, tmp_path / "job", markers=MARKERS)
     i = argv.index("youtubepot-bgutilscript:server_home=" + SCRIPT_POT_DISABLED_HOME)
     del argv[i - 1 : i + 1]
     ydl, _, director = _director_for(argv)

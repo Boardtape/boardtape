@@ -16,7 +16,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 ## What it will do
 
 - **Ingest.** Subscribe to YouTube playlists and channels, or add single URLs.
-  - YouTube is the first source, planned for Phase 1. It will be cookie-free by default, using PO tokens from the bgutil provider sidecar. The sidecar's Compose profile is already there, but nothing uses it yet.
+  - YouTube is the first source, planned for Phase 1. It will be cookie-free by default, with the bgutil provider sidecar ready to supply PO tokens when YouTube asks for them. The sidecar's Compose profile is already there, but nothing uses it yet.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
   - `w/` mashup rows are merged into one chapter.

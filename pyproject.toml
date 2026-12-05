@@ -44,7 +44,14 @@ testpaths = ["packages/sdk/tests", "packages/server/tests"]
 addopts = ["--import-mode=importlib", "-ra"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-filterwarnings = ["error::DeprecationWarning:boardtape.*", "error::DeprecationWarning:boardtape_sdk.*"]
+filterwarnings = [
+  "error::DeprecationWarning:boardtape.*",
+  "error::DeprecationWarning:boardtape_sdk.*",
+  # Raised when fastapi.testclient imports Starlette's TestClient, not by our
+  # code. Remove once FastAPI/Starlette settle what the test client runs on, or
+  # once httpx2 (which the warning suggests, not yet vetted here) is a dev dependency.
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+]
 
 [tool.pyright]
 include = ["packages/sdk/src", "packages/sdk/tests", "packages/server/src", "packages/server/tests"]

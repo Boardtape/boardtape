@@ -5,8 +5,9 @@
 
 - bgutil-ytdlp-pot-provider: the exact ``==`` pin in packages/server/pyproject.toml
   equals the version locked in uv.lock
-- deploy/versions.env BGUTIL_IMAGE_TAG is ``tag@sha256:<digest>`` and its major ==
-  that plugin's major (plugin/server protocol)
+- deploy/versions.env BGUTIL_IMAGE_TAG is ``X.Y.Z-deno@sha256:<digest>`` (the
+  flavour ADR-0005 chose; bare tags are the Node image) and its major == that
+  plugin's major (plugin/server protocol)
 - deploy/compose/.env.example BGUTIL_IMAGE_TAG and the ``${BGUTIL_IMAGE_TAG:-...}``
   default in deploy/compose/compose.yaml == versions.env
 - /pyproject.toml ``[tool.uv] required-version = "==X"`` == the ghcr.io/astral-sh/uv
@@ -92,13 +93,15 @@ def exact_pin(requirements: list[str], name: str) -> str | None:
 
 
 def major(version: str) -> str:
-    m = re.match(r"^v?(\d+)\.", version)
+    m = re.match(r"^v?([0-9]+)\.", version)
     if not m:
         raise ValueError(f"cannot read a major version from {version!r}")
     return m.group(1)
 
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
+#: The bgutil sidecar: an exact release of the -deno flavour, with its index digest.
+SIDECAR_TAG = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+-deno@sha256:[0-9a-f]{64}")
 PINNED_IMAGE = re.compile(r"[^\s:@]+:[^\s:@]+@sha256:[0-9a-f]{64}")
 FFMPEG_ADD = re.compile(
     r"ADD --checksum=[0-9a-f]{40} https://github\.com/FFmpeg/FFmpeg\.git#n\d+\.\d+(?:\.\d+)? \S+"
@@ -459,6 +462,16 @@ def deno_notices(dockerfile: str, notices: str | None) -> list[str]:
     return errors
 
 
+def sidecar_tag_errors(tag: str, plugin: str | None) -> list[str]:
+    """The sidecar tag is an exact -deno release whose major is the plugin's."""
+    if not SIDECAR_TAG.fullmatch(tag):
+        # No major to compare: report the form alone.
+        return [f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not X.Y.Z-deno@sha256:<digest>"]
+    if plugin and major(tag) != major(plugin):
+        return [f"BGUTIL_IMAGE_TAG {tag} and {PLUGIN} {plugin}: major differs"]
+    return []
+
+
 def main() -> int:
     errors: list[str] = []
     pins = env_file(ROOT / "deploy/versions.env")
@@ -466,8 +479,6 @@ def main() -> int:
     if not tag:
         print("deploy/versions.env: BGUTIL_IMAGE_TAG is missing")
         return 1
-    if not re.fullmatch(r"[^\s:@]+@sha256:[0-9a-f]{64}", tag):
-        errors.append(f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not tag@sha256:<digest>")
 
     # bgutil plugin: pyproject exact pin == uv.lock, and same major as the sidecar.
     server = toml("packages/server/pyproject.toml")["project"]
@@ -481,8 +492,7 @@ def main() -> int:
         errors.append(
             f"uv.lock has {PLUGIN} {plugin}, packages/server/pyproject.toml pins {plugin_pin}"
         )
-    if plugin and major(tag) != major(plugin):
-        errors.append(f"BGUTIL_IMAGE_TAG {tag} and {PLUGIN} {plugin}: major differs")
+    errors += sidecar_tag_errors(tag, plugin)
 
     # Copies of the sidecar tag.
     example = env_file(ROOT / "deploy/compose/.env.example").get("BGUTIL_IMAGE_TAG")

@@ -443,6 +443,9 @@ def test_autogenerate_on_sqlite_renders_batch_operations(
     monkeypatch.setattr(models, "Base", ChangedBase)  # env.py imports it by name
 
     def generate(cfg) -> None:
+        # This tests batch mode, not the ruff hooks (test_new_revision_passes_ruff
+        # does): without them it also runs where ruff isn't installed.
+        cfg.set_section_option("post_write_hooks", "hooks", "")
         command.revision(cfg, message="widget colour", autogenerate=True, rev_id="0002")
 
     asyncio.run(migrate.run_migration_work(settings.database_url, migrate._alembic(generate)))

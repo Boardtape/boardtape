@@ -31,41 +31,23 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins load through the same entry points as anyone else's, and a plugin that fails to load is quarantined instead of taking the server down.
 
 ```mermaid
-flowchart TB
-    subgraph inputs["What goes in"]
-        direction LR
-        urls["YouTube URLs,<br/>playlists, channels"]
-        lists["Setlists: bookmarklet export,<br/>CUE, JSON, CSV"]
-        archive["An existing archive"]
-    end
-
-    api["Web UI · API · CLI"]:::planned
-    jobs["Jobs and scheduler"]:::planned
+flowchart LR
+    api["Web UI · API · CLI"]:::planned --> jobs["Jobs and<br/>scheduler"]:::planned --> core
 
     subgraph core["Core pipeline"]
-        direction LR
-        probe["Probe<br/>(ffprobe)"] --> plan["Chapter planner"] --> rend["Renditions: MP4 chapters,<br/>CUE sidecar, tags, artwork"]
+        direction TB
+        probe["Probe (ffprobe)"] --> plan["Chapter planner"] --> rend["Renditions<br/>MP4 chapters · CUE<br/>tags · artwork"]
     end
 
-    subgraph sdk["Plugins, loaded through boardtape-sdk entry points"]
-        direction LR
-        src["Sources<br/>YouTube"]:::planned
-        set["Setlists<br/>1001tracklists, YouTube, manual"]:::planned
-        sto["Storage<br/>local"]:::planned
-        ply["Players<br/>Music Assistant, webhook"]:::planned
-    end
-
-    inputs --> api --> jobs
-    jobs <--> src
-    jobs <--> set
-    jobs --> core
-    core --> sto --> lib[("Your library")]
-    sto --> ply --> servers["Your media server"]
+    src{{"Source plugins<br/>YouTube"}}:::planned --> jobs
+    set{{"Setlist plugins<br/>1001tracklists ·<br/>YouTube · manual"}}:::planned --> core
+    core --> sto{{"Storage plugin<br/>local"}}:::planned --> lib[("Your library")]
+    sto --> ply{{"Player plugins<br/>Music Assistant ·<br/>webhook"}}:::planned --> srv["Your media<br/>server"]
 
     classDef planned stroke-dasharray: 6 4
 ```
 
-Solid boxes exist today, tested and ported from the prototype. Dashed boxes come in Phase 1: the plugin protocols and the registry that loads plugins exist, but the first-party plugins are declared without their behaviour, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but the first-party plugins are declared without their behaviour, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 

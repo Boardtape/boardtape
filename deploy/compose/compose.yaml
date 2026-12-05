@@ -64,8 +64,9 @@ services:
     profiles: [youtube]
     restart: unless-stopped
     init: true
-    # The token server writes no files (checked for 2.0.2-deno: its DENO_DIR is
-    # in the image and only read); /tmp is there for the runtime itself.
+    # The token server needs no writable files: Deno's cache writes into its
+    # DENO_DIR (in the image) fail silently on the read-only root (checked for
+    # 2.0.2-deno: no errors, tokens served). /tmp is there for the runtime.
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]

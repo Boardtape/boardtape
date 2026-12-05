@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The Compose PO-token sidecar now uses the Deno flavour of the bgutil image, `2.0.2-deno` (ADR-0005).
 - Four of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002 and ADR-0005, and the Phase 1 work they found is in ADR-0006.
+- `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
+
+### Security
+
+- The yt-dlp argument builder takes a per-job `StdoutMarkers`: the `[boardtape:progress]` and `[boardtape:file]` lines now carry a random token. yt-dlp prints a skipped live stream's raw title on stdout, so a title with a line break could otherwise have posed as the finished-file line. `download_argv` and `prepare_download` now require `markers=`.
 
 ## [0.1.0a1] - 2026-12-05
 

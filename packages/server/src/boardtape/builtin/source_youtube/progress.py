@@ -3,26 +3,32 @@
 
 """Parser for the stdout of a yt-dlp download job (ADR-0005, progress spike).
 
-``download_argv`` makes yt-dlp print three kinds of lines on stdout:
+``download_argv`` makes yt-dlp print three kinds of lines on stdout, the first
+two behind the job's own ``StdoutMarkers`` (a random token, shown here as
+``<token>``):
 
-- ``[boardtape:progress] {json}``: one per download progress hook call, from
-  ``--progress-template`` (``PROGRESS_PREFIX``);
-- ``[boardtape:file] /path``: the finished file, from ``--print after_move:``
-  (``AFTER_MOVE_PREFIX``);
+- ``[boardtape:progress:<token>] {json}``: one per download progress hook call,
+  from ``--progress-template``;
+- ``[boardtape:file:<token>] /path``: the finished file, from
+  ``--print after_move:``;
 - yt-dlp's normal log, ``[component] message``, kept by ``--no-quiet``.
 
 ``parse_line`` turns each into a :class:`Progress`, a :class:`FileDone` or a
 :class:`LogLine`, and never raises: a malformed marker line becomes a log line.
-Only stdout is parsed. yt-dlp writes warnings and errors to stderr, which the
-job keeps as log text.
+The log can hold text from the video (a skipped live stream's title, line
+breaks included), which is why the markers carry a token. A :class:`FileDone`
+still names a path the job must check: it must be the expected file in the job's
+workdir, and a regular file. Only stdout is parsed. yt-dlp writes warnings,
+errors and ``--verbose`` output to stderr, which the job keeps as log text.
 
 Stage mapping (``LogLine.stage``), from the log line's ``[component]``:
 
 ==================  =========================================================
 ``resolving``       extractors (``[youtube]``, ``[youtube:tab]``, ...) and ``[info]``
-``waiting``         ``[download] Sleeping ...`` (``--sleep-interval``)
-``downloading``     ``[download]`` otherwise, and the fragment downloaders
-                    (``[hlsnative]``, ``[dashsegments]``)
+``waiting``         ``[download] Sleeping ...`` (``--sleep-interval``) and
+                    ``[wait]`` (``--wait-for-video``)
+``downloading``     ``[download]`` otherwise, and the other downloaders
+                    (``[hlsnative]``, ``[dashsegments]``, ``[ffmpeg]``)
 ``post-processing`` the post-processors that run on the downloaded file
                     (``[ExtractAudio]``, ``[FixupM4a]``, ``[Metadata]``, ...)
 ``None``            anything else, including ``[ThumbnailsConvertor]`` and
@@ -31,8 +37,10 @@ Stage mapping (``LogLine.stage``), from the log line's ``[component]``:
                     post-processors, so neither marks a stage of its own
 ==================  =========================================================
 
-Only the download reports a fraction. Post-processing has none, so a job shows
-it as an indeterminate step until the ``[boardtape:file]`` line.
+Only the download reports a fraction, and it is per download: a job that
+downloads more than one file (an ``extra_args`` format such as ``a+b``) starts
+again from 0. Post-processing has none, so a job shows it as an indeterminate
+step until the file line.
 
 Recorded output from yt-dlp 2026.11.23 is in
 ``packages/server/tests/fixtures/ytdlp/``.
@@ -46,28 +54,37 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .argv import AFTER_MOVE_PREFIX, PROGRESS_PREFIX
+from .argv import StdoutMarkers
 
 #: Longer lines are kept as (truncated) log text and never parsed as markers.
 MAX_LINE = 64 * 1024
 
 _COMPONENT = re.compile(r"\[([A-Za-z][A-Za-z0-9_:-]*)\] ")
 
-#: Post-processors that run on the downloaded media, in yt-dlp's names.
+#: Post-processors that run on the downloaded media, by their ``pp_key()``
+#: (tests check each against the installed yt-dlp).
 _POST_PROCESSORS = frozenset(
     {
         "ExtractAudio",
         "Merger",
         "Metadata",
         "EmbedThumbnail",
+        "EmbedSubtitle",
+        "SubtitlesConvertor",
         "VideoConvertor",
         "VideoRemuxer",
         "ModifyChapters",
         "SplitChapters",
         "SponsorBlock",
+        "XAttrMetadata",
+        "Concat",
     }
 )
-_DOWNLOADERS = frozenset({"download", "hlsnative", "dashsegments"})
+#: ``[download]`` and the downloaders' ``FD_NAME``s.
+_DOWNLOADERS = frozenset({"download", "hlsnative", "dashsegments", "ffmpeg"})
+#: yt-dlp's progress hook statuses. ``error`` is never formatted with
+#: ``--progress-template``, so it can't reach stdout.
+_STATUSES = frozenset({"downloading", "finished"})
 
 
 class Stage(StrEnum):
@@ -79,9 +96,9 @@ class Stage(StrEnum):
 
 @dataclass(frozen=True)
 class Progress:
-    """One ``[boardtape:progress]`` line: a call of yt-dlp's progress hook."""
+    """One progress line: a call of yt-dlp's progress hook."""
 
-    #: ``downloading``, ``finished`` or ``error`` (yt-dlp's hook statuses).
+    #: ``downloading`` or ``finished``.
     status: str
     downloaded_bytes: int | None = None
     #: ``total_bytes``, else ``total_bytes_estimate`` (fragmented downloads).
@@ -114,7 +131,11 @@ class Progress:
 
 @dataclass(frozen=True)
 class FileDone:
-    """The ``[boardtape:file]`` line: the finished file, after all post-processing."""
+    """The file line: the finished file, after all post-processing.
+
+    An absolute path, as yt-dlp printed it. The job must still check that it is
+    the file it expects in its workdir before using it.
+    """
 
     path: str
 
@@ -130,38 +151,44 @@ class LogLine:
 Event = Progress | FileDone | LogLine
 
 
-def parse_line(line: str) -> Event:
-    """Parse one line of yt-dlp's stdout (with or without its line ending)."""
+def parse_line(line: str, markers: StdoutMarkers) -> Event:
+    """Parse one line of yt-dlp's stdout (with or without its line ending).
+
+    ``markers`` must be the ones the job's arguments were built with.
+    """
     line = line.rstrip("\r\n")
     if len(line) > MAX_LINE:
         return LogLine(line[:MAX_LINE])
-    if line.startswith(PROGRESS_PREFIX):
-        progress = _progress(line[len(PROGRESS_PREFIX) :])
+    if line.startswith(markers.progress):
+        progress = _progress(line[len(markers.progress) :])
         if progress is not None:
             return progress
         return LogLine(line)
-    if line.startswith(AFTER_MOVE_PREFIX):
-        path = line[len(AFTER_MOVE_PREFIX) :]
-        if path:
+    if line.startswith(markers.file):
+        path = line[len(markers.file) :]
+        if path.startswith("/"):  # yt-dlp prints an absolute filepath; "NA" if missing
             return FileDone(path)
         return LogLine(line)
     match = _COMPONENT.match(line)
-    if match is None:
+    if match is None or match.group(1).startswith("boardtape"):
+        # A marker without this job's token is text from somewhere else.
         return LogLine(line)
     component = match.group(1)
     return LogLine(line, component, _stage(component, line[match.end() :]))
 
 
 def _stage(component: str, message: str) -> Stage | None:
-    if component == "download" and message.startswith("Sleeping "):
+    if component == "wait" or (component == "download" and message.startswith("Sleeping ")):
         return Stage.WAITING
     if component in _DOWNLOADERS:
         return Stage.DOWNLOADING
     if component in _POST_PROCESSORS or component.startswith("Fixup"):
         return Stage.POST_PROCESSING
     if component[0].islower() and component != "debug":
-        # "info" and the extractor names ("youtube", "youtube:tab", "generic")
-        # are lower case; post-processors and the MoveFiles step are CamelCase.
+        # "info" and the YouTube extractors a job's watch URL resolves with
+        # ("youtube", "youtube:tab") are lower case; post-processors and the
+        # MoveFiles step are CamelCase. ("debug" goes to stderr; kept out in
+        # case a runner ever merges the streams.)
         return Stage.RESOLVING
     return None
 
@@ -174,7 +201,7 @@ def _progress(payload: str) -> Progress | None:
     if not isinstance(data, dict):
         return None
     status = data.get("status")
-    if not isinstance(status, str) or not status:
+    if not isinstance(status, str) or status not in _STATUSES:  # a list is unhashable
         return None
     total = _int(data.get("total_bytes"))
     estimate = total is None

@@ -180,19 +180,19 @@ Both PyPI projects have **pending trusted publishers**. A pending publisher does
 
 *Setup.* An Apple M5 running Docker 29.10.1 (LinuxKit 7.0.14), with native `linux/arm64` containers limited to 4 CPUs and 2 GB. The spike used the published `ghcr.io/boardtape/boardtape:0.1.0a1` arm64 image (index `sha256:23c0c588…`), not a local build, so it tested what users pull. A throwaway test image added pytest and pytest-asyncio from `uv.lock`, hash-checked, and the tests were mounted from the repository.
 
-- **Tests.** All 29 ffmpeg-marked tests pass. So do all 377 tests of the chapter, CUE, tag, artwork, probe and atomic-write modules, with none skipped. The whole suite gives 2,380 passed and 10 skipped (no PostgreSQL, git or ruff in the image). One failure was environmental: `test_autogenerate_on_sqlite_renders_batch_operations` runs alembic's ruff post-write hook and didn't skip without ruff. It now does, like its neighbour.
+- **Tests.** All 29 ffmpeg-marked tests pass. So do all 377 tests in the 14 files that cover the rendition path (`test_artwork`, `test_atomic*`, `test_chapters*`, `test_grouping`, `test_matching`, `test_probe*`, `test_render`, `test_tagging`, `test_tags_crash_safety` and `test_validation`), with none skipped. The whole suite gives 2,380 passed and 10 skipped (no PostgreSQL, git or ruff in the image). One failure was environmental: `test_autogenerate_on_sqlite_renders_batch_operations` ran alembic's ruff post-write hook, and the image has no ruff. It now turns the hooks off, since it tests batch mode.
 - **A 2-hour set** (`scripts/spikes/renditions_bench.py`, five runs): a 116 MB, 128 kbit/s AAC file with 40 chapters and non-ASCII titles.
 
   | Step | Time |
   |---|---|
   | Chapter remux (ffmpeg, then the atomic replace) | 2.54–2.67 s |
   | ffprobe; the chapters read back match | 15–20 ms |
-  | Writing the same chapters again | no-op, 0 s |
+  | Writing the same chapters again | no-op (the probed chapters match), 0 s |
   | Tags (mutagen); chapters still there afterwards | 0.13–0.55 s |
   | Artwork, 1920×1080 PNG to a 1080×1080 JPEG (Pillow) | 16–67 ms |
 
   Generating the synthetic file takes about 46 s, but that's the AAC encoder making test data, not a pipeline step.
 - **Deno and the challenge solver.** In the same image, yt-dlp solved YouTube's JavaScript challenges with Deno 2.9.8 and downloaded (ADR-0005, progress spike).
-- **No architecture-specific code.** Nothing in `packages/*/src` looks at the machine or architecture.
+- **No architecture-specific code.** Nothing in `packages/*/src` looks at the CPU architecture.
 
 *Not covered:* a Raspberry Pi 5, which is much slower than an M5. The remux is mostly a file copy, so expect it to depend on the storage more than the CPU. amd64 is covered by CI, which runs the whole suite and the image smoke test on amd64 runners.

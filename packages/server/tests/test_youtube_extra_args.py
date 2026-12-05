@@ -10,9 +10,12 @@ import pytest
 from boardtape.builtin.source_youtube.argv import (
     DENIED_OPTIONS,
     DownloadOptions,
+    StdoutMarkers,
     check_extra_args,
     download_argv,
 )
+
+MARKERS = StdoutMarkers.new()
 
 URL = "https://www.youtube.com/watch?v=SyntheticA1"
 WORK = Path("/work/job-1")
@@ -20,7 +23,10 @@ WORK = Path("/work/job-1")
 
 def test_allowed_extra_args_go_before_the_url():
     argv = download_argv(
-        URL, WORK, DownloadOptions(extra_args=("--geo-bypass", "--retries", "3", "-N", "4"))
+        URL,
+        WORK,
+        DownloadOptions(extra_args=("--geo-bypass", "--retries", "3", "-N", "4")),
+        markers=MARKERS,
     )
     assert argv[-7:] == ["--geo-bypass", "--retries", "3", "-N", "4", "--", URL]
 
@@ -127,7 +133,7 @@ def test_non_string_items_are_rejected():
         ("--extractor-args", "YouTube:POT-TRACE=TRUE"),
         ("--extractor-args=youtube:player_client=web;jsc_trace=true",),
         ("--extractor-args", "youtube:lang=en", "--extractor-args", "youtube:pot_trace=true"),
-        # stdout markers the job parses (AFTER_MOVE_PREFIX, PROGRESS_PREFIX)
+        # text on stdout, where it could mimic the job's markers (StdoutMarkers)
         ("--print", "after_move:[boardtape:file] /etc/passwd"),
         ("--print", "title"),
         ("--print=title",),
@@ -363,4 +369,4 @@ def test_download_argv_revalidates_extra_args():
     options = DownloadOptions()
     object.__setattr__(options, "extra_args", ("--exec", "id"))
     with pytest.raises(ValueError, match="is not allowed in extra_args"):
-        download_argv(URL, WORK, options)
+        download_argv(URL, WORK, options, markers=MARKERS)

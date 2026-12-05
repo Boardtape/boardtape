@@ -6,13 +6,16 @@
 Runs inside the Boardtape image, so it uses the image's ffmpeg, mutagen and
 Pillow:
 
-    docker run --rm --platform linux/arm64 -v /data \\
+    docker run --rm --platform linux/arm64 --cpus 4 --memory 2g -v /data \\
       -v "$PWD/scripts/spikes/renditions_bench.py:/bench.py:ro" \\
       ghcr.io/boardtape/boardtape:0.1.0a1 python /bench.py /data/run
 
 Generates a 2-hour 128 kbit/s AAC file (a sine tone), embeds 40 chapters,
 checks them with ffprobe, writes them again (a no-op), sets tags, checks that
-the chapters survived, and normalises a 1920x1080 artwork. Prints one JSON line.
+the chapters survived, and normalises a 1920x1080 artwork. Prints one JSON line
+and exits 1 if a check failed. Writing the chapters again is given the probed
+chapters, so it times the comparison that makes it a no-op. Run it in a
+throwaway container: it leaves the 116 MB set behind.
 """
 
 from __future__ import annotations
@@ -98,7 +101,16 @@ def main(argv: list[str]) -> int:
     results["artwork"] = [artwork.width, artwork.height, len(artwork.data)]
 
     print(json.dumps(results, ensure_ascii=False))
-    return 0
+    ok = (
+        results["remux_changed"] is True
+        and results["chapters_ok"] is True
+        and results["remux_again_changed"] is False
+        and results["tags_changed"] is True
+        and results["tags_again_changed"] is False
+        and results["chapters_kept_after_tags"] is True
+        and max(artwork.width, artwork.height) <= ArtworkPolicy().max_edge
+    )
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

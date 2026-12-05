@@ -15,13 +15,15 @@ from typing import Any
 
 import pytest
 
-from boardtape.builtin.source_youtube.argv import DownloadOptions, download_argv
+from boardtape.builtin.source_youtube.argv import DownloadOptions, StdoutMarkers, download_argv
 from boardtape.builtin.source_youtube.infojson import (
     InfoJsonScrubError,
     is_credential_header,
     scrub_cookies,
     scrub_info_json,
 )
+
+MARKERS = StdoutMarkers.new()
 
 URL = "https://www.youtube.com/watch?v=SyntheticA1"
 YT_SECRET = "YT-COOKIE-VALUE-SYNTHETIC"
@@ -171,14 +173,14 @@ def _metadata_pp(argv: list[str]) -> Mapping[str, Any]:
 
 @pytest.mark.parametrize("extra", [(), ("--remux-video", "mka"), ("--recode-video", "mkv")])
 def test_builder_never_embeds_the_info_json(extra: tuple[str, ...]):
-    argv = download_argv(URL, Path("/work/job"), DownloadOptions(extra_args=extra))
+    argv = download_argv(URL, Path("/work/job"), DownloadOptions(extra_args=extra), markers=MARKERS)
     assert "--no-embed-info-json" in argv
     assert not _metadata_pp(argv)["add_infojson"]
 
 
 def test_embed_metadata_alone_would_embed_it():
     """Sanity check: yt-dlp turns --embed-metadata into 'embed info.json if it exists'."""
-    argv = download_argv(URL, Path("/work/job"))
+    argv = download_argv(URL, Path("/work/job"), markers=MARKERS)
     argv.remove("--no-embed-info-json")
     assert _metadata_pp(argv)["add_infojson"] == "if_exists"
 

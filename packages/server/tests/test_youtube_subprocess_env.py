@@ -18,9 +18,13 @@ import pytest
 from boardtape.builtin.source_youtube.argv import (
     SUBPROCESS_HOME_NAME,
     DownloadOptions,
+    StdoutMarkers,
     download_argv,
     subprocess_env,
 )
+
+MARKERS = StdoutMarkers.new()
+
 
 SERVER_ENV = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -151,7 +155,9 @@ def job(tmp_path: Path) -> tuple[Path, Path, list[Path], list[str]]:
     markers = _plant_plugins(server_home)
     workdir = tmp_path / "job"
     workdir.mkdir()
-    argv = download_argv("notaurl", workdir, DownloadOptions(simulate=True, verbose=True))
+    argv = download_argv(
+        "notaurl", workdir, DownloadOptions(simulate=True, verbose=True), markers=MARKERS
+    )
     return server_home, workdir, markers, argv
 
 

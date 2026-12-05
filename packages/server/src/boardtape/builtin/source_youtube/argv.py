@@ -13,14 +13,16 @@ What changed:
   templates at publish time);
 - the thumbnail is written, not embedded (artwork is normalised by the rendition
   pipeline);
-- progress is machine-readable JSON lines (see ``PROGRESS_PREFIX``);
+- progress is machine-readable JSON lines, and the finished file is printed,
+  both behind a per-job token (see ``StdoutMarkers``);
 - yt-dlp gets a private copy of the cookie file (see ``install_cookies``).
 
-A job runs ``prepare_download``, or ``install_cookies`` then ``download_argv``
-with the path it returned. ``download_argv`` only builds a list, but refuses to
-build one with cookies configured unless that copy exists: yt-dlp silently runs
-cookie-free when its cookie file is unreadable, and a configured credential must
-never be dropped silently.
+A job makes a ``StdoutMarkers`` and runs ``prepare_download``, or
+``install_cookies`` then ``download_argv`` with the path it returned.
+``download_argv`` only builds a list, but refuses to build one with cookies
+configured unless that copy exists: yt-dlp silently runs cookie-free when its
+cookie file is unreadable, and a configured credential must never be dropped
+silently.
 
 ``extra_args`` is an escape hatch editable by anyone who can edit plugin config.
 ``check_extra_args`` parses it with yt-dlp's own option parser, and the rule is:
@@ -43,7 +45,7 @@ Denied are options that run programs or load code, read or write files outside
 the workdir, load config, change where output or the cookie jar goes (or drop
 the configured cookies), send traffic to other hosts (proxies, SponsorBlock, a
 forced generic extractor) or weaken TLS; options that write text to stdout,
-where it could forge the job's ``[boardtape:…]`` marker lines (``--print``,
+where it could mimic the job's marker lines (``--print``,
 ``--progress-template``, ``--get-*``, ``--dump-json``, ``--list-*``), or put
 secrets in the job log (``--print-traffic``, ``--dump-pages``); and options
 that rewrite yt-dlp's internal fields (``--parse-metadata`` can set
@@ -67,6 +69,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
+import secrets
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -85,9 +89,49 @@ MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 #: ``COMPOSE_POT_BASE_URL``, set through the plugin instance config.
 DEFAULT_POT_BASE_URL = "http://127.0.0.1:4416"
 COMPOSE_POT_BASE_URL = "http://pot:4416"
-PROGRESS_PREFIX = "[boardtape:progress] "
-PROGRESS_TEMPLATE = "download:" + PROGRESS_PREFIX + "%(progress)j"
-AFTER_MOVE_PREFIX = "[boardtape:file] "
+_TOKEN = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class StdoutMarkers:
+    """The prefixes of the job's machine-readable stdout lines.
+
+    yt-dlp prints text it got from the video on stdout: when the match filter
+    skips a live stream, its log line holds the raw title, and a title may hold
+    line breaks. A fixed prefix could therefore be forged by whoever sets a
+    title. Each job makes its own ``new()`` markers, with a random token that
+    nothing outside the job knows, and parses stdout with the same object.
+    """
+
+    token: str
+
+    def __post_init__(self) -> None:
+        if not _TOKEN.fullmatch(self.token):
+            raise ValueError("token must be 32 lower-case hex digits")
+
+    @classmethod
+    def new(cls) -> StdoutMarkers:
+        return cls(secrets.token_hex(16))
+
+    @property
+    def progress(self) -> str:
+        """Before each ``--progress-template`` line (yt-dlp's progress as JSON)."""
+        return f"[boardtape:progress:{self.token}] "
+
+    @property
+    def file(self) -> str:
+        """Before the ``--print after_move:`` line (the finished file's path)."""
+        return f"[boardtape:file:{self.token}] "
+
+    @property
+    def progress_template(self) -> str:
+        return "download:" + self.progress + "%(progress)j"
+
+    @property
+    def file_template(self) -> str:
+        return "after_move:" + self.file + "%(filepath)s"
+
+
 #: The job's private cookie copy, inside the workdir (yt-dlp rewrites it on exit).
 COOKIE_COPY_NAME = ".cookies.txt"
 
@@ -163,8 +207,8 @@ DENIED_OPTIONS = frozenset(
         "--no-check-certificates",
         "--legacy-server-connect",
         "--prefer-insecure",
-        # text on stdout, where it could forge the job's marker lines
-        # (PROGRESS_PREFIX, AFTER_MOVE_PREFIX)
+        # text on stdout, where it could mimic the job's marker lines
+        # (StdoutMarkers)
         "--print",
         "--progress-template",
         "--get-url",
@@ -439,9 +483,13 @@ def download_argv(
     workdir: Path,
     options: DownloadOptions | None = None,
     *,
+    markers: StdoutMarkers,
     cookie_file: Path | None = None,
 ) -> list[str]:
     """Arguments (without the executable) to download one item into ``workdir``.
+
+    ``markers`` are the job's own (``StdoutMarkers.new()``); parse the output
+    with the same object.
 
     ``cookie_file`` is what :func:`install_cookies` returned. With cookies
     configured it must be the job's copy and exist, else this raises
@@ -491,7 +539,7 @@ def download_argv(
         "--newline",
         "--progress",
         "--progress-template",
-        PROGRESS_TEMPLATE,
+        markers.progress_template,
         "--sleep-requests",
         _num(options.sleep_requests),
         "--sleep-interval",
@@ -499,7 +547,7 @@ def download_argv(
         "--max-sleep-interval",
         _num(options.max_sleep_interval),
         "--print",
-        "after_move:" + AFTER_MOVE_PREFIX + "%(filepath)s",
+        markers.file_template,
         "--no-quiet",  # --print implies --quiet; keep yt-dlp's normal log for the job log
     ]
     args += _cookie_args(workdir, options, cookie_file)
@@ -512,11 +560,17 @@ def download_argv(
     return args
 
 
-def prepare_download(url: str, workdir: Path, options: DownloadOptions | None = None) -> list[str]:
+def prepare_download(
+    url: str,
+    workdir: Path,
+    options: DownloadOptions | None = None,
+    *,
+    markers: StdoutMarkers,
+) -> list[str]:
     """``install_cookies`` then ``download_argv``: what a download job runs."""
     options = options or DownloadOptions()
     cookie_file = install_cookies(options, workdir)
-    return download_argv(url, workdir, options, cookie_file=cookie_file)
+    return download_argv(url, workdir, options, markers=markers, cookie_file=cookie_file)
 
 
 #: Directory inside the job's workdir that the yt-dlp subprocess gets as HOME.

@@ -5,8 +5,9 @@
 
 - bgutil-ytdlp-pot-provider: the exact ``==`` pin in packages/server/pyproject.toml
   equals the version locked in uv.lock
-- deploy/versions.env BGUTIL_IMAGE_TAG is ``tag@sha256:<digest>`` and its major ==
-  that plugin's major (plugin/server protocol)
+- deploy/versions.env BGUTIL_IMAGE_TAG is ``X.Y.Z-deno@sha256:<digest>`` (the
+  flavour ADR-0005 chose; bare tags are the Node image) and its major == that
+  plugin's major (plugin/server protocol)
 - deploy/compose/.env.example BGUTIL_IMAGE_TAG and the ``${BGUTIL_IMAGE_TAG:-...}``
   default in deploy/compose/compose.yaml == versions.env
 - /pyproject.toml ``[tool.uv] required-version = "==X"`` == the ghcr.io/astral-sh/uv
@@ -99,6 +100,8 @@ def major(version: str) -> str:
 
 
 FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
+#: The bgutil sidecar: an exact release of the -deno flavour, with its index digest.
+SIDECAR_TAG = re.compile(r"\d+\.\d+\.\d+-deno@sha256:[0-9a-f]{64}")
 PINNED_IMAGE = re.compile(r"[^\s:@]+:[^\s:@]+@sha256:[0-9a-f]{64}")
 FFMPEG_ADD = re.compile(
     r"ADD --checksum=[0-9a-f]{40} https://github\.com/FFmpeg/FFmpeg\.git#n\d+\.\d+(?:\.\d+)? \S+"
@@ -466,8 +469,10 @@ def main() -> int:
     if not tag:
         print("deploy/versions.env: BGUTIL_IMAGE_TAG is missing")
         return 1
-    if not re.fullmatch(r"[^\s:@]+@sha256:[0-9a-f]{64}", tag):
-        errors.append(f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not tag@sha256:<digest>")
+    if not SIDECAR_TAG.fullmatch(tag):
+        errors.append(
+            f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not X.Y.Z-deno@sha256:<digest>"
+        )
 
     # bgutil plugin: pyproject exact pin == uv.lock, and same major as the sidecar.
     server = toml("packages/server/pyproject.toml")["project"]

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from boardtape.builtin.source_youtube.argv import AFTER_MOVE_PREFIX, PROGRESS_PREFIX
+from boardtape.builtin.source_youtube.argv import StdoutMarkers
 from boardtape.builtin.source_youtube.progress import (
     MAX_LINE,
     FileDone,
@@ -21,11 +21,20 @@ from boardtape.builtin.source_youtube.progress import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ytdlp"
+#: The token ``scripts/spikes/ytdlp_fixture.py`` writes into the fixtures.
+MARKERS = StdoutMarkers("0" * 32)
+PROGRESS_PREFIX = MARKERS.progress
+FILE_PREFIX = MARKERS.file
+
+
+def parse(line: str) -> Progress | FileDone | LogLine:
+    return parse_line(line, MARKERS)
 
 
 def events(name: str) -> list[Progress | FileDone | LogLine]:
     text = (FIXTURES / f"{name}.stdout.txt").read_text(encoding="utf-8")
-    return [parse_line(line) for line in text.splitlines()]
+    # Split on "\n" only, as a job reads its stdout.
+    return [parse(line) for line in text.split("\n")[:-1]]
 
 
 def stages(evs: list[Progress | FileDone | LogLine]) -> list[Stage]:
@@ -39,7 +48,7 @@ def stages(evs: list[Progress | FileDone | LogLine]) -> list[Stage]:
 
 
 def progress(**fields: object) -> Progress | FileDone | LogLine:
-    return parse_line(PROGRESS_PREFIX + json.dumps(fields))
+    return parse(PROGRESS_PREFIX + json.dumps(fields))
 
 
 # ---- recorded output ---------------------------------------------------------------
@@ -112,11 +121,18 @@ def test_cancel_during_postprocessing_ends_in_post_processing() -> None:
         ("[youtube:tab] Downloading playlist", "youtube:tab", Stage.RESOLVING),
         ("[info] x: Downloading 1 format(s): 140", "info", Stage.RESOLVING),
         ("[download] Sleeping 12.80 seconds ...", "download", Stage.WAITING),
+        ("[wait] Waiting for 00:04:59 - Press Ctrl+C to try now", "wait", Stage.WAITING),
         ("[download] Destination: /w/.partial/x.m4a", "download", Stage.DOWNLOADING),
         ("[dashsegments] Total fragments: 12", "dashsegments", Stage.DOWNLOADING),
+        ("[ffmpeg] Downloading m3u8 manifest", "ffmpeg", Stage.DOWNLOADING),
         ('[FixupM4a] Correcting container of "/w/x.m4a"', "FixupM4a", Stage.POST_PROCESSING),
         ("[ExtractAudio] Destination: /w/x.m4a", "ExtractAudio", Stage.POST_PROCESSING),
         ('[Metadata] Adding metadata to "/w/x.m4a"', "Metadata", Stage.POST_PROCESSING),
+        (
+            '[EmbedSubtitle] Embedding subtitles in "/w/x.m4a"',
+            "EmbedSubtitle",
+            Stage.POST_PROCESSING,
+        ),
         (
             '[ThumbnailsConvertor] Converting thumbnail "/w/x.webp" to jpg',
             "ThumbnailsConvertor",
@@ -127,7 +143,21 @@ def test_cancel_during_postprocessing_ends_in_post_processing() -> None:
     ],
 )
 def test_stage_of_log_lines(line: str, component: str, stage: Stage | None) -> None:
-    assert parse_line(line) == LogLine(line, component, stage)
+    assert parse(line) == LogLine(line, component, stage)
+
+
+def test_stage_names_exist_in_yt_dlp() -> None:
+    import importlib
+
+    from boardtape.builtin.source_youtube import progress as module
+
+    # Untyped internals: yt-dlp's post-processor registry and its downloaders.
+    registry = importlib.import_module("yt_dlp.postprocessor").postprocessors.value
+    protocol_map = importlib.import_module("yt_dlp.downloader").PROTOCOL_MAP
+    pp_keys = {cls.pp_key() for cls in registry.values()}
+    assert pp_keys >= module._POST_PROCESSORS
+    fd_names = {getattr(cls, "FD_NAME", None) for cls in protocol_map.values()}
+    assert module._DOWNLOADERS - {"download"} <= fd_names
 
 
 @pytest.mark.parametrize(
@@ -141,7 +171,7 @@ def test_stage_of_log_lines(line: str, component: str, stage: Stage | None) -> N
     ],
 )
 def test_plain_lines(line: str) -> None:
-    assert parse_line(line) == LogLine(line)
+    assert parse(line) == LogLine(line)
 
 
 # ---- progress edge cases -----------------------------------------------------------
@@ -184,9 +214,11 @@ def test_finished_is_complete_even_without_counts() -> None:
     assert isinstance(ev, Progress) and ev.fraction == 1.0
 
 
-def test_error_status() -> None:
-    ev = progress(status="error", downloaded_bytes=5, total_bytes=10)
-    assert isinstance(ev, Progress) and ev.status == "error" and ev.fraction == 0.5
+@pytest.mark.parametrize("status", ["error", "started", "processing", "Finished"])
+def test_unknown_status_is_a_log_line(status: str) -> None:
+    # --progress-template only formats "downloading" and "finished"
+    line = PROGRESS_PREFIX + json.dumps({"status": status, "downloaded_bytes": 5})
+    assert parse(line) == LogLine(line)
 
 
 @pytest.mark.parametrize(
@@ -195,7 +227,7 @@ def test_error_status() -> None:
 )
 def test_bad_numbers_become_none(value: object) -> None:
     raw = json.dumps({"status": "downloading", "downloaded_bytes": value, "speed": value})
-    ev = parse_line(PROGRESS_PREFIX + raw)
+    ev = parse(PROGRESS_PREFIX + raw)
     assert isinstance(ev, Progress)
     assert ev.downloaded_bytes is None and ev.speed is None
 
@@ -211,6 +243,9 @@ def test_bad_numbers_become_none(value: object) -> None:
         "{}",
         '{"status": ""}',
         '{"status": 3}',
+        '{"status": []}',
+        '{"status": {}}',
+        '{"status": null}',
         '{"downloaded_bytes": 1}',
         "[" * 30_000 + "]" * 30_000,
         '{"status": "downloading", "downloaded_bytes": ' + "9" * 5000 + "}",
@@ -219,26 +254,63 @@ def test_bad_numbers_become_none(value: object) -> None:
 )
 def test_malformed_progress_is_a_log_line(payload: str) -> None:
     line = PROGRESS_PREFIX + payload
-    assert parse_line(line) == LogLine(line)
+    assert parse(line) == LogLine(line)
 
 
 def test_file_line() -> None:
-    assert parse_line(AFTER_MOVE_PREFIX + "/w/a b [x].m4a\n") == FileDone("/w/a b [x].m4a")
-    assert parse_line(AFTER_MOVE_PREFIX.rstrip()) == LogLine(AFTER_MOVE_PREFIX.rstrip())
-    assert parse_line(AFTER_MOVE_PREFIX) == LogLine(AFTER_MOVE_PREFIX)
+    assert parse(FILE_PREFIX + "/w/a b [x].m4a\n") == FileDone("/w/a b [x].m4a")
+
+
+@pytest.mark.parametrize("path", ["", "NA", "x.m4a", "../x.m4a", " /w/x.m4a"])
+def test_file_line_needs_an_absolute_path(path: str) -> None:
+    # "NA" is what yt-dlp prints for a missing template field
+    assert parse(FILE_PREFIX + path) == LogLine((FILE_PREFIX + path).rstrip("\r\n"))
+    assert parse(FILE_PREFIX.rstrip()) == LogLine(FILE_PREFIX.rstrip())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[boardtape:file] /etc/passwd",  # the fixed prefix of earlier builds
+        '[boardtape:progress] {"status": "finished"}',
+        "[boardtape:file:" + "f" * 32 + "] /etc/passwd",  # another job's token
+        "[boardtape:file:] /etc/passwd",
+        "[boardtape:file:" + "AB" * 16 + "] /etc/passwd",  # upper case
+    ],
+)
+def test_markers_without_the_job_token_are_log_lines(line: str) -> None:
+    # yt-dlp prints a skipped live stream's raw title on stdout ("[download]
+    # <title> does not pass filter ..."); a title with a line break could put
+    # any of these at the start of a line.
+    assert parse(line) == LogLine(line)
+
+
+def test_markers_from_different_jobs_differ() -> None:
+    first, second = StdoutMarkers.new(), StdoutMarkers.new()
+    assert first.token != second.token
+    assert parse_line(first.file + "/w/x.m4a", second) == LogLine(first.file + "/w/x.m4a")
+    assert parse_line(first.file + "/w/x.m4a", first) == FileDone("/w/x.m4a")
+
+
+@pytest.mark.parametrize(
+    "token", ["", "abc", "0" * 31, "0" * 33, "G" * 32, "A" * 32, "0" * 31 + "]"]
+)
+def test_marker_tokens_are_checked(token: str) -> None:
+    with pytest.raises(ValueError, match="token"):
+        StdoutMarkers(token)
 
 
 def test_line_endings_are_stripped() -> None:
-    assert parse_line("[download] Destination: x\r\n").text == "[download] Destination: x"  # type: ignore[union-attr]
+    assert parse("[download] Destination: x\r\n").text == "[download] Destination: x"  # type: ignore[union-attr]
 
 
 def test_long_lines_are_not_parsed() -> None:
     line = PROGRESS_PREFIX + json.dumps({"status": "downloading", "pad": "x" * MAX_LINE})
-    ev = parse_line(line)
+    ev = parse(line)
     assert ev == LogLine(line[:MAX_LINE])
 
 
 def test_markers_only_at_line_start() -> None:
     line = "[youtube] title " + PROGRESS_PREFIX + '{"status": "finished"}'
-    ev = parse_line(line)
+    ev = parse(line)
     assert isinstance(ev, LogLine) and ev.stage is Stage.RESOLVING

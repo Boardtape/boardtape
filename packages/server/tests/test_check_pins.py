@@ -221,3 +221,18 @@ def test_compose_example_names_the_release(pins: ModuleType) -> None:
     assert pins.compose_version("0.1.0a2", "0.1.0a1")
     # Between releases the tree is a development version, never published.
     assert pins.compose_version("0.1.0.dev0", "0.1.0a1") == []
+
+
+@pytest.mark.parametrize(
+    ("tag", "ok"),
+    [
+        ("2.0.2-deno@sha256:" + "a" * 64, True),
+        ("2.0.2@sha256:" + "a" * 64, False),  # bare tags are the Node image
+        ("2.0.2-node@sha256:" + "a" * 64, False),
+        ("deno@sha256:" + "a" * 64, False),  # moving tag
+        ("2.0.2-deno", False),
+        ("2.0.2-deno@sha256:" + "a" * 63, False),
+    ],
+)
+def test_sidecar_tag_is_an_exact_deno_release(pins: ModuleType, tag: str, ok: bool) -> None:
+    assert bool(pins.SIDECAR_TAG.fullmatch(tag)) is ok

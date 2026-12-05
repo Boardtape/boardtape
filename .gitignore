@@ -57,3 +57,7 @@ config.yaml
 .idea/
 .vscode/
 *.swp
+
+# Spike output (scripts/spikes/): raw recordings carry real video IDs
+/out/
+/sqlite-leasing-results.json

@@ -29,4 +29,4 @@ Each spike's outcome is recorded in the ADR it informs.
 | 3 | Music Assistant `music/sync` and provider ID discovery | [0001](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync) | pending |
 | 4 | Bookmarklet hand-off in Chrome, Safari and Firefox | [0004](adr/0004-bookmarklet-handoff.md#phase-0-spike-three-browsers) | pending |
 | 5 | Renditions on arm64 | [0001](adr/0001-architecture.md#phase-0-spike-arm64-renditions) | done on Apple silicon (2026-12-05); Raspberry Pi 5 not measured |
-| 6 | bgutil sidecar image flavour (bare/Node or `-deno`) | [0005](adr/0005-ytdlp-lifecycle.md#phase-0-spike-bgutil-image-flavour) | done (2026-12-05): `-deno` |
+| 6 | bgutil sidecar image flavour (bare/Node or `-deno`) | [0005](adr/0005-ytdlp-lifecycle.md#phase-0-spike-bgutil-image-flavour) | done (2026-12-05): `-deno`; runtime measured on arm64 only |

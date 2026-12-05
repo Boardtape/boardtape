@@ -7,10 +7,11 @@
       packages/server/tests/fixtures/ytdlp/single_format.stdout.txt
 
 - keeps stdout, the only stream the parser reads;
-- replaces the video ID with ``BTspike0001`` and the job's workdir with
-  ``/data/work/job/``;
-- keeps the first and last five progress lines and about 30 evenly spaced ones
-  in between (an HLS download prints close to a thousand);
+- replaces the video ID with ``BTspike0001``, the job's workdir with
+  ``/data/work/job/`` and the job's marker token with ``FIXTURE_TOKEN``;
+- keeps every progress line when there are fewer than 60; otherwise the first
+  and last five and every ``n // 30``-th in between (an HLS download prints
+  close to a thousand);
 - refuses ``[debug]`` lines, which carry the full command line and versions.
 """
 
@@ -21,14 +22,21 @@ import re
 import sys
 from pathlib import Path
 
-PROGRESS = "[boardtape:progress] "
 SYNTHETIC_ID = "BTspike0001"
+#: ``tests/test_youtube_progress.py`` parses the fixtures with this token.
+FIXTURE_TOKEN = "0" * 32
+#: A marker with the job's token (or none: recordings made before tokens).
+MARKER = re.compile(r"^\[boardtape:(progress|file)(?::[0-9a-f]{32})?\] ")
+PROGRESS = f"[boardtape:progress:{FIXTURE_TOKEN}] "
 
 
 def main(argv: list[str]) -> int:
     source, video_id, target = Path(argv[0]), argv[1], Path(argv[2])
     records = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
     lines = [r["line"] for r in records if r["fd"] == "out"]
+    if not any(video_id in line for line in lines):
+        raise SystemExit(f"{video_id} is not in the recording: wrong video ID?")
+    lines = [MARKER.sub(rf"[boardtape:\1:{FIXTURE_TOKEN}] ", line) for line in lines]
     lines = [re.sub(r"/data/work/[^/]+/", "/data/work/job/", line) for line in lines]
     lines = [line.replace(video_id, SYNTHETIC_ID) for line in lines]
     if any(line.startswith("[debug]") for line in lines):

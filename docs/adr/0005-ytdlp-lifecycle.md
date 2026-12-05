@@ -49,7 +49,7 @@ It changes three things:
 - **Files land in the job workdir, named by ID.** Layout templates decide library paths later.
 - **The thumbnail is written, not embedded.** The rendition pipeline normalises artwork.
 
-**Progress** is requested as JSON lines, using `--progress-template "download:[boardtape:progress] %(progress)j"`. Final file paths come from `--print after_move:[boardtape:file] %(filepath)s`.
+**Progress** is requested as JSON lines, using `--progress-template "download:[boardtape:progress:<token>] %(progress)j"`. Final file paths come from `--print "after_move:[boardtape:file:<token>] %(filepath)s"`. The token is random and new for each job (`StdoutMarkers`), because yt-dlp's log can carry text from the video (see the progress spike below).
 
 ### Bundled versions and the override
 
@@ -85,7 +85,7 @@ Each pin has one home, and every copy of it is checked:
 `scripts/check_pins.py` runs in CI lint and before every release. It checks that:
 
 - the plugin's pyproject pin equals its `uv.lock` version;
-- the sidecar image is pinned as `tag@sha256:`, and its tag's major version matches the plugin's (the plugin/server protocol);
+- the sidecar image is pinned as an exact `-deno` release, `X.Y.Z-deno@sha256:`, and its major version matches the plugin's (the plugin/server protocol);
 - `compose/.env.example` and the `compose.yaml` default carry the `versions.env` tag and digest;
 - `required-version` equals the Dockerfile's uv tag, and each package's `uv_build` range admits it;
 - every external image in the Dockerfile (`FROM`, `COPY --from=`, `RUN --mount=…,from=`) is `tag@sha256:` pinned, and the build, ffmpeg and runtime stages share one python image;
@@ -140,33 +140,35 @@ How should stages be reported, and how does cancellation (SIGTERM, then SIGKILL)
 - the stage mapping is documented;
 - cancellation leaves only `.partial` files, which the job cleans up.
 
-**Outcome (2026-12-05): passed, with three rules for the Phase 1 job.**
+**Outcome (2026-12-05): done. The parser and the stage mapping pass; the cancellation criterion failed, and three rules for the Phase 1 job replace it.**
 
-*Setup.* yt-dlp 2026.11.23 ran in the published `0.1.0a1` arm64 image, on an Apple silicon host, with the bgutil sidecar on the same Docker network. The arguments came from `prepare_download` and the environment from `subprocess_env`, as a download job will build them. The test video was *Big Buck Bunny* from the Blender Foundation (10 minutes, CC BY 3.0). `scripts/spikes/ytdlp_capture.py` recorded every stdout and stderr line with its time, and `scripts/spikes/ytdlp_fixture.py` turned four recordings into fixtures in `packages/server/tests/fixtures/ytdlp/`. The fixtures keep stdout only, replace the video ID with `BTspike0001`, and keep about 40 of the progress lines.
+*Setup.* yt-dlp 2026.11.23 ran in the published `0.1.0a1` arm64 image, on an Apple silicon host, with the bgutil sidecar on the same Docker network. The arguments came from `prepare_download` and the environment from `subprocess_env`, as a download job will build them. The test video was *Big Buck Bunny* from the Blender Foundation (10 minutes, CC BY 3.0). `scripts/spikes/ytdlp_capture.py` recorded every stdout and stderr line with its time, and `scripts/spikes/ytdlp_fixture.py` turned four recordings into fixtures in `packages/server/tests/fixtures/ytdlp/`. The fixtures keep stdout only and replace the video ID with `BTspike0001` and the job's marker token with a fixed one. They keep every progress line of the shorter runs, and 39 of the HLS run's 962.
 
 | Run | What happened |
 |---|---|
-| Default format chain, one file over HTTPS | 51 progress lines in 1.6 s. `total_bytes` is always there; `speed` and `eta` are `null` on the first line. |
+| Default format chain, one file over HTTPS | 51 progress lines in 1.7 s. `total_bytes` is always there; `speed` and `eta` are `null` on the first line. |
 | HLS audio (format 234, forced), 123 fragments | 962 progress lines in 2.3 s. No `total_bytes` until `finished`. `total_bytes_estimate` starts at 1 KiB, then 123 KiB, then settles near the real 10 MB; `fragment_index`/`fragment_count` climb steadily. |
 | Post-processing | No progress lines at all. The log names each step: `[FixupM4a]`, `[ExtractAudio]` (a remux after HLS, a transcode for Opus), `[Metadata]`, `[MoveFiles]`. |
-| SIGTERM during the download, during the Opus transcode, and SIGTERM then SIGKILL | yt-dlp exits at once with -15 and cleans nothing up. SIGKILL was never needed within the 10 s grace. |
+| SIGTERM during the download, during the Opus transcode, and SIGTERM then SIGKILL | yt-dlp exits at once with -15 and cleans nothing up. SIGKILL was never needed within the 10 s grace. The rest of its process group (ffmpeg) got the same SIGTERM; the capture script didn't wait for it then, and does now. |
 
-*The parser.* `boardtape.builtin.source_youtube.progress.parse_line` turns each stdout line into a `Progress`, a `FileDone` or a `LogLine`, and never raises. It handles every fixture and the edge cases in `test_youtube_progress.py`: no `total_bytes` (it uses `total_bytes_estimate`), fragment counters, `null`, negative, non-finite and oversized numbers, malformed JSON, and lines over 64 KiB. For a fragmented download its fraction comes from the fragment counters, not the byte estimate, so it never jumps backwards.
+*The parser.* `boardtape.builtin.source_youtube.progress.parse_line` turns each stdout line into a `Progress`, a `FileDone` or a `LogLine`, and never raises. It handles every fixture and the edge cases in `test_youtube_progress.py`: no `total_bytes` (it uses `total_bytes_estimate`), fragment counters, `null`, negative, non-finite and oversized numbers, malformed JSON, and lines over 64 KiB. For a fragmented download its fraction comes from the fragment counters, not the byte estimate, so it never jumps backwards within a download. (A job that downloads several files, through an `extra_args` format such as `a+b`, starts again from 0 for each.)
 
-*Stage mapping* (documented in the module): `resolving` for the extractors and `[info]`; `waiting` for `[download] Sleeping …`; `downloading` for `[download]`, `[hlsnative]`, `[dashsegments]` and the progress lines; `post-processing` for the post-processors (`[ExtractAudio]`, `[Fixup…]`, `[Metadata]` and the like). `[ThumbnailsConvertor]` and `[MoveFiles]` set no stage: the thumbnail is converted *before* the download, and the files are moved after the post-processors. Only the download has a fraction; post-processing is an indeterminate step that ends with the `[boardtape:file]` line.
+*Marker tokens* (found in review). yt-dlp's stdout can carry text from the video: when the match filter skips a live stream, it prints the raw title, line breaks included. A title could therefore start a line with `[boardtape:file] /any/path`, and yt-dlp would exit 0. So each job now makes its own `StdoutMarkers`, a random 128-bit token in both prefixes (`[boardtape:file:<token>] `), and parses its output with the same object. A marker line without that token is plain log text.
+
+*Stage mapping* (documented in the module): `resolving` for the extractors and `[info]`; `waiting` for `[download] Sleeping …` and `[wait]` (`--wait-for-video`); `downloading` for `[download]`, the downloaders (`[hlsnative]`, `[dashsegments]`, `[ffmpeg]`) and the progress lines; `post-processing` for the post-processors (`[ExtractAudio]`, `[Fixup…]`, `[Metadata]` and the like). `[ThumbnailsConvertor]` and `[MoveFiles]` set no stage: the thumbnail is converted *before* the download, and the files are moved after the post-processors. Only the download has a fraction; post-processing is an indeterminate step that ends with the file line. A test checks every listed name against the installed yt-dlp.
 
 *What a cancelled job leaves.* Not only `.partial` files, so the pass criterion as written fails, and the job needs rules instead:
 
 - `<id>.info.json` sits in the workdir itself: yt-dlp writes it before the download starts.
-- `.partial/` holds the thumbnail, then `<id>.m4a.part` during the download. During the Opus transcode it holds the source `<id>.webm` and a **truncated `<id>.m4a`**, a name that looks finished.
+- `.partial/` holds the thumbnail, then `<id>.m4a.part` during the download. During the Opus transcode it holds the source `<id>.webm` and a **truncated `<id>.m4a`**, a name that looks finished. (The directory was listed as soon as yt-dlp exited, while ffmpeg, which got the same SIGTERM, may still have been finalising that file. Either way it holds only part of the set.)
 
 Rules for Phase 1:
 
-1. Only the `[boardtape:file]` line says a download finished. The presence of a file says nothing.
-2. A cancelled or failed job deletes its whole workdir. Resuming a single `.part` file isn't worth the risk of building on a truncated one (ADR-0006, "Retries after an interrupted job").
+1. Only the file line with the job's own token says a download finished, and only for the expected file in the job's workdir, which must be a regular file. The presence of a file says nothing.
+2. A job cancelled or failed before that line deletes its whole workdir. Resuming a single `.part` file isn't worth the risk of building on a truncated one (ADR-0006, "Retries after an interrupted job").
 3. The job coalesces progress before writing it: an HLS download printed 962 lines in 2.3 s (ADR-0006, "Progress").
 
-*Other findings*, recorded in ADR-0006 for Phase 1:
+*Other findings.* The audio format and Deno's cache are open items in ADR-0006:
 
 - **PO tokens weren't needed.** With yt-dlp 2026.11.23, the default clients (`tv`, `visionos`) downloaded without asking the sidecar for a token. Forcing the `web` or `mweb` client, the plugin fetched a token from the sidecar in about 0.35 s, but YouTube served those clients SABR-only formats, so nothing downloadable. On 2026-12-05 the sidecar was therefore not on the download path. It stays: YouTube moves clients in and out of PO-token enforcement often.
 - **The format chain picks surround sound.** `bestaudio[ext=m4a]` chose format 258 (AAC 5.1, 388 kbit/s, 29 MB for 10 minutes) over 140 (stereo AAC, 129 kbit/s). AC-3 and E-AC-3 formats also have the `m4a` extension.
@@ -200,7 +202,7 @@ Rules for Phase 1:
 
 **Outcome (2026-12-05): pin `2.0.2-deno`.**
 
-The bare `2.0.2` tag, `2.0.2-node`, `node` and `latest` are the same image (index `sha256:d7d3…`). `2.0.2-deno` and `deno` are the other (index `sha256:addc…`). Both have amd64 and arm64 images, and both are rebuilt only when upstream releases (2.0.2 on 2026-10-07, all flavours the same day), so their security update cadence is the same.
+The bare `2.0.2` tag, `2.0.2-node`, `node` and `latest` are the same image (index `sha256:d7d3…`). `2.0.2-deno` and `deno` are the other (index `sha256:addc…`). Both have amd64 and arm64 images, and both are rebuilt only when upstream releases (2.0.2 on 2026-10-07, all flavours the same day), so their security update cadence is the same. Their Debian bases weren't equally fresh at that release, though: the Deno image's was from 2026-08-03, the Node image's from 2026-10-05.
 
 Measured on an Apple M5 (Docker 29.10.1, arm64, three runs each). Each container ran with the Compose hardening: read-only root, `/tmp` tmpfs, every capability dropped, `no-new-privileges`, `init`.
 
@@ -213,14 +215,14 @@ Measured on an Apple M5 (Docker 29.10.1, arm64, three runs each). Each container
 | Memory, idle → after two tokens | 165–207 → 174–216 MiB | 130–132 → 144–149 MiB |
 | First `/get_pot` (then cached) | 0.37–0.47 s (0.02 s) | 0.49–0.60 s (0.02 s) |
 | Token through the yt-dlp plugin (`mweb`) | 0.35 s | 0.34 s |
-| Runs read-only | yes, no errors | yes, no errors (its `DENO_DIR` is in the image and never written) |
+| Runs read-only | yes, no errors | yes, no errors (Deno's cache writes to its `DENO_DIR`, in the image, fail silently) |
 | Runs as | `node` | `deno`, with `--allow-env --allow-net --allow-ffi=/app/node_modules --allow-read=/app/node_modules` |
 
 We chose the Deno flavour because:
 
-- it's smaller and uses 20–35 % less memory, which matters on a Raspberry Pi;
+- it's smaller and uses about 15–35 % less memory, which matters on a Raspberry Pi;
 - its base is the current Debian release (13), not the previous one;
-- it starts and serves tokens as fast as the Node flavour;
+- it starts as fast as the Node flavour, and serves cached tokens and tokens through the plugin as fast. Its first token is about 0.1 s slower, once per container;
 - Deno's permissions refuse writes and subprocesses and limit reads to `node_modules`. Upstream warns that the server is unauthenticated and that an exposed one risks remote code execution, so this is worth having. It's defence in depth only: `--allow-ffi` lets native code step outside Deno's sandbox;
 - Boardtape already ships Deno for yt-dlp's challenge solver, so there's one JavaScript runtime to follow.
 
@@ -228,4 +230,4 @@ Against it: upstream's default (`latest`) is the Node flavour, so the Deno one p
 
 `BGUTIL_IMAGE_TAG` is now `2.0.2-deno@sha256:addc137188b8f2be54b17bb0a919a3847cd417d143162e74d2fe9b410e586bcd` in all three places. Renovate's Docker versioning treats `-deno` as part of the tag's compatibility, so it proposes only later `-deno` tags.
 
-*Not measured:* the amd64 images. The spike host has no amd64 emulation, so those numbers are arm64 only. The amd64 manifests exist for both flavours, and the release workflow builds and smoke-tests Boardtape's own image on amd64.
+*Not measured:* the amd64 images at runtime. The spike host has no amd64 emulation, so the start, memory and token numbers are arm64 only (the sizes cover both). The amd64 manifests exist for both flavours, and the release workflow builds and smoke-tests Boardtape's own image on amd64.

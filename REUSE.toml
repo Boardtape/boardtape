@@ -22,7 +22,7 @@ SPDX-FileCopyrightText = "2026 The Boardtape contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
 [[annotations]]
-path = "web/public/**"
+path = ["web/public/**", "docs/assets/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 The Boardtape contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"

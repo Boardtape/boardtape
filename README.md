@@ -1,3 +1,5 @@
+![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live archive" between audio waveforms, above the tagline "Own your live sets. Not nameless MP3s."](docs/assets/readme-hero.png)
+
 # Boardtape
 
 **An open-source archive for live performances:** DJ sets, concerts, festival streams and radio sessions.

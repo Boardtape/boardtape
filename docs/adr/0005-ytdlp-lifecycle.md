@@ -131,7 +131,7 @@ How should stages be reported, and how does cancellation (SIGTERM, then SIGKILL)
 
 1. Run the pinned yt-dlp on a developer machine against a short, freely licensed test video. CI never does this.
 2. Capture raw stdout and stderr to fixtures.
-3. Write a parser for `[boardtape:progress]` and `[boardtape:file]` lines, and test it against those fixtures.
+3. Write a parser for `[boardtape:progress:<token>]` and `[boardtape:file:<token>]` lines, and test it against those fixtures.
 4. Cancel mid-download and mid-post-processing, and inspect what's left on disk.
 
 **Pass criteria:**
@@ -142,16 +142,16 @@ How should stages be reported, and how does cancellation (SIGTERM, then SIGKILL)
 
 **Outcome (2026-12-05): done. The parser and the stage mapping pass; the cancellation criterion failed, and three rules for the Phase 1 job replace it.**
 
-*Setup.* yt-dlp 2026.11.23 ran in the published `0.1.0a1` arm64 image, on an Apple silicon host, with the bgutil sidecar on the same Docker network. The arguments came from `prepare_download` and the environment from `subprocess_env`, as a download job will build them. The test video was *Big Buck Bunny* from the Blender Foundation (10 minutes, CC BY 3.0). `scripts/spikes/ytdlp_capture.py` recorded every stdout and stderr line with its time, and `scripts/spikes/ytdlp_fixture.py` turned four recordings into fixtures in `packages/server/tests/fixtures/ytdlp/`. The fixtures keep stdout only and replace the video ID with `BTspike0001` and the job's marker token with a fixed one. They keep every progress line of the shorter runs, and 39 of the HLS run's 962.
+*Setup.* yt-dlp 2026.11.23 ran in the published `0.1.0a1` arm64 image, on an Apple silicon host, with the bgutil sidecar on the same Docker network. The arguments came from `prepare_download` and the environment from `subprocess_env`, as a download job will build them. The test video was *Big Buck Bunny* from the Blender Foundation (10 minutes, CC BY 3.0). `scripts/spikes/ytdlp_capture.py` recorded every stdout and stderr line with its time, and `scripts/spikes/ytdlp_fixture.py` turned four recordings into fixtures in `packages/server/tests/fixtures/ytdlp/`. The fixtures keep stdout only and replace the video ID with `BTspike0001`. The recordings predate the marker tokens (below), so `ytdlp_fixture.py` writes the fixed test token into every marker; re-running it on the recordings gives the committed fixtures byte for byte. They keep every progress line of the shorter runs, and 39 of the HLS run's 962.
 
 | Run | What happened |
 |---|---|
 | Default format chain, one file over HTTPS | 51 progress lines in 1.7 s. `total_bytes` is always there; `speed` and `eta` are `null` on the first line. |
-| HLS audio (format 234, forced), 123 fragments | 962 progress lines in 2.3 s. No `total_bytes` until `finished`. `total_bytes_estimate` starts at 1 KiB, then 123 KiB, then settles near the real 10 MB; `fragment_index`/`fragment_count` climb steadily. |
+| HLS audio (format 234, forced), 123 fragments | 962 progress lines in 2.3 s. No `total_bytes` until `finished`. `total_bytes_estimate` starts at 1 KiB, then 123 KiB, then settles near the real 10 MB; `fragment_index` climbs steadily to `fragment_count`, which is 123 from the first line. |
 | Post-processing | No progress lines at all. The log names each step: `[FixupM4a]`, `[ExtractAudio]` (a remux after HLS, a transcode for Opus), `[Metadata]`, `[MoveFiles]`. |
-| SIGTERM during the download, during the Opus transcode, and SIGTERM then SIGKILL | yt-dlp exits at once with -15 and cleans nothing up. SIGKILL was never needed within the 10 s grace. The rest of its process group (ffmpeg) got the same SIGTERM; the capture script didn't wait for it then, and does now. |
+| SIGTERM during the download, during the Opus transcode, and SIGTERM then SIGKILL | yt-dlp dies from the SIGTERM at once (return code -15: Python's default handler, no cleanup) and leaves everything behind. In the two SIGTERM-only runs it was gone well within the 10 s grace. The third run sent SIGKILL 1 ms after SIGTERM, so it did not test the grace; yt-dlp had already died from the SIGTERM. The rest of its process group (ffmpeg) got the same SIGTERM; the capture script didn't wait for it then, and does now. |
 
-*The parser.* `boardtape.builtin.source_youtube.progress.parse_line` turns each stdout line into a `Progress`, a `FileDone` or a `LogLine`, and never raises. It handles every fixture and the edge cases in `test_youtube_progress.py`: no `total_bytes` (it uses `total_bytes_estimate`), fragment counters, `null`, negative, non-finite and oversized numbers, malformed JSON, and lines over 64 KiB. For a fragmented download its fraction comes from the fragment counters, not the byte estimate, so it never jumps backwards within a download. (A job that downloads several files, through an `extra_args` format such as `a+b`, starts again from 0 for each.)
+*The parser.* `boardtape.builtin.source_youtube.progress.parse_line` turns each stdout line into a `Progress`, a `FileDone` or a `LogLine`, and never raises. It handles every fixture and the edge cases in `test_youtube_progress.py`: no `total_bytes` (it uses `total_bytes_estimate`), fragment counters, `null`, negative, non-finite and oversized numbers, malformed JSON, and lines over 64 KiB. Its `LineReader` splits the raw stream on `\n`, `\r\n` and a lone `\r` (`--wait-for-video` redraws its countdown with `\r` only), across chunk boundaries, and bounds a line to 64 KiB while it is still arriving. For a fragmented download its fraction comes from the fragment counters, not the byte estimate, so it never jumps backwards within a download. (A job that downloads several files, through an `extra_args` format such as `a+b`, starts again from 0 for each.)
 
 *Marker tokens* (found in review). yt-dlp's stdout can carry text from the video: when the match filter skips a live stream, it prints the raw title, line breaks included. A title could therefore start a line with `[boardtape:file] /any/path`, and yt-dlp would exit 0. So each job now makes its own `StdoutMarkers`, a random 128-bit token in both prefixes (`[boardtape:file:<token>] `), and parses its output with the same object. A marker line without that token is plain log text.
 
@@ -166,13 +166,13 @@ Rules for Phase 1:
 
 1. Only the file line with the job's own token says a download finished, and only for the expected file in the job's workdir, which must be a regular file. The presence of a file says nothing.
 2. A job cancelled or failed before that line deletes its whole workdir. Resuming a single `.part` file isn't worth the risk of building on a truncated one (ADR-0006, "Retries after an interrupted job").
-3. The job coalesces progress before writing it: an HLS download printed 962 lines in 2.3 s (ADR-0006, "Progress").
+3. Progress is coalesced before it is written: an HLS download printed 962 lines in 2.3 s. The plugin reports every parsed line through `progress()`, and the core coalesces and writes at its own pace (ADR-0006, "Progress").
 
 *Other findings.* The audio format and Deno's cache are open items in ADR-0006:
 
-- **PO tokens weren't needed.** With yt-dlp 2026.11.23, the default clients (`tv`, `visionos`) downloaded without asking the sidecar for a token. Forcing the `web` or `mweb` client, the plugin fetched a token from the sidecar in about 0.35 s, but YouTube served those clients SABR-only formats, so nothing downloadable. On 2026-12-05 the sidecar was therefore not on the download path. It stays: YouTube moves clients in and out of PO-token enforcement often.
-- **The format chain picks surround sound.** `bestaudio[ext=m4a]` chose format 258 (AAC 5.1, 388 kbit/s, 29 MB for 10 minutes) over 140 (stereo AAC, 129 kbit/s). AC-3 and E-AC-3 formats also have the `m4a` extension.
-- **Deno's cache costs 85 MB per job.** `subprocess_env` points `HOME` into the workdir, so Deno builds a fresh cache there on every run, including an 85 MB `node_compat_bin/node`.
+- **PO tokens weren't needed, without cookies.** With yt-dlp 2026.11.23, the default clients (`tv_samsung`, `visionos`) downloaded without asking the sidecar for a token. With cookies, yt-dlp's defaults become `tv_samsung`, `web_embedded` and `web`, and the `web` clients do ask for tokens; that path was not run. Forcing the `web` or `mweb` client, the plugin fetched a token from the sidecar in about 0.35 s, but YouTube served those clients SABR-only formats, so nothing downloadable. On 2026-12-05 the sidecar was therefore not on the download path. It stays: YouTube moves clients in and out of PO-token enforcement often.
+- **The format chain picks surround sound.** `bestaudio[ext=m4a]` chose format 258 (AAC 5.1, 388 kbit/s, 31 MB for 10 minutes) over 140 (stereo AAC, 129 kbit/s). AC-3 and E-AC-3 formats also have the `m4a` extension.
+- **Deno's cache costs 85 MB per job.** The image sets `DENO_DIR=/data/.cache/deno`, but `subprocess_env` passes no `DENO_DIR` and points `HOME` and `XDG_CACHE_HOME` into the workdir, so Deno builds a fresh cache there on every run, including an 85 MB `node_compat_bin/node`.
 - yt-dlp prints `WARNING: Unknown codec iamf.001.001.Opus` on stderr on every run. It's harmless, so the job shouldn't turn every stderr warning into a user-facing warning.
 
 ## Phase 0 spike: bgutil image flavour
@@ -204,7 +204,7 @@ Rules for Phase 1:
 
 The bare `2.0.2` tag, `2.0.2-node`, `node` and `latest` are the same image (index `sha256:d7d3…`). `2.0.2-deno` and `deno` are the other (index `sha256:addc…`). Both have amd64 and arm64 images, and both are rebuilt only when upstream releases (2.0.2 on 2026-10-07, all flavours the same day), so their security update cadence is the same. Their Debian bases weren't equally fresh at that release, though: the Deno image's was from 2026-08-03, the Node image's from 2026-10-05.
 
-Measured on an Apple M5 (Docker 29.10.1, arm64, three runs each). Each container ran with the Compose hardening: read-only root, `/tmp` tmpfs, every capability dropped, `no-new-privileges`, `init`.
+Measured on an Apple M5 (Docker 29.10.1, arm64, three runs each, except the token through the plugin: one run each). Each container ran with the Compose hardening: read-only root, `/tmp` tmpfs, every capability dropped, `no-new-privileges`, `init`.
 
 | | Node (`2.0.2`, `2.0.2-node`) | Deno (`2.0.2-deno`) |
 |---|---|---|

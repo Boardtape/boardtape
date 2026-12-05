@@ -88,7 +88,7 @@ def test_relative_workdir_becomes_absolute(tmp_path: Path, monkeypatch: pytest.M
 
 def _plant_plugins(home: Path) -> list[Path]:
     """A plugin in each per-user location yt-dlp searches; each one leaves a marker."""
-    markers = []
+    planted = []
     for root in (
         home / ".config" / "yt-dlp" / "plugins" / "planted",
         home / ".yt-dlp" / "plugins" / "planted",
@@ -98,8 +98,8 @@ def _plant_plugins(home: Path) -> list[Path]:
         module.parent.mkdir(parents=True)
         marker = root / "loaded"
         module.write_text(f"open({str(marker)!r}, 'w').close()\n")
-        markers.append(marker)
-    return markers
+        planted.append(marker)
+    return planted
 
 
 def test_plugin_search_path_leaves_the_server_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -152,33 +152,33 @@ def _plugin_dirs_line(output: str) -> str:
 @pytest.fixture
 def job(tmp_path: Path) -> tuple[Path, Path, list[Path], list[str]]:
     server_home = tmp_path / "data"
-    markers = _plant_plugins(server_home)
+    planted = _plant_plugins(server_home)
     workdir = tmp_path / "job"
     workdir.mkdir()
     argv = download_argv(
         "notaurl", workdir, DownloadOptions(simulate=True, verbose=True), markers=MARKERS
     )
-    return server_home, workdir, markers, argv
+    return server_home, workdir, planted, argv
 
 
 def test_ytdlp_with_subprocess_env_loads_only_the_bundled_plugins(job):
-    server_home, workdir, markers, argv = job
+    server_home, workdir, planted, argv = job
     base = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(server_home)}
     output = _run_offline(argv, subprocess_env(workdir, base), workdir)
     line = _plugin_dirs_line(output)
     assert "site-packages" in line and "yt_dlp_plugins" in line  # bgutil still loads
     assert str(server_home) not in line
-    assert not any(marker.exists() for marker in markers)
+    assert not any(marker.exists() for marker in planted)
 
 
 def test_ytdlp_with_the_server_home_loads_planted_plugins(job):
     """Sanity check: with the inherited HOME, --ignore-config does not stop plugins."""
-    server_home, workdir, markers, argv = job
+    server_home, workdir, planted, argv = job
     assert "--ignore-config" in argv
     env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(server_home)}
     output = _run_offline(argv, env, workdir)
     assert str(server_home) in _plugin_dirs_line(output)
-    assert any(marker.exists() for marker in markers)
+    assert any(marker.exists() for marker in planted)
 
 
 def test_no_plugin_dirs_would_disable_the_bundled_provider(job):

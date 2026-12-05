@@ -9,13 +9,17 @@ leases), while an API process streams job events over SSE to M clients and
 serves reads. Every run also SIGKILLs the worker holding a long job, to check
 that its lease expires and another worker finishes it.
 
-A run passes when no transaction failed with "database is locked", every job
-ran exactly once except the victim (twice: killed, then reclaimed), no worker
-lost a lease, every worker but the victim exited cleanly, every SSE client got
-every event, and every API read succeeded. The victim is queued first, so the
-worker killed on it has run nothing else, and a replacement worker starts at
-once, so N workers compete for the whole run. Workers save their counters
-after every lease, job and lock error, so the killed worker's are kept too.
+A run passes when no transaction failed with "database is locked" (workers
+and API alike), every job completed exactly once and ran once, except the
+victim (twice: killed, then reclaimed), no worker lost a lease or used an
+expired one, the victim was reclaimed only after its lease expired, every
+worker but the victim exited cleanly, every SSE client got every event, and
+every API read answered within 5 s. The victim is queued first, so the worker
+killed on it (1.5 s in, after one heartbeat) has run nothing else, and a
+replacement worker starts at once, so N workers compete for (nearly) the whole
+run. Workers save their counters and samples after every lease, job and lock
+error, so a killed worker loses only the progress and heartbeat timings of the
+job it was killed on.
 
     .venv/bin/python scripts/spikes/sqlite_leasing.py --workers 2,4,8 --clients 10,50
 
@@ -31,7 +35,9 @@ import contextlib
 import json
 import math
 import multiprocessing as mp
+import os
 import random
+import signal
 import socket
 import sqlite3
 import sys
@@ -47,6 +53,10 @@ IDLE_POLL_S = 0.05
 PROGRESS_EVERY_S = 0.1
 SSE_POLL_S = 0.05
 VICTIM_JOB_MS = 8000
+#: When the victim's worker is killed: after its first heartbeat, between beats.
+KILL_AFTER_S = 1.5
+#: An API read slower than this counts as failed.
+READ_TIMEOUT_S = 5.0
 #: Upper bound for each orchestrator wait, so a broken run fails instead of hanging.
 WAIT_S = 60.0
 
@@ -127,8 +137,13 @@ def save(stats: dict[str, Any], out: str) -> None:
     tmp.replace(out)
 
 
+def new_stats() -> dict[str, Any]:
+    samples = ("lease", "lease_empty", "complete", "heartbeat", "event")
+    return {k: [] for k in samples} | {"lock_errors": 0, "lost_leases": 0, "completed": 0}
+
+
 def worker_main(db: str, name: str, out: str) -> None:
-    stats: dict[str, Any] = {}
+    stats = new_stats()
     try:
         asyncio.run(_worker(Path(db), name, stats, out))
     finally:
@@ -142,16 +157,6 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
     from boardtape.db.engine import create_engine, immediate
 
     engine = create_engine(url(db))
-    stats |= {
-        "lease": [],
-        "lease_empty": [],
-        "complete": [],
-        "heartbeat": [],
-        "event": [],
-        "lock_errors": 0,
-        "lost_leases": 0,
-        "completed": 0,
-    }
     save(stats, out)
 
     async def write(kind: str, stmt: Any, params: dict[str, Any], *, lease: bool = False) -> Any:
@@ -215,6 +220,7 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
             text(
                 "UPDATE jobs SET lease_expires = :now + :lease, heartbeat_at = :now"
                 " WHERE id = :id AND lease_owner = :w AND status = 'running'"
+                " AND lease_expires >= :now"  # an expired lease is lost, even if unclaimed
             ),
             {**p, "now": time.time()},
         )
@@ -226,8 +232,9 @@ async def _worker(db: Path, name: str, stats: dict[str, Any], out: str) -> None:
             text(
                 "UPDATE jobs SET status = 'done', lease_owner = NULL"
                 " WHERE id = :id AND lease_owner = :w AND status = 'running'"
+                " AND lease_expires >= :now"
             ),
-            p,
+            {**p, "now": time.time()},
         )
         if result.rowcount != 1:
             return False
@@ -287,21 +294,28 @@ def server_main(db: str, port: int) -> None:
 
     engine = create_engine(url(Path(db)))
     subscribers: set[asyncio.Queue[tuple[int, str]]] = set()
+    errors = {"poll": 0, "summary": 0}
 
     async def poll() -> None:
         """One reader polls job_events and fans new rows out to every SSE client."""
         last = 0
         while True:
-            async with engine.connect() as conn:
-                rows = (
-                    await conn.execute(
-                        text(
-                            "SELECT id, job_id, kind, worker, at FROM job_events"
-                            " WHERE id > :last ORDER BY id"
-                        ),
-                        {"last": last},
-                    )
-                ).all()
+            try:
+                async with engine.connect() as conn:
+                    rows = (
+                        await conn.execute(
+                            text(
+                                "SELECT id, job_id, kind, worker, at FROM job_events"
+                                " WHERE id > :last ORDER BY id"
+                            ),
+                            {"last": last},
+                        )
+                    ).all()
+            except Exception as exc:  # counted (the verdict needs none), never fatal
+                errors["poll"] += 1
+                print(f"poll failed: {exc!r}", file=sys.stderr)
+                await asyncio.sleep(SSE_POLL_S)
+                continue
             for row in rows:
                 last = row[0]
                 payload = json.dumps(
@@ -334,12 +348,20 @@ def server_main(db: str, port: int) -> None:
     async def subscriber_count() -> int:
         return len(subscribers)
 
+    @app.get("/errors")
+    async def error_counts() -> dict[str, int]:
+        return errors
+
     @app.get("/summary")
     async def summary() -> dict[str, int]:
-        async with engine.connect() as conn:
-            rows = (
-                await conn.execute(text("SELECT status, count(*) FROM jobs GROUP BY status"))
-            ).all()
+        try:
+            async with engine.connect() as conn:
+                rows = (
+                    await conn.execute(text("SELECT status, count(*) FROM jobs GROUP BY status"))
+                ).all()
+        except Exception:
+            errors["summary"] += 1
+            raise
         return {row[0]: row[1] for row in rows}
 
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
@@ -374,8 +396,8 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
         while True:
             start = time.monotonic()
             try:
-                response = await http.get(f"{base}/summary")
-            except httpx.HTTPError:
+                response = await http.get(f"{base}/summary", timeout=READ_TIMEOUT_S)
+            except httpx.HTTPError:  # timeouts included
                 read_errors += 1
             else:
                 if response.status_code != 200:
@@ -387,7 +409,14 @@ async def _clients(port: int, clients: int, stop: Any) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=None, limits=limits) as http:
         tasks = [asyncio.create_task(stream(i, http)) for i in range(clients)]
         tasks.append(asyncio.create_task(reader(http)))
-        await asyncio.to_thread(stop.wait)  # a multiprocessing Event, set by the orchestrator
+        parent = os.getppid()
+
+        def wait_for_stop() -> None:
+            # A multiprocessing Event set by the orchestrator; give up if it died.
+            while not stop.wait(1.0) and os.getppid() == parent:
+                pass
+
+        await asyncio.to_thread(wait_for_stop)
         await asyncio.sleep(0.5)  # let the last events arrive
         for task in tasks:
             task.cancel()
@@ -409,9 +438,9 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def wait_for(port: int, timeout: float = 20) -> None:
+def wait_for(port: int, server: Any, timeout: float = 20) -> None:
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and server.is_alive():
         with socket.socket() as sock:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 return
@@ -429,7 +458,7 @@ def wait_until(what: str, check: Any, alive: Any) -> Any:
     return value
 
 
-def wait_for_subscribers(port: int, clients: int) -> None:
+def wait_for_subscribers(port: int, clients: int, client_proc: Any) -> None:
     import httpx
 
     def check() -> bool | None:
@@ -438,7 +467,13 @@ def wait_for_subscribers(port: int, clients: int) -> None:
                 return True
         return None
 
-    wait_until("the SSE streams to open", check, lambda: True)
+    wait_until("the SSE streams to open", check, client_proc.is_alive)
+
+
+def _get_json(address: str) -> Any:
+    import httpx
+
+    return httpx.get(address, timeout=READ_TIMEOUT_S).json()
 
 
 def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str, Any]:
@@ -458,11 +493,12 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         n: ctx.Process(target=worker_main, args=(str(db), n, str(work / f"{n}.json")), daemon=True)
         for n in names
     }
+    con: sqlite3.Connection | None = None
     try:
         server.start()
-        wait_for(port)
+        wait_for(port, server)
         client_proc.start()
-        wait_for_subscribers(port, clients)
+        wait_for_subscribers(port, clients, client_proc)
         started = time.monotonic()
         for proc in procs.values():
             proc.start()
@@ -471,17 +507,23 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
             return any(proc.is_alive() for proc in procs.values())
 
         con = sqlite3.connect(db, timeout=5)
+        db_con = con
 
         def victim_owner() -> str | None:
-            row = con.execute(
+            row = db_con.execute(
                 "SELECT lease_owner FROM jobs WHERE id = ? AND status = 'running'", (victim,)
             ).fetchone()
             return row[0] if row and row[0] else None
 
         killed = wait_until("a worker to lease the victim job", victim_owner, any_alive)
-        time.sleep(1.0)  # mid-job
+        time.sleep(KILL_AFTER_S)  # mid-job, after its first heartbeat
         procs[killed].kill()  # SIGKILL: no cleanup, no lease release
         killed_at = time.time()
+        procs[killed].join(timeout=10)
+        # The lease as the dead worker left it: nobody may reclaim it earlier.
+        expires_at = con.execute(
+            "SELECT lease_expires FROM jobs WHERE id = ?", (victim,)
+        ).fetchone()[0]
         # A fresh worker takes its place, so N workers compete for the whole run.
         replacement = f"{killed}r"
         names.append(replacement)
@@ -493,26 +535,29 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         procs[replacement].start()
 
         def reclaimed() -> float | None:
-            row = con.execute(
+            row = db_con.execute(
                 "SELECT at FROM job_events WHERE job_id = ? AND kind = 'leased' AND worker != ?"
                 " ORDER BY id LIMIT 1",
                 (victim, killed),
             ).fetchone()
-            return round(row[0] - killed_at, 2) if row else None
+            return row[0] if row else None
 
-        reclaimed_after = wait_until("another worker to reclaim the victim", reclaimed, any_alive)
-        con.close()
+        reclaimed_at = wait_until("another worker to reclaim the victim", reclaimed, any_alive)
 
+        deadline = time.monotonic() + 600
         for proc in procs.values():
-            proc.join(timeout=600)
+            proc.join(timeout=max(0.0, deadline - time.monotonic()))
         if any_alive():
             raise SystemExit("workers still running after 600 s")
         elapsed = time.monotonic() - started
+        api_errors = _get_json(f"http://127.0.0.1:{port}/errors")
         stop.set()
         client_proc.join(timeout=60)
         if client_proc.exitcode != 0:
             raise SystemExit(f"client process failed ({client_proc.exitcode})")
     finally:
+        if con is not None:
+            con.close()
         stop.set()
         for proc in [*procs.values(), client_proc, server]:
             if proc.is_alive():
@@ -556,6 +601,7 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         "worker_stats_missing": sorted(set(names) - set(per_worker)),
         "worker_exits": exits,
         "lock_errors": sum(s["lock_errors"] for s in per_worker.values()),
+        "api_errors": api_errors,
         "jobs_not_done": not_done,
         "jobs_run_more_than_once": reruns,
         "completions": completions,
@@ -571,9 +617,13 @@ def run(workers: int, clients: int, jobs: int, seed: int, tmp: Path) -> dict[str
         "sse_min_received": min(received) if received else 0,
         "api_read": summary_ms(client["reads"]),
         "api_read_errors": client["read_errors"],
+        # The reader calls /summary every 0.2 s: at least half that many must answer.
+        "api_reads_expected_min": int(elapsed / 0.2 / 2),
         "kill": {
             "killed_worker": killed,
-            "reclaimed_after_s": reclaimed_after,
+            "killed_after_s": KILL_AFTER_S,
+            "reclaimed_after_s": round(reclaimed_at - killed_at, 2),
+            "reclaimed_after_lease_expired_s": round(reclaimed_at - expires_at, 3),
             "victim_attempts": victim_row[0],
             "victim_completed_by": victim_row[1],
         },
@@ -586,12 +636,15 @@ def passed(r: dict[str, Any]) -> bool:
         not r["worker_stats_missing"]
         and all(code == (-9 if name == killed else 0) for name, code in r["worker_exits"].items())
         and r["lock_errors"] == 0
+        and not any(r["api_errors"].values())
         and r["jobs_not_done"] == 0
         and r["jobs_run_more_than_once"] == 0
         and r["completions"] == r["jobs"]
         and r["lost_leases"] == 0
         and r["sse_every_client_got_every_event"]
         and r["api_read_errors"] == 0
+        and r["api_read"]["n"] >= r["api_reads_expected_min"]
+        and r["kill"]["reclaimed_after_lease_expired_s"] >= 0
         and r["kill"]["victim_attempts"] == 2
         and r["kill"]["victim_completed_by"] not in (None, killed)
     )
@@ -599,24 +652,27 @@ def passed(r: dict[str, Any]) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--workers", default="2,4,8", help="comma-separated, each at least 2")
+    parser.add_argument("--workers", default="2,4,8", help="comma-separated worker counts")
     parser.add_argument("--clients", default="10,50", help="comma-separated SSE client counts")
     parser.add_argument("--jobs", type=int, default=300)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--out", type=Path, default=Path("sqlite-leasing-results.json"))
     args = parser.parse_args()
     worker_counts = [int(n) for n in args.workers.split(",")]
-    if min(worker_counts) < 2:
-        parser.error("--workers: one worker is killed, so each run needs at least 2")
+    client_counts = [int(n) for n in args.clients.split(",")]
+    if min(worker_counts) < 1 or min(client_counts) < 1 or args.jobs < 1:
+        parser.error("--workers, --clients and --jobs must be at least 1")
+    # SIGTERM runs the cleanup (children killed, temp dir removed) as Ctrl-C does.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     results = []
     with tempfile.TemporaryDirectory(prefix="boardtape-leasing-") as tmp:
         for workers in worker_counts:
-            for clients in [int(n) for n in args.clients.split(",")]:
+            for clients in client_counts:
                 result = run(workers, clients, args.jobs, args.seed, Path(tmp))
                 result["passed"] = passed(result)
                 print(json.dumps(result), flush=True)
                 results.append(result)
-    args.out.write_text(json.dumps(results, indent=1) + "\n")
+                args.out.write_text(json.dumps(results, indent=1) + "\n")  # after every run
     ok = all(r["passed"] for r in results)
     print("PASS" if ok else "FAIL", file=sys.stderr)
     return 0 if ok else 1

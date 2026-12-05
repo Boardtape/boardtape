@@ -12,7 +12,8 @@
 - keeps every progress line when there are fewer than 60; otherwise the first
   and last five and every ``n // 30``-th in between (an HLS download prints
   close to a thousand);
-- refuses ``[debug]`` lines, which carry the full command line and versions.
+- refuses a verbose recording (a ``[debug]`` line on either stream): those
+  lines carry the full command line, paths and versions.
 """
 
 from __future__ import annotations
@@ -33,14 +34,14 @@ PROGRESS = f"[boardtape:progress:{FIXTURE_TOKEN}] "
 def main(argv: list[str]) -> int:
     source, video_id, target = Path(argv[0]), argv[1], Path(argv[2])
     records = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]
+    if any(r["line"].startswith("[debug]") for r in records):
+        raise SystemExit("verbose recording: capture without --verbose for a fixture")
     lines = [r["line"] for r in records if r["fd"] == "out"]
     if not any(video_id in line for line in lines):
         raise SystemExit(f"{video_id} is not in the recording: wrong video ID?")
     lines = [MARKER.sub(rf"[boardtape:\1:{FIXTURE_TOKEN}] ", line) for line in lines]
     lines = [re.sub(r"/data/work/[^/]+/", "/data/work/job/", line) for line in lines]
     lines = [line.replace(video_id, SYNTHETIC_ID) for line in lines]
-    if any(line.startswith("[debug]") for line in lines):
-        raise SystemExit("verbose recording: capture without --verbose for a fixture")
     progress = [i for i, line in enumerate(lines) if line.startswith(PROGRESS)]
     keep = set(progress[:5] + progress[-5:] + progress[:: max(1, len(progress) // 30)])
     kept = [line for i, line in enumerate(lines) if i in keep or not line.startswith(PROGRESS)]

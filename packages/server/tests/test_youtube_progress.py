@@ -10,10 +10,12 @@ from pathlib import Path
 
 import pytest
 
+from boardtape.builtin.source_youtube import progress as progress_module
 from boardtape.builtin.source_youtube.argv import StdoutMarkers
 from boardtape.builtin.source_youtube.progress import (
     MAX_LINE,
     FileDone,
+    LineReader,
     LogLine,
     Progress,
     Stage,
@@ -33,8 +35,8 @@ def parse(line: str) -> Progress | FileDone | LogLine:
 
 def events(name: str) -> list[Progress | FileDone | LogLine]:
     text = (FIXTURES / f"{name}.stdout.txt").read_text(encoding="utf-8")
-    # Split on "\n" only, as a job reads its stdout.
-    return [parse(line) for line in text.split("\n")[:-1]]
+    reader = LineReader()  # as a job reads its stdout
+    return [parse(line) for line in reader.feed(text) + reader.close()]
 
 
 def stages(evs: list[Progress | FileDone | LogLine]) -> list[Stage]:
@@ -65,7 +67,7 @@ def test_single_format_download() -> None:
     assert fractions == sorted(fractions)  # type: ignore[type-var]
     assert fractions[-1] == 1.0
     assert prog[0].speed is None and prog[0].eta is None  # unknown on the first call
-    assert prog[1].speed and prog[1].eta == 14
+    assert prog[1].speed == 2173566.4453441296 and prog[1].eta == 14
     assert prog[-1].status == "finished"
     assert evs[-1] == FileDone("/data/work/job/BTspike0001.m4a")
     assert stages(evs) == [
@@ -133,6 +135,8 @@ def test_cancel_during_postprocessing_ends_in_post_processing() -> None:
             "EmbedSubtitle",
             Stage.POST_PROCESSING,
         ),
+        ('[Merger] Merging formats into "/w/x.mkv"', "Merger", Stage.POST_PROCESSING),
+        ("[youtube_live_chat] Total fragments: 3", "youtube_live_chat", Stage.DOWNLOADING),
         (
             '[ThumbnailsConvertor] Converting thumbnail "/w/x.webp" to jpg',
             "ThumbnailsConvertor",
@@ -261,10 +265,13 @@ def test_file_line() -> None:
     assert parse(FILE_PREFIX + "/w/a b [x].m4a\n") == FileDone("/w/a b [x].m4a")
 
 
-@pytest.mark.parametrize("path", ["", "NA", "x.m4a", "../x.m4a", " /w/x.m4a"])
+@pytest.mark.parametrize("path", ["", "NA", "x.m4a", "../x.m4a", " /w/x.m4a", "job/x.m4a"])
 def test_file_line_needs_an_absolute_path(path: str) -> None:
     # "NA" is what yt-dlp prints for a missing template field
-    assert parse(FILE_PREFIX + path) == LogLine((FILE_PREFIX + path).rstrip("\r\n"))
+    assert parse(FILE_PREFIX + path) == LogLine(FILE_PREFIX + path)
+
+
+def test_file_marker_without_its_space_is_a_log_line() -> None:
     assert parse(FILE_PREFIX.rstrip()) == LogLine(FILE_PREFIX.rstrip())
 
 
@@ -310,7 +317,88 @@ def test_long_lines_are_not_parsed() -> None:
     assert ev == LogLine(line[:MAX_LINE])
 
 
-def test_markers_only_at_line_start() -> None:
-    line = "[youtube] title " + PROGRESS_PREFIX + '{"status": "finished"}'
-    ev = parse(line)
-    assert isinstance(ev, LogLine) and ev.stage is Stage.RESOLVING
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[youtube] title " + PROGRESS_PREFIX + '{"status": "finished"}',
+        "[youtube] title " + FILE_PREFIX + "/w/x.m4a",
+        "1: " + PROGRESS_PREFIX + '{"status": "finished"}',  # parallel downloads
+    ],
+)
+def test_markers_only_at_line_start(line: str) -> None:
+    assert isinstance(parse(line), LogLine)
+
+
+def test_missing_fragment_index_has_no_fragment_fraction() -> None:
+    ev = progress(status="downloading", fragment_count=5)
+    assert isinstance(ev, Progress) and ev.fraction is None
+    ev = progress(status="downloading", fragment_count=5, downloaded_bytes=1, total_bytes=4)
+    assert isinstance(ev, Progress) and ev.fraction == 0.25
+
+
+def test_zero_total_falls_back_to_the_estimate() -> None:
+    ev = progress(status="downloading", downloaded_bytes=1, total_bytes=0, total_bytes_estimate=4)
+    assert ev == Progress("downloading", 1, 4, total_is_estimate=True)
+
+
+def test_byte_counts_beyond_sqlite_integer_are_unknown() -> None:
+    ev = progress(status="downloading", downloaded_bytes=2**63, total_bytes=1e308)
+    assert ev == Progress("downloading")
+    ev = progress(status="downloading", downloaded_bytes=2**53)
+    assert isinstance(ev, Progress) and ev.downloaded_bytes == 2**53
+
+
+def test_recursion_error_is_a_log_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python 3.12 raises RecursionError for deeply nested JSON; 3.15's limit
+    # depends on the stack, so force it.
+    def deep(_: str) -> object:
+        raise RecursionError
+
+    monkeypatch.setattr(progress_module, "json", type("Json", (), {"loads": staticmethod(deep)}))
+    line = PROGRESS_PREFIX + '{"status": "downloading"}'
+    assert parse(line) == LogLine(line)
+
+
+def test_token_is_not_in_the_repr() -> None:
+    other = StdoutMarkers.new()
+    assert other.token not in repr(other) and MARKERS.token not in repr(MARKERS)
+
+
+# ---- line splitting ----------------------------------------------------------------
+
+
+def read(chunks: list[str]) -> list[str]:
+    reader = LineReader()
+    lines = [line for chunk in chunks for line in reader.feed(chunk)]
+    return lines + reader.close()
+
+
+@pytest.mark.parametrize(
+    ("chunks", "lines"),
+    [
+        (["a\nb\n"], ["a", "b"]),
+        (["a\r\nb"], ["a", "b"]),
+        (["a\r", "\nb\n"], ["a", "b"]),  # "\r\n" split across chunks
+        (["a\r", "\r\nb"], ["a", "", "b"]),
+        (
+            ["[wait] Remaining 00:03   \r[wait] Remaining 00:02   \r", "[youtube] x\n"],
+            ["[wait] Remaining 00:03   ", "[wait] Remaining 00:02   ", "[youtube] x"],
+        ),
+        (["ab", "c", "\nd"], ["abc", "d"]),
+        (["\n"], [""]),
+        ([""], []),
+        (["tail"], ["tail"]),
+    ],
+)
+def test_line_reader_splits_on_every_line_break(chunks: list[str], lines: list[str]) -> None:
+    assert read(chunks) == lines
+
+
+def test_line_reader_bounds_long_lines() -> None:
+    lines = read(["x" * 50_000] * 4 + ["\nnext\n"])
+    assert [len(line) for line in lines] == [MAX_LINE + 1, 4]
+    assert parse(lines[0]) == LogLine("x" * MAX_LINE)
+    reader = LineReader()
+    reader.feed("y" * (MAX_LINE * 3))
+    assert len(reader._buffer) == MAX_LINE + 1  # memory stays bounded
+    assert reader.feed("\n") == ["y" * (MAX_LINE + 1)]

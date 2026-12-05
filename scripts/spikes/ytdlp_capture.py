@@ -13,13 +13,20 @@ the process group, then SIGKILL) to show what a cancelled job leaves behind.
       -v "$PWD/scripts/spikes/ytdlp_capture.py:/capture.py:ro" \\
       -v "$PWD/packages/server/src:/src:ro" -e PYTHONPATH=/src \\
       ghcr.io/boardtape/boardtape:0.1.0a1 python /capture.py NAME URL \\
-      [--cancel SECONDS | --cancel 'after:REGEX' [--delay S]] [--kill-after S] [yt-dlp args...]
+      [--cancel SECONDS | --cancel 'after:REGEX' [--delay S]] [--kill-after S] [--] [yt-dlp args...]
+
+The script's options come right after NAME and URL; the first other argument
+(or ``--``) starts yt-dlp's. ``--cancel after:REGEX`` cancels once a stdout or
+stderr line matches, ``--delay`` seconds later. ``--kill-after`` (default 10 s)
+is how long SIGTERM gets before SIGKILL, and also how long the rest of the
+process group gets to exit before it is killed. ``/out`` must be writable by
+the image's user (uid 1000).
 
 The source mount gives the script this tree's argument builder
 (``StdoutMarkers`` is newer than 0.1.0a1); ``PYTHONPATH`` never reaches yt-dlp,
 whose environment comes from ``subprocess_env``.
 
-Writes ``/out/NAME.jsonl`` (``{"t", "fd", "line"}`` per line) and
+Writes ``/out/NAME.jsonl`` (``{"t", "fd", "line"}`` per line, as they arrive) and
 ``/out/NAME.summary.json`` (exit status, signals sent, files left in the workdir).
 The workdir is listed only once every process of the group has exited (ffmpeg
 may still be finishing a file after yt-dlp exits). NAME is a new directory
@@ -70,101 +77,142 @@ def wait_group(pgid: int, timeout: float, start: float) -> float | None:
     return round(time.monotonic() - start, 3)
 
 
-def main(argv: list[str]) -> int:
+USAGE = (
+    "usage: capture.py NAME URL [--cancel SECONDS | --cancel after:REGEX [--delay S]]"
+    " [--kill-after S] [--] [yt-dlp args...]"
+)
+
+
+def kill_group(pgid: int, sig: signal.Signals) -> bool:
+    """Signal the whole group; False if it is already gone."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def parse(
+    argv: list[str],
+) -> tuple[str, str, float | re.Pattern[str] | None, float, float, list[str]]:
+    """Script options come first; the first other argument starts yt-dlp's."""
+    if len(argv) < 2 or argv[0].startswith("-") or argv[1].startswith("-"):
+        raise SystemExit(USAGE)
     name, url, *rest = argv
     if not re.fullmatch(r"[\w.-]+", name) or name.startswith("."):
         raise SystemExit(f"bad NAME: {name!r}")
-    cancel: str | None = None
-    kill_after = 10.0
-    delay = 0.0
-    extra: list[str] = []
-    args = iter(rest)
-    for arg in args:
-        if arg == "--cancel":
-            cancel = next(args)
-        elif arg == "--kill-after":
-            kill_after = float(next(args))
-        elif arg == "--delay":
-            delay = float(next(args))
-        else:
-            extra.append(arg)
+    cancel: float | re.Pattern[str] | None = None
+    kill_after, delay = 10.0, 0.0
+    try:
+        while rest and rest[0] in ("--cancel", "--kill-after", "--delay"):
+            option, value, *rest = rest
+            if option == "--cancel":
+                cancel = re.compile(value[6:]) if value.startswith("after:") else float(value)
+            elif option == "--kill-after":
+                kill_after = float(value)
+            else:
+                delay = float(value)
+    except (ValueError, re.error) as exc:
+        raise SystemExit(f"{USAGE}\n{exc}") from None
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    if delay and not isinstance(cancel, re.Pattern):
+        raise SystemExit("--delay applies only to --cancel after:REGEX")
+    if kill_after <= 0 or delay < 0 or (isinstance(cancel, float) and cancel < 0):
+        raise SystemExit("times must not be negative (and --kill-after above zero)")
+    return name, url, cancel, kill_after, delay, rest
 
+
+def main(argv: list[str]) -> int:
+    name, url, cancel, kill_after, delay, extra = parse(argv)
+    out = Path("/out")
     work = Path("/data/work") / name
     work.mkdir(parents=True)  # a fresh workdir: nothing to resume
     options = DownloadOptions(pot_base_url=COMPOSE_POT_BASE_URL, extra_args=tuple(extra))
     command = ["yt-dlp", *prepare_download(url, work, options, markers=StdoutMarkers.new())]
     env = subprocess_env(work, os.environ)
+    # A SIGTERM to this script (docker stop) unwinds through the finally below,
+    # which kills yt-dlp's group instead of leaving it running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
-    start = time.monotonic()
-    proc = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",  # an undecodable byte must not stop a pump (and fill the pipe)
-        env=env,
-        cwd=work,
-        start_new_session=True,
-    )
-    lines: list[dict[str, object]] = []
     lock = threading.Lock()
     trigger = threading.Event()
-    pattern = re.compile(cancel[6:]) if cancel and cancel.startswith("after:") else None
-
-    def pump(stream: IO[str], fd: str) -> None:
-        for line in stream:
-            line = line.rstrip("\n")
-            with lock:
-                lines.append({"t": round(time.monotonic() - start, 3), "fd": fd, "line": line})
-            if pattern and pattern.search(line):
-                trigger.set()
-
-    assert proc.stdout is not None and proc.stderr is not None
-    threads = [
-        threading.Thread(target=pump, args=(proc.stdout, "out")),
-        threading.Thread(target=pump, args=(proc.stderr, "err")),
-    ]
-    for thread in threads:
-        thread.start()
+    pattern = cancel if isinstance(cancel, re.Pattern) else None
     signals: list[tuple[str, float]] = []
     triggered = None
-    if cancel:
-        if pattern:
-            while proc.poll() is None and not trigger.wait(0.1):
-                pass
-            triggered = trigger.is_set()
-            time.sleep(delay)
-        else:
-            time.sleep(float(cancel))
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-            signals.append(("TERM", round(time.monotonic() - start, 3)))
-            try:
-                proc.wait(timeout=kill_after)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                signals.append(("KILL", round(time.monotonic() - start, 3)))
-    returncode = proc.wait()
-    # The rest of the group (ffmpeg, deno) got the same signal but may still be
-    # running; list the workdir only once they are gone.
-    # The image's tini (PID 1) reaps orphans; without a reaping PID 1 they stay
-    # zombies, the group never empties, and this reports it as not exited.
-    group_exited_after = wait_group(proc.pid, kill_after, start)
-    if group_exited_after is None:
-        os.killpg(proc.pid, signal.SIGKILL)
-        signals.append(("KILL-group", round(time.monotonic() - start, 3)))
-        wait_group(proc.pid, 5.0, start)
-    for thread in threads:
-        thread.join()
+    # Lines are written as they arrive, so an interrupted run keeps its recording.
+    with open(out / f"{name}.jsonl", "w", encoding="utf-8") as record:
+        start = time.monotonic()
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",  # an undecodable byte must not stop a pump (and fill the pipe)
+            env=env,
+            cwd=work,
+            start_new_session=True,
+        )
 
-    out = Path("/out")
-    with open(out / f"{name}.jsonl", "w", encoding="utf-8") as fh:
-        for record in lines:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    left = sorted(
-        str(path.relative_to(work)) + ("/" if path.is_dir() else f" ({path.stat().st_size})")
-        for path in work.rglob("*")
-    )
+        def pump(stream: IO[str], fd: str) -> None:
+            for line in stream:
+                line = line.rstrip("\n")
+                entry = {"t": round(time.monotonic() - start, 3), "fd": fd, "line": line}
+                with lock:
+                    if record.closed:  # gave up waiting for this pump
+                        return
+                    record.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                    record.flush()
+                if pattern and pattern.search(line):
+                    trigger.set()
+
+        assert proc.stdout is not None and proc.stderr is not None
+        threads = [
+            threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
+            threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            if pattern:
+                while proc.poll() is None and not trigger.wait(0.1):
+                    pass
+                triggered = trigger.is_set()
+                time.sleep(delay)
+            elif isinstance(cancel, float):
+                time.sleep(cancel)
+            if cancel is not None and proc.poll() is None:
+                if kill_group(proc.pid, signal.SIGTERM):
+                    signals.append(("TERM", round(time.monotonic() - start, 3)))
+                try:
+                    proc.wait(timeout=kill_after)
+                except subprocess.TimeoutExpired:
+                    if kill_group(proc.pid, signal.SIGKILL):
+                        signals.append(("KILL", round(time.monotonic() - start, 3)))
+            returncode = proc.wait()
+            # The rest of the group (ffmpeg, deno) got the same signal but may still
+            # be running; list the workdir only once they are gone. The image's tini
+            # (PID 1) reaps orphans; without a reaping PID 1 they stay zombies, the
+            # group never empties, and this reports it as not exited.
+            group_exited_after = wait_group(proc.pid, kill_after, start)
+            if group_exited_after is None:
+                if kill_group(proc.pid, signal.SIGKILL):
+                    signals.append(("KILL-group", round(time.monotonic() - start, 3)))
+                wait_group(proc.pid, 5.0, start)
+        finally:
+            # On any way out (an exception, SIGTERM, Ctrl-C) nothing is left running.
+            if group_alive(proc.pid):
+                kill_group(proc.pid, signal.SIGKILL)
+            for thread in threads:
+                thread.join(timeout=5.0)
+            with lock:  # a pump still running stops at its next line
+                record.close()
+
+    left = []
+    for path in sorted(work.rglob("*")):
+        info = path.lstat()  # a dangling symlink has no target to stat
+        suffix = "/" if path.is_dir() and not path.is_symlink() else f" ({info.st_size})"
+        left.append(str(path.relative_to(work)) + suffix)
     summary = {
         "name": name,
         "returncode": returncode,

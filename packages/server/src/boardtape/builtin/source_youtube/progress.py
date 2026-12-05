@@ -13,13 +13,20 @@ two behind the job's own ``StdoutMarkers`` (a random token, shown here as
   ``--print after_move:``;
 - yt-dlp's normal log, ``[component] message``, kept by ``--no-quiet``.
 
-``parse_line`` turns each into a :class:`Progress`, a :class:`FileDone` or a
+A job feeds stdout to a :class:`LineReader`, which splits it on ``\n``, ``\r``
+and ``\r\n`` (``--wait-for-video`` redraws its countdown with ``\r`` only, for
+as long as the wait lasts) and bounds each line to ``MAX_LINE``. ``parse_line``
+turns each line into a :class:`Progress`, a :class:`FileDone` or a
 :class:`LogLine`, and never raises: a malformed marker line becomes a log line.
-The log can hold text from the video (a skipped live stream's title, line
-breaks included), which is why the markers carry a token. A :class:`FileDone`
-still names a path the job must check: it must be the expected file in the job's
-workdir, and a regular file. Only stdout is parsed. yt-dlp writes warnings,
-errors and ``--verbose`` output to stderr, which the job keeps as log text.
+
+The log carries text from outside: the job's URL, a skipped live stream's title
+(line breaks included), playlist titles if ``extra_args`` allows a playlist.
+That is why the markers carry a token, and why a log line's stage is advisory
+and its text must be shown escaped. A :class:`FileDone` still names a path the
+job must check: the expected file in the job's workdir, and a regular file. A
+job given a playlist (``extra_args`` ``--yes-playlist``) can see several. Only
+stdout is parsed. yt-dlp writes warnings, errors and ``--verbose`` output to
+stderr, which the job keeps as log text.
 
 Stage mapping (``LogLine.stage``), from the log line's ``[component]``:
 
@@ -28,7 +35,8 @@ Stage mapping (``LogLine.stage``), from the log line's ``[component]``:
 ``waiting``         ``[download] Sleeping ...`` (``--sleep-interval``) and
                     ``[wait]`` (``--wait-for-video``)
 ``downloading``     ``[download]`` otherwise, and the other downloaders
-                    (``[hlsnative]``, ``[dashsegments]``, ``[ffmpeg]``)
+                    (``[hlsnative]``, ``[dashsegments]``, ``[ffmpeg]``,
+                    ``[youtube_live_chat]``)
 ``post-processing`` the post-processors that run on the downloaded file
                     (``[ExtractAudio]``, ``[FixupM4a]``, ``[Metadata]``, ...)
 ``None``            anything else, including ``[ThumbnailsConvertor]`` and
@@ -39,8 +47,10 @@ Stage mapping (``LogLine.stage``), from the log line's ``[component]``:
 
 Only the download reports a fraction, and it is per download: a job that
 downloads more than one file (an ``extra_args`` format such as ``a+b``) starts
-again from 0. Post-processing has none, so a job shows it as an indeterminate
-step until the file line.
+again from 0. When yt-dlp downloads formats in parallel (``--live-from-start``
+with a ``bv+ba`` format) it prefixes each progress line with ``1:`` or ``2:``;
+those lines aren't parsed, and the job shows no fraction. Post-processing has
+none, so a job shows it as an indeterminate step until the file line.
 
 Recorded output from yt-dlp 2026.11.23 is in
 ``packages/server/tests/fixtures/ytdlp/``.
@@ -58,6 +68,9 @@ from .argv import StdoutMarkers
 
 #: Longer lines are kept as (truncated) log text and never parsed as markers.
 MAX_LINE = 64 * 1024
+#: Largest byte count kept (SQLite's INTEGER); anything above is unknown.
+_MAX_INT = 2**63 - 1
+_BREAK = re.compile(r"\r\n?|\n")
 
 _COMPONENT = re.compile(r"\[([A-Za-z][A-Za-z0-9_:-]*)\] ")
 
@@ -81,7 +94,7 @@ _POST_PROCESSORS = frozenset(
     }
 )
 #: ``[download]`` and the downloaders' ``FD_NAME``s.
-_DOWNLOADERS = frozenset({"download", "hlsnative", "dashsegments", "ffmpeg"})
+_DOWNLOADERS = frozenset({"download", "hlsnative", "dashsegments", "ffmpeg", "youtube_live_chat"})
 #: yt-dlp's progress hook statuses. ``error`` is never formatted with
 #: ``--progress-template``, so it can't reach stdout.
 _STATUSES = frozenset({"downloading", "finished"})
@@ -151,6 +164,46 @@ class LogLine:
 Event = Progress | FileDone | LogLine
 
 
+class LineReader:
+    """Splits yt-dlp's stdout into lines as it arrives, in bounded memory.
+
+    ``feed`` takes decoded chunks of any size and returns the complete lines;
+    ``close`` returns what is left. A line ends at ``\n``, ``\r`` or ``\r\n``,
+    even across chunks. Of a line longer than ``MAX_LINE`` only the first
+    ``MAX_LINE + 1`` characters are kept (``parse_line`` then truncates it).
+    """
+
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._overflow = False  # the current line passed the limit
+        self._after_cr = False  # the last chunk ended in "\r"
+
+    def feed(self, chunk: str) -> list[str]:
+        if self._after_cr and chunk.startswith("\n"):
+            chunk = chunk[1:]  # the "\n" of a "\r\n" split across chunks
+        self._after_cr = chunk.endswith("\r")
+        lines: list[str] = []
+        start = 0
+        for match in _BREAK.finditer(chunk):
+            lines.append(self._take(chunk[start : match.start()]))
+            self._buffer, self._overflow = "", False
+            start = match.end()
+        self._take(chunk[start:], keep=True)
+        return lines
+
+    def close(self) -> list[str]:
+        rest = [self._take("")] if self._buffer or self._overflow else []
+        self._buffer, self._overflow = "", False
+        return rest
+
+    def _take(self, piece: str, *, keep: bool = False) -> str:
+        """Add ``piece`` to the current line, within the limit; return the line."""
+        if not self._overflow:
+            self._buffer += piece[: MAX_LINE + 1 - len(self._buffer)]
+            self._overflow = len(self._buffer) > MAX_LINE
+        return "" if keep else self._buffer
+
+
 def parse_line(line: str, markers: StdoutMarkers) -> Event:
     """Parse one line of yt-dlp's stdout (with or without its line ending).
 
@@ -203,10 +256,10 @@ def _progress(payload: str) -> Progress | None:
     status = data.get("status")
     if not isinstance(status, str) or status not in _STATUSES:  # a list is unhashable
         return None
-    total = _int(data.get("total_bytes"))
+    total = _int(data.get("total_bytes")) or None  # 0 is no total
     estimate = total is None
     if estimate:
-        total = _int(data.get("total_bytes_estimate"))
+        total = _int(data.get("total_bytes_estimate")) or None
     return Progress(
         status=status,
         downloaded_bytes=_int(data.get("downloaded_bytes")),
@@ -235,7 +288,9 @@ def _float(value: object) -> float | None:
 def _int(value: object) -> int | None:
     number = _float(value)
     # total_bytes_estimate is a float ("9963269.42857143").
-    return None if number is None else int(number)
+    if number is None or number > _MAX_INT:
+        return None
+    return int(number)
 
 
 def _clamp(value: float) -> float:

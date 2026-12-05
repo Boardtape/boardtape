@@ -462,6 +462,16 @@ def deno_notices(dockerfile: str, notices: str | None) -> list[str]:
     return errors
 
 
+def sidecar_tag_errors(tag: str, plugin: str | None) -> list[str]:
+    """The sidecar tag is an exact -deno release whose major is the plugin's."""
+    if not SIDECAR_TAG.fullmatch(tag):
+        # No major to compare: report the form alone.
+        return [f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not X.Y.Z-deno@sha256:<digest>"]
+    if plugin and major(tag) != major(plugin):
+        return [f"BGUTIL_IMAGE_TAG {tag} and {PLUGIN} {plugin}: major differs"]
+    return []
+
+
 def main() -> int:
     errors: list[str] = []
     pins = env_file(ROOT / "deploy/versions.env")
@@ -469,10 +479,6 @@ def main() -> int:
     if not tag:
         print("deploy/versions.env: BGUTIL_IMAGE_TAG is missing")
         return 1
-    if not SIDECAR_TAG.fullmatch(tag):
-        errors.append(
-            f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not X.Y.Z-deno@sha256:<digest>"
-        )
 
     # bgutil plugin: pyproject exact pin == uv.lock, and same major as the sidecar.
     server = toml("packages/server/pyproject.toml")["project"]
@@ -486,8 +492,7 @@ def main() -> int:
         errors.append(
             f"uv.lock has {PLUGIN} {plugin}, packages/server/pyproject.toml pins {plugin_pin}"
         )
-    if plugin and major(tag) != major(plugin):
-        errors.append(f"BGUTIL_IMAGE_TAG {tag} and {PLUGIN} {plugin}: major differs")
+    errors += sidecar_tag_errors(tag, plugin)
 
     # Copies of the sidecar tag.
     example = env_file(ROOT / "deploy/compose/.env.example").get("BGUTIL_IMAGE_TAG")

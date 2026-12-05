@@ -25,7 +25,7 @@ Each spike's outcome is recorded in the ADR it informs.
 | # | Spike | ADR | Status |
 |---|---|---|---|
 | 1 | SQLite job leasing with concurrent SSE readers | [0002](adr/0002-job-backend-and-sqlite.md#phase-0-spike-sqlite-leasing-and-sse) | done (2026-12-05) |
-| 2 | yt-dlp subprocess progress parsing | [0005](adr/0005-ytdlp-lifecycle.md#phase-0-spike-progress-parsing) | done (2026-12-05) |
+| 2 | yt-dlp subprocess progress parsing | [0005](adr/0005-ytdlp-lifecycle.md#phase-0-spike-progress-parsing) | done (2026-12-05); the cancellation criterion failed and is replaced by rules for the job |
 | 3 | Music Assistant `music/sync` and provider ID discovery | [0001](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync) | pending |
 | 4 | Bookmarklet hand-off in Chrome, Safari and Firefox | [0004](adr/0004-bookmarklet-handoff.md#phase-0-spike-three-browsers) | pending |
 | 5 | Renditions on arm64 | [0001](adr/0001-architecture.md#phase-0-spike-arm64-renditions) | done on Apple silicon (2026-12-05); Raspberry Pi 5 not measured |

@@ -11,8 +11,9 @@ Pillow:
       ghcr.io/boardtape/boardtape:0.1.0a1 python /bench.py /data/run
 
 Generates a 2-hour 128 kbit/s AAC file (a sine tone), embeds 40 chapters,
-checks them with ffprobe, writes them again (a no-op), sets tags, checks that
-the chapters survived, and normalises a 1920x1080 artwork. Prints one JSON line
+checks the duration and the chapters (start, end, title) with ffprobe, writes
+them again (a no-op), sets tags, checks that the chapters survived, and
+normalises a 1920x1080 artwork. Prints one JSON line
 and exits 1 if a check failed. Writing the chapters again is given the probed
 chapters, so it times the comparison that makes it a no-op. Run it in a
 throwaway container: it leaves the 116 MB set behind.
@@ -74,8 +75,11 @@ def main(argv: list[str]) -> int:
     probed = probe(audio)
     timed(results, "probe_s", start)
     results["duration_s"] = round(probed.duration, 2)
+    results["duration_ok"] = abs(probed.duration - DURATION_S) < 1.0
     results["chapters_ok"] = len(probed.chapters) == CHAPTERS and all(
-        abs(got.start - want.start) < 0.01 and got.title == want.title
+        abs(got.start - want.start) < 0.01
+        and abs(got.end - want.end) < 0.01
+        and got.title == want.title
         for got, want in zip(probed.chapters, chapters, strict=True)
     )
 
@@ -103,6 +107,7 @@ def main(argv: list[str]) -> int:
     print(json.dumps(results, ensure_ascii=False))
     ok = (
         results["remux_changed"] is True
+        and results["duration_ok"] is True
         and results["chapters_ok"] is True
         and results["remux_again_changed"] is False
         and results["tags_changed"] is True

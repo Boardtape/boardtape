@@ -7,6 +7,7 @@
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -343,7 +344,6 @@ def test_an_interrupted_copy_leaves_no_partial(
 def test_a_failed_replace_removes_the_partial(
     tmp_path: Path, secret_cookies: Path, monkeypatch: pytest.MonkeyPatch
 ):
-
     import errno
 
     def refuse(src, dst):
@@ -381,3 +381,32 @@ def test_a_stale_partial_of_any_kind_does_not_break_the_retry(tmp_path: Path, se
     copy = install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
     assert copy is not None and copy.read_bytes() == secret_cookies.read_bytes()
     assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("build", [download_argv, prepare_download])
+def test_workdir_must_be_absolute(build) -> None:
+    # yt-dlp would print the finished file relative to it, and the parser wants
+    # an absolute path, so the job would never see its file.
+    with pytest.raises(ValueError, match="absolute"):
+        build(URL, Path("job"), markers=MARKERS)
+
+
+def test_yt_dlp_keeps_the_marker_templates_intact() -> None:
+    """yt-dlp's option and template parsing leaves both markers as built."""
+    import yt_dlp
+
+    from boardtape.builtin.source_youtube.progress import FileDone, Progress, parse_line
+
+    opts: Any = yt_dlp.parse_options(download_argv(URL, WORK, markers=MARKERS)).ydl_opts
+    progress_template = opts["progress_template"]["download"]
+    (file_template,) = opts["forceprint"]["after_move"]
+    assert progress_template == f"[boardtape:progress:{MARKERS.token}] %(progress)j"
+    assert file_template == f"[boardtape:file:{MARKERS.token}] %(filepath)s"
+    ydl: Any
+    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        line = ydl.evaluate_outtmpl(
+            progress_template, {"progress": {"status": "downloading", "downloaded_bytes": 1}}
+        )
+        assert parse_line(line, MARKERS) == Progress("downloading", 1)
+        line = ydl.evaluate_outtmpl(file_template, {"filepath": "/work/job-1/a%(b)s.m4a"})
+        assert parse_line(line, MARKERS) == FileDone("/work/job-1/a%(b)s.m4a")

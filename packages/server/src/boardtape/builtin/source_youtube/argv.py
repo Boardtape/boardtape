@@ -74,14 +74,15 @@ import secrets
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from boardtape_sdk.errors import PluginError
 
 #: 141 (256k AAC) needs Premium cookies; without them yt-dlp picks the best
-#: remaining stream (140 AAC, else Opus, transcoded to m4a).
+#: remaining m4a stream, else Opus (transcoded to m4a). The best m4a can be
+#: AAC 5.1 (258) rather than stereo 140: see ADR-0006, "Audio format".
 FORMAT_CHAIN = "141/bestaudio[ext=m4a]/bestaudio"
 MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 #: Right for a bare-metal install with the bgutil server on the same host. In a
@@ -103,7 +104,7 @@ class StdoutMarkers:
     nothing outside the job knows, and parses stdout with the same object.
     """
 
-    token: str
+    token: str = field(repr=False)
 
     def __post_init__(self) -> None:
         if not _TOKEN.fullmatch(self.token):
@@ -478,6 +479,11 @@ def _remove_legacy_partial(target: Path) -> None:
         target.with_name(target.name + ".partial").unlink(missing_ok=True)
 
 
+def _check_workdir(workdir: Path) -> None:
+    if not workdir.is_absolute():
+        raise ValueError(f"workdir must be an absolute path, not {str(workdir)!r}")
+
+
 def download_argv(
     url: str,
     workdir: Path,
@@ -489,13 +495,15 @@ def download_argv(
     """Arguments (without the executable) to download one item into ``workdir``.
 
     ``markers`` are the job's own (``StdoutMarkers.new()``); parse the output
-    with the same object.
+    with the same object. ``workdir`` must be absolute: yt-dlp prints the
+    finished file relative to it otherwise, and the parser wants an absolute path.
 
     ``cookie_file`` is what :func:`install_cookies` returned. With cookies
     configured it must be the job's copy and exist, else this raises
     ``PluginError("youtube.cookies_invalid")`` rather than build arguments that
     yt-dlp would run cookie-free.
     """
+    _check_workdir(workdir)
     options = options or DownloadOptions()
     args = [
         "--ignore-config",
@@ -568,6 +576,7 @@ def prepare_download(
     markers: StdoutMarkers,
 ) -> list[str]:
     """``install_cookies`` then ``download_argv``: what a download job runs."""
+    _check_workdir(workdir)
     options = options or DownloadOptions()
     cookie_file = install_cookies(options, workdir)
     return download_argv(url, workdir, options, markers=markers, cookie_file=cookie_file)

@@ -116,7 +116,7 @@ Leave `--autogenerate` off for an empty revision, and add `import sqlalchemy as 
 
 ## Golden files
 
-`packages/server/tests/golden/*.cue` are reference outputs ported byte-for-byte from the prototype. Change one only when the output format changes on purpose:
+`packages/server/tests/golden/*.cue` are reference outputs. They match the prototype's byte for byte apart from the `REM COMMENT` generator line, which is fixed to `boardtape` so releases don't change them. Change one only when the output format changes on purpose:
 
 1. Regenerate them:
 

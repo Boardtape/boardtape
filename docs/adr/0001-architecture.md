@@ -55,7 +55,7 @@ These modules move from the prototype at commit `fa49c5b`, with attribution in `
 - the yt-dlp argument builder (`source_youtube/argv.py`);
 - the bookmarklet extractor.
 
-The golden CUE files stay **byte-identical**: rendered with the prototype's generator string, the new renderer reproduces them exactly. Only the `REM COMMENT` line differs by default.
+The port is proven by the golden CUE files. The bootstrap commit reproduces the prototype's goldens **byte for byte**, rendered with its generator string. A later commit regenerates them with a fixed `boardtape` generator line, and that line is the only difference.
 
 ### Storage invariant
 

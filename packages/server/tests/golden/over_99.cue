@@ -1,5 +1,5 @@
 REM GENRE "DJ Set"
-REM COMMENT "superset 0.1.0"
+REM COMMENT "boardtape"
 REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticf6.html"
 REM YOUTUBE_ID SyntheticF6
 PERFORMER "DJ Speedrun"

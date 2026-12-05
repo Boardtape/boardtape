@@ -4,8 +4,9 @@
 
 """CUE rendering, compared against golden files.
 
-The goldens are byte-identical copies from the prototype (commit fa49c5b), so they
-carry its generator line; the renderer reproduces them when given that generator.
+The port was proven against the prototype's goldens (commit fa49c5b): the first
+Boardtape commit renders them byte for byte. The goldens now carry a fixed,
+version-free generator line, so a release doesn't touch them.
 
 Regenerate goldens after an intentional format change with:
     UPDATE_GOLDEN=1 uv run pytest packages/server/tests/test_render.py
@@ -28,7 +29,8 @@ HERE = Path(__file__).parent
 TRACKLISTS = HERE / "fixtures" / "tracklists"
 GOLDEN = HERE / "golden"
 
-PROTOTYPE_GENERATOR = "superset 0.1.0"
+#: Fixed so the goldens don't change with every version bump.
+GOLDEN_GENERATOR = "boardtape"
 
 CASES = [
     ("long_set.json", 10020, 99),
@@ -41,7 +43,7 @@ CASES = [
 INDEX_RE = re.compile(r"^    INDEX 01 (\d{2,}):([0-5]\d):([0-6]\d|7[0-4])$")
 
 
-def _render(fixture, duration, max_tracks, generator=PROTOTYPE_GENERATOR):
+def _render(fixture, duration, max_tracks, generator=GOLDEN_GENERATOR):
     c = load_tracklist(TRACKLISTS / fixture)
     assert c.recording is not None
     plan = plan_chapters(group_entries(c.entries, c.times), duration, max_tracks)
@@ -125,10 +127,10 @@ def test_cue_quote():
 
 
 def test_default_generator_is_boardtape():
-    prototype = _render("mashups.json", 4300, 99).splitlines()
+    golden = _render("mashups.json", 4300, 99).splitlines()
     current = _render("mashups.json", 4300, 99, generator=CueHeader("", "").generator).splitlines()
     assert current[1] == f'REM COMMENT "boardtape {__version__}"'
-    assert [i for i, (a, b) in enumerate(zip(prototype, current, strict=True)) if a != b] == [1]
+    assert [i for i, (a, b) in enumerate(zip(golden, current, strict=True)) if a != b] == [1]
 
 
 def test_file_basename_is_passed_in():

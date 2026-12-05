@@ -1,5 +1,5 @@
 REM GENRE "DJ Set"
-REM COMMENT "superset 0.1.0"
+REM COMMENT "boardtape"
 REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticb2.html"
 REM YOUTUBE_ID SyntheticB2
 PERFORMER "DJ Mashup Placeholder"

@@ -40,7 +40,7 @@ Some of these settings can only be made once the repository exists, but all of t
 
 - [ ] **Private vulnerability reporting.** Turn on *Private vulnerability reporting* in the repository's security settings. [SECURITY.md](../SECURITY.md) and the issue templates' "Security vulnerability" link both send reporters there.
 - [ ] **Content reports reach maintainers.** [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) tells people to use GitHub's "Report content" option. Check that maintainers are notified of those reports, and of advisories marked "Code of Conduct".
-- [ ] **The `ghcr`, `ghcr-weekly`, `pypi` and `pypi-sdk` environments exist, with their rules, before the first `v*` tag.** GitHub creates an environment that a workflow references but that doesn't exist yet, and creates it *unprotected*. PyPI's pending publishers match only on the workflow and the environment name, so an unprotected environment would publish with no review, and an unprotected `ghcr` would push images with none. Set them up as described below.
+- [ ] **The `ghcr`, `ghcr-weekly`, `pypi` and `pypi-sdk` environments exist, with their rules, before the first `v*` tag.** GitHub creates an environment that a workflow references but that doesn't exist yet, and creates it *unprotected*. PyPI's trusted publishers match only on the workflow and the environment name, so an unprotected environment would publish with no review, and an unprotected `ghcr` would push images with none. Set them up as described below.
 - [ ] **Web commits are signed off.** Turn on **Settings → General → Require contributors to sign off on web-based commits**. Without it, a commit made in the GitHub web UI has no `Signed-off-by` trailer and fails the DCO check.
 - [ ] **Dependabot pull requests stay off.** Dependabot's security-update pull requests are never signed off, so they always fail the DCO check. Leave Dependabot security updates and version updates off; Renovate is the update bot. Dependabot *alerts* are fine.
 - [ ] **The GHCR package is public.** It starts private. Make it public after the first image push (see below).
@@ -55,20 +55,20 @@ Some of these settings can only be made once the repository exists, but all of t
 - **Required reviewers.** On those three, add maintainers as required reviewers, and turn on *Prevent self-review* if there is more than one maintainer. This is required, not optional: the tag rule only checks the tag's name, so the reviewer is the last check that the run is a real release.
 - **Weekly environment.** Create `ghcr-weekly` with a deployment rule that allows only the branch `main`, and no reviewers, so the scheduled rebuild is never held up. Only the weekly rebuild's pushing jobs use it.
 - **Squash merges keep sign-offs.** Set the squash-merge default commit message to *Default to commit messages* or *Pull request title and commit details*. The DCO check runs on pull requests only (see [CONTRIBUTING.md](../CONTRIBUTING.md#developer-certificate-of-origin)).
-- **GHCR package.** After the first image push, open the `boardtape` package under the organization's **Packages** tab. Set its visibility to **public** (GHCR packages start private), and check that it's linked to `Boardtape/boardtape`. The image's `org.opencontainers.image.source` label normally links it; if not, use *Connect repository*.
+- **GHCR package.** After the first image push, open the `boardtape` package under the organization's **Packages** tab. Set its visibility to **public** (GHCR packages start private), and check that it's linked to `Boardtape/boardtape`. If *Public* is greyed out ("Setting is disabled by organization administrators"), an organization owner must first tick **Public** under the organization's **Settings → Packages → Package creation**. The image's `org.opencontainers.image.source` label normally links it; if not, use *Connect repository*.
 
-## PyPI pending publishers
+## PyPI trusted publishers
 
-`boardtape` and `boardtape-sdk` have **pending trusted publishers** on PyPI:
+`boardtape` and `boardtape-sdk` were claimed on PyPI by the first release, `v0.1.0a1`, through pending trusted publishers. Each project now has one trusted publisher:
 
 | Package | Workflow | Environment |
 |---|---|---|
 | `boardtape` | `release.yml` | `pypi` |
 | `boardtape-sdk` | `release.yml` | `pypi-sdk` |
 
-A pending publisher **does not reserve the name**. It only lets the first upload from that workflow and environment create the project, and then turns into a normal trusted publisher. Until that upload, anyone can register the name on PyPI first, and the pending publisher is then invalidated.
+PyPI matches a publisher on the repository, the workflow and the environment, and then only lets it upload to the project it belongs to. So each environment must belong to exactly one project. If a publish job fails with `400 Non-user identities cannot create new projects`, PyPI accepted the job's identity but the matching publisher names a different project: compare the publishers on PyPI with the table above, fix them, and use **Re-run failed jobs**.
 
-We accept that risk rather than publish empty placeholder packages. To keep the window short, we plan to publish the first pre-release, `v0.1.0a1`, as soon as CI is green on `main`.
+A new package published from this repository needs its own environment and its own pending publisher, registered under the package's exact name. A pending publisher does not reserve the name; only the first upload does.
 
 ## `:latest` and the weekly rebuild
 

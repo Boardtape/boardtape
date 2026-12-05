@@ -113,7 +113,7 @@ CI never contacts YouTube or 1001tracklists.
 
 `image` builds and pushes the multi-arch image as `:<version>`; it never touches `:latest`. The `latest` job (`latest.yml`) moves `:latest`, and it's the only job in the `ghcr-latest` concurrency group, which it shares with the weekly rebuild. It runs beside the publish jobs, not before them, so a failed or cancelled `:latest` move never holds up PyPI.
 
-Both PyPI projects have **pending trusted publishers**. A pending publisher doesn't reserve the name: until the first upload, anyone can register it, and the pending publisher is then invalidated. We accept that risk rather than publish empty placeholder packages, and plan an early `v0.1.0a1` pre-release once CI is green. See [releasing](../releasing.md#pypi-pending-publishers).
+Both PyPI projects have **pending trusted publishers**. A pending publisher doesn't reserve the name: until the first upload, anyone can register it, and the pending publisher is then invalidated. We accept that risk rather than publish empty placeholder packages, and plan an early `v0.1.0a1` pre-release once CI is green. That release claimed both names on 2026-12-05. See [releasing](../releasing.md#pypi-trusted-publishers).
 
 ## Consequences
 

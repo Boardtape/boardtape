@@ -1,3 +1,5 @@
+![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live archive" between audio waveforms, above the tagline "Own your live sets. Not nameless MP3s."](https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png)
+
 # boardtape
 
 This is the [Boardtape](https://github.com/Boardtape/boardtape) server. It will hold the API, job runner, renditions, storage, CLI and the first-party plugins; in Phase 0 it serves a health check and a placeholder page. The [project README](https://github.com/Boardtape/boardtape/blob/main/README.md) covers installation and usage.

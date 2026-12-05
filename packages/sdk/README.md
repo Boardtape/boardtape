@@ -1,3 +1,5 @@
+![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live archive" between audio waveforms, above the tagline "Own your live sets. Not nameless MP3s."](https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png)
+
 # boardtape-sdk
 
 This is the plugin SDK for [Boardtape](https://github.com/Boardtape/boardtape).

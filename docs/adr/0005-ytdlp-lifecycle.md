@@ -29,7 +29,10 @@ The argument list comes from `boardtape.builtin.source_youtube.argv.download_arg
 - send traffic to other hosts or weaken TLS: proxies, SponsorBlock, a forced or other extractor;
 - print to stdout, where they could forge Boardtape's marker lines: `--print`/`-O`, `--progress-template`, `--get-*`, `--dump-json`, `--list-*`;
 - put secrets in the job log: `--print-traffic`, `--dump-pages`;
-- rewrite yt-dlp's internal fields, which can move files anywhere: `--parse-metadata`, `--replace-in-metadata`, `--metadata-from-title`.
+- rewrite yt-dlp's internal fields, which can move files anywhere: `--parse-metadata`, `--replace-in-metadata`, `--metadata-from-title`;
+- undo what the job relies on: `--no-match-filters` (drops the filter that skips live streams and premieres) and `--encoding` (the builder passes `--encoding utf-8`, which the progress parser reads, whatever the host's locale).
+
+`--match-filters` is allowed, but not as given. yt-dlp downloads a video that passes *any* of its `--match-filters`, so a user's filter next to the builder's would let a live stream through. `split_match_filters` takes each one out of `extra_args`, and `match_filter_args` writes it back as `!is_live & live_status!=is_upcoming & <filter>`: within one filter, `&` means all of them. A filter of `-` (yt-dlp asks on stdin before each download) or an empty one is refused.
 
 `--extractor-args` is allowed only for the `youtube` and `youtubetab` keys (`ALLOWED_EXTRACTOR_ARG_KEYS`). Within them, `DENIED_EXTRACTOR_ARGS` refuses `youtube:innertube_host`, which would send every API call to another host, and `youtube:pot_trace` and `youtube:jsc_trace`, which write PO-token and challenge-solver debug output into the job log. Every `youtubepot-*`, `youtubejsc-*`, `youtube-ejs` and `generic` key is refused, so the PO-token sidecar's URL can only be set through the plugin's `pot_base_url` setting.
 

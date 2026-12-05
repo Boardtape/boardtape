@@ -39,7 +39,7 @@ REVIEWED_ALLOWED_OPTIONS = _names(
     --xff --geo-bypass --no-geo-bypass --geo-bypass-country --geo-bypass-ip-block
     --playlist-start --playlist-end --playlist-items --match-title --reject-title
     --min-filesize --max-filesize --date --datebefore --dateafter --min-views --max-views
-    --match-filters --no-match-filters --break-match-filters --no-break-match-filters
+    --match-filters --break-match-filters --no-break-match-filters
     --no-playlist --yes-playlist --age-limit --no-download-archive --max-downloads
     --break-on-existing --no-break-on-existing --break-on-reject --break-per-input
     --no-break-per-input --skip-playlist-after-errors
@@ -63,7 +63,7 @@ REVIEWED_ALLOWED_OPTIONS = _names(
     --quiet --no-quiet --no-warnings --simulate --no-simulate --ignore-no-formats-error
     --no-ignore-no-formats-error --skip-download --force-write-archive --newline
     --no-progress --progress --console-title --progress-delta --verbose
-    --encoding --user-agent --referer --add-headers --sleep-requests --sleep-interval
+    --user-agent --referer --add-headers --sleep-requests --sleep-interval
     --max-sleep-interval --sleep-subtitles
     --format --format-sort --format-sort-reset --format-sort-force
     --no-format-sort-force --video-multistreams --no-video-multistreams

@@ -15,10 +15,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Four of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002 and ADR-0005, and the Phase 1 work they found is in ADR-0006.
 - `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
 - `download_argv` and `prepare_download` refuse a relative workdir.
+- The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
 
 ### Security
 
 - The yt-dlp argument builder takes a per-job `StdoutMarkers`: the `[boardtape:progress]` and `[boardtape:file]` lines now carry a random token. yt-dlp prints a skipped live stream's raw title on stdout, so a title with a line break could otherwise have posed as the finished-file line. `download_argv` and `prepare_download` now require `markers=`. The token is left out of the object's `repr`, so it doesn't end up in logs.
+- `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) is refused.
 
 ## [0.1.0a1] - 2026-12-05
 

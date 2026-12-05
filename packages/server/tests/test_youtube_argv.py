@@ -20,7 +20,9 @@ from boardtape.builtin.source_youtube.argv import (
     cookie_copy_path,
     download_argv,
     install_cookies,
+    match_filter_args,
     prepare_download,
+    split_match_filters,
 )
 from boardtape_sdk.errors import PluginError
 
@@ -410,3 +412,95 @@ def test_yt_dlp_keeps_the_marker_templates_intact() -> None:
         assert parse_line(line, MARKERS) == Progress("downloading", 1)
         line = ydl.evaluate_outtmpl(file_template, {"filepath": "/work/job-1/a%(b)s.m4a"})
         assert parse_line(line, MARKERS) == FileDone("/work/job-1/a%(b)s.m4a")
+
+
+def _match_filter(extra_args: tuple[str, ...] = ()) -> Any:
+    """The match filter function yt-dlp builds from the job's arguments."""
+    import yt_dlp
+
+    options = DownloadOptions(extra_args=extra_args)
+    argv = download_argv(URL, WORK, options, markers=MARKERS)
+    opts: Any = yt_dlp.parse_options(argv).ydl_opts
+    return opts["match_filter"]
+
+
+def _video(title: str, live_status: str, duration: int | None = None) -> dict[str, Any]:
+    return {
+        "id": "SyntheticA1",
+        "title": title,
+        "is_live": live_status == "is_live",
+        "live_status": live_status,
+        "duration": duration,
+    }
+
+
+def test_live_streams_and_premieres_are_skipped() -> None:
+    match = _match_filter()
+    assert match(_video("Set", "not_live", 3600)) is None
+    assert match(_video("Set", "was_live", 3600)) is None
+    assert match(_video("Set", "is_live")) is not None
+    assert match(_video("Set", "is_upcoming")) is not None
+
+
+def test_user_match_filters_cannot_let_a_live_stream_through() -> None:
+    """yt-dlp ORs its --match-filters: each user filter carries the live filter."""
+    match = _match_filter(("--match-filters", "duration>3600", "--match-filters", "title~=Boiler"))
+    assert match(_video("Boiler Room", "not_live", 600)) is None  # the second filter
+    assert match(_video("Long set", "not_live", 7200)) is None  # the first filter
+    assert match(_video("Short set", "not_live", 600)) is not None  # neither
+    assert match(_video("Boiler Room", "is_live")) is not None
+    assert match(_video("Boiler Room", "is_upcoming", 7200)) is not None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("--match-filters", "title~=Boiler"),
+        ("--match-filters=title~=Boiler",),
+        ("--match-filter", "title~=Boiler"),  # an optparse abbreviation
+    ],
+)
+def test_match_filters_are_taken_out_however_spelled(extra: tuple[str, ...]) -> None:
+    rest, filters = split_match_filters(("--limit-rate", "1M", *extra, "--no-mtime"))
+    assert rest == ("--limit-rate", "1M", "--no-mtime")
+    assert filters == ("title~=Boiler",)
+    argv = download_argv(URL, WORK, DownloadOptions(extra_args=extra), markers=MARKERS)
+    assert argv.count("--match-filters") == 1
+    assert _value_after(argv, "--match-filters").endswith(" & title~=Boiler")
+    assert not any(arg.startswith("--match-filter") and arg != "--match-filters" for arg in argv)
+
+
+def test_match_filter_args() -> None:
+    assert match_filter_args() == ["--match-filters", "!is_live & live_status!=is_upcoming"]
+    assert match_filter_args(["a", "b"]) == [
+        "--match-filters",
+        "!is_live & live_status!=is_upcoming & a",
+        "--match-filters",
+        "!is_live & live_status!=is_upcoming & b",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (("--no-match-filters",), "--no-match-filters is not allowed"),
+        (("--no-match-filter",), "is not allowed"),  # abbreviated
+        (("--match-filters", "-"), "ask before each download"),
+        (("--match-filters", " - "), "ask before each download"),
+        (("--match-filters=",), "empty --match-filters"),
+        (("--match-filters", "  "), "empty --match-filters"),
+        (("--encoding", "utf-16"), "--encoding is not allowed"),
+        (("--encoding=latin-1",), "--encoding is not allowed"),
+    ],
+)
+def test_options_that_undo_the_job_are_refused(extra: tuple[str, ...], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        DownloadOptions(extra_args=extra)
+
+
+def test_output_is_utf8_whatever_the_locale() -> None:
+    import yt_dlp
+
+    argv = download_argv(URL, WORK, markers=MARKERS)
+    opts: Any = yt_dlp.parse_options(argv).ydl_opts
+    assert opts["encoding"] == "utf-8"

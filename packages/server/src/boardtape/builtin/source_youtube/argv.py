@@ -39,7 +39,12 @@ silently.
   the mapping yt-dlp's parser builds (keys lower-cased, every occurrence), so
   ``youtubepot-*`` (PO-token providers: the bgutil script provider runs a
   script from any ``server_home``, the HTTP provider talks to any
-  ``base_url``), ``youtubejsc-*``, ``youtube-ejs`` and ``generic`` are refused.
+  ``base_url``), ``youtubejsc-*``, ``youtube-ejs`` and ``generic`` are refused;
+- ``--match-filters`` is taken out of ``extra_args`` and combined with the
+  builder's live/upcoming filter (``match_filter_args``): yt-dlp downloads a
+  video that passes *any* of its ``--match-filters``, so a filter passed as it
+  is would let a live stream through. Not ``-`` (an interactive prompt) and
+  not empty.
 
 Denied are options that run programs or load code, read or write files outside
 the workdir, load config, change where output or the cookie jar goes (or drop
@@ -47,9 +52,12 @@ the configured cookies), send traffic to other hosts (proxies, SponsorBlock, a
 forced generic extractor) or weaken TLS; options that write text to stdout,
 where it could mimic the job's marker lines (``--print``,
 ``--progress-template``, ``--get-*``, ``--dump-json``, ``--list-*``), or put
-secrets in the job log (``--print-traffic``, ``--dump-pages``); and options
+secrets in the job log (``--print-traffic``, ``--dump-pages``); options
 that rewrite yt-dlp's internal fields (``--parse-metadata`` can set
-``__finaldir`` or ``filepath``, moving files anywhere).
+``__finaldir`` or ``filepath``, moving files anywhere); and options that undo
+what the job relies on: ``--no-match-filters`` (drops the live/upcoming
+filter) and ``--encoding`` (the builder passes ``--encoding utf-8``, which the
+parser reads, whatever the host's locale).
 
 The builder also switches off the bgutil *script* PO-token providers (see
 ``SCRIPT_POT_DISABLED_HOME``): only the HTTP sidecar provider mints tokens.
@@ -226,6 +234,12 @@ DENIED_OPTIONS = frozenset(
         # secrets in the job log (request headers with cookies, raw pages)
         "--print-traffic",
         "--dump-pages",
+        # undo what the job relies on: the live/upcoming filter (extra
+        # --match-filters are combined with it instead, see match_filter_args)
+        # and UTF-8 output, which the parser reads (the builder passes
+        # --encoding utf-8)
+        "--no-match-filters",
+        "--encoding",
         # print and exit
         "--help",
         "--version",
@@ -277,7 +291,7 @@ def _option_names(option: Any) -> frozenset[str]:
     return frozenset(option._long_opts) | frozenset(option._short_opts)
 
 
-def _guard(option: Any) -> Callable[..., Any]:
+def _guard(option: Any, seen: list[tuple[str, object]]) -> Callable[..., Any]:
     process = option.process
 
     def guarded(opt: str, value: object, values: object, parser: object) -> Any:
@@ -286,6 +300,7 @@ def _guard(option: Any) -> Callable[..., Any]:
         result = process(opt, value, values, parser)
         if option.dest == "extractor_args":
             _check_extractor_args(opt, getattr(values, "extractor_args", None))
+        seen.append((option.dest, value))
         return result
 
     return guarded
@@ -313,16 +328,31 @@ def check_extra_args(args: Sequence[str]) -> None:
     ``--version`` never takes effect, even during the check. Nothing is read
     from disk: config files are only loaded by ``parseOpts``, not the parser.
     """
+    split_match_filters(args)
+
+
+def split_match_filters(args: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Check ``args`` (see ``check_extra_args``) and take out their match filters.
+
+    Returns the other arguments, as given, and the ``--match-filters`` values in
+    order, however each was spelled (``--match-filter``, ``--match-filters=F``,
+    an abbreviation). The builder combines them with its own filter
+    (``match_filter_args``).
+    """
     import optparse
 
     from yt_dlp.options import create_parser  # slow import: only when needed
 
     parser = create_parser()
+    seen: list[tuple[str, object]] = []
     for option in parser._get_all_options():
-        option.process = _guard(option)
+        option.process = _guard(option, seen)
+    args = tuple(args)
     rargs = list(args)
     values = parser.get_default_values()
     parser.rargs, parser.largs, parser.values = rargs, [], values
+    kept: list[str] = []
+    filters: list[str] = []
     try:
         while rargs:
             arg = rargs[0]
@@ -333,10 +363,26 @@ def check_extra_args(args: Sequence[str]) -> None:
                     f"positional argument {arg!r} is not allowed in extra_args"
                     " (options only: Boardtape adds the URL itself)"
                 )
+            start = len(args) - len(rargs)
+            seen.clear()
             if arg.startswith("--"):
                 parser._process_long_opt(rargs, values)
             else:
                 parser._process_short_opts(rargs, values)
+            step = args[start : len(args) - len(rargs)]
+            found = [value for dest, value in seen if dest == "match_filter"]
+            if not found:
+                kept.extend(step)
+                continue
+            if len(seen) != 1 or not isinstance(found[0], str):
+                raise _Denied(f"{arg!r}: give --match-filters on its own in extra_args")
+            if not found[0].strip():
+                raise _Denied("an empty --match-filters is not allowed in extra_args")
+            if found[0].strip() == "-":
+                raise _Denied(
+                    "--match-filters - (ask before each download) is not allowed in extra_args"
+                )
+            filters.append(found[0])
     except _Denied:
         raise
     except optparse.OptParseError as exc:
@@ -344,6 +390,20 @@ def check_extra_args(args: Sequence[str]) -> None:
         detail = (str(exc).strip().splitlines() or [type(exc).__name__])[-1]
         detail = detail.split("error: ", 1)[-1]
         raise ValueError(f"extra_args rejected by yt-dlp: {detail}") from None
+    return tuple(kept), tuple(filters)
+
+
+def match_filter_args(user_filters: Sequence[str] = ()) -> list[str]:
+    """``--match-filters`` arguments that always skip live streams and premieres.
+
+    yt-dlp downloads a video that passes any one of its ``--match-filters``, and
+    within one filter ``&`` means all of its conditions (there is no "or").
+    So each user filter gets ``MATCH_FILTER`` in front: the video must be
+    neither live nor upcoming, and pass at least one of the user's filters.
+    """
+    if not user_filters:
+        return ["--match-filters", MATCH_FILTER]
+    return [arg for f in user_filters for arg in ("--match-filters", f"{MATCH_FILTER} & {f}")]
 
 
 def validate_extra_args(extra_args: object) -> tuple[str, ...]:
@@ -505,8 +565,12 @@ def download_argv(
     """
     _check_workdir(workdir)
     options = options or DownloadOptions()
+    extra, user_filters = split_match_filters(validate_extra_args(options.extra_args))
     args = [
         "--ignore-config",
+        # the parser reads UTF-8, whatever the host's locale
+        "--encoding",
+        "utf-8",
         "--extractor-args",
         pot_extractor_arg(options.pot_base_url),
         "--extractor-args",
@@ -539,8 +603,7 @@ def download_argv(
         "--write-thumbnail",
         "--convert-thumbnails",
         "jpg",
-        "--match-filters",
-        MATCH_FILTER,
+        *match_filter_args(user_filters),
         "--no-overwrites",
         "--continue",
         "--no-playlist",
@@ -563,7 +626,7 @@ def download_argv(
         args.append("--simulate")
     if options.verbose:
         args.append("--verbose")
-    args += validate_extra_args(options.extra_args)
+    args += extra
     args += ["--", url]
     return args
 

@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node
+node_modules/
+web/dist/
+clients/bookmarklet/dist/
+*.tsbuildinfo
+
+# Web UI copied into the server package at build time (release.yml, Dockerfile)
+packages/server/src/boardtape/web/
+
+# Local runtime data and secrets: never commit. Compose resolves ./data and
+# ./library next to compose.yaml, i.e. under deploy/compose/.
+/data/
+/library/
+deploy/compose/data/
+deploy/compose/library/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+*.env
+*.local
+!deploy/versions.env
+!deploy/compose/.env.example
+cookies*.txt
+*.pem
+*.key
+config.yaml
+!docs/**/config.yaml
+
+# Media
+*.m4a
+*.mp3
+*.flac
+*.opus
+*.webm
+*.part
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

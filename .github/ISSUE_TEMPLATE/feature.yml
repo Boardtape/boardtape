@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Feature request
+description: Suggest an improvement to Boardtape itself.
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How could Boardtape solve it? Mention the API, UI or CLI parts it touches.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

@@ -1,0 +1,34 @@
+Boardtape
+Copyright 2026 The Boardtape contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See LICENSE.
+
+Derived code
+------------
+
+Portions of boardtape_sdk.timecode, boardtape_sdk.text, boardtape.chapters,
+boardtape.renditions, boardtape.media, boardtape.storage.atomic and the
+bookmarklet extractor are derived from superset (private prototype, commit
+fa49c5b), contributed and relicensed under AGPL-3.0-or-later by its copyright
+holder.
+
+The synthetic test fixtures and golden CUE files under packages/server/tests/
+come from the same source, except
+packages/server/tests/fixtures/tracklists/bookmarklet_export.json, which is new.
+
+Also derived from that prototype, under the same terms: the 1001tracklists
+parser (boardtape.builtin.setlist_1001tl.parser), the import-dir file detector
+(boardtape.builtin.storage_local.detect), the YouTube metadata baseline
+(boardtape.builtin.source_youtube.metadata) and the yt-dlp argument builder
+(boardtape.builtin.source_youtube.argv); tests derived from the prototype's
+test suite; the bookmarklet entry point (clients/bookmarklet/src/main.js) and
+its build script (clients/bookmarklet/build.mjs).
+
+Third-party software
+--------------------
+
+Boardtape depends on, and the container image bundles, third-party software
+under its own licences. See THIRD_PARTY_LICENSES.md.

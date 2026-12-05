@@ -1,0 +1,363 @@
+# SPDX-FileCopyrightText: 2026 Andrew Egenes
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""yt-dlp flags asserted by the prototype's sync-script tests, now on a pure builder."""
+
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from boardtape.builtin.source_youtube.argv import (
+    COMPOSE_POT_BASE_URL,
+    DEFAULT_POT_BASE_URL,
+    FORMAT_CHAIN,
+    PROGRESS_TEMPLATE,
+    DownloadOptions,
+    cookie_copy_path,
+    download_argv,
+    install_cookies,
+    prepare_download,
+)
+from boardtape_sdk.errors import PluginError
+
+URL = "https://www.youtube.com/watch?v=SyntheticA1"
+WORK = Path("/work/job-1")
+
+
+def _value_after(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def test_required_flags():
+    argv = download_argv(URL, WORK)
+    for flag in (
+        "--ignore-config",
+        "--embed-metadata",
+        "--write-info-json",
+        "--write-thumbnail",
+        "--no-overwrites",
+        "--continue",
+        "--no-playlist",
+        "--newline",
+        "--no-quiet",
+    ):
+        assert flag in argv
+    assert _value_after(argv, "-f") == "141/bestaudio[ext=m4a]/bestaudio" == FORMAT_CHAIN
+    assert _value_after(argv, "--audio-format") == "m4a"
+    assert _value_after(argv, "--audio-quality") == "256K"
+    assert _value_after(argv, "--convert-thumbnails") == "jpg"
+    assert _value_after(argv, "--match-filters") == "!is_live & live_status!=is_upcoming"
+    assert (
+        _value_after(argv, "--extractor-args")
+        == "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
+    )
+    assert f"home:{WORK}" in argv and f"temp:{WORK / '.partial'}" in argv
+    assert _value_after(argv, "--progress-template") == PROGRESS_TEMPLATE
+    assert (_value_after(argv, "--sleep-requests"), _value_after(argv, "--sleep-interval")) == (
+        "1",
+        "5",
+    )
+    assert _value_after(argv, "--max-sleep-interval") == "15"
+    assert argv[-2:] == ["--", URL]
+
+
+def test_never_embeds_thumbnail_or_uses_archive():
+    argv = download_argv(URL, WORK)
+    assert "--embed-thumbnail" not in argv  # artwork is normalised by the rendition pipeline
+    assert "--download-archive" not in argv  # dedupe lives in the database
+    assert "--simulate" not in argv and "--max-downloads" not in argv
+
+
+def test_cookie_free_by_default():
+    argv = download_argv(URL, WORK)
+    assert "--cookies" not in argv
+    # format chain unchanged: yt-dlp falls back from 141 on its own
+    assert _value_after(argv, "-f") == FORMAT_CHAIN
+
+
+def test_cookie_mode_passes_the_job_copy_once(tmp_path: Path):
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    workdir = tmp_path / "job"
+    options = DownloadOptions(cookies=cookies)
+    copy = install_cookies(options, workdir)
+    argv = download_argv(URL, workdir, options, cookie_file=copy)
+    assert _value_after(argv, "--cookies") == str(cookie_copy_path(workdir))
+    assert str(cookies) not in argv  # yt-dlp never touches the operator's file
+    assert argv.count("--cookies") == 1
+
+
+def test_cookies_configured_but_not_installed_never_build_argv(tmp_path: Path):
+    """yt-dlp ignores an unreadable cookie file: that would be a silent cookie-free run."""
+    options = DownloadOptions(cookies=tmp_path / "cookies.txt")
+    workdir = tmp_path / "job"
+    with pytest.raises(PluginError, match="not installed") as err:
+        download_argv(URL, workdir, options)
+    assert err.value.code == "youtube.cookies_invalid"
+    with pytest.raises(PluginError, match="missing") as err:
+        download_argv(URL, workdir, options, cookie_file=cookie_copy_path(workdir))
+    assert err.value.code == "youtube.cookies_invalid"
+
+
+def test_cookie_file_must_be_the_job_copy(tmp_path: Path):
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    with pytest.raises(ValueError, match="job's copy"):
+        download_argv(URL, tmp_path / "job", DownloadOptions(cookies=cookies), cookie_file=cookies)
+    with pytest.raises(ValueError, match="no cookies are configured"):
+        download_argv(URL, tmp_path / "job", cookie_file=cookie_copy_path(tmp_path / "job"))
+
+
+# Ported from the prototype's sync-script tests: a configured cookies file that is
+# missing, empty or unreadable stops the job; it never silently runs cookie-free.
+
+
+@pytest.fixture
+def cookies(tmp_path: Path) -> Path:
+    path = tmp_path / "secrets" / "cookies.txt"
+    path.parent.mkdir()
+    path.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tX\ty\n")
+    return path
+
+
+def test_configured_but_missing_cookies_fail(tmp_path: Path, cookies: Path):
+    cookies.unlink()
+    with pytest.raises(PluginError, match="does not exist") as err:
+        prepare_download(URL, tmp_path / "job", DownloadOptions(cookies=cookies))
+    assert err.value.code == "youtube.cookies_invalid"
+    assert err.value.hint and "cookie-free" in err.value.hint
+    assert not cookie_copy_path(tmp_path / "job").exists()
+
+
+def test_configured_but_empty_cookies_fail(tmp_path: Path, cookies: Path):
+    cookies.write_text("")
+    with pytest.raises(PluginError, match="is empty") as err:
+        install_cookies(DownloadOptions(cookies=cookies), tmp_path / "job")
+    assert err.value.code == "youtube.cookies_invalid"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_unreadable_cookies_fail(tmp_path: Path, cookies: Path):
+    cookies.chmod(0)
+    try:
+        with pytest.raises(PluginError, match="not readable") as err:
+            install_cookies(DownloadOptions(cookies=cookies), tmp_path / "job")
+        assert err.value.code == "youtube.cookies_invalid"
+    finally:
+        cookies.chmod(0o600)
+
+
+def test_directory_as_cookies_fails(tmp_path: Path):
+    with pytest.raises(PluginError, match="not a file"):
+        install_cookies(DownloadOptions(cookies=tmp_path), tmp_path / "job")
+
+
+def test_read_only_cookies_are_copied_private(tmp_path: Path, cookies: Path):
+    """A read-only secret mount works: yt-dlp rewrites the job's 0600 copy instead."""
+    cookies.chmod(0o444)
+    cookies.parent.chmod(0o555)
+    try:
+        workdir = tmp_path / "job"
+        argv = prepare_download(URL, workdir, DownloadOptions(cookies=cookies))
+        copy = Path(_value_after(argv, "--cookies"))
+        assert copy == cookie_copy_path(workdir) and copy.parent == workdir
+        assert copy.read_bytes() == cookies.read_bytes()
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+        # a retry in the same workdir replaces the copy
+        copy.write_text("stale")
+        install_cookies(DownloadOptions(cookies=cookies), workdir)
+        assert copy.read_bytes() == cookies.read_bytes()
+    finally:
+        cookies.parent.chmod(0o755)
+
+
+def test_cookie_free_needs_no_file(tmp_path: Path):
+    assert install_cookies(DownloadOptions(), tmp_path / "job") is None
+    assert "--cookies" not in prepare_download(URL, tmp_path / "job")
+
+
+def test_pot_default_and_compose_value():
+    assert DownloadOptions().pot_base_url == DEFAULT_POT_BASE_URL == "http://127.0.0.1:4416"
+    argv = download_argv(URL, WORK, DownloadOptions(pot_base_url=COMPOSE_POT_BASE_URL))
+    assert "youtubepot-bgutilhttp:base_url=http://pot:4416" in argv
+
+
+def test_simulate_verbose_and_extra_args():
+    argv = download_argv(
+        URL,
+        WORK,
+        DownloadOptions(
+            simulate=True,
+            verbose=True,
+            pot_base_url="http://pot:4416/",
+            extra_args=("--geo-bypass", "--retries", "3"),
+        ),
+    )
+    assert "--simulate" in argv and "--verbose" in argv
+    assert "youtubepot-bgutilhttp:base_url=http://pot:4416" in argv
+    assert argv[-5:] == ["--geo-bypass", "--retries", "3", "--", URL]
+
+
+# ---- gaps found by mutation testing ---------------------------------------------
+
+
+def test_a_symlinked_cookie_copy_is_refused(tmp_path: Path, cookies: Path):
+    """The copy must be the job's own file, not a link to the operator's (or any) file."""
+    workdir = tmp_path / "job"
+    options = DownloadOptions(cookies=cookies)
+    copy = install_cookies(options, workdir)
+    assert copy is not None
+    copy.unlink()
+    copy.symlink_to(cookies)
+    with pytest.raises(PluginError, match="missing") as err:
+        download_argv(URL, workdir, options, cookie_file=copy)
+    assert err.value.code == "youtube.cookies_invalid"
+
+
+def test_a_stale_partial_copy_does_not_block_the_retry(tmp_path: Path, cookies: Path):
+    """A crashed run's leftover .partial would make the O_EXCL create fail."""
+    workdir = tmp_path / "job"
+    workdir.mkdir()
+    partial = cookie_copy_path(workdir).with_name(cookie_copy_path(workdir).name + ".partial")
+    partial.write_text("left over by a crashed run")
+    copy = install_cookies(DownloadOptions(cookies=cookies), workdir)
+    assert copy is not None and copy.read_bytes() == cookies.read_bytes()
+    assert not partial.exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(2.0, "2"), (0, "0"), (0.5, "0.5"), (15.25, "15.25"), (3, "3")]
+)
+def test_pacing_numbers_are_formatted_for_ytdlp(value: float, expected: str):
+    argv = download_argv(
+        URL,
+        WORK,
+        DownloadOptions(sleep_requests=value, sleep_interval=value, max_sleep_interval=value),
+    )
+    for flag in ("--sleep-requests", "--sleep-interval", "--max-sleep-interval"):
+        assert _value_after(argv, flag) == expected
+
+
+# ---- install_cookies failures leave no cookie data behind -----------------------
+
+COOKIE_SECRET = "SYNTHETIC-COOKIE-VALUE"
+
+
+@pytest.fixture
+def secret_cookies(tmp_path: Path) -> Path:
+    path = tmp_path / "secrets" / "cookies.txt"
+    path.parent.mkdir()
+    path.write_text(
+        "# Netscape HTTP Cookie File\n"
+        f".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\t{COOKIE_SECRET}\n" * 2000  # ~100 KB
+    )
+    return path
+
+
+def _leftovers(workdir: Path) -> list[str]:
+    return sorted(p.name for p in workdir.iterdir()) if workdir.exists() else []
+
+
+def test_a_full_disk_is_a_plugin_error_and_leaves_no_partial(
+    tmp_path: Path, secret_cookies: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import errno
+    import shutil
+
+    real_copy = shutil.copyfileobj
+
+    def copy_then_fill_the_disk(src, dst, *args):
+        dst.write(src.read(65536))  # some cookie data reaches the disk first
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    workdir = tmp_path / "job"
+    monkeypatch.setattr(shutil, "copyfileobj", copy_then_fill_the_disk)
+    with pytest.raises(PluginError) as err:
+        install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+    assert err.value.code == "youtube.cookies_install_failed"
+    assert os.strerror(errno.ENOSPC) in err.value.message
+    assert err.value.hint and "free space" in err.value.hint
+    assert COOKIE_SECRET not in str(err.value) and COOKIE_SECRET not in repr(err.value)
+    assert err.value.__cause__ is None and err.value.__suppress_context__
+    assert _leftovers(workdir) == []
+    # the next attempt, with space again, works
+    monkeypatch.setattr(shutil, "copyfileobj", real_copy)
+    copy = install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+    assert copy is not None and copy.read_bytes() == secret_cookies.read_bytes()
+    assert _leftovers(workdir) == [".cookies.txt"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
+def test_a_read_only_workdir_is_a_plugin_error(tmp_path: Path, secret_cookies: Path):
+    workdir = tmp_path / "job"
+    workdir.mkdir()
+    workdir.chmod(0o500)
+    try:
+        with pytest.raises(PluginError) as err:
+            install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+        assert err.value.code == "youtube.cookies_install_failed"
+        assert COOKIE_SECRET not in str(err.value)
+    finally:
+        workdir.chmod(0o700)
+    assert _leftovers(workdir) == []
+
+
+def test_an_interrupted_copy_leaves_no_partial(
+    tmp_path: Path, secret_cookies: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import shutil
+
+    def interrupted(src, dst, *args):
+        dst.write(src.read(4096))
+        raise KeyboardInterrupt
+
+    workdir = tmp_path / "job"
+    monkeypatch.setattr(shutil, "copyfileobj", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+    assert _leftovers(workdir) == []
+
+
+def test_a_failed_replace_removes_the_partial(
+    tmp_path: Path, secret_cookies: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import errno
+
+    def refuse(src, dst):
+        raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+
+    workdir = tmp_path / "job"
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PluginError, match="cookies file into the job's work directory"):
+        install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+    assert _leftovers(workdir) == []
+
+
+def test_two_jobs_sharing_a_workdir_both_install(tmp_path: Path, secret_cookies: Path):
+    """The partial name used to be fixed: concurrent jobs failed on its O_EXCL create."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workdir = tmp_path / "job"
+    options = DownloadOptions(cookies=secret_cookies)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        copies = list(pool.map(lambda _: install_cookies(options, workdir), range(32)))
+    assert set(copies) == {cookie_copy_path(workdir)}
+    assert cookie_copy_path(workdir).read_bytes() == secret_cookies.read_bytes()
+    assert _leftovers(workdir) == [".cookies.txt"]
+
+
+def test_a_stale_partial_of_any_kind_does_not_break_the_retry(tmp_path: Path, secret_cookies: Path):
+    workdir = tmp_path / "job"
+    workdir.mkdir()
+    legacy = workdir / ".cookies.txt.partial"
+    legacy.mkdir()  # can't even be unlinked as a file
+    (legacy / "x").write_text("x")
+    random_stale = workdir / ".cookies.txt.abc123.partial"
+    random_stale.write_text("left over by a crashed run")
+    random_stale.chmod(0)
+    copy = install_cookies(DownloadOptions(cookies=secret_cookies), workdir)
+    assert copy is not None and copy.read_bytes() == secret_cookies.read_bytes()
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600

@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/// <reference types="vitest/config" />
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    // `uv run boardtape serve` in another terminal
+    proxy: { "/api": "http://127.0.0.1:8000" },
+  },
+  build: {
+    // Deliberate: the maps (~1 MB) ship in the wheel and image so the served UI
+    // maps back to its source, in the spirit of the AGPL's corresponding source.
+    sourcemap: true,
+    // The licence notices of every bundled dependency (React's MIT notice, ...),
+    // served at /licenses.md next to the bundle. check-dist.py (wheel) and
+    // smoke-test.sh (image) fail without it.
+    license: { fileName: "licenses.md" },
+  },
+  test: { environment: "node", include: ["src/**/*.test.ts"] },
+});

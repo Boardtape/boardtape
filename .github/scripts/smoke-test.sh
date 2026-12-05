@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Phase 0 container smoke test: start the image hardened as Compose runs it
+# (read-only root, no capabilities, no-new-privileges, a noexec /tmp), wait for
+# /api/v1/system/health, check that the bundled UI and its third-party licence
+# notices (/licenses.md, Vite's build.license) are served, that the image has
+# no setuid/setgid files, nothing outside /data writable by the runtime user
+# and only /data as a volume, that bundled-versions.json records what it should,
+# that the bundled yt-dlp and bgutil plugin load without network access (the
+# weekly rebuild ships a yt-dlp nobody reviewed; ADR-0005), that psycopg runs on
+# Debian's libpq5, and that the image's trimmed ffmpeg build still has what
+# Boardtape and yt-dlp use.
+# Usage: smoke-test.sh <image>
+set -euo pipefail
+
+image="${1:?image required}"
+name="boardtape-smoke-$$"
+port="${SMOKE_PORT:-18000}"
+
+cleanup() {
+  local status=$?
+  if [[ "$status" != 0 ]]; then
+    echo "::group::container logs ($name)"
+    docker logs "$name" 2>&1 || true
+    echo "::endgroup::"
+  fi
+  # -v: also remove the anonymous /data volume.
+  docker rm -fv "$name" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+
+fail() { echo "::error::$*"; exit 1; }
+
+# The same hardening as deploy/compose/compose.yaml.
+hardening=(--read-only --cap-drop ALL --security-opt no-new-privileges:true
+           --tmpfs "/tmp:rw,size=256m,noexec,nosuid,nodev")
+docker run -d --name "$name" "${hardening[@]}" -p "127.0.0.1:$port:8000" "$image" >/dev/null
+
+body=""
+for _ in $(seq 1 60); do
+  state="$(docker inspect --format '{{.State.Status}}' "$name")"
+  [[ "$state" == running ]] || fail "container is $state before becoming healthy"
+  if body="$(curl -fsS "http://127.0.0.1:$port/api/v1/system/health" 2>/dev/null)"; then
+    break
+  fi
+  body=""
+  sleep 1
+done
+echo "health: ${body:-<none>}"
+[[ "$body" == *'"status":"ok"'* ]] || fail "health check failed"
+
+home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"
+[[ "$home" == *"<title>Boardtape</title>"* ]] || fail "UI not served at /"
+ingest_status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/ingest")"
+[[ "$ingest_status" == 200 ]] || fail "/ingest returned $ingest_status"
+# The licence notices of the bundled JavaScript dependencies (React is MIT).
+notices="$(curl -fsS "http://127.0.0.1:$port/licenses.md")" || fail "GET /licenses.md failed"
+[[ "$notices" == *"## react "*"MIT"* ]] || fail "/licenses.md lacks React's licence notice"
+
+docker exec "$name" boardtape version || fail "boardtape version failed"
+bundled="$(docker exec "$name" cat /opt/boardtape/bundled-versions.json)" || fail "no bundled-versions.json"
+echo "$bundled"
+for key in boardtape boardtape-sdk revision python yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider deno ffmpeg; do
+  [[ "$bundled" == *"\"$key\": \""* ]] || fail "bundled-versions.json has no $key"
+done
+volumes="$(docker image inspect --format '{{json .Config.Volumes}}' "$image")"
+[[ "$volumes" == '{"/data":{}}' ]] || fail "image volumes are $volumes, expected only /data"
+# Licence texts that ship outside the venv, readable by the runtime user.
+for f in LICENSE NOTICE THIRD_PARTY_LICENSES.md ffmpeg/LICENSE.md deno/LICENSE.md \
+         bgutil-ytdlp-pot-provider/LICENSE; do
+  docker exec "$name" test -r "/opt/boardtape/licenses/$f" || fail "licence text $f missing or unreadable"
+done
+ffprobe_version="$(docker exec "$name" ffprobe -version)" || fail "ffprobe failed"
+sed -n 1p <<<"$ffprobe_version"
+
+# File modes, checked on a writable root (a read-only one would hide them),
+# as the image's own user: no setuid/setgid file anywhere, and nothing the
+# runtime user may write outside /data and the scratch directories.
+docker run --rm --network none --entrypoint "" "$image" sh -euc '
+  # find exits 1 on the unreadable directories (/root, ...); its output is what counts.
+  suid="$(find / -xdev -type f -perm /6000 2>/dev/null || true)"
+  [ -z "$suid" ] || { echo "setuid/setgid files:"; echo "$suid"; exit 1; }
+  writable="$(find /opt /usr /etc -xdev -writable ! -type l 2>/dev/null || true)"
+  [ -z "$writable" ] || { echo "writable by $(id -un):"; echo "$writable"; exit 1; }
+  echo "no setuid/setgid files; nothing writable outside /data"
+' || fail "file mode check failed"
+
+# yt-dlp and the PO-token plugin, in a throwaway container with no network.
+offline=(docker run --rm --network none "${hardening[@]}" --entrypoint "" "$image")
+"${offline[@]}" yt-dlp --version || fail "yt-dlp --version failed"
+"${offline[@]}" python -c '
+import importlib.metadata as md
+import yt_dlp
+import yt_dlp_plugins.extractor.getpot_bgutil
+import yt_dlp_plugins.extractor.getpot_bgutil_http
+import yt_dlp_plugins.extractor.getpot_bgutil_script
+print("bgutil-ytdlp-pot-provider", md.version("bgutil-ytdlp-pot-provider"), "imports ok")
+' || fail "bgutil plugin import failed"
+
+# PostgreSQL driver: psycopg's pure-Python implementation on Debian's libpq5
+# (no psycopg-binary, whose wheel vendors libraries without their licences).
+"${offline[@]}" python -I -c '
+import psycopg
+impl = psycopg.pq.__impl__
+print("psycopg", psycopg.__version__, "impl", impl, "libpq", psycopg.pq.version())
+assert impl == "python", impl
+' || fail "psycopg does not load libpq5 through its pure-Python implementation"
+"${offline[@]}" sh -c '! ls -d /opt/boardtape/venv/lib/python*/site-packages/psycopg_binary* 2>/dev/null' \
+  || fail "psycopg-binary is installed"
+"${offline[@]}" test -r /usr/share/doc/libpq5/copyright || fail "libpq5 copyright file missing"
+
+# ffmpeg is built with native components only (deploy/docker/Dockerfile): the
+# AAC encoder (yt-dlp's Opus -> m4a), Opus/WebM input, WebP -> JPEG thumbnails,
+# and Boardtape's chapter remux into the ipod muxer, read back with ffprobe.
+"${offline[@]}" sh -euc '
+  for want in "encoders aac" "encoders mjpeg" "decoders opus" "decoders webp" "decoders mp3" \
+              "muxers ipod" "demuxers matroska,webm" "demuxers ffmetadata"; do
+    set -- $want
+    ffmpeg -hide_banner "-$1" 2>/dev/null | grep -Eq " $2( |$)" || { echo "ffmpeg lacks $1: $2"; exit 1; }
+  done
+  cd /tmp
+  ff() { ffmpeg -nostdin -hide_banner -loglevel error -y "$@"; }
+  ff -f lavfi -i sine=duration=2 -c:a aac -f ipod file:a.m4a
+  printf ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=one\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=two\n" >c.ffmeta
+  ff -i file:a.m4a -i file:c.ffmeta -map 0:a -map_metadata 0 -map_chapters 1 -codec copy -f ipod file:b.m4a
+  chapters="$(ffprobe -v error -show_chapters -of csv=p=0 file:b.m4a | wc -l)"
+  [ "$chapters" -eq 2 ] || { echo "expected 2 chapters, got $chapters"; exit 1; }
+  echo "ffmpeg components and chapter remux ok"
+' || fail "ffmpeg check failed"
+echo "smoke test passed"

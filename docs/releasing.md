@@ -1,0 +1,137 @@
+# Releasing
+
+Releases are cut by pushing a `v*` tag on a commit that is already on `main`, whose version matches both `packages/*/pyproject.toml` files. Release-please will open those version-bump pull requests once Phase 1 begins; until then, the version bumps and `CHANGELOG.md` are done by hand.
+
+## What `release.yml` does
+
+| Job | OIDC token | Does |
+|---|---|---|
+| `check` | none | Fails unless the tag is a normalised PEP 440 version (`v1.0.0rc1`, not `v1.0.0-rc.1` or `v1.0.0c1`) with no local version (`+…`) and no epoch (`N!`), the tagged commit is an ancestor of `origin/main`, the tag matches both package versions, and the server requires exactly `boardtape-sdk==<version>`. Extracts the release notes from `CHANGELOG.md` (below). Runs `scripts/check_pins.py`, which also checks that `web/package.json` and `deploy/compose/.env.example` name this version, and the test suite. Restores no caches. |
+| `web` | none | Builds the web UI with pnpm, as an artifact. |
+| `dist` | none | Builds the wheels and sdists in a clean job: only uv and the web artifact, with no dev dependencies, no project environment and no Node toolchain. Checks them with `.github/scripts/check-dist.py` (CI's `package` job runs the same check) and uploads them as `dist-sdk` and `dist-server`. These are the files PyPI and the GitHub Release get. |
+| `image` | none (`packages: write`), environment **`ghcr`** | Calls `image.yml`. It builds amd64 and arm64 from the tagged commit on native runners, without the GitHub Actions cache, smoke-tests each, and pushes by digest with SBOM and provenance attestations. It then merges one manifest as `ghcr.io/boardtape/boardtape:<version>`. It never touches `:latest`. |
+| `latest` | none (`packages: write`), environment **`ghcr`** | Stable releases only. Runs after `check` and `image`, beside the publish jobs, and calls `latest.yml`: it moves `:latest` to `:<version>`, but only if this is the highest *released* stable tag (see below), so a backport such as `v0.1.5` after `v0.2.0` doesn't move `:latest` back. Pre-releases never get `:latest`. |
+| `publish-sdk` | `id-token: write`, environment **`pypi-sdk`** | Runs after `dist` and `image`, then publishes `boardtape-sdk` with PyPI trusted publishing. |
+| `publish-server` | `id-token: write`, environment **`pypi`** | Runs after `publish-sdk`, then publishes `boardtape`. |
+| `github-release` | none (`contents: write`, the only job with it) | Runs last, after `publish-server`. Creates the GitHub Release for the tag with the notes from `check` and the wheels and sdists attached, marked as a pre-release for `a`, `b`, `rc` and `.dev` versions. A re-run updates the existing release. |
+
+Every job checks out the tagged commit (`github.sha`), never a ref that could move meanwhile.
+
+Only the two publish jobs can mint a PyPI OIDC token, and each can mint it only inside its own GitHub environment. Only jobs in the `ghcr` environment push to GHCR from a release, so a maintainer approves each push. GitHub asks for one approval per pushing job: the amd64 build, the arm64 build, the manifest merge and, for stable releases, `latest`.
+
+The publish jobs wait for `image` because it is the only job that builds and smoke-tests the tagged commit's image on both architectures (CI's `docker` job covers pull requests and `main`). So nothing reaches PyPI unless both architectures built and passed the smoke test. The cost is ordering: GHCR gets `:<version>` (and, from the `latest` job, perhaps `:latest`) a few minutes before PyPI gets the packages, or without them if a publish job then fails (see below).
+
+### Release notes come from the changelog
+
+`check` copies the GitHub Release's notes from `CHANGELOG.md` (`.github/scripts/release-notes.py`): the section whose level-2 heading names the tag's version, up to the next level-2 heading. Write it as `## [0.1.0a1] - 2026-12-04`; `## [v0.1.0a1]`, `## 0.1.0a1` and `## [0.1.0a1](link)` work too. Relative links become absolute links into the tagged tree. `check` fails, before anything is built or published, if the section is missing or empty, or if its heading still says "Unreleased". Write its first lines as a summary: they are what people see on the Releases page.
+
+### What the checks don't protect
+
+GitHub runs `release.yml` as it is in the tagged commit, and the environments' `v*` rule only looks at the tag's name. Anyone who can push a `v*` tag can therefore point it at any commit, including one whose `release.yml` skips every check, and still get the `ghcr` and PyPI environments. The "tagged commit must be on `main`" check only catches mistakes, such as tagging the wrong commit. The security boundary is who may create `v*` tags and who approves the `ghcr` and PyPI deployments; see the setup below.
+
+Because the tagged commit must be on `main`, releasing from a maintenance branch needs that check widened first.
+
+## One-time repository setup
+
+### Before the first push and the first tag
+
+Some of these settings can only be made once the repository exists, but all of them must be in place before the first `v*` tag.
+
+- [ ] **Private vulnerability reporting.** Turn on *Private vulnerability reporting* in the repository's security settings. [SECURITY.md](../SECURITY.md) and the issue templates' "Security vulnerability" link both send reporters there.
+- [ ] **Content reports reach maintainers.** [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) tells people to use GitHub's "Report content" option. Check that maintainers are notified of those reports, and of advisories marked "Code of Conduct".
+- [ ] **The `ghcr`, `ghcr-weekly`, `pypi` and `pypi-sdk` environments exist, with their rules, before the first `v*` tag.** GitHub creates an environment that a workflow references but that doesn't exist yet, and creates it *unprotected*. PyPI's pending publishers match only on the workflow and the environment name, so an unprotected environment would publish with no review, and an unprotected `ghcr` would push images with none. Set them up as described below.
+- [ ] **Web commits are signed off.** Turn on **Settings → General → Require contributors to sign off on web-based commits**. Without it, a commit made in the GitHub web UI has no `Signed-off-by` trailer and fails the DCO check.
+- [ ] **Dependabot pull requests stay off.** Dependabot's security-update pull requests are never signed off, so they always fail the DCO check. Leave Dependabot security updates and version updates off; Renovate is the update bot. Dependabot *alerts* are fine.
+- [ ] **The GHCR package is public.** It starts private. Make it public after the first image push (see below).
+- [ ] **No aborted stable tag stays in the repository.** The weekly rebuild only picks a stable tag that is on `main` and has a published image, so an aborted tag doesn't break it. Delete an aborted tag anyway, so it can't be picked up later or mistaken for a release.
+
+`:latest` only appears after the first *stable* release. Until then, Compose users run the version pinned in `.env.example` (`BOARDTAPE_VERSION`) or build the image locally.
+
+### Settings
+
+- **Tag ruleset.** In **Settings → Rules → Rulesets**, add a tag ruleset that targets `v*` and restricts creations, updates and deletions, with only maintainers (a maintainers team or the Maintain/Admin roles) in its bypass list. Without it, anyone with write access can push a release tag.
+- **Release environments.** In **Settings → Environments**, create `ghcr`, `pypi` and `pypi-sdk`, and give each a deployment rule that allows only tags matching `v*` (*Deployment branches and tags → Selected branches and tags → add tag rule `v*`*). Without the rule, any branch's workflow could request the environments.
+- **Required reviewers.** On those three, add maintainers as required reviewers, and turn on *Prevent self-review* if there is more than one maintainer. This is required, not optional: the tag rule only checks the tag's name, so the reviewer is the last check that the run is a real release.
+- **Weekly environment.** Create `ghcr-weekly` with a deployment rule that allows only the branch `main`, and no reviewers, so the scheduled rebuild is never held up. Only the weekly rebuild's pushing jobs use it.
+- **Squash merges keep sign-offs.** Set the squash-merge default commit message to *Default to commit messages* or *Pull request title and commit details*. The DCO check runs on pull requests only (see [CONTRIBUTING.md](../CONTRIBUTING.md#developer-certificate-of-origin)).
+- **GHCR package.** After the first image push, open the `boardtape` package under the organization's **Packages** tab. Set its visibility to **public** (GHCR packages start private), and check that it's linked to `Boardtape/boardtape`. The image's `org.opencontainers.image.source` label normally links it; if not, use *Connect repository*.
+
+## PyPI pending publishers
+
+`boardtape` and `boardtape-sdk` have **pending trusted publishers** on PyPI:
+
+| Package | Workflow | Environment |
+|---|---|---|
+| `boardtape` | `release.yml` | `pypi` |
+| `boardtape-sdk` | `release.yml` | `pypi-sdk` |
+
+A pending publisher **does not reserve the name**. It only lets the first upload from that workflow and environment create the project, and then turns into a normal trusted publisher. Until that upload, anyone can register the name on PyPI first, and the pending publisher is then invalidated.
+
+We accept that risk rather than publish empty placeholder packages. To keep the window short, we plan to publish the first pre-release, `v0.1.0a1`, as soon as CI is green on `main`.
+
+## `:latest` and the weekly rebuild
+
+**The highest released stable tag.** `.github/scripts/latest-stable-tag.sh` picks it. A tag counts only if it is stable (`v<release>[.postN]`; pre-releases, dev releases and non-version tags never count), its commit is on `main`, and its `:<version>` image exists on GHCR. So a tag whose release failed before its image was pushed never counts. Candidates are tried from the highest down. A "not found" from the registry skips a tag; any other registry error fails the job, so a transient error never moves `:latest` backwards.
+
+**The weekly rebuild.** `weekly-rebuild.yml` takes the highest released stable tag. It re-locks `yt-dlp` and `yt-dlp-ejs` once, so both architectures build from the same `uv.lock`, with a three-day cooldown: only files uploaded at least three days earlier count. The cutoff is an absolute time, which uv records in `uv.lock`. The release's own lock is kept rather than downgraded when it already has something newer than the cutoff, or when the yt-dlp floor in `pyproject.toml` is newer than the cutoff, so nothing older qualifies. Before building, it runs the release's YouTube tests against the new lock, including the yt-dlp option audit (`test_youtube_extra_args_audit.py`): a yt-dlp that adds an option or a `youtube` extractor argument nobody has reviewed stops the rebuild, and the image already published stays. It then rebuilds with `DEBIAN_UPGRADE=1`, which applies the Debian updates published since the release (release images don't, so they stay reproducible); the base image digests, Python, FFmpeg and Deno stay as tagged. It uses no uv or build cache, smoke-tests both architectures (the smoke test runs `yt-dlp --version` and imports the bgutil plugin offline), checks that their `bundled-versions.json` files agree, pushes `:<version>-ytdlp<YYYYMMDD>` (its OCI `created` date is the rebuild's), and moves `:latest` to that rebuild. Its pushing jobs run in the `ghcr-weekly` environment. Until a stable release exists, it does nothing.
+
+**One writer of `:latest`.** `:latest` only moves in `latest.yml`, which both `release.yml` and the weekly rebuild call. Its one job is the only thing in the repository-wide `ghcr-latest` concurrency group; image builds and publish jobs run outside it. Inside the group, it checks again that the tag is still the highest released stable tag before it moves `:latest`. A weekly run that was queued behind a newer release leaves `:latest` alone.
+
+GitHub keeps at most one *pending* job per concurrency group. If a third `:latest` move queues while one is running and one is pending, GitHub cancels the older pending one. Only that move is lost, never an image build or a PyPI publish. Re-run that `latest` job, or let the next weekly rebuild move `:latest` to the highest released stable tag.
+
+## If a release fails part-way
+
+What a failed run leaves behind depends on where it stopped:
+
+- **`check`, `web` or `dist` failed, or an `image` build leg failed:** nothing is on PyPI and no GHCR tag moved. A leg may have pushed its architecture's image by digest; untagged, it's harmless and can be deleted from the package's versions. If the cause was transient, use **Re-run failed jobs**. If the tagged commit is wrong, a maintainer may delete the tag and tag a fixed commit with the same version, because nothing under that version was published.
+- **`image` merge failed:** as above, but both architectures' images are on GHCR by digest, untagged. Fix the cause and use **Re-run failed jobs**; the publish jobs follow once `image` passes.
+- **`publish-sdk` or `publish-server` failed:** GHCR already has `:<version>` (and perhaps `:latest`), PyPI has nothing or only the SDK. Fix the cause and use **Re-run failed jobs**, not *Re-run all jobs*.
+- **`latest` failed or was cancelled:** `:<version>` and PyPI are unaffected. If GitHub cancelled the pending `latest` job (see above), the whole run shows as *cancelled* even though both publish jobs succeeded: check the jobs, not the run's status. Re-run the `latest` job, or wait for the next weekly rebuild.
+- **`github-release` failed:** the packages and the image are out; only the Releases page is missing or incomplete. Re-run the job: it updates the release if one was created. (A missing changelog section can't get this far: `check` refuses it.)
+
+PyPI never accepts the same file twice. A re-run of failed jobs reuses the run's `dist-*` artifacts, so the publish jobs upload the exact files that `dist` built and checked. `image` is different: it always rebuilds from the tagged commit, so a re-run builds the image again rather than reusing anything. Re-running everything would rebuild and then fail at `publish-sdk` if that version of `boardtape-sdk` is already on PyPI. We don't use `skip-existing`, because it would hide a re-tag that tries to publish different files under an existing version.
+
+If the published files themselves are wrong, don't re-tag. Yank the release on PyPI and release a new version. An image already pushed under that version stays; delete it from GHCR if it must not be pulled.
+
+## Checklist
+
+### Prepare the release pull request
+
+1. Bump the version everywhere it appears, in one commit; `scripts/check_pins.py` checks that they agree:
+   - `version` in `packages/sdk/pyproject.toml` and `packages/server/pyproject.toml`, and the server's `boardtape-sdk==<version>` requirement;
+   - `version` in `web/package.json`, in its semver form (`0.1.0a1` becomes `0.1.0-alpha.1`);
+   - `BOARDTAPE_VERSION` in `deploy/compose/.env.example`. The check skips this one while the version is a `.devN`, as it is between releases.
+
+   Then update the lock with the pinned uv; a newer uv refuses to touch this workspace:
+
+   ```bash
+   uvx --from 'uv==0.13.12' uv lock
+   ```
+
+2. In `CHANGELOG.md`, turn the version's heading into `## [<version>] - <YYYY-MM-DD>` with the release date, and check that its first lines summarise the release and its known limitations. That section becomes the GitHub Release notes.
+3. Update the status notes in `README.md`, `packages/sdk/README.md` and `packages/server/README.md` if they changed. The package READMEs are the PyPI pages.
+4. Run the [local checks](../CONTRIBUTING.md#local-checks), then merge to `main` with green CI.
+
+### Before you push the tag
+
+- [ ] The one-time setup above is done: the tag ruleset, the `ghcr`, `pypi` and `pypi-sdk` environments with their `v*` rule and required reviewers, and `ghcr-weekly`.
+- [ ] You are tagging the merged commit on `main`: `git fetch origin && git merge-base --is-ancestor <commit> origin/main`.
+- [ ] The tag is the normalised version with a `v` in front (`v0.1.0a1`, not `v0.1.0-alpha1`), and it equals both package versions.
+- [ ] `CHANGELOG.md` at that commit has the `## [<version>] - <date>` section. `python3 .github/scripts/release-notes.py <version> CHANGELOG.md` prints it, or fails as `check` would.
+- [ ] CI on that commit is green, `docker` jobs included.
+
+### Tag and approve
+
+1. Tag the commit and push the tag (signed if you can):
+
+   ```bash
+   git tag -s v0.1.0a1 -m "v0.1.0a1"
+   git push origin v0.1.0a1
+   ```
+
+2. Approve the deployments as the run asks for them: `ghcr` for each image job (the two builds, then the merge); then `pypi-sdk` and `pypi`. For a stable release, the `latest` job asks for `ghcr` once more.
+
+### Afterwards
+
+- Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
+- Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.

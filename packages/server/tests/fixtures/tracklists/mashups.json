@@ -1,0 +1,100 @@
+{
+  "schema": "superset.tracklist/1",
+  "youtube_id": "SyntheticB2",
+  "source_url": "https://www.1001tracklists.com/tracklist/synthetic/syntheticb2.html",
+  "set_title": "Synthetic Mashup Hour",
+  "dj": "DJ Mashup Placeholder",
+  "extracted_at": "2026-01-01T00:00:00Z",
+  "tracks": [
+    {
+      "row": 0,
+      "number": "01",
+      "is_with": false,
+      "artist": "Synthetic Artist 01",
+      "title": "Opening Theme",
+      "label": null,
+      "timestamp": "0:00"
+    },
+    {
+      "row": 1,
+      "number": "02",
+      "is_with": false,
+      "artist": "Synthetic Artist 02",
+      "title": "Warehouse Tool",
+      "label": null,
+      "timestamp": "4:30"
+    },
+    {
+      "row": 2,
+      "number": "w/",
+      "is_with": true,
+      "artist": "Synthetic Artist 03",
+      "title": "Acapella One",
+      "label": null,
+      "timestamp": null
+    },
+    {
+      "row": 3,
+      "number": "03",
+      "is_with": false,
+      "artist": "Synthetic Artist 04",
+      "title": "Rolling Bass",
+      "label": null,
+      "timestamp": "9:15"
+    },
+    {
+      "row": 4,
+      "number": "w/",
+      "is_with": true,
+      "artist": "Synthetic Artist 05",
+      "title": "Vocal Loop",
+      "label": null,
+      "timestamp": "9:15"
+    },
+    {
+      "row": 5,
+      "number": "w/",
+      "is_with": true,
+      "artist": "Synthetic Artist 06",
+      "title": "Hook Edit",
+      "label": null,
+      "timestamp": "9:40"
+    },
+    {
+      "row": 6,
+      "number": "04",
+      "is_with": false,
+      "artist": "Synthetic Artist 07",
+      "title": "Peak Time",
+      "label": null,
+      "timestamp": "15:00"
+    },
+    {
+      "row": 7,
+      "number": "05",
+      "is_with": false,
+      "artist": "Synthetic Artist 08",
+      "title": "Concurrent Partner",
+      "label": null,
+      "timestamp": "15:00"
+    },
+    {
+      "row": 8,
+      "number": "06",
+      "is_with": false,
+      "artist": "Synthetic Artist 09",
+      "title": "Late Groove",
+      "label": null,
+      "timestamp": "1:05:10"
+    },
+    {
+      "row": 9,
+      "number": "w/",
+      "is_with": true,
+      "artist": "Synthetic Artist 10",
+      "title": "Outro Vox",
+      "label": null,
+      "timestamp": "[?]"
+    }
+  ]
+}

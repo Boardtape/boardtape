@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The test suite against the ends of the dependency ranges in the pyproject
+# files, not just against uv.lock (which ci.yml tests):
+#   newest          `uv lock --upgrade`: what a fresh `pip install boardtape`
+#                   gets today. A new upstream release that breaks us (say a
+#                   changed pydantic-settings hook signature) shows up here,
+#                   daily, before users report it.
+#   lowest-direct   every direct dependency at its declared floor: the floors
+#                   in the pyproject files are claims, and this tests them.
+# Both re-lock into the runner's working tree only; nothing is committed. They
+# fail visibly, but are separate from ci.yml so that an upstream release
+# breaking `newest` does not block unrelated pull requests (make them required
+# checks only if that trade-off changes).
+
+name: Dependency range
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_COLOR: "1"
+
+jobs:
+  test:
+    name: test (${{ matrix.resolution }}, py${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest dependencies on the newest tested Python, the floors on
+          # the oldest (older releases may have no wheels for newer Pythons).
+          - resolution: newest
+            python: "3.15"
+          - resolution: lowest-direct
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      # No cache: it is keyed on uv.lock, which this job rewrites.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - name: Re-lock (${{ matrix.resolution }})
+        env:
+          RESOLUTION: ${{ matrix.resolution }}
+        run: |
+          case "$RESOLUTION" in
+            newest) uv lock --upgrade ;;
+            lowest-direct) uv lock --resolution lowest-direct ;;
+            *) echo "::error::unknown resolution $RESOLUTION"; exit 1 ;;
+          esac
+          git diff --stat -- uv.lock
+      # --frozen from here: a plain `uv sync` would re-resolve a lowest-direct
+      # lock back to the newest versions.
+      - name: Resolved direct dependencies
+        run: uv tree --frozen --depth 1 --all-groups
+      - run: uv sync --frozen --all-extras
+      - run: uv run --frozen pytest

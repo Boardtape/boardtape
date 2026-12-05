@@ -1,0 +1,219 @@
+# Boardtape
+
+**An open-source archive for live performances:** DJ sets, concerts, festival streams and radio sessions.
+
+Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
+
+> **Status: Phase 0 (bootstrap). The first pre-release, `0.1.0a1` (not published yet), is not for real use.**
+> - The repository, licensing, CI and the core ported from the prototype are in place.
+> - Nothing is usable end to end yet. The API serves only a health check and a placeholder page. Nothing is downloaded, imported or published.
+> - There is no authentication yet. Keep an instance on a trusted network.
+> - The plugin SDK is 0.x and unstable. Don't build plugins against it yet: [ADR-0006](docs/adr/0006-open-interface-decisions.md) lists the interface decisions still open.
+> - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/adr/0001-architecture.md#roadmap) and the [ADRs](docs/adr/).
+
+## What it will do
+
+- **Ingest.** Subscribe to YouTube playlists and channels, or add single URLs.
+  - YouTube is the first source, planned for Phase 1. It will be cookie-free by default, using PO tokens from the bgutil provider sidecar. The sidecar's Compose profile is already there, but nothing uses it yet.
+  - More sources come as plugins.
+- **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
+  - `w/` mashup rows are merged into one chapter.
+  - Rows whose timestamps can't be used are kept as `REM SKIPPED` lines in the CUE file, with the reason.
+- **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and cover art, written into a library layout you control.
+  - Files only ever appear by atomic rename.
+  - Unchanged files are never rewritten.
+- **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (timecodes, text) |
+| `packages/server` | `boardtape`: API, jobs, renditions, storage, CLI and the first-party plugins |
+| `web/` | React + TypeScript + Vite UI |
+| `clients/bookmarklet` | the 1001tracklists exporter and its hand-off to the UI |
+| `deploy/` | Dockerfile, Compose files, pinned tool versions |
+| `docs/` | plain Markdown docs and architecture decision records |
+
+## Development
+
+You need [uv](https://docs.astral.sh/uv/) 0.13.12 (pinned by `required-version` in `pyproject.toml`) and [pnpm](https://pnpm.io/) (the version in `web/package.json`'s `packageManager`), plus `ffmpeg` and `ffprobe` for the media tests. Node ≥ 22 runs the bookmarklet tests.
+
+corepack installs the pinned pnpm. Node 22–24 bundle it, so `corepack enable` is enough. Node ≥ 25 no longer ships corepack: run `npm i -g corepack` first.
+
+1. Install the dependencies and run the Python tests:
+
+   ```bash
+   uv sync
+   uv run pytest
+   ```
+
+2. Run the checks:
+
+   ```bash
+   uv run ruff check && uv run ruff format --check
+   uv run pyright
+   uv run reuse lint
+   ```
+
+3. Check, test and build the web UI:
+
+   ```bash
+   pnpm --dir web install
+   pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test
+   pnpm --dir web build
+   ```
+
+4. Test and build the bookmarklet:
+
+   ```bash
+   node --test 'clients/bookmarklet/test/*.test.mjs'
+   node clients/bookmarklet/build.mjs --base http://127.0.0.1:8000
+   ```
+
+   Quote the glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same. `--base` is the origin of the Boardtape instance the bookmarklet hands off to.
+
+5. Run the server (API, placeholder UI, health check):
+
+   ```bash
+   uv run boardtape migrate   # creates the SQLite database, data/boardtape.db
+   uv run boardtape serve
+   ```
+
+   Then open `http://127.0.0.1:8000/api/v1/system/health`.
+
+6. Work on the UI with hot reload. Keep the server running, and in another terminal start the Vite dev server, which proxies `/api` to `127.0.0.1:8000`:
+
+   ```bash
+   pnpm --dir web dev
+   ```
+
+In Phase 0 the `/ingest` page is a placeholder. The bookmarklet's hand-off opens it, but nothing is imported yet.
+
+## Run with Docker Compose
+
+Phase 0 images only serve the health check and the placeholder UI, but the deployment is already in place in [`deploy/compose`](deploy/compose/compose.yaml):
+
+```bash
+cd deploy/compose
+cp .env.example .env                    # pins BOARDTAPE_VERSION; set PUID/PGID
+mkdir -p data library                   # create both bind mounts first ...
+sudo chown 1000:1000 data library       # ... owned by your PUID:PGID from .env
+docker compose up -d
+docker compose exec boardtape boardtape migrate   # create the database
+```
+
+Then open `http://127.0.0.1:8000/` on the same machine.
+
+- **Version.** `.env.example` pins `BOARDTAPE_VERSION=0.1.0a1`. Until that pre-release is published on GHCR the pull fails; build the image locally instead (below). Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
+- **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. If you run the image without Compose, mount both yourself (`-v`). The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete.
+- **Port.** Compose publishes the port on `127.0.0.1` only (`BOARDTAPE_BIND` in `.env`), so other machines can't reach it.
+- **Building locally.** `docker compose -f compose.yaml -f compose.build.yaml up -d --build` builds the image from this checkout and tags it `boardtape:dev`.
+
+**Reaching it from another machine.** Set `BOARDTAPE_BIND=0.0.0.0` in `.env`. Then tell Boardtape the name you use for it, because it refuses requests for any host name it doesn't know (see [Host names](#host-names)):
+
+- by IP address (`http://192.168.1.20:8000`): nothing else to do, IP addresses are always accepted;
+- by name (`http://nas.local:8000`): set `BOARDTAPE_BASE_URL=http://nas.local:8000` in `.env`, or list the names in `BOARDTAPE_ALLOWED_HOSTS=["nas.local"]`.
+
+There are no accounts or logins yet: anyone who can reach the port can use the instance. Keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
+
+The `youtube` profile starts the bgutil PO-token sidecar too (`--profile` goes before `up`):
+
+```bash
+docker compose --profile youtube up -d
+```
+
+Nothing uses the sidecar yet. The YouTube source and its settings, such as the sidecar's URL `http://pot:4416`, arrive in Phase 1. The sidecar runs read-only with every capability dropped and publishes no port.
+
+The image can talk to PostgreSQL out of the box. It uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
+
+Back up before every upgrade, and read [Upgrades and backups](docs/database.md) first: 0.x releases may change the database.
+
+## Configuration
+
+Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. Day-to-day settings (subscriptions, plugins, templates) will live in the database and be edited in the UI.
+
+- **`config.yaml`** is read from the working directory: `/data/config.yaml` in the container. Point `BOARDTAPE_CONFIG` at another file; a file named that way must exist. It must be a regular UTF-8 file of at most 1 MiB. Unknown keys are errors, so a typo like `databse:` stops startup instead of being ignored.
+- **Environment variables** use `BOARDTAPE__SECTION__KEY`: `BOARDTAPE__DATABASE__URL` sets `database.url`, and `BOARDTAPE__DATA_DIR` sets `data_dir`. A list takes JSON: `BOARDTAPE__SERVER__ALLOWED_HOSTS='["nas.local"]'`. Empty values count as unset. The image sets `BOARDTAPE__DATA_DIR=/data`, `BOARDTAPE__SERVER__HOST=0.0.0.0` and `BOARDTAPE__SERVER__PORT=8000`, and these override `config.yaml`; publish a different host port rather than changing `server.port`. Besides `BOARDTAPE_CONFIG` and `BOARDTAPE_SECRETS_DIR`, a few tool overrides use a single underscore. Any other `BOARDTAPE_*` variable with a single underscore is a startup error, so a mistyped `BOARDTAPE_SERVER__PORT` isn't silently ignored. The Compose variables in `.env` (`BOARDTAPE_VERSION`, `BOARDTAPE_BIND`, `BOARDTAPE_PORT`, `BOARDTAPE_BASE_URL`, `BOARDTAPE_ALLOWED_HOSTS`, `BOARDTAPE_DATA`, `BOARDTAPE_LIBRARY`) are for Compose only: passed into the container, they're an error too, and the message says so.
+- **Docker secrets** are files in `/run/secrets` named like the variable without its prefix, in any case: a secret named `database__url` sets `database.url`. Only files named after a setting are read, so the directory can be shared with other services' secrets. Such a file must be a readable regular file of at most 64 KiB, and must not be empty (or whitespace-only); anything else is a startup error. `BOARDTAPE_SECRETS_DIR` points at another directory, which must then exist.
+- **Data directory:** `data_dir` (`/data` in the container) must be writable. Boardtape creates it with mode `0700` if it's missing, and a new SQLite database with mode `0600`; it doesn't change the mode of directories that already exist. If the data or database directory can't be created or written, `serve` stops with a one-line error that names the `uid:gid` to `chown` it to.
+- **`server.base_url`** is the instance's public URL, an absolute `http(s)` URL. Its host is always accepted (see [Host names](#host-names)). Phase 1 will build bookmarklet links and webhook URLs from it.
+- **`server.allowed_hosts`** lists more host names to accept: plain names or IP addresses, without scheme or port (`["nas.local"]`). From an environment variable or a secret, a JSON list or a comma-separated list both work.
+- **API docs:** the interactive docs at `/api/docs` are off by default, because the page loads Swagger UI from a CDN. Turn them on with `server.api_docs: true`; the page then loads a pinned Swagger UI (5.36.0) with Subresource Integrity checks. The OpenAPI schema at `/api/v1/openapi.json` is always served.
+- **Database:** SQLite at `<data_dir>/boardtape.db` by default. For PostgreSQL, install `boardtape[postgres]` and set `database.url` to `postgresql+psycopg://user:password@host/dbname`. Unless the URL sets its own, Boardtape connects to PostgreSQL with a 10-second connect timeout and TCP keepalives, so an unreachable or silently dropped server fails instead of hanging.
+- **Migrations:** `boardtape migrate` creates or upgrades the database (`docker compose exec boardtape boardtape migrate` in the container). It prints which database it's working on, and hides any password in the URL, the query string included. `boardtape migrate --check` reports drift between models and migrations; `boardtape migrate --down -1` steps back one revision. `serve` doesn't migrate: it warns when the database is behind, and refuses a database written by a newer Boardtape. Back up first, and see [Database](docs/database.md) for upgrades, backups and concurrent runs.
+
+### Host names
+
+Boardtape only answers requests whose `Host` header it recognises. It accepts:
+
+- `localhost` and any `*.localhost` name;
+- any IP address, such as `127.0.0.1`, `[::1]` or `192.168.1.20`;
+- the host of `server.base_url`;
+- the names in `server.allowed_hosts`.
+
+Any other name gets a `400`, and so does a request with more than one `Host` header. This check is always on. It stops DNS rebinding, where a web page you visit points its own domain at your instance's address and then reads it from your browser. So if you reach Boardtape by a name on your LAN (`nas.local`), set `server.base_url` or `server.allowed_hosts`. A reverse proxy must forward the original `Host` header; if yours rewrites it, set `server.base_url`.
+
+### Request limits
+
+- **Cross-site requests.** Requests that may change something (`POST`, `PUT`, `PATCH`, `DELETE`) get a `403` when the browser says they come from another site:
+  - an `Origin` other than `server.base_url`'s origin, the request's own host and port, or an entry of `cors.allowed_origins` (`Origin: null` is refused too);
+  - a `Sec-Fetch-Site` other than `same-origin` or `none` (so `same-site` is refused), unless the `Origin` is a configured CORS origin.
+
+  Scripts and API clients that send neither header pass this check. Bodies sent as `text/plain` or `application/x-www-form-urlencoded`, which another site's page can send without a CORS preflight, get a `415`: send JSON.
+- **Body size.** A request body over 1 MiB gets a `413`.
+- **Headers and connections.** The server is uvicorn with the h11 HTTP parser, and WebSockets off. Request headers over 64 KiB get a `400`. A client gets 15 seconds to send a request's headers, counted from connecting or from the first byte of each keep-alive request. Idle keep-alive connections close after 5 seconds. Beyond 200 concurrent connections, requests get a `503`. On shutdown, running requests get 10 seconds to finish.
+- `HEAD` works on every `GET` route.
+- Every error has a JSON body, `{"detail": "..."}`, and a `500` never includes a traceback.
+
+These limits protect a LAN instance from a stray client. They aren't meant to face the internet on their own: put a reverse proxy with TLS in front for that.
+
+## Versioning and stability
+
+- **Versions** follow [PEP 440](https://peps.python.org/pep-0440/), with the same number for the `boardtape` and `boardtape-sdk` packages, the Git tag (`v0.1.0a1`) and the image.
+- **0.x promises nothing.** Until 1.0, any release may break the plugin SDK, the configuration, the HTTP API and the database. [CHANGELOG.md](CHANGELOG.md) lists what changed; back up before you upgrade ([Upgrades and backups](docs/database.md)).
+- **Pre-releases** carry a suffix: `a` (alpha: incomplete, for trying out), `b` (beta: feature-complete for its version, still being tested) and `rc` (release candidate). Installers skip them unless you ask for one by version (`boardtape==0.1.0a1`).
+- **Image tags** on `ghcr.io/boardtape/boardtape`:
+
+  | Tag | Points at |
+  |---|---|
+  | `:<version>`, for example `:0.1.0a1` | that release, built from its tag |
+  | `:<version>-ytdlp<YYYYMMDD>` | a weekly rebuild of the highest stable release with a newer yt-dlp (see [Releasing](docs/releasing.md#latest-and-the-weekly-rebuild)) |
+  | `:latest` | the newest build of the highest stable release |
+
+  Pre-releases never get `:latest` or weekly rebuilds. There is no `:latest` until `0.1.0`, so pin a version.
+- **Python:** 3.12 or later. CI tests 3.12 and 3.15. The image runs Python 3.12.
+
+## Command alias
+
+Only the `boardtape` command is installed. If you want a shorter name, add a shell alias:
+
+```bash
+alias bt=boardtape
+```
+
+## Licence
+
+Boardtape is free software, licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+What that means in practice:
+
+- **Network users get the source (AGPL §13).** If you run a modified Boardtape as a service that other people use over a network, you must offer them the source of your modified version.
+- **Plugins run in the Boardtape process.** A plugin loaded through the entry-point groups becomes part of the running program, so it must be AGPL-compatible.
+- **Your media and metadata stay yours.** The licence covers the software, not the recordings or setlists it manages.
+
+The web UI's bundled third-party licence notices are served at `/licenses.md`, and ship in the wheel and the image.
+
+The project follows the [REUSE](https://reuse.software/) specification: every file states its licence, and `reuse lint` checks that in CI.
+
+## Responsible use
+
+Boardtape is for archiving recordings you have the right to keep. It does not circumvent DRM.
+
+- Account cookies are never required. Phase 1 will let you add them, opt-in per source instance, with a written notice of the risk. Cookies can't be configured yet.
+- 1001tracklists is only ever read from your own browser, through the bookmarklet.
+- Nothing runs yt-dlp yet. From Phase 1, each download will run it as a subprocess with a minimal environment, so no Boardtape settings and no proxy variables reach it. The argument builder for that is already in place: its `extra_args` escape hatch refuses options that run programs, write outside the job's folder, print to its output or send traffic to other hosts. Proxies aren't supported yet. See [ADR-0005](docs/adr/0005-ytdlp-lifecycle.md#downloads-run-as-subprocesses).
+
+## Contributing
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Every commit needs a [DCO](https://developercertificate.org/) sign-off (`git commit -s`). Report security issues as described in [SECURITY.md](SECURITY.md).

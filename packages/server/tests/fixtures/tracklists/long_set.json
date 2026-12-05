@@ -1,0 +1,586 @@
+{
+  "schema": "superset.tracklist/1",
+  "youtube_id": "SyntheticA1",
+  "source_url": "https://www.1001tracklists.com/tracklist/synthetic/synthetica1.html",
+  "set_title": "Synthetic Marathon Session",
+  "dj": "DJ Placeholder",
+  "extracted_at": "2026-01-01T00:00:00Z",
+  "tracks": [
+    {
+      "row": 0,
+      "number": "01",
+      "is_with": false,
+      "artist": "Synthetic Artist 01",
+      "title": "Long Set Cut 01",
+      "label": null,
+      "timestamp": "0:00"
+    },
+    {
+      "row": 1,
+      "number": "02",
+      "is_with": false,
+      "artist": "Synthetic Artist 02",
+      "title": "Long Set Cut 02",
+      "label": null,
+      "timestamp": "2:36"
+    },
+    {
+      "row": 2,
+      "number": "03",
+      "is_with": false,
+      "artist": "Synthetic Artist 03",
+      "title": "Long Set Cut 03",
+      "label": null,
+      "timestamp": "5:12"
+    },
+    {
+      "row": 3,
+      "number": "04",
+      "is_with": false,
+      "artist": "Synthetic Artist 04",
+      "title": "Long Set Cut 04",
+      "label": null,
+      "timestamp": "7:48"
+    },
+    {
+      "row": 4,
+      "number": "05",
+      "is_with": false,
+      "artist": "Synthetic Artist 05",
+      "title": "Long Set Cut 05",
+      "label": null,
+      "timestamp": "10:24"
+    },
+    {
+      "row": 5,
+      "number": "06",
+      "is_with": false,
+      "artist": "Synthetic Artist 06",
+      "title": "Long Set Cut 06",
+      "label": null,
+      "timestamp": "13:00"
+    },
+    {
+      "row": 6,
+      "number": "07",
+      "is_with": false,
+      "artist": "Synthetic Artist 07",
+      "title": "Long Set Cut 07",
+      "label": null,
+      "timestamp": "15:36"
+    },
+    {
+      "row": 7,
+      "number": "08",
+      "is_with": false,
+      "artist": "Synthetic Artist 08",
+      "title": "Long Set Cut 08",
+      "label": null,
+      "timestamp": "18:12"
+    },
+    {
+      "row": 8,
+      "number": "09",
+      "is_with": false,
+      "artist": "Synthetic Artist 09",
+      "title": "Long Set Cut 09",
+      "label": null,
+      "timestamp": "20:48"
+    },
+    {
+      "row": 9,
+      "number": "10",
+      "is_with": false,
+      "artist": "Synthetic Artist 10",
+      "title": "Long Set Cut 10",
+      "label": null,
+      "timestamp": "23:24"
+    },
+    {
+      "row": 10,
+      "number": "11",
+      "is_with": false,
+      "artist": "Synthetic Artist 11",
+      "title": "Long Set Cut 11",
+      "label": null,
+      "timestamp": "26:00"
+    },
+    {
+      "row": 11,
+      "number": "12",
+      "is_with": false,
+      "artist": "Synthetic Artist 12",
+      "title": "Long Set Cut 12",
+      "label": null,
+      "timestamp": "28:36"
+    },
+    {
+      "row": 12,
+      "number": "13",
+      "is_with": false,
+      "artist": "Synthetic Artist 13",
+      "title": "Long Set Cut 13",
+      "label": null,
+      "timestamp": "31:12"
+    },
+    {
+      "row": 13,
+      "number": "14",
+      "is_with": false,
+      "artist": "Synthetic Artist 14",
+      "title": "Long Set Cut 14",
+      "label": null,
+      "timestamp": "33:48"
+    },
+    {
+      "row": 14,
+      "number": "15",
+      "is_with": false,
+      "artist": "Synthetic Artist 15",
+      "title": "Long Set Cut 15",
+      "label": null,
+      "timestamp": "36:24"
+    },
+    {
+      "row": 15,
+      "number": "16",
+      "is_with": false,
+      "artist": "Synthetic Artist 16",
+      "title": "Long Set Cut 16",
+      "label": null,
+      "timestamp": "39:00"
+    },
+    {
+      "row": 16,
+      "number": "17",
+      "is_with": false,
+      "artist": "Synthetic Artist 17",
+      "title": "Long Set Cut 17",
+      "label": null,
+      "timestamp": "41:36"
+    },
+    {
+      "row": 17,
+      "number": "18",
+      "is_with": false,
+      "artist": "Synthetic Artist 18",
+      "title": "Long Set Cut 18",
+      "label": null,
+      "timestamp": "44:12"
+    },
+    {
+      "row": 18,
+      "number": "19",
+      "is_with": false,
+      "artist": "Synthetic Artist 19",
+      "title": "Long Set Cut 19",
+      "label": null,
+      "timestamp": "46:48"
+    },
+    {
+      "row": 19,
+      "number": "20",
+      "is_with": false,
+      "artist": "Synthetic Artist 20",
+      "title": "Long Set Cut 20",
+      "label": null,
+      "timestamp": "49:24"
+    },
+    {
+      "row": 20,
+      "number": "21",
+      "is_with": false,
+      "artist": "Synthetic Artist 21",
+      "title": "Long Set Cut 21",
+      "label": null,
+      "timestamp": "52:00"
+    },
+    {
+      "row": 21,
+      "number": "22",
+      "is_with": false,
+      "artist": "Synthetic Artist 22",
+      "title": "Long Set Cut 22",
+      "label": null,
+      "timestamp": "54:36"
+    },
+    {
+      "row": 22,
+      "number": "23",
+      "is_with": false,
+      "artist": "Synthetic Artist 23",
+      "title": "Long Set Cut 23",
+      "label": null,
+      "timestamp": "57:12"
+    },
+    {
+      "row": 23,
+      "number": "24",
+      "is_with": false,
+      "artist": "Synthetic Artist 24",
+      "title": "Long Set Cut 24",
+      "label": null,
+      "timestamp": "59:48"
+    },
+    {
+      "row": 24,
+      "number": "25",
+      "is_with": false,
+      "artist": "Synthetic Artist 25",
+      "title": "Long Set Cut 25",
+      "label": null,
+      "timestamp": "1:02:24"
+    },
+    {
+      "row": 25,
+      "number": "26",
+      "is_with": false,
+      "artist": "Synthetic Artist 26",
+      "title": "Long Set Cut 26",
+      "label": null,
+      "timestamp": "65:00"
+    },
+    {
+      "row": 26,
+      "number": "27",
+      "is_with": false,
+      "artist": "Synthetic Artist 27",
+      "title": "Long Set Cut 27",
+      "label": null,
+      "timestamp": "1:07:36"
+    },
+    {
+      "row": 27,
+      "number": "28",
+      "is_with": false,
+      "artist": "Synthetic Artist 28",
+      "title": "Long Set Cut 28",
+      "label": null,
+      "timestamp": "1:10:12"
+    },
+    {
+      "row": 28,
+      "number": "29",
+      "is_with": false,
+      "artist": "Synthetic Artist 29",
+      "title": "Long Set Cut 29",
+      "label": null,
+      "timestamp": "1:12:48"
+    },
+    {
+      "row": 29,
+      "number": "30",
+      "is_with": false,
+      "artist": "Synthetic Artist 30",
+      "title": "Long Set Cut 30",
+      "label": null,
+      "timestamp": "1:15:24"
+    },
+    {
+      "row": 30,
+      "number": "31",
+      "is_with": false,
+      "artist": "Synthetic Artist 31",
+      "title": "Long Set Cut 31",
+      "label": null,
+      "timestamp": "78:00"
+    },
+    {
+      "row": 31,
+      "number": "32",
+      "is_with": false,
+      "artist": "Synthetic Artist 32",
+      "title": "Long Set Cut 32",
+      "label": null,
+      "timestamp": "1:20:36"
+    },
+    {
+      "row": 32,
+      "number": "33",
+      "is_with": false,
+      "artist": "Synthetic Artist 33",
+      "title": "Long Set Cut 33",
+      "label": null,
+      "timestamp": "1:23:12"
+    },
+    {
+      "row": 33,
+      "number": "34",
+      "is_with": false,
+      "artist": "Synthetic Artist 34",
+      "title": "Long Set Cut 34",
+      "label": null,
+      "timestamp": "1:25:48"
+    },
+    {
+      "row": 34,
+      "number": "35",
+      "is_with": false,
+      "artist": "Synthetic Artist 35",
+      "title": "Long Set Cut 35",
+      "label": null,
+      "timestamp": "1:28:24"
+    },
+    {
+      "row": 35,
+      "number": "36",
+      "is_with": false,
+      "artist": "Synthetic Artist 36",
+      "title": "Long Set Cut 36",
+      "label": null,
+      "timestamp": "91:00"
+    },
+    {
+      "row": 36,
+      "number": "37",
+      "is_with": false,
+      "artist": "Synthetic Artist 37",
+      "title": "Long Set Cut 37",
+      "label": null,
+      "timestamp": "1:33:36"
+    },
+    {
+      "row": 37,
+      "number": "38",
+      "is_with": false,
+      "artist": "Synthetic Artist 38",
+      "title": "Long Set Cut 38",
+      "label": null,
+      "timestamp": "1:36:12"
+    },
+    {
+      "row": 38,
+      "number": "39",
+      "is_with": false,
+      "artist": "Synthetic Artist 39",
+      "title": "Long Set Cut 39",
+      "label": null,
+      "timestamp": "1:38:48"
+    },
+    {
+      "row": 39,
+      "number": "40",
+      "is_with": false,
+      "artist": "Synthetic Artist 40",
+      "title": "Long Set Cut 40",
+      "label": null,
+      "timestamp": "1:41:24"
+    },
+    {
+      "row": 40,
+      "number": "41",
+      "is_with": false,
+      "artist": "Synthetic Artist 41",
+      "title": "Long Set Cut 41",
+      "label": null,
+      "timestamp": "1:44:00"
+    },
+    {
+      "row": 41,
+      "number": "42",
+      "is_with": false,
+      "artist": "Synthetic Artist 42",
+      "title": "Long Set Cut 42",
+      "label": null,
+      "timestamp": "1:46:36"
+    },
+    {
+      "row": 42,
+      "number": "43",
+      "is_with": false,
+      "artist": "Synthetic Artist 43",
+      "title": "Long Set Cut 43",
+      "label": null,
+      "timestamp": "1:49:12"
+    },
+    {
+      "row": 43,
+      "number": "44",
+      "is_with": false,
+      "artist": "Synthetic Artist 44",
+      "title": "Long Set Cut 44",
+      "label": null,
+      "timestamp": "1:51:48"
+    },
+    {
+      "row": 44,
+      "number": "45",
+      "is_with": false,
+      "artist": "Synthetic Artist 45",
+      "title": "Long Set Cut 45",
+      "label": null,
+      "timestamp": "1:54:24"
+    },
+    {
+      "row": 45,
+      "number": "46",
+      "is_with": false,
+      "artist": "Synthetic Artist 46",
+      "title": "Long Set Cut 46",
+      "label": null,
+      "timestamp": "1:57:00"
+    },
+    {
+      "row": 46,
+      "number": "47",
+      "is_with": false,
+      "artist": "Synthetic Artist 47",
+      "title": "Long Set Cut 47",
+      "label": null,
+      "timestamp": "1:59:36"
+    },
+    {
+      "row": 47,
+      "number": "48",
+      "is_with": false,
+      "artist": "Synthetic Artist 48",
+      "title": "Long Set Cut 48",
+      "label": null,
+      "timestamp": "2:02:12"
+    },
+    {
+      "row": 48,
+      "number": "49",
+      "is_with": false,
+      "artist": "Synthetic Artist 49",
+      "title": "Long Set Cut 49",
+      "label": null,
+      "timestamp": "2:04:48"
+    },
+    {
+      "row": 49,
+      "number": "50",
+      "is_with": false,
+      "artist": "Synthetic Artist 50",
+      "title": "Long Set Cut 50",
+      "label": null,
+      "timestamp": "2:07:24"
+    },
+    {
+      "row": 50,
+      "number": "51",
+      "is_with": false,
+      "artist": "Synthetic Artist 51",
+      "title": "Long Set Cut 51",
+      "label": null,
+      "timestamp": "2:10:00"
+    },
+    {
+      "row": 51,
+      "number": "52",
+      "is_with": false,
+      "artist": "Synthetic Artist 52",
+      "title": "Long Set Cut 52",
+      "label": null,
+      "timestamp": "2:12:36"
+    },
+    {
+      "row": 52,
+      "number": "53",
+      "is_with": false,
+      "artist": "Synthetic Artist 53",
+      "title": "Long Set Cut 53",
+      "label": null,
+      "timestamp": "2:15:12"
+    },
+    {
+      "row": 53,
+      "number": "54",
+      "is_with": false,
+      "artist": "Synthetic Artist 54",
+      "title": "Long Set Cut 54",
+      "label": null,
+      "timestamp": "2:17:48"
+    },
+    {
+      "row": 54,
+      "number": "55",
+      "is_with": false,
+      "artist": "Synthetic Artist 55",
+      "title": "Long Set Cut 55",
+      "label": null,
+      "timestamp": "2:20:24"
+    },
+    {
+      "row": 55,
+      "number": "56",
+      "is_with": false,
+      "artist": "Synthetic Artist 56",
+      "title": "Long Set Cut 56",
+      "label": null,
+      "timestamp": "2:23:00"
+    },
+    {
+      "row": 56,
+      "number": "57",
+      "is_with": false,
+      "artist": "Synthetic Artist 57",
+      "title": "Long Set Cut 57",
+      "label": null,
+      "timestamp": "2:25:36"
+    },
+    {
+      "row": 57,
+      "number": "58",
+      "is_with": false,
+      "artist": "Synthetic Artist 58",
+      "title": "Long Set Cut 58",
+      "label": null,
+      "timestamp": "2:28:12"
+    },
+    {
+      "row": 58,
+      "number": "59",
+      "is_with": false,
+      "artist": "Synthetic Artist 59",
+      "title": "Long Set Cut 59",
+      "label": null,
+      "timestamp": "2:30:48"
+    },
+    {
+      "row": 59,
+      "number": "60",
+      "is_with": false,
+      "artist": "Synthetic Artist 60",
+      "title": "Long Set Cut 60",
+      "label": null,
+      "timestamp": "2:33:24"
+    },
+    {
+      "row": 60,
+      "number": "61",
+      "is_with": false,
+      "artist": "Synthetic Artist 61",
+      "title": "Long Set Cut 61",
+      "label": null,
+      "timestamp": "2:36:00"
+    },
+    {
+      "row": 61,
+      "number": "62",
+      "is_with": false,
+      "artist": "Synthetic Artist 62",
+      "title": "Long Set Cut 62",
+      "label": null,
+      "timestamp": "2:38:36"
+    },
+    {
+      "row": 62,
+      "number": "63",
+      "is_with": false,
+      "artist": "Synthetic Artist 63",
+      "title": "Long Set Cut 63",
+      "label": null,
+      "timestamp": "2:41:12"
+    },
+    {
+      "row": 63,
+      "number": "64",
+      "is_with": false,
+      "artist": "Synthetic Artist 64",
+      "title": "Long Set Cut 64",
+      "label": null,
+      "timestamp": "2:43:48"
+    }
+  ]
+}

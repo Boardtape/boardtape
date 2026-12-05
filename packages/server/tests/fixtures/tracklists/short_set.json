@@ -1,0 +1,64 @@
+{
+  "schema": "superset.tracklist/1",
+  "youtube_id": "SyntheticE5",
+  "source_url": "https://www.1001tracklists.com/tracklist/synthetic/synthetice5.html",
+  "set_title": "Short Synthetic Set",
+  "dj": "DJ Synthetic",
+  "extracted_at": "2026-01-01T00:00:00Z",
+  "tracks": [
+    {
+      "row": 0,
+      "number": "01",
+      "is_with": false,
+      "artist": "Alpha Synth",
+      "title": "First",
+      "label": null,
+      "timestamp": "0:00"
+    },
+    {
+      "row": 1,
+      "number": "02",
+      "is_with": false,
+      "artist": "Beta Synth",
+      "title": "Second",
+      "label": null,
+      "timestamp": "0:02"
+    },
+    {
+      "row": 2,
+      "number": "w/",
+      "is_with": true,
+      "artist": "Gamma Synth",
+      "title": "Layer",
+      "label": null,
+      "timestamp": null
+    },
+    {
+      "row": 3,
+      "number": "03",
+      "is_with": false,
+      "artist": "Delta Synth",
+      "title": "Unknown",
+      "label": null,
+      "timestamp": "[?]"
+    },
+    {
+      "row": 4,
+      "number": "04",
+      "is_with": false,
+      "artist": "Epsilon Synth",
+      "title": "Third",
+      "label": null,
+      "timestamp": "0:04"
+    },
+    {
+      "row": 5,
+      "number": "05",
+      "is_with": false,
+      "artist": "Zeta Synth",
+      "title": "Late",
+      "label": null,
+      "timestamp": "0:09"
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bt-paper);
+  color: var(--bt-ink);
+  font: var(--bt-step-0) / 1.5 var(--bt-font-sans);
+}
+
+:focus-visible {
+  /* Two-tone ring: the ink outline keeps >= 3:1 contrast (WCAG 2.4.13) on paper,
+     where the tape accent alone would not; the tape halo carries the brand. */
+  outline: 3px solid var(--bt-ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--bt-tape);
+}
+
+a { color: inherit; text-underline-offset: 0.2em; }
+
+.tc { font-family: var(--bt-font-mono); font-variant-numeric: tabular-nums; }
+
+.shell {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding: var(--bt-space-5) var(--bt-space-4);
+  display: grid;
+  gap: var(--bt-space-5);
+}
+
+.masthead { display: grid; gap: var(--bt-space-2); border-bottom: 2px solid var(--bt-ink); padding-bottom: var(--bt-space-4); }
+.wordmark { font-size: var(--bt-step-4); font-weight: 700; letter-spacing: -0.04em; line-height: 0.95; margin: 0; }
+.tagline { color: var(--bt-muted); margin: 0; max-width: 40ch; }
+
+.tape {
+  display: inline-block;
+  background: var(--bt-tape);
+  color: var(--bt-on-tape);
+  padding: 0.05em 0.5em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.8rem;
+  transform: rotate(-1.5deg);
+}
+
+.screens ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); border-top: 1px solid var(--bt-rule); }
+.screens li { padding: var(--bt-space-3) 0; border-bottom: 1px solid var(--bt-rule); display: grid; gap: var(--bt-space-1); }
+.screens .num { color: var(--bt-muted); }
+.screens .name { font-weight: 700; font-size: var(--bt-step-1); }
+.screens .soon { color: var(--bt-muted); font-size: 0.85rem; }
+
+.ruler { position: relative; height: 4rem; border-top: 2px solid var(--bt-ink); }
+.ruler .tick { position: absolute; top: 0; translate: -50% 0; display: grid; justify-items: center; gap: var(--bt-space-1); transition: translate var(--bt-duration) ease-out; }
+/* The ink edge carries the marker's contrast on light paper (see --bt-tape-edge). */
+.ruler .tick::before { content: ""; width: 0.6rem; height: 1rem; background: var(--bt-tape); outline: 1px solid var(--bt-tape-edge); outline-offset: -1px; }
+.ruler .tick span { font-size: 0.75rem; }
+
+.status { display: flex; gap: var(--bt-space-3); align-items: baseline; flex-wrap: wrap; color: var(--bt-muted); }
+.status strong { color: var(--bt-ink); }

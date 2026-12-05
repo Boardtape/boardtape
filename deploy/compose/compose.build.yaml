@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Build Boardtape from this checkout instead of pulling the published image.
+# An override for compose.yaml, from the directory that holds both:
+#
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+#
+# The result is tagged boardtape:dev, a local name, so it is never mistaken
+# for (or pushed as) ghcr.io/boardtape/boardtape, and BOARDTAPE_VERSION is
+# ignored. pull_policy: build means Compose never tries to pull that name.
+
+services:
+  boardtape:
+    image: boardtape:dev
+    pull_policy: build
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile

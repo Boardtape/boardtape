@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "boardtape"
+version = "0.1.0.dev0"
+description = "Open-source archive for live performances: DJ sets, concerts, festival streams"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]  # PEP 639 forbids ".." paths: CI checks these copies match /LICENSE and /NOTICE
+requires-python = ">=3.12"
+authors = [{ name = "The Boardtape contributors" }]
+# Python versions: the ones CI tests (ci.yml's matrix), not every one that
+# requires-python admits.
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Web Environment",
+  "Framework :: FastAPI",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Typing :: Typed",
+]
+# Lower bounds are tested: CI's dependency-range workflow runs the suite with
+# every direct dependency at its floor (uv --resolution lowest-direct).
+dependencies = [
+  "boardtape-sdk==0.1.0.dev0",     # lockstep with this package's version (the release workflow checks)
+  "fastapi>=0.135",                # built-in fastapi.sse.EventSourceResponse
+  "uvicorn[standard]>=0.35",
+  "sqlalchemy[asyncio]>=2.1",
+  "aiosqlite>=0.22",               # default SQLite driver (sqlite+aiosqlite)
+  "alembic>=1.20",                 # alembic.ini uses path_separator (needs >=1.16)
+  "pydantic-settings[yaml]>=2.16", # YamlConfigSettingsSource, NestedSecretsSettingsSource
+  "packaging>=24",                 # plugin requires_sdk specifiers
+  "idna>=3.7",                     # Host checks (UTS 46); 3.7 fixed a quadratic-time encode (CVE-2024-3651)
+  "cronsim>=2.6",                  # cron expression parser for the scheduler
+  "typer>=0.29",
+  "python-multipart>=0.0.20",      # FastAPI UploadFile: /uploads, /imports, /performances/{id}/artwork
+  "cryptography>=44",              # encrypt UI-managed secrets at rest
+  "pwdlib[argon2]>=0.2",           # Argon2id password hashing
+  "websockets>=15",                # player_music_assistant WebSocket client
+  "mutagen>=1.47",
+  "pillow>=11.3",
+  "yt-dlp[default]>=2026.11.23",   # floor tracked by Renovate; the exact version is in uv.lock
+  "bgutil-ytdlp-pot-provider==2.0.2",  # exact so Renovate bumps it with uv.lock; major must match BGUTIL_IMAGE_TAG (scripts/check_pins.py)
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]     # postgresql+psycopg; pip install "boardtape[postgres]"
+
+[project.urls]
+Homepage = "https://github.com/Boardtape/boardtape"
+Source = "https://github.com/Boardtape/boardtape"
+Issues = "https://github.com/Boardtape/boardtape/issues"
+Changelog = "https://github.com/Boardtape/boardtape/blob/main/CHANGELOG.md"
+
+[project.scripts]
+boardtape = "boardtape.cli:app"  # the only script; the README documents `alias bt=boardtape`
+
+[project.entry-points."boardtape.sources"]
+youtube = "boardtape.builtin.source_youtube:YouTubeSource"
+
+[project.entry-points."boardtape.setlists"]
+1001tracklists = "boardtape.builtin.setlist_1001tl:TracklistImporter"
+youtube = "boardtape.builtin.setlist_youtube:YouTubeChapters"
+manual = "boardtape.builtin.setlist_manual:ManualImporter"
+
+[project.entry-points."boardtape.storage"]
+local = "boardtape.builtin.storage_local:LocalStorage"
+
+[project.entry-points."boardtape.players"]
+music_assistant = "boardtape.builtin.player_music_assistant:MusicAssistant"
+webhook = "boardtape.builtin.player_webhook:Webhook"
+
+[tool.uv.sources]
+boardtape-sdk = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"

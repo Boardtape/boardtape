@@ -1,0 +1,15 @@
+# boardtape
+
+This is the [Boardtape](https://github.com/Boardtape/boardtape) server. It will hold the API, job runner, renditions, storage, CLI and the first-party plugins; in Phase 0 it serves a health check and a placeholder page. The [project README](https://github.com/Boardtape/boardtape/blob/main/README.md) covers installation and usage.
+
+> **Pre-release: not usable yet.**
+> - `0.1.0a1` is a Phase 0 bootstrap. Nothing works end to end: the server answers a health check and serves a placeholder page, and nothing is downloaded, imported or published.
+> - It has no authentication. Keep it on a trusted network.
+> - 0.x releases may change the API, the configuration and the database without notice. The plugin SDK (`boardtape-sdk`) is 0.x and unstable too: don't build plugins against it yet. [ADR-0006](https://github.com/Boardtape/boardtape/blob/main/docs/adr/0006-open-interface-decisions.md) lists the interface decisions still open.
+> - See [Versioning and stability](https://github.com/Boardtape/boardtape/blob/main/README.md#versioning-and-stability).
+
+It needs Python 3.12 or later.
+
+Licensed under AGPL-3.0-or-later. If you run a modified version as a network service, you must offer its source to the people who use it (AGPL §13).
+
+Attribution for code derived from the prototype is in [NOTICE](https://github.com/Boardtape/boardtape/blob/main/packages/server/NOTICE), which ships in the wheel and sdist next to LICENSE.

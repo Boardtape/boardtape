@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Reusable: point ghcr.io/<owner>/boardtape:latest at an image that image.yml
+# already pushed, if `ref` is still the highest released stable tag
+# (.github/scripts/latest-stable-tag.sh: on main, and its :<version> image
+# exists). :latest only ever moves here.
+#
+# Its one job is all that runs in the repository-wide `ghcr-latest` concurrency
+# group (release.yml and weekly-rebuild.yml both call this), so the check and
+# the move are serialised. GitHub keeps one pending job per group: a newer one
+# cancels an older pending one. Only this job is lost then, never an image
+# build or a PyPI publish, and the next weekly rebuild moves :latest to the
+# highest released stable tag anyway.
+
+name: Move latest
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Release tag the image was built from (refs/tags/v<version>)
+        type: string
+        required: true
+      tag:
+        description: Existing tag of ghcr.io/<owner>/boardtape to point :latest at
+        type: string
+        required: true
+      environment:
+        description: GitHub environment the job runs in (ghcr, ghcr-weekly), whose rules decide which refs may push
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: ghcr-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # All tags and origin/main, for latest-stable-tag.sh's ancestry check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move :latest if this is the highest released stable tag
+        env:
+          REF: ${{ inputs.ref }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boardtape"
+          highest="$(IMAGE="$image" .github/scripts/latest-stable-tag.sh)"
+          if [[ -z "$highest" || "$REF" != "refs/tags/$highest" ]]; then
+            echo "::notice::$REF is not the highest released stable tag (${highest:-none}); :latest stays put"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$image:latest" "$image:$TAG"
+          docker buildx imagetools inspect "$image:latest"

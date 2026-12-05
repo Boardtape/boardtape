@@ -1,0 +1,285 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Load plugin classes from entry points; a failing plugin never takes the app down.
+
+An entry point is quarantined (kept out of the app, reported with its error) when:
+
+- importing it raises anything, ``SystemExit`` included (only ``KeyboardInterrupt``
+  propagates);
+- it is not a class, or the class has no string ``id``, or the ``id`` doesn't
+  match :data:`PLUGIN_ID_RE` (1-64 characters of lowercase ASCII letters, digits,
+  ``_`` and ``-``, starting with a letter or digit): ids end up in database rows,
+  URLs and secret names;
+- its ``version`` isn't a non-empty string, ``capabilities`` isn't a frozenset
+  of strings, ``config_model`` isn't a pydantic model class, or (for sources)
+  ``rate_limit`` isn't a ``RateLimitPolicy``: the core needs all of them to
+  build and schedule an instance;
+- it lacks the lifecycle methods (``health``, ``aclose``) or its group's methods
+  (for ``boardtape.setlists``: ``accepts`` + ``import_`` when it declares the
+  ``import`` capability, ``search`` for ``search``, and at least one of the two),
+  or one of them is sync where the protocol says async (or the other way round);
+- the entry point's name differs from the class's ``id``;
+- its ``requires_sdk`` is missing, not a valid version specifier, or does not
+  include the installed ``boardtape-sdk`` (pre-releases count, so dev builds of
+  the SDK satisfy ``>=0.1.0.dev0``);
+- another entry point in the same group claims the same ``id``. If one of them
+  ships with Boardtape itself it is kept; all others are quarantined, so a
+  third-party package can't shadow or knock out a first-party plugin.
+
+"Ships with Boardtape" is decided by the code, not by the distribution name
+(any package can call itself ``boardtape``, and an entry point may have no
+distribution at all): the entry point must name a module in
+``boardtape.builtin``, and the class it loads must be defined in a module of
+that package, be that module's attribute of the same name, and that module's
+file must live in the package's directory (see :func:`is_first_party`).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import inspect
+import logging
+import os
+import re
+import sys
+from collections import defaultdict
+from dataclasses import dataclass
+from importlib.metadata import EntryPoint, entry_points
+
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel
+
+import boardtape_sdk
+from boardtape_sdk.models import RateLimitPolicy
+
+log = logging.getLogger(__name__)
+
+GROUPS = ("boardtape.sources", "boardtape.setlists", "boardtape.storage", "boardtape.players")
+#: The package that holds the plugins shipped with Boardtape.
+BUILTIN_PACKAGE = "boardtape.builtin"
+#: What a plugin id looks like, e.g. ``youtube``, ``music_assistant`` or ``1001tracklists``.
+PLUGIN_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+LIFECYCLE = ("health", "aclose")
+GROUP_METHODS: dict[str, tuple[str, ...]] = {
+    "boardtape.sources": ("claims", "discover", "metadata", "download"),
+    "boardtape.setlists": (),
+    "boardtape.storage": (
+        "put",
+        "get",
+        "stat",
+        "move",
+        "delete",
+        "iter_objects",
+        "local_path",
+        "presign_get",
+    ),
+    "boardtape.players": ("wants", "notify"),
+}
+SETLIST_CAPABILITY_METHODS: dict[str, tuple[str, ...]] = {
+    "import": ("accepts", "import_"),
+    "search": ("search",),
+}
+# How each method is called. Anything not listed here is a coroutine (async def).
+SYNC_METHODS = frozenset({"claims", "accepts", "local_path", "wants"})
+# Return an async iterator: an async generator, or a plain function returning one.
+ITERATOR_METHODS = frozenset({"discover", "iter_objects"})
+
+
+@dataclass(frozen=True)
+class LoadedPlugin:
+    group: str
+    name: str
+    cls: type
+    #: The distribution's name, for messages only: never trusted (see is_first_party).
+    distribution: str | None
+    #: Shipped with Boardtape (see :func:`is_first_party`).
+    first_party: bool = False
+
+
+@dataclass(frozen=True)
+class QuarantinedPlugin:
+    group: str
+    name: str
+    value: str
+    error: str
+
+
+class PluginRejected(Exception):
+    """The entry point loaded but is not a usable plugin."""
+
+
+def sdk_version() -> Version:
+    return Version(boardtape_sdk.__version__)
+
+
+def _required_methods(group: str, cls: type) -> tuple[str, ...]:
+    required = LIFECYCLE + GROUP_METHODS.get(group, ())
+    if group == "boardtape.setlists":
+        capabilities = getattr(cls, "capabilities", frozenset())
+        kinds = [c for c in SETLIST_CAPABILITY_METHODS if c in capabilities]
+        if not kinds:
+            raise PluginRejected(
+                "a setlist plugin must declare the 'import' or 'search' capability"
+            )
+        for kind in kinds:
+            required += SETLIST_CAPABILITY_METHODS[kind]
+    return required
+
+
+def _method_problem(name: str, method: object) -> str | None:
+    if not callable(method):
+        return "missing"
+    if name in ITERATOR_METHODS:
+        if inspect.iscoroutinefunction(method):
+            return "async def (must return an async iterator)"
+        return None
+    if name in SYNC_METHODS:
+        if inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method):
+            return "async (must be a plain def)"
+        return None
+    if not inspect.iscoroutinefunction(method):
+        return "not async def"
+    return None
+
+
+def _check_attributes(group: str, ep: EntryPoint, obj: type) -> None:
+    version = getattr(obj, "version", None)
+    if not isinstance(version, str) or not version.strip():
+        raise PluginRejected(f"{ep.value} does not declare a string 'version'")
+    capabilities = getattr(obj, "capabilities", None)
+    if not isinstance(capabilities, frozenset) or not all(isinstance(c, str) for c in capabilities):
+        raise PluginRejected(f"{ep.value}: 'capabilities' must be a frozenset of strings")
+    config_model = getattr(obj, "config_model", None)
+    if not (isinstance(config_model, type) and issubclass(config_model, BaseModel)):
+        raise PluginRejected(f"{ep.value}: 'config_model' must be a pydantic model class")
+    if group == "boardtape.sources" and not isinstance(
+        getattr(obj, "rate_limit", None), RateLimitPolicy
+    ):
+        raise PluginRejected(f"{ep.value}: a source must declare a RateLimitPolicy 'rate_limit'")
+
+
+def _check(group: str, ep: EntryPoint, obj: object) -> type:
+    if not isinstance(obj, type):
+        raise PluginRejected(f"{ep.value} is a {type(obj).__name__}, not a class")
+    plugin_id = getattr(obj, "id", None)
+    if not isinstance(plugin_id, str) or not plugin_id:
+        raise PluginRejected(f"{ep.value} does not declare a string 'id'")
+    if not PLUGIN_ID_RE.fullmatch(plugin_id):
+        raise PluginRejected(
+            f"{ep.value} has an invalid id {plugin_id!r}: use 1-64 lowercase letters, digits, "
+            "'_' or '-', starting with a letter or digit"
+        )
+    if plugin_id != ep.name:
+        raise PluginRejected(f"entry point name {ep.name!r} does not match id {plugin_id!r}")
+    requires = getattr(obj, "requires_sdk", None)
+    if not isinstance(requires, str) or not requires.strip():
+        raise PluginRejected(f"{ep.value} does not declare requires_sdk")
+    try:
+        spec = SpecifierSet(requires)
+    except InvalidSpecifier as exc:
+        raise PluginRejected(f"invalid requires_sdk {requires!r}: {exc}") from exc
+    try:
+        installed = sdk_version()
+    except InvalidVersion as exc:
+        raise PluginRejected(f"installed boardtape-sdk has no valid version: {exc}") from exc
+    if not spec.contains(installed, prereleases=True):
+        raise PluginRejected(f"requires boardtape-sdk {requires}, installed is {installed}")
+    _check_attributes(group, ep, obj)
+    problems = {
+        m: problem
+        for m in _required_methods(group, obj)
+        if (problem := _method_problem(m, getattr(obj, m, None)))
+    }
+    missing = [m for m, problem in problems.items() if problem == "missing"]
+    if missing:
+        raise PluginRejected(f"{ep.value} is missing {', '.join(missing)} for {group}")
+    if problems:
+        detail = "; ".join(f"{m}: {problem}" for m, problem in problems.items())
+        raise PluginRejected(f"{ep.value} has methods of the wrong kind for {group}: {detail}")
+    return obj
+
+
+def _in_builtin_package(module: str) -> bool:
+    return module.startswith(BUILTIN_PACKAGE + ".")
+
+
+def _builtin_directory() -> str | None:
+    spec = importlib.util.find_spec(BUILTIN_PACKAGE)
+    locations = list(spec.submodule_search_locations or []) if spec is not None else []
+    return os.path.realpath(locations[0]) if len(locations) == 1 else None
+
+
+def is_first_party(ep_value: str, cls: type) -> bool:
+    """Is ``cls``, loaded from the entry point value ``ep_value``, a built-in plugin?
+
+    Decided by the code, never by the distribution name. All of these must hold:
+    ``ep_value`` names a module in ``boardtape.builtin``; ``cls.__module__`` is
+    such a module; ``cls`` really is that module's attribute of the same name
+    (``__module__`` alone can be set to anything); and the module's file is in
+    the directory of the ``boardtape.builtin`` package. Another package's entry
+    point may still name a built-in class: it then loads that same class, which
+    is harmless.
+    """
+    module_name = cls.__module__
+    if not _in_builtin_package(ep_value.partition(":")[0].strip()):
+        return False
+    if not _in_builtin_package(module_name):
+        return False
+    module = sys.modules.get(module_name)
+    found: object = module
+    for part in cls.__qualname__.split("."):
+        found = getattr(found, part, None)
+    if found is not cls:
+        return False
+    directory = _builtin_directory()
+    file = getattr(module, "__file__", None)
+    if directory is None or not isinstance(file, str):
+        return False
+    return os.path.realpath(file).startswith(directory + os.sep)
+
+
+def _load(group: str, ep: EntryPoint) -> LoadedPlugin | QuarantinedPlugin:
+    try:
+        cls = _check(group, ep, ep.load())
+        first_party = is_first_party(ep.value, cls)
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # quarantine anything a plugin raises, SystemExit too
+        log.warning("quarantined plugin %s:%s: %s", group, ep.name, exc)
+        return QuarantinedPlugin(group, ep.name, ep.value, f"{type(exc).__name__}: {exc}")
+    dist = ep.dist.name if ep.dist is not None else None
+    return LoadedPlugin(group, ep.name, cls, dist, first_party)
+
+
+def _dedupe(
+    results: list[LoadedPlugin | QuarantinedPlugin],
+) -> list[LoadedPlugin | QuarantinedPlugin]:
+    claims: dict[tuple[str, str], list[tuple[int, LoadedPlugin]]] = defaultdict(list)
+    for index, result in enumerate(results):
+        if isinstance(result, LoadedPlugin):
+            claims[(result.group, result.name)].append((index, result))
+    out = list(results)
+    for (group, plugin_id), claimants in claims.items():
+        if len(claimants) < 2:
+            continue
+        # Several first-party claimants are all Boardtape's own code (another
+        # package's entry point naming a built-in class loads that class): keep one.
+        first_party = [i for i, p in claimants if p.first_party]
+        keep = first_party[0] if first_party else None
+        owners = ", ".join(str(p.distribution) for _, p in claimants)
+        error = f"duplicate plugin id {plugin_id!r} in {group} (provided by {owners})"
+        for index, plugin in claimants:
+            if index == keep:
+                continue
+            log.warning("quarantined plugin %s:%s: %s", group, plugin_id, error)
+            value = f"{plugin.cls.__module__}:{plugin.cls.__qualname__}"
+            out[index] = QuarantinedPlugin(group, plugin.name, value, f"PluginRejected: {error}")
+    return out
+
+
+def discover(groups: tuple[str, ...] = GROUPS) -> list[LoadedPlugin | QuarantinedPlugin]:
+    results = [_load(group, ep) for group in groups for ep in entry_points(group=group)]
+    return _dedupe(results)

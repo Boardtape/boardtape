@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Shared bits for first-party plugins.
+
+:class:`BuiltinPlugin` implements the SDK lifecycle (``cls(config, context)``,
+``health``, ``aclose``). :class:`Phase1Plugin` marks plugins that are declared
+now, so their entry points resolve and pass the registry's checks, and whose
+behaviour lands in Phase 1: their methods raise ``NotImplementedError``.
+"""
+
+from __future__ import annotations
+
+from importlib.metadata import version
+from typing import ClassVar, NoReturn
+
+from pydantic import BaseModel, ConfigDict
+
+from boardtape_sdk.context import PluginContext
+from boardtape_sdk.models import PluginHealth
+
+SDK_RANGE = ">=0.1.0.dev0,<0.2"
+
+
+class NoConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class BuiltinPlugin:
+    id: ClassVar[str]
+    version: ClassVar[str] = version("boardtape")  # first-party plugins ship with the server
+    requires_sdk: ClassVar[str] = SDK_RANGE
+    capabilities: ClassVar[frozenset[str]] = frozenset()
+    config_model: ClassVar[type[BaseModel]] = NoConfig
+
+    def __init__(self, config: BaseModel, context: PluginContext) -> None:
+        self.config = config
+        self.context = context
+
+    async def health(self) -> PluginHealth:
+        return PluginHealth(status="ok")
+
+    async def aclose(self) -> None:
+        return None
+
+
+class Phase1Plugin(BuiltinPlugin):
+    """Registered so entry points resolve; the behaviour lands in Phase 1."""
+
+    async def health(self) -> PluginHealth:
+        return PluginHealth(status="warn", message=f"{self.id}: not implemented yet (Phase 1)")
+
+    def _todo(self) -> NoReturn:
+        raise NotImplementedError(f"plugin {self.id!r} is planned for Phase 1")

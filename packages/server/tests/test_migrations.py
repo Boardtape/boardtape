@@ -1,0 +1,454 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+import asyncio
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
+from sqlalchemy import create_engine as create_sync_engine
+from sqlalchemy import inspect, text
+
+from boardtape.config import Settings
+from boardtape.config.settings import DatabaseSettings
+from boardtape.db import migrate
+from boardtape.db.engine import SQLITE_BEGIN_OPTION, create_engine, ensure_sqlite_parent_dir
+
+ALEMBIC_DIR = Path(migrate.__file__).with_name("alembic")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+CASCADE_MIGRATION = '''
+"""Parent/child with ON DELETE CASCADE, then a batch rebuild of the parent."""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = "0000"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table("parent", sa.Column("id", sa.Integer, primary_key=True))
+    op.create_table(
+        "child",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("parent_id", sa.Integer, sa.ForeignKey("parent.id", ondelete="CASCADE")),
+    )
+    op.execute("INSERT INTO parent (id) VALUES (1), (2)")
+    op.execute("INSERT INTO child (id, parent_id) VALUES (1, 1), (2, 1), (3, 2)")
+    # Batch mode copies parent into a new table and DROPs the original: with
+    # foreign keys on, that DROP cascades into child.
+    with op.batch_alter_table("parent", recreate="always") as batch:
+        batch.add_column(sa.Column("name", sa.String(50)))
+
+
+def downgrade():
+    op.drop_table("child")
+    op.drop_table("parent")
+'''
+
+ORPHAN_MIGRATION = """
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = "0000"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table("parent", sa.Column("id", sa.Integer, primary_key=True))
+    op.create_table(
+        "child",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("parent_id", sa.Integer, sa.ForeignKey("parent.id")),
+    )
+    op.execute("INSERT INTO child (id, parent_id) VALUES (1, 42)")  # no parent 42
+
+
+def downgrade():
+    op.drop_table("child")
+    op.drop_table("parent")
+"""
+
+SLOW_MIGRATION = """
+import time
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = "0000"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    # Long enough that a concurrent run reads the revision while this one is
+    # still inside its transaction (if nothing serialises them).
+    time.sleep(0.5)
+    op.create_table("slow", sa.Column("id", sa.Integer, primary_key=True))
+
+
+def downgrade():
+    op.drop_table("slow")
+"""
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    db = tmp_path / "data" / "boardtape.db"
+    return Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
+    )
+
+
+def _sync_url(settings: Settings) -> str:
+    return "sqlite:///" + settings.database_url.split(":///", 1)[1]
+
+
+def _version(settings: Settings) -> str | None:
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.connect() as conn:
+            if "alembic_version" not in inspect(conn).get_table_names():
+                return None
+            return conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+    finally:
+        engine.dispose()
+
+
+def _scalar(settings: Settings, sql: str):
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.connect() as conn:
+            return conn.exec_driver_sql(sql).scalar()
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def scripts_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A copy of the real migration scripts plus one extra revision."""
+
+    def install(source: str) -> Path:
+        scripts = tmp_path / "alembic"
+        shutil.copytree(ALEMBIC_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        (scripts / "versions" / "0001_test.py").write_text(source, encoding="utf-8")
+        monkeypatch.setattr(migrate, "SCRIPT_LOCATION", scripts)
+        return scripts
+
+    return install
+
+
+def test_up_down_up_and_no_drift(settings: Settings):
+    assert migrate.upgrade("head", settings) == "0000"
+    assert _version(settings) == "0000"
+    assert migrate.downgrade("base", settings) == "base"
+    assert _version(settings) is None
+    migrate.upgrade("head", settings)
+    assert _version(settings) == "0000"
+    migrate.check(settings)
+
+
+def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
+    db = tmp_path / "elsewhere" / "deep" / "bt.db"
+    settings = Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
+    )
+    with pytest.raises(CommandError, match="not up to date"):
+        migrate.check(settings)  # every entry point creates the directory, --check too
+    assert db.parent.is_dir()
+    migrate.upgrade("head", settings)
+    assert db.is_file()
+    assert not (tmp_path / "data").exists()
+
+
+def test_batch_rebuild_keeps_cascade_children(settings: Settings, scripts_with):
+    scripts_with(CASCADE_MIGRATION)
+    assert migrate.upgrade("head", settings) == "0001"
+    assert _scalar(settings, "SELECT count(*) FROM child") == 3
+    assert "name" in {c["name"] for c in _columns(settings, "parent")}
+    # the foreign key survived the rebuild
+    assert _scalar(settings, "SELECT count(*) FROM pragma_foreign_key_list('child')") == 1
+
+
+def _columns(settings: Settings, table: str):
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.connect() as conn:
+            return inspect(conn).get_columns(table)
+    finally:
+        engine.dispose()
+
+
+def test_foreign_key_violations_roll_the_migration_back(settings: Settings, scripts_with):
+    scripts_with(ORPHAN_MIGRATION)
+    with pytest.raises(migrate.MigrationError, match="foreign key violations"):
+        migrate.upgrade("head", settings)
+    assert _version(settings) is None  # one transaction: 0000 was rolled back too
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.connect() as conn:
+            assert "child" not in inspect(conn).get_table_names()
+    finally:
+        engine.dispose()
+
+
+async def test_upgrade_async_inside_a_running_loop(settings: Settings, scripts_with):
+    scripts_with(CASCADE_MIGRATION)
+    assert await migrate.upgrade_async(settings.database_url) == "0001"
+    assert _scalar(settings, "SELECT count(*) FROM child") == 3
+    assert await migrate.downgrade_async(settings.database_url, "0000") == "0000"
+
+
+async def test_upgrade_async_with_the_apps_engine(settings: Settings, scripts_with):
+    """A shared engine (foreign keys on) is migrated with them off, then restored."""
+    scripts_with(CASCADE_MIGRATION)
+    engine = create_engine(settings.database_url, pool_size=1, max_overflow=0)
+    try:
+        assert await migrate.upgrade_async(engine) == "0001"
+        async with engine.connect() as conn:
+            assert (await conn.execute(text("SELECT count(*) FROM child"))).scalar() == 3
+            assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar() == 1
+    finally:
+        await engine.dispose()
+
+
+async def test_upgrade_async_with_a_connection():
+    engine = create_engine("sqlite+aiosqlite://", foreign_keys=False)  # in-memory: one DB
+    try:
+        async with engine.connect() as conn:
+            assert await migrate.upgrade_async(conn) == "0000"
+            version = await conn.execute(text("SELECT version_num FROM alembic_version"))
+            assert version.scalar() == "0000"
+            # The migration's BEGIN IMMEDIATE does not stick to the caller's connection.
+            assert conn.sync_connection is not None
+            options = conn.sync_connection.get_execution_options()
+            assert options[SQLITE_BEGIN_OPTION] == "DEFERRED"
+    finally:
+        await engine.dispose()
+
+
+_UPGRADE_WHEN_TOLD = """
+import asyncio, pathlib, sys, time
+from boardtape.db import migrate
+scripts, url, ready, go = sys.argv[1:]
+migrate.SCRIPT_LOCATION = pathlib.Path(scripts)
+pathlib.Path(ready).touch()
+while not pathlib.Path(go).exists():
+    time.sleep(0.01)
+print(asyncio.run(migrate.upgrade_async(url)))
+"""
+
+
+def _concurrent_upgrades(url: str, scripts: Path, tmp_path: Path, runs: int = 2) -> list[str]:
+    """Run ``upgrade head`` in ``runs`` processes at once, like containers starting together.
+
+    Separate processes (not threads): that is the real-world case, and a failed
+    run must fail rather than hang the test.
+    """
+    go = tmp_path / "go"
+    ready = [tmp_path / f"ready-{n}" for n in range(runs)]
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", _UPGRADE_WHEN_TOLD, str(scripts), url, str(r), str(go)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for r in ready
+    ]
+    try:
+        deadline = time.monotonic() + 60
+        while not all(r.exists() for r in ready):  # every process has imported everything
+            assert time.monotonic() < deadline, "migration processes did not start"
+            assert all(p.poll() is None for p in procs), [p.communicate() for p in procs]
+            time.sleep(0.01)
+        go.touch()
+        results = [p.communicate(timeout=60) for p in procs]
+    finally:
+        for p in procs:
+            p.kill()
+    for p, (_out, err) in zip(procs, results, strict=True):
+        assert p.returncode == 0, err
+    return [out.strip() for out, _err in results]
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["fresh-file", "at-0000"])
+def test_concurrent_upgrades_wait_instead_of_failing(
+    settings: Settings, scripts_with, tmp_path: Path, existing: bool
+):
+    """Two containers starting at once: the second migration waits for the first."""
+    scripts = scripts_with(SLOW_MIGRATION)
+    if existing:
+        assert migrate.upgrade("0000", settings) == "0000"
+    runs = _concurrent_upgrades(settings.database_url, scripts, tmp_path)
+    assert runs == ["0001", "0001"]
+    assert _version(settings) == "0001"
+    assert _scalar(settings, "SELECT count(*) FROM slow") == 0
+
+
+async def test_connection_in_a_transaction_needs_foreign_keys_off(settings: Settings):
+    ensure_sqlite_parent_dir(settings.database_url)
+    engine = create_engine(settings.database_url)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))  # autobegins: too late to switch pragmas
+            with pytest.raises(migrate.MigrationError, match="foreign_keys off"):
+                await migrate.upgrade_async(conn)
+    finally:
+        await engine.dispose()
+
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+
+
+@pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
+def test_postgres_up_down_up_and_no_drift(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
+    assert migrate.upgrade("head", settings) == "0000"
+    assert migrate.downgrade("base", settings) == "base"
+    migrate.upgrade("head", settings)
+    migrate.check(settings)
+
+
+@pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
+def test_postgres_concurrent_upgrades_wait_instead_of_failing(tmp_path: Path, scripts_with):
+    scripts = scripts_with(SLOW_MIGRATION)
+    settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
+    migrate.downgrade("base", settings)
+    try:
+        assert _concurrent_upgrades(PG_URL, scripts, tmp_path) == ["0001", "0001"]
+    finally:
+        assert migrate.downgrade("base", settings) == "base"
+
+
+@pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
+async def test_postgres_upgrade_async(tmp_path: Path):
+    engine = create_engine(PG_URL)
+    try:
+        assert await migrate.upgrade_async(engine) == "0000"
+    finally:
+        await engine.dispose()
+
+
+# ---------------------------------------------------------------- revision scripts
+
+
+def test_migrations_have_exactly_one_head():
+    """Two heads (two branches both revising the same parent) break `upgrade head`."""
+    script = ScriptDirectory.from_config(migrate.alembic_config())
+    assert len(script.get_heads()) == 1, script.get_heads()
+
+
+def test_revision_ids_are_sequential_four_digit_numbers():
+    """The convention CONTRIBUTING documents: 0000, 0001, ... in one line of history."""
+    cfg = migrate.alembic_config()
+    script = ScriptDirectory.from_config(cfg)
+    chain = list(reversed(list(script.walk_revisions())))  # base first
+    assert [r.revision for r in chain] == [f"{n:04d}" for n in range(len(chain))]
+    for rev in chain:
+        assert rev.path is not None
+        assert Path(rev.path).name.startswith(f"{rev.revision}_"), rev.path
+
+
+@pytest.mark.skipif(importlib.util.find_spec("ruff") is None, reason="ruff is not installed")
+@pytest.mark.parametrize("hooks", [True, False], ids=["post-write-hooks", "template-only"])
+def test_new_revision_passes_ruff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hooks: bool):
+    """`alembic revision` output passes the repository's ruff check and format.
+
+    template-only proves script.py.mako on its own; post-write-hooks runs
+    alembic.ini's ruff hooks the way a contributor's `alembic revision` does.
+    """
+    scripts = tmp_path / "alembic"
+    shutil.copytree(ALEMBIC_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(migrate, "SCRIPT_LOCATION", scripts)
+    cfg = migrate.alembic_config()
+    assert cfg.get_section_option("post_write_hooks", "hooks") == "ruff_fix, ruff_format"
+    if not hooks:
+        cfg.set_section_option("post_write_hooks", "hooks", "")
+    command.revision(cfg, message="add widgets", rev_id="0001")
+    (new,) = (scripts / "versions").glob("0001_*.py")
+    assert new.name == "0001_add_widgets.py"
+    assert re.search(r'^down_revision: .* = "0000"$', new.read_text(), re.MULTILINE)
+    config = REPO_ROOT / "pyproject.toml"
+    for args in (["check", "--no-cache"], ["format", "--check", "--no-cache"]):
+        ruff = [sys.executable, "-m", "ruff", *args, "--config", str(config), str(new)]
+        result = subprocess.run(ruff, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+WIDGET_MIGRATION = """
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = "0000"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "widget",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("name", sa.String(50), nullable=False),
+    )
+
+
+def downgrade():
+    op.drop_table("widget")
+"""
+
+
+def test_autogenerate_on_sqlite_renders_batch_operations(
+    settings: Settings, scripts_with, monkeypatch: pytest.MonkeyPatch
+):
+    """SQLite can't ALTER most things: generated migrations must use batch mode.
+
+    Runs against a temporary copy of the scripts (never the real versions dir),
+    with a changed model standing in for boardtape.db.models.Base.
+    """
+    import sqlalchemy as sa
+    from sqlalchemy.orm import DeclarativeBase
+
+    from boardtape.db import models
+
+    scripts = scripts_with(WIDGET_MIGRATION)
+    assert migrate.upgrade("head", settings) == "0001"
+
+    class ChangedBase(DeclarativeBase):
+        metadata = sa.MetaData(naming_convention=models.NAMING_CONVENTION)
+
+    sa.Table(
+        "widget",
+        ChangedBase.metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("name", sa.String(80), nullable=False),  # widened
+        sa.Column("colour", sa.String(20), nullable=True),  # added
+    )
+    monkeypatch.setattr(models, "Base", ChangedBase)  # env.py imports it by name
+
+    def generate(cfg) -> None:
+        command.revision(cfg, message="widget colour", autogenerate=True, rev_id="0002")
+
+    asyncio.run(migrate.run_migration_work(settings.database_url, migrate._alembic(generate)))
+    (generated,) = (scripts / "versions").glob("0002_*.py")
+    source = generated.read_text(encoding="utf-8")
+    assert re.search(r"with op\.batch_alter_table\([\"']widget[\"']", source), source
+    assert "batch_op.add_column(" in source and "batch_op.alter_column(" in source
+    assert not re.search(r"(?<!batch_)op\.(add|alter)_column\(", source), source
+    assert not list((ALEMBIC_DIR / "versions").glob("0002_*"))  # the real dir is untouched

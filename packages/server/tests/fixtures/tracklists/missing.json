@@ -1,0 +1,109 @@
+{
+  "schema": "superset.tracklist/1",
+  "youtube_id": "SyntheticC3",
+  "source_url": "https://www.1001tracklists.com/tracklist/synthetic/syntheticc3.html",
+  "set_title": "Synthetic Gappy Set",
+  "dj": "DJ Gaps",
+  "extracted_at": "2026-01-01T00:00:00Z",
+  "tracks": [
+    {
+      "row": 0,
+      "number": "01",
+      "is_with": false,
+      "artist": "Gap Artist 01",
+      "title": "Starts Late",
+      "label": null,
+      "timestamp": "0:30"
+    },
+    {
+      "row": 1,
+      "number": "02",
+      "is_with": false,
+      "artist": "Gap Artist 02",
+      "title": "Unknown Time",
+      "label": null,
+      "timestamp": "[?]"
+    },
+    {
+      "row": 2,
+      "number": "03",
+      "is_with": false,
+      "artist": "Gap Artist 03",
+      "title": "Null Time",
+      "label": null,
+      "timestamp": null
+    },
+    {
+      "row": 3,
+      "number": "04",
+      "is_with": false,
+      "artist": "Gap Artist 04",
+      "title": "Empty Time",
+      "label": null,
+      "timestamp": ""
+    },
+    {
+      "row": 4,
+      "number": "05",
+      "is_with": false,
+      "artist": "Gap Artist 05",
+      "title": "Five Minutes",
+      "label": null,
+      "timestamp": "5:00"
+    },
+    {
+      "row": 5,
+      "number": "06",
+      "is_with": false,
+      "artist": "Gap Artist 06",
+      "title": "Garbage Time",
+      "label": null,
+      "timestamp": "soon-ish"
+    },
+    {
+      "row": 6,
+      "number": "07",
+      "is_with": false,
+      "artist": "Gap Artist 07",
+      "title": "Goes Backwards",
+      "label": null,
+      "timestamp": "4:00"
+    },
+    {
+      "row": 7,
+      "number": "08",
+      "is_with": false,
+      "artist": "Gap Artist 08",
+      "title": "Twelve Minutes",
+      "label": null,
+      "timestamp": "12:00"
+    },
+    {
+      "row": 8,
+      "number": "09",
+      "is_with": false,
+      "artist": "Gap Artist 09",
+      "title": "Exactly The End",
+      "label": null,
+      "timestamp": "30:00"
+    },
+    {
+      "row": 9,
+      "number": "10",
+      "is_with": false,
+      "artist": "Gap Artist 10",
+      "title": "Past The End",
+      "label": null,
+      "timestamp": "45:00"
+    },
+    {
+      "row": 10,
+      "number": "11",
+      "is_with": false,
+      "artist": "Gap Artist 11",
+      "title": "Way Past The End",
+      "label": null,
+      "timestamp": "1:20:00"
+    }
+  ]
+}

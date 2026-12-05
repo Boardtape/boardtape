@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Plugin request
+description: A new source, setlist provider, storage driver or player adapter.
+labels: [plugin, triage]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Plugin type
+      options:
+        - Source (ingest recordings)
+        - Setlist provider (enrichment)
+        - Storage driver
+        - Player adapter (delivery)
+    validations:
+      required: true
+  - type: input
+    id: service
+    attributes:
+      label: Service or system
+      description: For example SoundCloud, Setlist.fm, S3 or Navidrome.
+    validations:
+      required: true
+  - type: textarea
+    id: access
+    attributes:
+      label: How it would be accessed
+      description: |
+        Official API, export file or other. Note any terms of service, rate limits or keys involved. Boardtape does not circumvent DRM or scrape services that forbid it.
+    validations:
+      required: true
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Contribution
+      options:
+        - label: I'd like to build this as a third-party plugin, using `boardtape-sdk` (AGPL-compatible licence)

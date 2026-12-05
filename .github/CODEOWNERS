@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Create the "maintainers" team in the Boardtape org before enabling
+# "Require review from Code Owners" in branch protection.
+*                        @Boardtape/maintainers
+/.github/                @Boardtape/maintainers
+/packages/sdk/           @Boardtape/maintainers
+/LICENSE                 @Boardtape/maintainers
+/LICENSES/               @Boardtape/maintainers

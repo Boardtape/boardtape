@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+version = 1
+
+# When several annotations match a file, the last one wins, so the general
+# rules come first and the more specific ones after them.
+
+# Files whose formats cannot carry comments (JSON, lockfiles, markers) and prose docs.
+[[annotations]]
+path = [
+  "**/*.json",
+  "**/*.md",
+  "NOTICE",
+  "**/NOTICE",  # PEP 639 copies in packages/*/ (CI checks they match /NOTICE)
+  "**/py.typed",
+  "uv.lock",
+  "**/pnpm-lock.yaml",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The Boardtape contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+[[annotations]]
+path = "web/public/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The Boardtape contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Synthetic test data and golden files derived from the prototype (see NOTICE).
+# The JSON fixtures can't carry headers, and the goldens are compared byte for byte.
+[[annotations]]
+path = ["packages/server/tests/fixtures/**", "packages/server/tests/golden/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Andrew Egenes", "2026 The Boardtape contributors"]
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# New in Boardtape, not derived from the prototype.
+[[annotations]]
+path = "packages/server/tests/fixtures/tracklists/bookmarklet_export.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The Boardtape contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

@@ -1,0 +1,262 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Reusable: build linux/amd64 + linux/arm64 on native runners, smoke-test each,
+# push by digest with SBOM + provenance, then merge one multi-arch manifest
+# under `tags`. Never :latest: callers move it afterwards with latest.yml, whose
+# one small job is all that runs in the `ghcr-latest` concurrency group, so a
+# queued :latest move can never cancel these builds (or a release's PyPI
+# publish, which waits for them).
+#
+# BuildKit itself is pinned (tag@digest; scripts/check_pins.py, Renovate): the
+# buildkitd image in setup-buildx-action's driver-opts, the Dockerfile's
+# # syntax= frontend and the SBOM generator.
+#
+# Only release builds (tags) come through here, so no GitHub Actions cache: a
+# release must not restore layers that main's CI wrote. Each leg's second
+# build (the push) reuses the first one's layers from the job's own builder, so
+# what is pushed is what was smoke-tested.
+#
+# Every job that pushes runs in the caller's GitHub environment (`ghcr` for
+# releases, `ghcr-weekly` for the weekly rebuild): its deployment rules
+# (docs/releasing.md) decide which refs may push, not repository write access
+# alone.
+#
+# Metadata: OCI labels (Dockerfile build args) and annotations on each manifest
+# and on the index: version (the first tag), revision (the commit built),
+# created, source, licences, title and description. created is the commit's
+# time (SOURCE_DATE_EPOCH) for a release; a rebuild with a re-locked uv.lock
+# or Debian upgrades has new contents, so it gets the build's own time.
+
+name: Image
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build
+        type: string
+        required: true
+      tags:
+        description: Space-separated tags for ghcr.io/<owner>/boardtape (never "latest")
+        type: string
+        required: true
+      lock-artifact:
+        description: Artifact of this run holding a uv.lock to build with in place of the ref's (weekly yt-dlp re-lock, resolved once for both arches)
+        type: string
+        default: ""
+      debian-upgrade:
+        description: apt-get upgrade the runtime stage (DEBIAN_UPGRADE=1; the weekly rebuild)
+        type: boolean
+        default: false
+      environment:
+        description: GitHub environment the pushing jobs run in (ghcr, ghcr-weekly)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Computed once, so both arches and the index carry the same metadata.
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      version: ${{ steps.meta.outputs.version }}
+      revision: ${{ steps.meta.outputs.revision }}
+      created: ${{ steps.meta.outputs.created }}
+      epoch: ${{ steps.meta.outputs.epoch }}
+      build-args: ${{ steps.meta.outputs.build-args }}
+      annotations: ${{ steps.meta.outputs.annotations }}
+      index-annotations: ${{ steps.meta.outputs.index-annotations }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Image name and metadata
+        id: meta
+        env:
+          TAGS: ${{ inputs.tags }}
+          REBUILD: ${{ inputs.lock-artifact != '' || inputs.debian-upgrade }}
+          DEBIAN_UPGRADE: ${{ inputs.debian-upgrade && '1' || '0' }}
+        run: |
+          if [[ "$REBUILD" == true ]]; then epoch="$(date -u +%s)"; else epoch="$(git log -1 --format=%ct)"; fi
+          created="$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)"
+          revision="$(git rev-parse HEAD)"
+          version="${TAGS%% *}"
+          labels=(
+            "org.opencontainers.image.version=$version"
+            "org.opencontainers.image.revision=$revision"
+            "org.opencontainers.image.created=$created"
+            "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            "org.opencontainers.image.licenses=AGPL-3.0-or-later"
+            "org.opencontainers.image.title=Boardtape"
+            "org.opencontainers.image.description=Open-source archive for live performances: DJ sets, concerts, festival streams"
+          )
+          {
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boardtape"
+            echo "version=$version"
+            echo "revision=$revision"
+            echo "created=$created"
+            echo "epoch=$epoch"
+            echo "build-args<<EOF"
+            echo "BOARDTAPE_REVISION=$revision"
+            echo "BOARDTAPE_IMAGE_VERSION=$version"
+            echo "BOARDTAPE_CREATED=$created"
+            echo "DEBIAN_UPGRADE=$DEBIAN_UPGRADE"
+            echo "EOF"
+            echo "annotations<<EOF"
+            printf 'manifest:%s\n' "${labels[@]}"
+            echo "EOF"
+            echo "index-annotations<<EOF"
+            printf 'index:%s\n' "${labels[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    name: build (${{ matrix.platform }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - if: inputs.lock-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.lock-artifact }}
+          path: .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # No annotations here: the Docker image store cannot load them.
+      - name: Build for smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.meta.outputs.epoch }}
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: ${{ needs.meta.outputs.build-args }}
+          tags: boardtape:smoke
+          load: true
+      - run: .github/scripts/smoke-test.sh boardtape:smoke
+      - name: Export bundled versions
+        env:
+          INDEX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p /tmp/bundled
+          docker run --rm --network none --entrypoint cat boardtape:smoke \
+            /opt/boardtape/bundled-versions.json > "/tmp/bundled/$INDEX.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundled-${{ strategy.job-index }}
+          path: /tmp/bundled/*
+          if-no-files-found: error
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.meta.outputs.epoch }}
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: ${{ needs.meta.outputs.build-args }}
+          annotations: ${{ needs.meta.outputs.annotations }}
+          outputs: type=image,name=${{ needs.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+
+  merge:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Both arches must bundle the same versions (yt-dlp above all).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bundled-*
+          merge-multiple: true
+          path: /tmp/bundled
+      - name: Arches agree on bundled versions
+        working-directory: /tmp/bundled
+        env:
+          REVISION: ${{ needs.meta.outputs.revision }}
+        run: |
+          cat 0.json
+          for f in *.json; do
+            cmp 0.json "$f" || { diff 0.json "$f"; echo "::error::bundled-versions.json differs between arches"; exit 1; }
+          done
+          grep -q "\"revision\": \"$REVISION\"" 0.json \
+            || { echo "::error::bundled-versions.json does not record revision $REVISION"; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: /tmp/digests
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifest
+        working-directory: /tmp/digests
+        env:
+          TAGS: ${{ inputs.tags }}
+          IMAGE: ${{ needs.meta.outputs.image }}
+          ANNOTATIONS: ${{ needs.meta.outputs.index-annotations }}
+        run: |
+          image="$IMAGE"
+          args=()
+          for tag in $TAGS; do
+            [[ "$tag" != latest ]] || { echo "::error::image.yml never tags :latest (latest.yml does)"; exit 1; }
+            args+=(-t "$image:$tag")
+          done
+          # The index's annotations (each manifest carries its own, from the build).
+          while IFS= read -r annotation; do
+            [[ -z "$annotation" ]] || args+=(--annotation "$annotation")
+          done <<<"$ANNOTATIONS"
+          sources=()
+          for d in *; do sources+=("$image@sha256:$d"); done
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "$image:${TAGS%% *}"

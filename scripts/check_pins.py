@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Fail if tool pins drift apart (run in CI lint and before a release; stdlib only).
+
+- bgutil-ytdlp-pot-provider: the exact ``==`` pin in packages/server/pyproject.toml
+  equals the version locked in uv.lock
+- deploy/versions.env BGUTIL_IMAGE_TAG is ``tag@sha256:<digest>`` and its major ==
+  that plugin's major (plugin/server protocol)
+- deploy/compose/.env.example BGUTIL_IMAGE_TAG and the ``${BGUTIL_IMAGE_TAG:-...}``
+  default in deploy/compose/compose.yaml == versions.env
+- /pyproject.toml ``[tool.uv] required-version = "==X"`` == the ghcr.io/astral-sh/uv
+  tag in deploy/docker/Dockerfile, and every packages/*/pyproject.toml
+  ``[build-system]`` uv_build range admits X
+- packages/server/pyproject.toml pins ``boardtape-sdk==<the SDK's version>``
+- deploy/docker/Dockerfile: the ``# syntax=`` frontend on line 1 and every external
+  image (``FROM``, ``COPY --from=``, ``RUN --mount=...,from=``) is
+  ``image:tag@sha256:<digest>`` (heredoc bodies are not instructions and are
+  skipped); the build, ffmpeg
+  and runtime stages use the same python image (the venv and the ffmpeg
+  libraries link against the runtime's libraries); the FFmpeg source is
+  ``ADD --checksum=<40-hex commit> https://github.com/FFmpeg/FFmpeg.git#nX.Y[.Z]``,
+  the form Renovate's custom manager (renovate.json) can bump; Deno's licence is
+  ``ADD --chmod=644 --checksum=sha256:<hex> .../denoland/deno/vX.Y.Z/LICENSE.md``
+  with X.Y.Z == the denoland/deno:bin-X.Y.Z tag, and the bgutil plugin's licence
+  is ``ADD --chmod=644 --checksum=sha256:<hex> .../bgutil-ytdlp-pot-provider/X/LICENSE``
+  with X == its ``==`` pin (Renovate bumps each URL with its pin; a checksum, when
+  the text changes, is updated by hand)
+- .github/workflows: BuildKit is pinned too. Every docker/setup-buildx-action step
+  sets ``driver-opts: image=moby/buildkit:<tag>@sha256:<digest>`` and every ``sbom:``
+  input is ``generator=docker/buildkit-syft-scanner:<tag>@sha256:<digest>``, one
+  version of each across all workflows (Renovate's regex managers bump them);
+  every ``ubuntu-*`` runner label (``runs-on:`` and matrix ``runner:`` values,
+  which Renovate does not see) names the same Ubuntu release; every
+  ``postgres:`` service image is ``postgres:<tag>@sha256:<digest>``, one pin
+  across all workflows
+- web/package.json ``packageManager`` is ``pnpm@X.Y.Z+sha512.<hex>`` (corepack
+  in the Dockerfile verifies the download against that hash), and its
+  ``version`` is the server's in semver (0.1.0a1 -> 0.1.0-alpha.1)
+- deploy/compose/.env.example ``BOARDTAPE_VERSION`` == the server's version,
+  except while that is a development version (X.Y.Z.devN, never published)
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = "bgutil-ytdlp-pot-provider"
+
+
+def env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r'^([A-Z_][A-Z0-9_]*)=("?)([^"]*)\2\s*$', line.strip())
+        if m:
+            out[m.group(1)] = m.group(3)
+    return out
+
+
+def toml(rel: str) -> dict:
+    return tomllib.loads((ROOT / rel).read_text(encoding="utf-8"))
+
+
+def normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def locked(name: str) -> str | None:
+    for pkg in toml("uv.lock").get("package", []):
+        if normalize(pkg.get("name", "")) == normalize(name):
+            return pkg.get("version")
+    return None
+
+
+def exact_pin(requirements: list[str], name: str) -> str | None:
+    """Return X for a ``name==X`` requirement (extras/markers allowed), else None."""
+    for req in requirements:
+        m = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(.*?)\s*(?:;.*)?$", req)
+        if not m or normalize(m.group(1)) != normalize(name):
+            continue
+        spec = re.fullmatch(r"==\s*([A-Za-z0-9.+!-]+)", m.group(2))
+        return spec.group(1) if spec else None
+    return None
+
+
+def major(version: str) -> str:
+    m = re.match(r"^v?(\d+)\.", version)
+    if not m:
+        raise ValueError(f"cannot read a major version from {version!r}")
+    return m.group(1)
+
+
+FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.M | re.I)
+PINNED_IMAGE = re.compile(r"[^\s:@]+:[^\s:@]+@sha256:[0-9a-f]{64}")
+FFMPEG_ADD = re.compile(
+    r"ADD --checksum=[0-9a-f]{40} https://github\.com/FFmpeg/FFmpeg\.git#n\d+\.\d+(?:\.\d+)? \S+"
+)
+DENO_IMAGE = re.compile(r"^FROM denoland/deno:bin-(\d+\.\d+\.\d+)@", re.M)
+DENO_LICENSE = re.compile(
+    r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
+    r"https://raw\.githubusercontent\.com/denoland/deno/v(\d+\.\d+\.\d+)/LICENSE\.md "
+    r"/opt/boardtape/licenses/deno/\S*"
+)
+BGUTIL_LICENSE = re.compile(
+    r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
+    r"https://raw\.githubusercontent\.com/Brainicism/bgutil-ytdlp-pot-provider/(\S+)/LICENSE "
+    r"/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/\S*"
+)
+# COPY --from=<x>, and from=<x> inside RUN --mount=<k=v,...>.
+COPY_FROM = re.compile(r"(?:^|\s)--from=(\S+)")
+RUN_MOUNT = re.compile(r"(?:^|\s)--mount=(\S+)")
+
+
+# <<WORD, <<-WORD, <<"WORD", <<'WORD' (not the <<< here-string).
+HEREDOC = re.compile(r"""(?<!<)<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2""")
+HEREDOC_INSTRUCTIONS = {"RUN", "COPY", "ADD"}
+
+
+def strip_heredocs(dockerfile: str) -> str:
+    """Drop heredoc bodies (BuildKit's RUN/COPY/ADD <<WORD ... WORD).
+
+    Their lines are a script's or a file's contents, not Dockerfile
+    instructions: a Python ``from json import dumps`` is not a FROM. The
+    instruction line itself, with its ``<<WORD``, is kept.
+    """
+    lines = dockerfile.splitlines(keepends=True)
+    out: list[str] = []
+    logical: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        out.append(line)
+        if line.lstrip().startswith("#"):
+            continue  # a comment, also between continuation lines
+        logical.append(line.rstrip("\r\n"))
+        if logical[-1].endswith("\\"):
+            continue
+        instruction = " ".join(logical).strip()
+        logical = []
+        keyword = instruction.split(None, 1)[0].upper() if instruction else ""
+        if keyword not in HEREDOC_INSTRUCTIONS:
+            continue
+        # Several heredocs on one line follow each other, in order. A "<<WORD"
+        # with no closing WORD line (inside a quoted string, say) is not a
+        # heredoc: its lines stay, rather than hide the rest of the file.
+        for dash, _quote, word in HEREDOC.findall(instruction):
+            end = next(
+                (
+                    j
+                    for j in range(i, len(lines))
+                    if (lines[j].rstrip("\r\n").lstrip("\t") if dash else lines[j].rstrip("\r\n"))
+                    == word
+                ),
+                None,
+            )
+            if end is not None:
+                i = end + 1
+    return "".join(out)
+
+
+def instructions(dockerfile: str) -> list[str]:
+    """Logical lines: comments dropped, backslash continuations joined."""
+    text = re.sub(r"^\s*#.*\n", "", dockerfile, flags=re.M)
+    return [line.strip() for line in re.sub(r"\\\n", " ", text).splitlines() if line.strip()]
+
+
+SYNTAX_LINE = re.compile(r"#\s*syntax\s*=\s*(\S+)\s*", re.I)
+
+
+def dockerfile_pins(dockerfile: str) -> list[str]:
+    errors: list[str] = []
+    first = dockerfile.split("\n", 1)[0]
+    syntax = SYNTAX_LINE.fullmatch(first)
+    if not syntax or not (
+        syntax.group(1).startswith("docker/dockerfile:") and PINNED_IMAGE.fullmatch(syntax.group(1))
+    ):
+        errors.append(
+            "Dockerfile: line 1 must be # syntax=docker/dockerfile:<version>@sha256:<digest>, "
+            f"got {first!r}"
+        )
+    dockerfile = strip_heredocs(dockerfile)
+    stages: set[str] = set()
+    python: dict[str, str] = {}
+    for image, stage in FROM_LINE.findall(dockerfile):
+        if image not in stages and not PINNED_IMAGE.fullmatch(image):
+            errors.append(f"Dockerfile: FROM {image} is not pinned as image:tag@sha256:<digest>")
+        if image.startswith("python:") and stage:
+            python[stage] = image
+        stages.add(stage)
+    # Images pulled in by COPY --from / RUN --mount from= (stage names and stage
+    # indexes are fine).
+    for line in instructions(dockerfile):
+        keyword = line.split(None, 1)[0].upper()
+        refs: list[str] = []
+        if keyword == "COPY":
+            refs = COPY_FROM.findall(line)
+        elif keyword == "RUN":
+            for mount in RUN_MOUNT.findall(line):
+                for kv in mount.strip("\"'").split(","):
+                    key, _, value = kv.partition("=")
+                    if key == "from":
+                        refs.append(value)
+        for ref in refs:
+            ref = ref.strip("\"'")
+            if ref not in stages and not ref.isdigit() and not PINNED_IMAGE.fullmatch(ref):
+                errors.append(
+                    f"Dockerfile: {keyword} from={ref} is neither a stage nor pinned as "
+                    "image:tag@sha256:<digest>"
+                )
+    if set(python) != {"build", "ffmpeg", "runtime"} or len(set(python.values())) != 1:
+        errors.append(f"Dockerfile: build, ffmpeg and runtime must share a python image: {python}")
+    adds = re.findall(r"^ADD\s.*FFmpeg.*$", dockerfile, re.M | re.I)
+    if len(adds) != 1 or not FFMPEG_ADD.fullmatch(adds[0].strip()):
+        errors.append(
+            "Dockerfile: expected one ADD --checksum=<40-hex commit> "
+            f"https://github.com/FFmpeg/FFmpeg.git#nX.Y[.Z] <dir>, got {adds}"
+        )
+    deno = DENO_IMAGE.findall(dockerfile)
+    licences = re.findall(r"^ADD\s.*denoland/deno.*$", dockerfile, re.M | re.I)
+    licence = DENO_LICENSE.fullmatch(licences[0].strip()) if len(licences) == 1 else None
+    if len(deno) != 1:
+        errors.append("Dockerfile: expected one FROM denoland/deno:bin-X.Y.Z@sha256:... stage")
+    if not licence:
+        errors.append(
+            "Dockerfile: expected one ADD --chmod=644 --checksum=sha256:<hex> "
+            "https://raw.githubusercontent.com/denoland/deno/vX.Y.Z/LICENSE.md "
+            f"/opt/boardtape/licenses/deno/..., got {licences}"
+        )
+    if len(deno) == 1 and licence and licence.group(1) != deno[0]:
+        errors.append(
+            f"Dockerfile: Deno licence URL is for v{licence.group(1)}, the deno image is "
+            f"bin-{deno[0]}; set the URL to v{deno[0]} (and its --checksum, if the text changed)"
+        )
+    return errors
+
+
+SETUP_BUILDX = re.compile(r"uses:\s*docker/setup-buildx-action@")
+SETUP_BUILDX_PINNED = re.compile(
+    r"uses:\s*docker/setup-buildx-action@\S+[^\n]*\n"
+    r"[ \t]+with:[ \t]*\n"
+    r"[ \t]+driver-opts:[ \t]*image=(\S+)[ \t]*\n"
+)
+SBOM_INPUT = re.compile(r"^[ \t]+sbom:[ \t]*(.*?)[ \t]*$", re.M)
+SBOM_PINNED = re.compile(r"generator=(docker/buildkit-syft-scanner:\S+)")
+POSTGRES_IMAGE = re.compile(r"[\"'\s](postgres:[^\"'\s]+)")
+RUNNER_LABEL = re.compile(r"^[ \t-]*(?:runs-on|runner):[ \t]*[\"']?(ubuntu-[^\s\"']+)", re.M)
+UBUNTU_LABEL = re.compile(r"ubuntu-(\d+\.\d+)(?:-arm)?")
+
+
+def workflow_pins(workflows: dict[str, str]) -> list[str]:
+    """BuildKit, its SBOM scanner and the runner OS, across .github/workflows."""
+    errors: list[str] = []
+    buildkit: dict[str, list[str]] = {}
+    scanner: dict[str, list[str]] = {}
+    ubuntu: dict[str, list[str]] = {}
+    postgres: dict[str, list[str]] = {}
+    for name, text in sorted(workflows.items()):
+        for image in POSTGRES_IMAGE.findall(text):
+            if not PINNED_IMAGE.fullmatch(image):
+                errors.append(
+                    f"{name}: service image {image} is not postgres:<tag>@sha256:<digest>"
+                )
+            postgres.setdefault(image, []).append(name)
+        uses = len(SETUP_BUILDX.findall(text))
+        pinned = SETUP_BUILDX_PINNED.findall(text)
+        if len(pinned) != uses:
+            errors.append(
+                f"{name}: {uses - len(pinned)} docker/setup-buildx-action step(s) without "
+                "with: driver-opts: image=moby/buildkit:<tag>@sha256:<digest> as their first input"
+            )
+        for image in pinned:
+            if not (image.startswith("moby/buildkit:") and PINNED_IMAGE.fullmatch(image)):
+                errors.append(
+                    f"{name}: BuildKit image {image} is not moby/buildkit:<tag>@sha256:<digest>"
+                )
+            buildkit.setdefault(image, []).append(name)
+        for value in SBOM_INPUT.findall(text):
+            m = SBOM_PINNED.fullmatch(value)
+            if not m or not PINNED_IMAGE.fullmatch(m.group(1)):
+                errors.append(
+                    f"{name}: sbom: {value} must be "
+                    "generator=docker/buildkit-syft-scanner:<tag>@sha256:<digest>"
+                )
+            else:
+                scanner.setdefault(m.group(1), []).append(name)
+        for label in RUNNER_LABEL.findall(text):
+            m = UBUNTU_LABEL.fullmatch(label)
+            if not m:
+                errors.append(f"{name}: runner {label} is not ubuntu-<YY.MM>[-arm]")
+            else:
+                ubuntu.setdefault(m.group(1), []).append(f"{name} {label}")
+    for what, seen in (
+        ("moby/buildkit", buildkit),
+        ("buildkit-syft-scanner", scanner),
+        ("postgres", postgres),
+    ):
+        if len(seen) > 1:
+            errors.append(f"workflows use more than one {what} pin: {seen}")
+    if len(ubuntu) > 1:
+        errors.append(f"workflows mix Ubuntu runner releases: {ubuntu}")
+    return errors
+
+
+PACKAGE_MANAGER = re.compile(r"pnpm@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}")
+
+
+def package_manager_pin(package_json: str) -> list[str]:
+    """web/package.json's packageManager names pnpm with its sha512 (hex, corepack's form)."""
+    try:
+        manifest = json.loads(package_json)
+    except ValueError:
+        manifest = None
+    value = manifest.get("packageManager") if isinstance(manifest, dict) else None
+    if not isinstance(value, str) or not PACKAGE_MANAGER.fullmatch(value):
+        return [
+            f"web/package.json: packageManager {value!r} is not pnpm@X.Y.Z+sha512.<128 hex digits>"
+        ]
+    return []
+
+
+def compose_version(server_version: str, example: str | None) -> list[str]:
+    """deploy/compose/.env.example's BOARDTAPE_VERSION is the release this tree is.
+
+    Between releases the packages carry a development version (X.Y.Z.devN),
+    which is never published, and the example keeps naming the release it
+    is heading for (or the last one); from the release commit on they agree.
+    """
+    if re.search(r"\.dev\d*$", server_version):
+        return []
+    if example != server_version:
+        return [
+            f"deploy/compose/.env.example BOARDTAPE_VERSION={example}, "
+            f"packages/server/pyproject.toml is {server_version}: set it to {server_version}"
+        ]
+    return []
+
+
+PEP440_SIMPLE = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+))?(?:\.dev(\d+))?")
+SEMVER_PRE = {"a": "alpha", "b": "beta", "rc": "rc"}
+
+
+def semver(version: str) -> str | None:
+    """npm's spelling of a PEP 440 X.Y.Z[{a,b,rc}N][.devN]: 0.1.0a1 -> 0.1.0-alpha.1."""
+    m = PEP440_SIMPLE.fullmatch(version)
+    if not m:
+        return None
+    release, pre, pre_n, dev = m.groups()
+    parts = ([SEMVER_PRE[pre], pre_n] if pre else []) + (["dev", dev] if dev is not None else [])
+    return release + ("-" + ".".join(parts) if parts else "")
+
+
+def web_version(server_version: str, package_json: str) -> list[str]:
+    """web/package.json's version is the server's, in semver (the UI ships in its wheel)."""
+    want = semver(server_version)
+    if want is None:
+        return [f"packages/server/pyproject.toml: cannot spell version {server_version} in semver"]
+    try:
+        manifest = json.loads(package_json)
+    except ValueError:
+        manifest = None
+    have = manifest.get("version") if isinstance(manifest, dict) else None
+    if have != want:
+        return [f"web/package.json version is {have!r}, expected {want!r} ({server_version})"]
+    return []
+
+
+def version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def admits(specifiers: str, version: str) -> bool:
+    """PEP 440 check for plain release versions (X.Y.Z) and simple specifiers."""
+    v = version_tuple(version)
+    for spec in filter(None, (s.strip() for s in specifiers.split(","))):
+        m = re.fullmatch(r"(===|==|!=|~=|<=|>=|<|>)\s*(\d+(?:\.\d+)*)(\.\*)?", spec)
+        if not m:
+            raise ValueError(f"unsupported specifier {spec!r}")
+        op, raw, star = m.groups()
+        w = version_tuple(raw)
+        n = max(len(v), len(w))
+        a, b = v + (0,) * (n - len(v)), w + (0,) * (n - len(w))  # 1.0 == 1.0.0
+        if star:
+            if op not in ("==", "!="):
+                raise ValueError(f"unsupported specifier {spec!r}")
+            ok = (a[: len(w)] == w) == (op == "==")
+        elif op == "~=":
+            ok = a >= b and a[: len(w) - 1] == w[: len(w) - 1]
+        else:
+            ok = {
+                "===": raw == version,
+                "==": a == b,
+                "!=": a != b,
+                "<=": a <= b,
+                ">=": a >= b,
+                "<": a < b,
+                ">": a > b,
+            }[op]
+        if not ok:
+            return False
+    return True
+
+
+def uv_build_ranges(uv: str) -> list[str]:
+    """Each packages/*/pyproject.toml [build-system] uv_build requirement admits uv."""
+    errors: list[str] = []
+    for path in sorted(ROOT.glob("packages/*/pyproject.toml")):
+        rel = path.relative_to(ROOT)
+        build = tomllib.loads(path.read_text(encoding="utf-8")).get("build-system", {})
+        if build.get("build-backend") != "uv_build":
+            continue
+        reqs = [
+            m.group(1)
+            for r in build.get("requires", [])
+            if (m := re.fullmatch(r"\s*uv[-_.]build\s*([^;]*?)\s*(?:;.*)?", r, re.I))
+        ]
+        if len(reqs) != 1:
+            errors.append(f"{rel}: expected one uv_build requirement, got {reqs}")
+            continue
+        try:
+            ok = admits(reqs[0], uv)
+        except ValueError as exc:
+            errors.append(f"{rel}: uv_build{reqs[0]}: {exc}")
+            continue
+        if not ok:
+            errors.append(f"{rel}: uv_build{reqs[0]} does not admit required-version {uv}")
+    return errors
+
+
+def main() -> int:
+    errors: list[str] = []
+    pins = env_file(ROOT / "deploy/versions.env")
+    tag = pins.get("BGUTIL_IMAGE_TAG")
+    if not tag:
+        print("deploy/versions.env: BGUTIL_IMAGE_TAG is missing")
+        return 1
+    if not re.fullmatch(r"[^\s:@]+@sha256:[0-9a-f]{64}", tag):
+        errors.append(f"deploy/versions.env: BGUTIL_IMAGE_TAG={tag} is not tag@sha256:<digest>")
+
+    # bgutil plugin: pyproject exact pin == uv.lock, and same major as the sidecar.
+    server = toml("packages/server/pyproject.toml")["project"]
+    plugin_pin = exact_pin(server.get("dependencies", []), PLUGIN)
+    plugin = locked(PLUGIN)
+    if plugin_pin is None:
+        errors.append(f"packages/server/pyproject.toml: {PLUGIN} must be pinned exactly (==X)")
+    if plugin is None:
+        errors.append(f"uv.lock: {PLUGIN} is not locked")
+    if plugin_pin and plugin and plugin_pin != plugin:
+        errors.append(
+            f"uv.lock has {PLUGIN} {plugin}, packages/server/pyproject.toml pins {plugin_pin}"
+        )
+    if plugin and major(tag) != major(plugin):
+        errors.append(f"BGUTIL_IMAGE_TAG {tag} and {PLUGIN} {plugin}: major differs")
+
+    # Copies of the sidecar tag.
+    example = env_file(ROOT / "deploy/compose/.env.example").get("BGUTIL_IMAGE_TAG")
+    if example != tag:
+        errors.append(f"compose/.env.example BGUTIL_IMAGE_TAG={example}, expected {tag}")
+    compose = (ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8")
+    m = re.search(r"\$\{BGUTIL_IMAGE_TAG:-([^}]+)\}", compose)
+    if not m or m.group(1) != tag:
+        errors.append(
+            f"compose/compose.yaml ${{BGUTIL_IMAGE_TAG:-...}} default is {m and m.group(1)}, "
+            f"expected {tag}"
+        )
+
+    # uv: required-version == the uv image the Dockerfile builds with.
+    required = toml("pyproject.toml").get("tool", {}).get("uv", {}).get("required-version", "")
+    rm = re.fullmatch(r"==\s*(\S+)", required)
+    raw_dockerfile = (ROOT / "deploy/docker/Dockerfile").read_text(encoding="utf-8")
+    dockerfile = strip_heredocs(raw_dockerfile)
+    dm = re.search(r"^FROM ghcr\.io/astral-sh/uv:([^@\s]+)", dockerfile, re.M)
+    if not rm:
+        errors.append(f'pyproject.toml [tool.uv] required-version must be "==X", got {required!r}')
+    if not dm:
+        errors.append("Dockerfile: no FROM ghcr.io/astral-sh/uv:<tag> line")
+    if rm and dm and rm.group(1) != dm.group(1):
+        errors.append(
+            f"pyproject.toml required-version =={rm.group(1)}, Dockerfile uv image {dm.group(1)}"
+        )
+    if rm:
+        errors += uv_build_ranges(rm.group(1))
+
+    errors += dockerfile_pins(raw_dockerfile)
+    workflows = {
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+    }
+    errors += workflow_pins(workflows)
+    errors += package_manager_pin((ROOT / "web/package.json").read_text(encoding="utf-8"))
+    adds = re.findall(r"^ADD\s.*bgutil-ytdlp-pot-provider.*$", dockerfile, re.M | re.I)
+    licence = BGUTIL_LICENSE.fullmatch(adds[0].strip()) if len(adds) == 1 else None
+    if not licence:
+        errors.append(
+            "Dockerfile: expected one ADD --chmod=644 --checksum=sha256:<hex> "
+            "https://raw.githubusercontent.com/Brainicism/bgutil-ytdlp-pot-provider/X/LICENSE "
+            f"/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/..., got {adds}"
+        )
+    elif plugin_pin and licence.group(1) != plugin_pin:
+        errors.append(
+            f"Dockerfile: {PLUGIN} licence URL is for {licence.group(1)}, the plugin is pinned "
+            f"to {plugin_pin}; set the URL to {plugin_pin}"
+        )
+
+    # The server wheel pins the SDK it was built and tested with.
+    sdk_version = toml("packages/sdk/pyproject.toml")["project"]["version"]
+    sdk_pin = exact_pin(server.get("dependencies", []), "boardtape-sdk")
+    if sdk_pin != sdk_version:
+        errors.append(
+            f"packages/server/pyproject.toml pins boardtape-sdk=={sdk_pin}, "
+            f"packages/sdk is {sdk_version}"
+        )
+    errors += compose_version(
+        server.get("version", ""),
+        env_file(ROOT / "deploy/compose/.env.example").get("BOARDTAPE_VERSION"),
+    )
+    errors += web_version(
+        server.get("version", ""), (ROOT / "web/package.json").read_text(encoding="utf-8")
+    )
+
+    if errors:
+        print("pin drift:\n  " + "\n  ".join(errors))
+        return 1
+    ffmpeg = re.search(r"FFmpeg\.git#(\S+)", dockerfile)
+    deno = DENO_IMAGE.search(dockerfile)
+    syntax = SYNTAX_LINE.fullmatch(raw_dockerfile.split("\n", 1)[0])
+    buildkit = sorted({i for t in workflows.values() for i in SETUP_BUILDX_PINNED.findall(t)})
+    print(
+        f"pins ok: {PLUGIN}={plugin}, BGUTIL_IMAGE_TAG={tag}, uv={dm and dm.group(1)}, "
+        f"boardtape-sdk={sdk_version}, ffmpeg={ffmpeg and ffmpeg.group(1)}, "
+        f"deno={deno and deno.group(1)}, "
+        f"syntax={syntax and syntax.group(1).split('@')[0]}, "
+        f"buildkit={[b.split('@')[0] for b in buildkit]}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "boardtape-sdk"
+version = "0.1.0.dev0"
+description = "Plugin SDK for Boardtape, the open-source live-performance archive"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]  # PEP 639 forbids ".." paths: CI checks these copies match /LICENSE and /NOTICE
+requires-python = ">=3.12"
+authors = [{ name = "The Boardtape contributors" }]
+# Python versions: the ones CI tests (ci.yml's matrix), not every one that
+# requires-python admits.
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: Pytest",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Typing :: Typed",
+]
+# Lower bounds are tested: CI's dependency-range workflow runs the suite with
+# every direct dependency at its floor (uv --resolution lowest-direct).
+dependencies = [
+  "pydantic>=2.12",  # load_stored() uses model_validate(..., extra=...), new in 2.12
+  "httpx>=0.28",
+]
+
+[project.optional-dependencies]
+# Contract test suites for third-party plugins (boardtape_sdk.testing).
+testing = ["pytest>=8", "pytest-asyncio>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/Boardtape/boardtape"
+Source = "https://github.com/Boardtape/boardtape"
+Issues = "https://github.com/Boardtape/boardtape/issues"
+Changelog = "https://github.com/Boardtape/boardtape/blob/main/CHANGELOG.md"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14"]
+build-backend = "uv_build"

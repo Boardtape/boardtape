@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Virtual uv workspace root: no [project] table, nothing to build here.
+[tool.uv]
+# One uv everywhere: setup-uv in CI installs this version, and it must equal the
+# ghcr.io/astral-sh/uv tag in deploy/docker/Dockerfile (scripts/check_pins.py;
+# Renovate bumps both in one PR).
+required-version = "==0.13.12"
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[dependency-groups]
+# Floors matter only to CI's lowest-direct run; uv.lock pins the real versions.
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=1.0",  # asyncio_default_fixture_loop_scope, no event_loop fixture
+  "httpx>=0.28",
+  "ruff>=0.15",
+  "pyright>=1.1.400",
+  "reuse[charset-normalizer]>=5",  # the extra provides the file-encoding detector reuse needs
+  "pre-commit>=4",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["web", "clients"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test doubles and contract suites do small blocking file I/O on purpose.
+"packages/sdk/src/boardtape_sdk/testing/**" = ["ASYNC240"]
+"packages/*/tests/**" = ["ASYNC240"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["boardtape", "boardtape_sdk"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages/sdk/tests", "packages/server/tests"]
+addopts = ["--import-mode=importlib", "-ra"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error::DeprecationWarning:boardtape.*", "error::DeprecationWarning:boardtape_sdk.*"]
+
+[tool.pyright]
+include = ["packages/sdk/src", "packages/sdk/tests", "packages/server/src", "packages/server/tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"

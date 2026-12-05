@@ -1,0 +1,279 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits",
+    ":dependencyDashboard",
+    "security:minimumReleaseAgePypi",
+    "security:minimumReleaseAgeNpm"
+  ],
+  "commitBody": "Signed-off-by: Renovate Bot <bot@renovateapp.com>",
+  "labels": [
+    "dependencies"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ]
+  },
+  "pep621": {
+    "enabled": true
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "actionlint image run by .github/workflows/ci.yml (a docker run step, so the github-actions manager does not see it)",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "ACTIONLINT_IMAGE: (?<depName>rhysd/actionlint):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Tool pins in deploy/versions.env (annotated with # renovate: comments); an optional @sha256: digest is kept current too",
+      "managerFilePatterns": [
+        "/^deploy/versions\\.env$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( extractVersion=(?<extractVersion>\\S+))?\\n[A-Z_]+=\"(?<currentValue>[^\"@]+)(@(?<currentDigest>sha256:[0-9a-f]{64}))?\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Copies of BGUTIL_IMAGE_TAG (tag@digest) that scripts/check_pins.py keeps equal to deploy/versions.env",
+      "managerFilePatterns": [
+        "/^deploy/compose/\\.env\\.example$/",
+        "/^deploy/compose/compose\\.yaml$/"
+      ],
+      "matchStrings": [
+        "BGUTIL_IMAGE_TAG=(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})",
+        "\\$\\{BGUTIL_IMAGE_TAG:-(?<currentValue>[^@}]+)@(?<currentDigest>sha256:[0-9a-f]{64})\\}"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "brainicism/bgutil-ytdlp-pot-provider"
+    },
+    {
+      "customType": "regex",
+      "description": "[tool.uv] required-version, kept equal to the Dockerfile's ghcr.io/astral-sh/uv tag (scripts/check_pins.py)",
+      "managerFilePatterns": [
+        "/^pyproject\\.toml$/"
+      ],
+      "matchStrings": [
+        "required-version = \"==(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "description": "Deno licence text ADDed in deploy/docker/Dockerfile: its version follows the denoland/deno bin-X.Y.Z stage (scripts/check_pins.py); the sha256 is updated by hand when the text changes",
+      "managerFilePatterns": [
+        "/^deploy/docker/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "https://raw\\.githubusercontent\\.com/denoland/deno/v(?<currentValue>\\d+\\.\\d+\\.\\d+)/LICENSE\\.md"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "denoland/deno",
+      "extractVersionTemplate": "^bin-(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "bgutil plugin licence text ADDed in deploy/docker/Dockerfile: its version follows the plugin's == pin (scripts/check_pins.py), in the bgutil PO-token provider group",
+      "managerFilePatterns": [
+        "/^deploy/docker/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "https://raw\\.githubusercontent\\.com/Brainicism/bgutil-ytdlp-pot-provider/(?<currentValue>\\d+\\.\\d+\\.\\d+)/LICENSE "
+      ],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "bgutil-ytdlp-pot-provider"
+    },
+    {
+      "customType": "regex",
+      "description": "FFmpeg source built in deploy/docker/Dockerfile: release tag nX.Y[.Z] and the commit BuildKit verifies (ADD --checksum), bumped together",
+      "managerFilePatterns": [
+        "/^deploy/docker/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ADD --checksum=(?<currentDigest>[0-9a-f]{40}) https://github\\.com/FFmpeg/FFmpeg\\.git#(?<currentValue>n[0-9.]+) "
+      ],
+      "datasourceTemplate": "git-tags",
+      "depNameTemplate": "ffmpeg",
+      "packageNameTemplate": "https://github.com/FFmpeg/FFmpeg.git",
+      "versioningTemplate": "regex:^n(?<major>\\d+)\\.(?<minor>\\d+)(?:\\.(?<patch>\\d+))?$"
+    },
+    {
+      "customType": "regex",
+      "description": "BuildKit daemon image that setup-buildx-action starts (driver-opts) in .github/workflows; every copy is the same pin (scripts/check_pins.py), so one PR bumps them all",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "driver-opts:\\s*image=moby/buildkit:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "moby/buildkit"
+    },
+    {
+      "customType": "regex",
+      "description": "SBOM generator image of the release image builds (build-push-action sbom: generator=...)",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "sbom:\\s*generator=docker/buildkit-syft-scanner:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "docker/buildkit-syft-scanner"
+    },
+    {
+      "customType": "regex",
+      "description": "PostgreSQL service image (tag@digest) of the CI test and migration jobs; it sits inside a ${{ }} expression (empty on SQLite legs), which the github-actions manager does not parse. Every copy is the same pin (scripts/check_pins.py)",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "'postgres:(?<currentValue>[^'@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})'"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "postgres"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Plugin (pyproject pin + uv.lock) and sidecar image (versions.env, .env.example, compose default) move together: one PR, same protocol major (scripts/check_pins.py)",
+      "matchPackageNames": [
+        "bgutil-ytdlp-pot-provider",
+        "brainicism/bgutil-ytdlp-pot-provider"
+      ],
+      "groupName": "bgutil PO-token provider"
+    },
+    {
+      "description": "uv: the Dockerfile image, [tool.uv] required-version and the packages' uv_build range move together (scripts/check_pins.py)",
+      "matchPackageNames": [
+        "ghcr.io/astral-sh/uv",
+        "uv_build",
+        "uv-build"
+      ],
+      "groupName": "uv"
+    },
+    {
+      "description": "Pin and refresh Dockerfile base-image digests (tag@sha256 form)",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "pinDigests": true
+    },
+    {
+      "description": "Deno's binary image is tagged bin-X.Y.Z, which docker versioning cannot parse; the Dockerfile FROM line is its only pin",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "denoland/deno"
+      ],
+      "versioning": "regex:^bin-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "Deno: the Dockerfile's deno stage and the version in its licence URL move together (scripts/check_pins.py)",
+      "matchPackageNames": [
+        "denoland/deno"
+      ],
+      "groupName": "Deno"
+    },
+    {
+      "description": "Python and Node lines in the Dockerfile are deliberate choices (requires-python, CI matrix, corepack); Renovate only refreshes their digests (Node majors: see the Node.js rule below)",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "python",
+        "node"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Node.js line: the Dockerfile's web stage and actions/setup-node's node-version (CI and release) move together, one major at a time, and only after approval on the Dependency Dashboard",
+      "matchPackageNames": [
+        "node"
+      ],
+      "matchManagers": [
+        "dockerfile",
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "Node.js",
+      "enabled": true,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "yt-dlp (floor in packages/server/pyproject.toml, exact version in uv.lock) moves fast, so it is proposed at any time; its transitive yt-dlp-ejs moves with it or with lockFileMaintenance, and the weekly image rebuild re-locks both for released images",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchPackageNames": [
+        "yt-dlp"
+      ],
+      "rangeStrategy": "bump",
+      "groupName": "yt-dlp",
+      "schedule": [
+        "at any time"
+      ]
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<6.1",
+      "description": "typescript-eslint supports TypeScript < 6.1"
+    },
+    {
+      "description": "GitHub runner labels: the github-runners datasource would bump literal runs-on: lines but not the matrix runner: values (ci.yml docker, image.yml build), splitting the runner OS; it moves by hand, all at once (scripts/check_pins.py checks they agree)",
+      "matchDepTypes": [
+        "github-runner"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "BuildKit: the buildkitd image, the Dockerfile # syntax= frontend and the SBOM scanner, pinned by tag@digest (scripts/check_pins.py), in one PR",
+      "matchPackageNames": [
+        "moby/buildkit",
+        "docker/dockerfile",
+        "docker/buildkit-syft-scanner"
+      ],
+      "groupName": "BuildKit"
+    },
+    {
+      "description": "The CI PostgreSQL major is the server version Boardtape is tested against: a new major is proposed on the Dependency Dashboard and opened only after approval",
+      "matchPackageNames": [
+        "postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

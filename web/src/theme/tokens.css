@@ -1,0 +1,75 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * Boardtape design tokens. Swiss-minimal, high contrast, typographic:
+ * black and white plus one "board tape" accent for markers, active state and
+ * focus. Raw light/dark values stay separate so they can be recombined.
+ */
+:root {
+  --bt-ink-light: #0b0b0b;
+  --bt-ink-dark: #f4f4f0;
+  --bt-paper-light: #fafaf7;
+  --bt-paper-dark: #0d0d0d;
+  --bt-muted-light: #55554f;
+  --bt-muted-dark: #a6a69e;
+  --bt-rule-light: #d9d9d2;
+  --bt-rule-dark: #2a2a27;
+  /* Masking-tape yellow. Always paired with --bt-on-tape text (contrast > 10:1). */
+  --bt-tape: #f2c230;
+  --bt-on-tape: #0b0b0b;
+  /* Edge for tape graphics (markers). Tape on light paper is only 1.60:1, under the
+     3:1 WCAG 1.4.11 asks of meaningful graphics, so light mode outlines it in ink.
+     On dark paper the tape alone clears 3:1, so the edge is transparent there
+     (forced-colors mode still paints it, keeping markers visible). */
+  --bt-tape-edge-light: var(--bt-ink-light);
+  --bt-tape-edge-dark: transparent;
+
+  --bt-ink: var(--bt-ink-light);
+  --bt-paper: var(--bt-paper-light);
+  --bt-muted: var(--bt-muted-light);
+  --bt-rule: var(--bt-rule-light);
+  --bt-tape-edge: var(--bt-tape-edge-light);
+
+  /* Fallback for browsers without light-dark() */
+  @media (prefers-color-scheme: dark) {
+    --bt-ink: var(--bt-ink-dark);
+    --bt-paper: var(--bt-paper-dark);
+    --bt-muted: var(--bt-muted-dark);
+    --bt-rule: var(--bt-rule-dark);
+    --bt-tape-edge: var(--bt-tape-edge-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bt-ink: light-dark(var(--bt-ink-light), var(--bt-ink-dark));
+    --bt-paper: light-dark(var(--bt-paper-light), var(--bt-paper-dark));
+    --bt-muted: light-dark(var(--bt-muted-light), var(--bt-muted-dark));
+    --bt-rule: light-dark(var(--bt-rule-light), var(--bt-rule-dark));
+    --bt-tape-edge: light-dark(var(--bt-tape-edge-light), var(--bt-tape-edge-dark));
+  }
+
+  --bt-font-sans: "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+  --bt-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --bt-space-1: 0.25rem;
+  --bt-space-2: 0.5rem;
+  --bt-space-3: 1rem;
+  --bt-space-4: 1.5rem;
+  --bt-space-5: 3rem;
+  --bt-space-6: 6rem;
+
+  --bt-step-0: 1rem;
+  --bt-step-1: 1.25rem;
+  --bt-step-4: clamp(2.5rem, 6vw, 4.5rem);
+
+  --bt-duration: 160ms;
+
+  color-scheme: light dark;
+  accent-color: var(--bt-tape);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --bt-duration: 0ms;
+  }
+}

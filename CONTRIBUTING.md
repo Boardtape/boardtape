@@ -1,0 +1,127 @@
+# Contributing to Boardtape
+
+Thanks for helping. This guide covers what you need before your first pull request.
+
+## Developer Certificate of Origin
+
+Boardtape uses the [Developer Certificate of Origin 1.1](https://developercertificate.org/) instead of a CLA. By signing off a commit, you certify that you wrote it or otherwise have the right to submit it under the project's licence (AGPL-3.0-or-later).
+
+To sign off, add a `Signed-off-by` trailer to **every** commit:
+
+```bash
+git commit -s -m "feat(api): add recording search"
+```
+
+That adds the trailer:
+
+```text
+Signed-off-by: Your Name <you@example.com>
+```
+
+CI rejects pull requests that contain any commit without the trailer. If you forgot, sign off your existing commits and force-push:
+
+```bash
+git rebase --signoff origin/main
+```
+
+The check runs on pull requests only. Sign-offs reach `main` because the repository's squash-merge setting keeps the commit messages: **Settings → General → Pull Requests → Allow squash merging → Default commit message** must be *Default to commit messages* or *Pull request title and commit details*, never *Pull request title and description*. Maintainers: keep the sign-offs in the message when you edit it at merge time.
+
+## Ground rules
+
+- **Conventional Commits.** Use the `type(scope): summary` format, for example `feat(renditions): add ID3 chapters` or `fix(jobs): release lease on cancel`. Nothing generates the changelog yet: maintainers write `CHANGELOG.md` by hand, each GitHub Release copies its notes from it, and from Phase 1 release-please will build it from these messages.
+- **SPDX headers.** Every new source file starts with an SPDX header. Files that can't hold comments go in `REUSE.toml`. Check with `uv run reuse lint`.
+
+  ```python
+  # SPDX-FileCopyrightText: 2026 The Boardtape contributors
+  # SPDX-License-Identifier: AGPL-3.0-or-later
+  ```
+
+- **Synthetic test data only.** Don't commit real artist names, set titles, YouTube IDs or media. CI never contacts YouTube or 1001tracklists, and tests must not either.
+- **Plugin compatibility.** Plugins are loaded into the Boardtape process, so third-party plugins must use an AGPL-compatible licence.
+- **Architecture decisions.** Significant decisions get an ADR in `docs/adr/`.
+
+## Local checks
+
+Run these before opening a pull request:
+
+```bash
+uv lock --check
+uv sync --all-extras
+uv run pytest
+uv run ruff check && uv run ruff format --check
+uv run pyright
+uv run reuse lint
+uv run python scripts/check_pins.py
+pnpm --dir web install && pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
+node --test 'clients/bookmarklet/test/*.test.mjs'
+```
+
+After editing any `pyproject.toml`, run `uv lock` (`uvx --from 'uv==0.13.12' uv lock` if your uv is another version) and commit the updated `uv.lock`: CI's lint job runs `uv lock --check` and fails if the lock is out of date.
+
+pyright runs through a Node.js wrapper, so it needs `node` on your `PATH`.
+
+Quote the bookmarklet glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same.
+
+uv must be 0.13.12 (`required-version` in `pyproject.toml`, kept equal to the Dockerfile's uv image); if your installed uv is another version, run the pinned one with `uvx --from 'uv==0.13.12' uv …`. pnpm must be the `packageManager` version in `web/package.json`. corepack selects that version: Node 22–24 bundle it, so `corepack enable` is enough; Node ≥ 25 no longer ships it, so run `npm i -g corepack` first.
+
+pre-commit can run ruff and `reuse lint` on every commit. pyright is slower, so it's a manual stage:
+
+```bash
+uv run pre-commit install
+uv run pre-commit run --hook-stage manual pyright
+```
+
+### Running the tests as CI does
+
+CI runs `uv sync --all-extras` and `uv run pytest` with `UV_FROZEN=1`, so the lock is used exactly as committed. The tests don't depend on `GITHUB_ACTIONS` or on colour settings such as `FORCE_COLOR`: they pass the same locally and in CI.
+
+- **PostgreSQL.** The PostgreSQL tests are skipped unless `BOARDTAPE_TEST_DATABASE_URL` names a database they may change freely. CI runs them against Postgres 17:
+
+  ```bash
+  docker run -d --name boardtape-pg -p 127.0.0.1:5432:5432 \
+    -e POSTGRES_USER=boardtape -e POSTGRES_PASSWORD=boardtape -e POSTGRES_DB=boardtape postgres:17
+  BOARDTAPE_TEST_DATABASE_URL=postgresql+psycopg://boardtape:boardtape@127.0.0.1:5432/boardtape uv run pytest
+  ```
+
+- **The built web UI.** The tests that check the server against the real UI build (`test_api.py -k built_ui`) read `web/dist`, and skip when it isn't built. CI's `web-ui-tests` job sets `BOARDTAPE_REQUIRE_WEB_DIST=1`, so a missing build fails instead:
+
+  ```bash
+  pnpm --dir web build
+  BOARDTAPE_REQUIRE_WEB_DIST=1 uv run pytest packages/server/tests/test_api.py -k built_ui
+  ```
+
+- **ffmpeg.** The media tests need `ffmpeg` and `ffprobe` and are skipped without them.
+- **Dependency ranges.** Besides the lock, the "Dependency range" workflow (`deps.yml`) tests the newest versions the packages allow and the lowest versions of their direct dependencies. So a lower bound in a `pyproject.toml` must be a version the code really works with. It is informational and doesn't block a pull request, but look at it when it fails. Its runs re-lock in the runner's working tree only; if you repeat them locally, don't commit the changed `uv.lock`.
+
+## Database migrations
+
+Read the [rules for migration revisions](docs/database.md#rules-for-migration-revisions) first: released revisions are frozen, and you renumber yours if `main` gains one before your pull request merges.
+
+Revision IDs are sequential four-digit numbers: the baseline is `0000`, so the next is `0001`. Always pass `--rev-id`.
+
+`--autogenerate` compares the models with a database at head, and every command below must use the same database. So point them all at a scratch database first. From the repository root:
+
+```bash
+export BOARDTAPE__DATABASE__URL=sqlite+aiosqlite:///scratch.db
+uv run boardtape migrate     # bring the scratch database to the current head
+uv run alembic -c packages/server/src/boardtape/db/alembic.ini revision -m "add users" --rev-id 0001 --autogenerate
+# review the new file in packages/server/src/boardtape/db/alembic/versions/
+uv run boardtape migrate     # apply it
+uv run boardtape migrate --check
+```
+
+`--check` fails until the scratch database is at the new head, so apply the revision before checking. Afterwards, `unset BOARDTAPE__DATABASE__URL` and delete `scratch.db` (`*.db` is git-ignored).
+
+Leave `--autogenerate` off for an empty revision, and add `import sqlalchemy as sa` / `from alembic import op` yourself when you write operations. `alembic.ini` runs `ruff check --fix` and `ruff format` on the new file, so it passes the repository's checks as generated. `test_migrations.py` fails if an ID is out of sequence or a file name doesn't start with its ID.
+
+## Golden files
+
+`packages/server/tests/golden/*.cue` are reference outputs ported byte-for-byte from the prototype. Change one only when the output format changes on purpose:
+
+1. Regenerate them:
+
+   ```bash
+   UPDATE_GOLDEN=1 uv run pytest packages/server/tests/test_render.py
+   ```
+
+2. Explain the change in the pull request.

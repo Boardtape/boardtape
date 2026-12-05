@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+.git
+.github
+.venv
+**/__pycache__
+**/.pytest_cache
+.ruff_cache
+**/node_modules
+web/dist
+clients/*/dist
+packages/server/src/boardtape/web
+# Not part of the wheels; ignoring them keeps test edits from invalidating the venv layers.
+packages/*/tests
+data
+library
+deploy/compose/data
+deploy/compose/library
+# Env files anywhere, web/.env.local included: Vite would inline their VITE_*
+# values into the UI bundle. The image needs none of them.
+**/.env*
+**/*.local
+docs

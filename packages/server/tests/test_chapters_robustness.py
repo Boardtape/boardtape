@@ -1,0 +1,192 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""write_chapters: every failure is a ChapterError with the original untouched."""
+
+import contextlib
+import errno
+import os
+import shutil
+import signal
+import stat
+import time
+from pathlib import Path
+
+import pytest
+
+from boardtape.media.probe import Chapter
+from boardtape.renditions.mp4_chapters import ChapterError, write_chapters
+
+CHAPTERS = [Chapter(0, 2, "One"), Chapter(2, 4, "Two"), Chapter(4, 6, "Three")]
+
+
+@pytest.fixture
+def audio(tiny_m4a: Path, tmp_path: Path) -> Path:
+    work = tmp_path / "work"
+    work.mkdir()
+    target = work / "Set.m4a"
+    shutil.copyfile(tiny_m4a, target)
+    return target
+
+
+def assert_untouched(audio: Path, before: bytes) -> None:
+    assert audio.read_bytes() == before
+    assert sorted(p.name for p in audio.parent.iterdir()) == [audio.name]
+
+
+def fake_tool(tmp_path: Path, script: str, name: str = "ffmpeg") -> Path:
+    tool = tmp_path / name
+    tool.write_text("#!/bin/sh\n" + script)
+    tool.chmod(0o755)
+    return tool
+
+
+def wrapper_with_a_grandchild(tmp_path: Path) -> tuple[Path, Path]:
+    """A wrapper script whose real work (a long sleep) runs in a grandchild."""
+    pidfile = tmp_path / "grandchild.pid"
+    return fake_tool(tmp_path, f"sleep 60 &\necho $! > '{pidfile}'\nwait\n"), pidfile
+
+
+def wait_for_pid(pidfile: Path, timeout: float = 30.0) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            return int(pidfile.read_text().strip())
+        time.sleep(0.02)
+    raise AssertionError("the fake ffmpeg never started its child")
+
+
+def assert_dies(pid: int, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            assert time.monotonic() < deadline, f"process {pid} outlived ffmpeg's timeout"
+            time.sleep(0.02)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)  # never leak a sleeper, even when failing
+
+
+# ---- ffmpeg ---------------------------------------------------------------------------
+
+
+def test_a_timeout_kills_ffmpegs_grandchildren(audio, tmp_path, monkeypatch):
+    # A generous timeout and deadlines: under a loaded run the wrapper must get to
+    # start its grandchild before it is killed, and the kill takes time to land.
+    tool, pidfile = wrapper_with_a_grandchild(tmp_path)
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tool))
+    before = audio.read_bytes()
+    with pytest.raises(ChapterError, match=r"^ffmpeg timed out after 3s$"):
+        write_chapters(audio, CHAPTERS, timeout=3)
+    assert_dies(wait_for_pid(pidfile))
+    assert_untouched(audio, before)
+
+
+def test_a_silent_ffmpeg_failure_names_the_exit_status(audio, tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, "exit 3\n")))
+    before = audio.read_bytes()
+    with pytest.raises(ChapterError) as err:
+        write_chapters(audio, CHAPTERS)
+    assert str(err.value) == "ffmpeg failed (exit status 3)"
+    assert_untouched(audio, before)
+
+
+def test_a_killed_ffmpeg_names_the_signal(audio, tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, "kill -9 $$\n")))
+    with pytest.raises(ChapterError) as err:
+        write_chapters(audio, CHAPTERS)
+    assert str(err.value) == "ffmpeg failed (killed by signal 9 (SIGKILL))"
+
+
+def test_ffmpeg_stderr_follows_the_exit_status(audio, tmp_path, monkeypatch):
+    script = "echo 'Invalid data found' >&2\nexit 1\n"
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, script)))
+    with pytest.raises(ChapterError) as err:
+        write_chapters(audio, CHAPTERS)
+    assert str(err.value) == "ffmpeg failed (exit status 1): Invalid data found"
+
+
+def test_a_non_executable_ffmpeg_is_a_chapter_error(audio, tmp_path, monkeypatch):
+    tool = fake_tool(tmp_path, "exit 0\n")
+    tool.chmod(0o644)
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tool))
+    before = audio.read_bytes()
+    with pytest.raises(ChapterError, match="is not executable; set BOARDTAPE_FFMPEG"):
+        write_chapters(audio, CHAPTERS)
+    assert_untouched(audio, before)
+
+
+def test_a_missing_ffmpeg_names_the_override(audio, tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tmp_path / "nonexistent"))
+    with pytest.raises(ChapterError, match="not found on PATH; set BOARDTAPE_FFMPEG"):
+        write_chapters(audio, CHAPTERS)
+
+
+# ---- the replace ----------------------------------------------------------------------
+
+
+def _fail(exc: OSError):
+    def failing(*_args, **_kwargs):
+        raise exc
+
+    return failing
+
+
+@pytest.mark.parametrize(
+    ("name", "exc"),
+    [
+        ("replace", OSError(errno.EXDEV, "Cross-device link")),
+        ("replace", PermissionError(errno.EACCES, "Permission denied")),
+        ("fchmod", OSError(errno.EPERM, "Operation not permitted")),
+        ("fsync", OSError(errno.EIO, "Input/output error")),
+    ],
+)
+def test_os_errors_while_replacing_are_chapter_errors(audio, monkeypatch, name, exc):
+    before = audio.read_bytes()
+    monkeypatch.setattr(os, name, _fail(exc))
+    with pytest.raises(ChapterError, match=f"cannot replace 'Set.m4a': {exc.strerror}"):
+        write_chapters(audio, CHAPTERS, expected_duration=6.0)
+    assert_untouched(audio, before)
+
+
+def test_a_failed_directory_fsync_is_a_chapter_error(audio, monkeypatch):
+    from boardtape.renditions import _replace
+
+    monkeypatch.setattr(_replace, "fsync_dir", _fail(OSError(errno.EIO, "Input/output error")))
+    with pytest.raises(ChapterError, match=r"cannot replace 'Set\.m4a': Input/output error"):
+        write_chapters(audio, CHAPTERS, expected_duration=6.0)
+    assert sorted(p.name for p in audio.parent.iterdir()) == [audio.name]
+
+
+def test_fsync_being_unsupported_is_not_an_error(audio, monkeypatch):
+    monkeypatch.setattr(os, "fsync", _fail(OSError(errno.EINVAL, "Invalid argument")))
+    assert write_chapters(audio, CHAPTERS, expected_duration=6.0) is True
+
+
+def test_a_read_only_directory_is_a_chapter_error(audio):
+    before = audio.read_bytes()
+    audio.parent.chmod(0o555)
+    try:
+        if os.access(audio.parent, os.W_OK):
+            pytest.skip("running as a user that ignores directory permissions")
+        with pytest.raises(ChapterError, match="cannot create temp files: Permission denied"):
+            write_chapters(audio, CHAPTERS)
+    finally:
+        audio.parent.chmod(0o755)
+    assert_untouched(audio, before)
+
+
+def test_setuid_bits_are_never_carried_over(audio):
+    audio.chmod(0o4755)
+    assert write_chapters(audio, CHAPTERS, expected_duration=6.0) is True
+    assert oct(stat.S_IMODE(audio.stat().st_mode)) == "0o755"
+
+
+def test_the_files_own_mode_is_kept(audio):
+    audio.chmod(0o640)
+    assert write_chapters(audio, CHAPTERS, expected_duration=6.0) is True
+    assert oct(stat.S_IMODE(audio.stat().st_mode)) == "0o640"

@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: 2026 Andrew Egenes
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Load and validate ``superset.tracklist/1`` JSON exported by the bookmarklet.
+
+The schema id keeps the prototype's name on purpose: exports made with the old
+bookmarklet stay importable. Rows map onto SDK setlist entries; ``w/`` rows point
+at the entry they play over through ``parent_position``.
+
+A tracklist can arrive in a URL fragment (``#tracklist=``, gzipped), so a few KB
+on the wire can inflate to ``MAX_BYTES`` of JSON. The row count, the length of
+every text field and the size of a ``w/`` group are capped before any model is
+built: 2 MB of ``{}`` rows is about 700k rows, which took seconds and most of a
+GB of memory to turn into entries, and a ``w/`` fan-in becomes one chapter title.
+Rows that share a timestamp are merged into one chapter too, so the number of
+rows that end up in one chapter is capped as well.
+
+A file is read only if it is a regular file (never a FIFO or a symlink to a
+device), and never past ``MAX_BYTES``.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import re
+import stat
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from boardtape_sdk.models import EntryTime, SetlistCandidate, SetlistEntry, SourceRef, TrackRef
+from boardtape_sdk.text import clean_text
+from boardtape_sdk.timecode import TimecodeError, parse_timestamp, to_frames
+
+PROVIDER = "1001tracklists"
+SCHEMA_ID = "superset.tracklist/1"
+YOUTUBE_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")  # always fullmatch: "$" accepts a trailing "\n"
+MAX_BYTES = 2 * 1024 * 1024
+#: Rows per tracklist. Long festival and marathon sets run to a few hundred rows
+#: including ``w/`` rows; 1,000 is several times that and keeps parsing cheap.
+MAX_TRACKS = 1_000
+#: Characters per text field (artist, title, label, set title, source URL...),
+#: counted before cleaning. Real values are well under 200 characters.
+MAX_TEXT_CHARS = 1_000
+#: ``w/`` rows under one head. They are joined into one chapter title, so the
+#: cap bounds that title too; real mashups have a handful.
+MAX_WITH_ROWS = 32
+#: Rows merged into one chapter: a head, its ``w/`` rows, and the rows after it
+#: that share its timestamp. Bounds the chapter title and CUE line the same way.
+MAX_GROUP_ROWS = 1 + MAX_WITH_ROWS
+
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+_READ_CHUNK = 1024 * 1024
+
+
+class TracklistError(ValueError):
+    """The tracklist JSON is unusable."""
+
+
+def load_tracklist(path: Path) -> SetlistCandidate:
+    """Load a tracklist file; its name must match the YouTube id if it looks like one."""
+    return _check_name(path.name, parse_bytes(_read_file(path), name=path.name))
+
+
+def _read_file(path: Path) -> bytes:
+    """At most ``MAX_BYTES`` of a regular file, opened without following a final symlink.
+
+    ``O_NONBLOCK`` keeps a FIFO from hanging the open, ``fstat`` refuses anything
+    but a regular file (a FIFO, ``/dev/zero``), and the read stops one byte past
+    the limit even if the file grows after the size check.
+    """
+    try:
+        fd = os.open(path, _READ_FLAGS)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP and path.is_symlink():
+            raise TracklistError(
+                f"{path.name!r} is a symlink; pass the file it points to"
+            ) from None
+        raise TracklistError(f"cannot open {str(path)!r}: {exc.strerror}") from exc
+    chunks: list[bytes] = []
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise TracklistError(f"{path.name!r} is not a regular file")
+        if st.st_size > MAX_BYTES:
+            raise TracklistError(f"{path.name!r} is {st.st_size} bytes (limit {MAX_BYTES})")
+        os.set_blocking(fd, True)
+        remaining = MAX_BYTES + 1
+        while remaining > 0 and (chunk := os.read(fd, min(remaining, _READ_CHUNK))):
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    except OSError as exc:
+        raise TracklistError(f"cannot read {str(path)!r}: {exc.strerror}") from exc
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    if len(data) > MAX_BYTES:
+        raise TracklistError(f"{path.name!r} is over {MAX_BYTES} bytes (limit {MAX_BYTES})")
+    return data
+
+
+def parse_bytes(data: bytes, *, name: str = "tracklist") -> SetlistCandidate:
+    """Parse an uploaded file. ``name`` is shown with repr(): it may hold control characters."""
+    if len(data) > MAX_BYTES:
+        raise TracklistError(f"{name!r} is {len(data)} bytes (limit {MAX_BYTES})")
+    try:
+        doc = json.loads(data.decode("utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise TracklistError(f"{name!r} is not UTF-8: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise TracklistError(f"{name!r} is not valid JSON: {exc}") from exc
+    except ValueError:  # an integer literal past sys.get_int_max_str_digits()
+        raise TracklistError(f"{name!r} holds a number too long to read") from None
+    except RecursionError:  # e.g. 200k nested "[": fits in MAX_BYTES, too deep for json
+        raise TracklistError(f"{name!r} is nested too deeply") from None
+    return parse_tracklist(doc)
+
+
+def _check_name(file_name: str, candidate: SetlistCandidate) -> SetlistCandidate:
+    stem = file_name.removesuffix(".json")
+    youtube_id = candidate.recording.id if candidate.recording else ""
+    if YOUTUBE_ID_RE.fullmatch(stem) and stem != youtube_id:
+        raise TracklistError(f"file name {file_name!r} does not match youtube_id {youtube_id!r}")
+    return candidate
+
+
+def _brief(value: object, limit: int = 40) -> str:
+    """repr() for error messages, cut short: unvalidated values can be megabytes."""
+    try:
+        text = repr(value)
+    except ValueError:  # an int past sys.get_int_max_str_digits()
+        return f"a {type(value).__name__} too long to show"
+    return text if len(text) <= limit else f"{text[:limit]}... ({len(text)} characters)"
+
+
+def _opt_str(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        raise TracklistError(f"{field}: expected a string, got {type(value).__name__}")
+    try:
+        raw = value if isinstance(value, str) else str(value)
+    except ValueError:  # an int past sys.get_int_max_str_digits() (payload.data)
+        raise TracklistError(f"{field}: number too long") from None
+    if len(raw) > MAX_TEXT_CHARS:
+        raise TracklistError(f"{field} is {len(raw)} characters long (limit {MAX_TEXT_CHARS})")
+    text = clean_text(raw)
+    return text or None
+
+
+def _opt_bool(value: object) -> bool:
+    """JSON true/false or absent; the string "false" must not count as true."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TracklistError(f"is_with must be true or false, got {type(value).__name__}")
+    return value
+
+
+def _http_url(value: str | None) -> str | None:
+    """Only http(s) links: the UI renders source_url as a link (no javascript:)."""
+    if value is None:
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError as exc:
+        raise TracklistError(f"source_url is not a valid URL: {exc}") from exc
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        raise TracklistError(f"source_url must be an http(s) URL, got {value!r}")
+    return value
+
+
+def _extracted_at(value: object) -> datetime | None:
+    """ISO 8601 capture time; a time without an offset is taken as UTC."""
+    text = _opt_str(value, "extracted_at")
+    if text is None:
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise TracklistError(f"extracted_at is not an ISO 8601 time: {text!r}") from exc
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
+def _time(position: int, raw: str | None) -> EntryTime | None:
+    """No EntryTime for missing markers; start_ms=None keeps unparseable text."""
+    if raw is None:
+        return None
+    try:
+        seconds = parse_timestamp(raw)
+    except TimecodeError:
+        return EntryTime(position=position, start_ms=None, raw=raw)
+    if seconds is None:
+        return None
+    return EntryTime(position=position, start_ms=round(seconds * 1000), raw=raw)
+
+
+def _frame(time: EntryTime | None) -> int | None:
+    """The CUE frame a timed entry starts on, as the chapter planner compares them."""
+    if time is None or time.start_ms is None:
+        return None
+    try:
+        return to_frames(time.start_ms / 1000)
+    except (TimecodeError, OverflowError):
+        return None
+
+
+def parse_tracklist(data: object) -> SetlistCandidate:
+    if not isinstance(data, dict):
+        raise TracklistError("top-level JSON value must be an object")
+    if data.get("schema") != SCHEMA_ID:
+        raise TracklistError(f"schema must be {SCHEMA_ID!r}, got {_brief(data.get('schema'))}")
+
+    youtube_id = data.get("youtube_id")
+    if not isinstance(youtube_id, str) or not YOUTUBE_ID_RE.fullmatch(youtube_id):
+        raise TracklistError(f"invalid youtube_id {_brief(youtube_id)}")
+
+    tracks = data.get("tracks")
+    if not isinstance(tracks, list) or not tracks:
+        raise TracklistError("tracks must be a non-empty list")
+    if len(tracks) > MAX_TRACKS:
+        raise TracklistError(f"tracks has {len(tracks)} rows (limit {MAX_TRACKS})")
+
+    entries: list[SetlistEntry] = []
+    times: list[EntryTime] = []
+    head: int | None = None
+    with_rows = 0  # w/ rows under the current head
+    group_rows = 0  # rows that will merge into the current chapter
+    group_frame: int | None = None  # the frame that chapter starts on, once known
+    for index, item in enumerate(tracks):
+        if not isinstance(item, dict):
+            raise TracklistError(f"tracks[{index}] must be an object")
+        try:
+            number = _opt_str(item.get("number"), "number")
+            artist = _opt_str(item.get("artist"), "artist") or ""
+            title = _opt_str(item.get("title"), "title") or ""
+            label = _opt_str(item.get("label"), "label")
+            timestamp = _opt_str(item.get("timestamp"), "timestamp")
+            is_with = _opt_bool(item.get("is_with")) or (number or "").lower() == "w/"
+        except TracklistError as exc:
+            raise TracklistError(f"tracks[{index}]: {exc}") from exc
+        parent = head if is_with else None
+        if parent is not None:
+            with_rows += 1
+            if with_rows > MAX_WITH_ROWS:
+                raise TracklistError(
+                    f"tracks[{index}]: more than {MAX_WITH_ROWS} w/ rows under tracks[{parent}]"
+                )
+        else:
+            with_rows = 0
+        time = _time(index, timestamp)
+        frame = _frame(time)
+        if parent is not None or (frame is not None and frame == group_frame):
+            group_rows += 1
+            if group_frame is None:
+                group_frame = frame
+        else:
+            group_rows, group_frame = 1, frame
+        if group_rows > MAX_GROUP_ROWS:
+            raise TracklistError(
+                f"tracks[{index}]: more than {MAX_GROUP_ROWS} rows would merge into one"
+                " chapter (w/ rows and rows with the same timestamp)"
+            )
+        entries.append(
+            SetlistEntry(
+                position=index,
+                number=number,
+                parent_position=parent,
+                track=TrackRef(artist=artist, title=title, label=label),
+            )
+        )
+        if parent is None:
+            head = index
+        if time is not None:
+            times.append(time)
+
+    try:
+        source_url = _http_url(_opt_str(data.get("source_url"), "source_url")) or ""
+        return SetlistCandidate(
+            provider=PROVIDER,
+            provider_ref=source_url or None,
+            title=_opt_str(data.get("set_title"), "set_title") or "",
+            performer=_opt_str(data.get("dj"), "dj") or "",
+            source_url=source_url,
+            recording=SourceRef(source="youtube", id=youtube_id),
+            extracted_at=_extracted_at(data.get("extracted_at")),
+            entries=tuple(entries),
+            times=tuple(times),
+        )
+    except TracklistError as exc:
+        raise TracklistError(f"header: {exc}") from exc

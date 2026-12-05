@@ -1,0 +1,101 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
+
+## [0.1.0a1] - Unreleased
+
+The first pre-release: a Phase 0 bootstrap that claims the package names on PyPI and the image name on GHCR. It is not usable yet.
+
+It contains the uv workspace, the plugin SDK's 0.x scaffolding, a server shell with a health endpoint and a placeholder UI, the empty migration baseline, the core modules ported from the prototype, the image and the Compose setup, and the CI and release automation.
+
+### Known limitations
+
+- Nothing works end to end: nothing is downloaded, imported or published, and the first-party plugins are stubs.
+- There are no users, logins or API keys. Keep an instance on a network you trust.
+- The SDK is 0.x and unstable, with several interface decisions still open ([ADR-0006](docs/adr/0006-open-interface-decisions.md)). Don't build plugins against it yet.
+- Any later 0.x release may break the SDK, the configuration, the API and the database.
+- There is no `:latest` image until the first stable release, and pre-releases get no weekly yt-dlp rebuilds.
+
+### Added
+
+- **Repository bootstrap:**
+  - the uv workspace with the `boardtape` and `boardtape-sdk` packages;
+  - the AGPL-3.0-or-later licence and REUSE compliance;
+  - CI workflows, including `uv lock --check` in lint and a `package` job that runs `uv build` and `check-dist.py`;
+  - ADRs 0001–0005, with ADR-0006 proposed;
+  - `scripts/check_pins.py`, which checks every copy of each tool pin, BuildKit and the runner labels included;
+  - Renovate as the only update bot, with grouped PRs for BuildKit and Node.js majors, and Dashboard approval for Node.js and PostgreSQL majors.
+- **Core ported from the private *superset* prototype:**
+  - timecode and CUE frame maths;
+  - text cleaning;
+  - `w/` grouping and the chapter planner;
+  - the CUE renderer;
+  - MP4 chapter remux;
+  - tagging;
+  - atomic file helpers;
+  - ffprobe;
+  - the 1001tracklists parser;
+  - the import-dir file detector (`storage_local/detect.py`);
+  - the YouTube metadata baseline (`source_youtube/metadata.py`);
+  - the yt-dlp argument builder (`source_youtube/argv.py`);
+  - the bookmarklet extractor.
+- **Plugin SDK (`boardtape-sdk`, unstable 0.x):**
+  - the plugin protocols and their lifecycle;
+  - the data models, with `load_stored()` for reading stored records back. `SourceRef` compares and hashes by `.key` (`source`, `kind`, `id`), and `PerformanceQuery.date` is a `datetime.date`;
+  - the `StorageDriver` protocol, which lists objects with `iter_objects()`;
+  - storage key helpers: `check_key()`, and `sanitize_segment()` to turn free text into a valid key segment (`PLACEHOLDER_SEGMENT` if nothing is left);
+  - `clean_text()`, which keeps ZWNJ, ZWJ and the tag characters of well-formed emoji flags (`KEPT_FORMAT_CHARACTERS`) and drops every other format character;
+  - contract test suites (`boardtape_sdk.testing.contracts`) with an async `make_driver` hook, and fakes (`boardtape_sdk.testing`).
+- **Plugins:**
+  - a registry that loads the four entry-point groups, checks each plugin (ids must match `[a-z0-9][a-z0-9_-]{0,63}`) and quarantines any that fail, without taking the app down;
+  - entry points for the seven first-party plugins. Most are stubs until Phase 1;
+  - `claims()` on the YouTube source, which recognises YouTube URLs and returns a canonical `SourceRef`. Channel handles are NFC-normalised and lower-cased, and a handle that wouldn't round-trip (such as `@İstanbul`) is refused.
+- **Server shell:**
+  - `/api/v1/system/health`;
+  - a placeholder UI;
+  - layered boot configuration: defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables;
+  - the SQLite connection policy;
+  - an Alembic baseline;
+  - the `boardtape serve|migrate|version` commands.
+- **Deployment:**
+  - a multi-arch Docker image (read-only root filesystem, non-root `PUID:PGID`, setuid and setgid bits stripped, a healthcheck run with `python -I`, OCI labels). Its only volume is `/data`, so the library must be mounted. `bundled-versions.json` records the Boardtape and SDK versions, the source revision, Python and the bundled tools;
+  - the web UI's third-party licence notices, served at `/licenses.md` and shipped in the wheel;
+  - a Docker Compose setup that pins `BOARDTAPE_VERSION=0.1.0a1`, publishes the port on `127.0.0.1` by default (`BOARDTAPE_BIND`), passes `BOARDTAPE_ALLOWED_HOSTS`, never builds in place of a failed pull, and has an optional PO-token sidecar profile. `compose.build.yaml` builds the image locally as `boardtape:dev`.
+- **Releases:** `release.yml` publishes both packages to PyPI, the image to GHCR, and a GitHub Release with the wheels and sdists attached and notes from this file. It refuses a tag whose changelog section is missing or still says "Unreleased". Release image pushes run in the reviewed `ghcr` environment, and the wheels are built in a clean job. Only `latest.yml` moves `:latest`, and only to the highest released stable tag. The weekly rebuild refreshes yt-dlp and the Debian packages in the latest stable image, runs the YouTube tests and the yt-dlp option audit first, and pushes from its own `ghcr-weekly` environment.
+- **CI:** a `web-ui-tests` job runs the server's tests against the built UI, and the "Dependency range" workflow tests the newest and the lowest direct dependency versions the packages allow. `scripts/check_pins.py` also checks that the package versions, `web/package.json` and `.env.example` agree. Renovate waits three days before proposing a new PyPI or npm release.
+
+### Security
+
+- **SDK storage keys** reject the Windows/SMB-reserved characters (`\ : ? * " < > |`), a trailing dot or space, device names such as `CON`, `COM1` or `CONIN$`, and the reserved `.boardtape-` names, in any case. They allow ZWNJ, ZWJ, and tag characters only inside a well-formed emoji flag sequence.
+- **SDK models:** `Thumbnail.url` must be an absolute `http(s)` URL, and a timestamp over 1,000 hours is unparseable.
+- **Library writes** take the library `root=` and never follow a symlinked directory below it (the root itself may be a symlink). `move_into` never replaces an existing name. Write errors name the path relative to the library.
+- **Imports:** the import detector skips symlinks, FIFOs and devices, and refuses a symlinked tracklist file. `open_import_file()` and `stage_copy_fd()` open and stage an import file without following symlinks.
+- **Media:** tagging and the chapter remux write a hidden temp copy beside the file and rename it over the original, so a crash never leaves a half-written file. A timed-out ffmpeg or ffprobe is killed with its whole process group. Artwork over 16 megapixels is refused before it is decoded.
+- **Plugins:** the registry recognises the built-in plugins by where their code lives, not by a distribution name another package could claim.
+- **yt-dlp:**
+  - `extra_args` refuses every option in `DENIED_OPTIONS`: options that run programs, write outside the workdir, print to stdout, log traffic, use a proxy, call SponsorBlock or other extractors, rewrite internal fields, embed `info.json`, or set `--compat-options`;
+  - `--extractor-args` is allowed only for the `youtube` and `youtubetab` keys, never `youtube:innertube_host`, `youtube:pot_trace` or `youtube:jsc_trace`;
+  - a test fails when a yt-dlp upgrade adds an option nobody has reviewed;
+  - the argument builder disables bgutil's script providers and passes `--no-embed-info-json`;
+  - `scrub_info_json()` removes the cookie values and credential headers yt-dlp writes into `info.json`, and deletes the file if scrubbing fails (`youtube.info_json_scrub_failed`); a cookie file that can't be installed fails with `youtube.cookies_install_failed`;
+  - `subprocess_env()` builds the minimal environment yt-dlp will run with: no `BOARDTAPE*` or proxy variables, and `HOME` and `XDG_*` inside the job workdir.
+- **Server:**
+  - a request whose `Host` is not a loopback name, an IP address, the host of `server.base_url` or a name in the new `server.allowed_hosts` setting gets a 400, which stops DNS rebinding. So does a request with several `Host` headers;
+  - unsafe requests from another site (by `Origin` or `Sec-Fetch-Site`) get a 403, and unsafe requests with a `text/plain` or form-encoded body, which a page can send without a CORS preflight, get a 415;
+  - request bodies are limited to 1 MiB (413), and `HEAD` works on every `GET` route;
+  - uvicorn runs with the h11 parser, WebSockets off, and limits on header size, header-read time, concurrent connections and shutdown time ([Request limits](README.md#request-limits)). Error bodies are JSON, and a 500 never includes a traceback;
+  - startup stops with a one-line error when the data directory isn't writable (naming the `uid:gid` to `chown` it to), when `config.yaml` isn't a regular UTF-8 file of at most 1 MiB, when an explicit `BOARDTAPE_SECRETS_DIR` is missing, or when a secret named after a setting is empty, unreadable or over 64 KiB. Other files in the secrets directory are never read;
+  - the data directory is created with mode `0700`, and a new SQLite database with `0600`;
+  - `serve` refuses a database written by a newer Boardtape and warns when the database is behind; `migrate` refuses the newer database too;
+  - an unknown single-underscore `BOARDTAPE_*` variable is a startup error;
+  - `boardtape migrate` names the database it works on and hides any password in the URL, the query string included. A second run on PostgreSQL waits for the first and says so;
+  - PostgreSQL connections use a 10-second connect timeout and TCP keepalives, unless the URL sets its own;
+  - tracklist imports are limited to 1,000 rows (`MAX_TRACKS`), 1,000 characters per text field (`MAX_TEXT_CHARS`) and 32 `w/` rows per group (`MAX_WITH_ROWS`);
+  - responses carry `X-Frame-Options: DENY` and a CSP with `frame-ancestors 'none'`;
+  - `/api/docs` is off by default (`server.api_docs`). When on, it loads a pinned Swagger UI with Subresource Integrity.
+- **Images:**
+  - the PO-token sidecar runs read-only, with every capability dropped and `no-new-privileges`;
+  - the weekly rebuild waits out a three-day cooldown before it ships a new yt-dlp or yt-dlp-ejs, and uses no cache;
+  - a release tag with a local version (`+…`) or an epoch (`N!`) is refused;
+  - the BuildKit frontend, the BuildKit image and the SBOM scanner are pinned by digest;
+  - the image uses Debian's `libpq5` through psycopg's pure-Python implementation instead of `psycopg-binary`, whose wheel vendors native libraries without their licence texts.

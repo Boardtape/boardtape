@@ -1,0 +1,296 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Release on v* tags. OIDC isolation (ADR-0001); every job builds the tagged
+# commit (github.sha), never a ref that could move meanwhile:
+#   check           no id-token: checks the tag (versions, SDK pin, on main),
+#                   the CHANGELOG.md section that becomes the release notes,
+#                   the pin check, and runs the tests (dev dependencies)
+#   web             builds the web UI (pnpm), as an artifact
+#   dist            builds the wheels and sdists in a clean job: no dev
+#                   dependency group, no project environment, no pre-commit or
+#                   Node toolchain; only uv and the web artifact. check-dist.py
+#                   checks them; they are the artifacts the PyPI jobs upload
+#   image           multi-arch GHCR image :<version>, SBOM + provenance
+#                   (image.yml; environment ghcr)
+#   latest          stable releases only: moves :latest to :<version> if this
+#                   is the highest released stable tag (latest.yml; environment
+#                   ghcr). The only job in the shared `ghcr-latest` concurrency
+#                   group, so a queued :latest move that GitHub cancels never
+#                   takes the image builds or the PyPI publish with it
+#   publish-sdk     environment pypi-sdk, id-token: write -> boardtape-sdk
+#                   (needs dist and image: nothing reaches PyPI until both
+#                   arches built and passed the smoke test; not latest)
+#   publish-server  environment pypi,     id-token: write -> boardtape
+#                   (needs publish-sdk: the server pins the SDK it was built with)
+#   github-release  contents: write (its only job): the GitHub Release for the
+#                   tag, notes from CHANGELOG.md, the wheels and sdists
+#                   attached, marked as a pre-release for a/b/rc/dev versions
+#
+# GitHub runs this file from the tagged commit, so it is only as trustworthy as
+# whoever may push v* tags: the tag ruleset and the environments' deployment
+# rules and required reviewers (docs/releasing.md) are the security boundary,
+# not the checks below.
+#
+# The PyPI trusted publishers were registered as *pending* publishers; each
+# turns into a normal trusted publisher on the first real (pre-)release upload.
+# No empty placeholder packages are published.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      UV_FROZEN: "1"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0  # origin/main and all tags, for the ancestry check
+          persist-credentials: false
+      # Catches tagging the wrong commit. Not a security control: a tag on any
+      # commit runs that commit's copy of this workflow.
+      - name: Tagged commit must be on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($(git rev-parse --short HEAD)) is not an ancestor of origin/main"
+            exit 1
+          fi
+      # No cache: a release must not restore one that main's CI wrote ("auto"
+      # already skips tag pushes; this does not rely on it).
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      # packaging comes from the locked project environment.
+      - name: Tag must be a normalised PEP 440 version matching both packages and the SDK pin
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          uv run python - <<'PY'
+          import os, re, tomllib
+          from packaging.version import InvalidVersion, Version
+          tag = os.environ["TAG"].removeprefix("v")
+          try:
+              parsed = Version(tag)
+          except InvalidVersion:
+              raise SystemExit(f"tag {os.environ['TAG']!r} is not a PEP 440 version")
+          if str(parsed) != tag:
+              raise SystemExit(f"tag {os.environ['TAG']!r} is not normalised: use v{parsed}")
+          # Valid PEP 440, but not releasable: PyPI rejects a local version
+          # (v1.0+abc), and "+" and "!" (an epoch, v1!1.0) are not allowed in an
+          # image tag.
+          if parsed.local is not None:
+              raise SystemExit(f"tag {os.environ['TAG']!r} has a local version label (+{parsed.local})")
+          if parsed.epoch != 0:
+              raise SystemExit(f"tag {os.environ['TAG']!r} has an epoch ({parsed.epoch}!)")
+          for path in ("packages/sdk/pyproject.toml", "packages/server/pyproject.toml"):
+              version = tomllib.load(open(path, "rb"))["project"]["version"]
+              if version != tag:
+                  raise SystemExit(f"{path} has version {version}, tag says {tag}")
+          # The server wheel must require exactly the SDK published alongside it.
+          deps = tomllib.load(open("packages/server/pyproject.toml", "rb"))["project"]["dependencies"]
+          pins = [m.group(1) for d in deps
+                  if (m := re.fullmatch(r"boardtape[-_.]sdk\s*==\s*(\S+?)\s*", d, re.I))]
+          if pins != [tag]:
+              raise SystemExit(f"packages/server/pyproject.toml must require boardtape-sdk=={tag}, "
+                               f"found {[d for d in deps if 'sdk' in d.lower()]}")
+          pre = parsed.is_prerelease or parsed.is_devrelease
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={tag}\nprerelease={str(pre).lower()}\n")
+          PY
+      # Before anything is built or published: the notes must exist, and the
+      # heading must carry the release date (not "Unreleased").
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/notes"
+          python3 .github/scripts/release-notes.py "$VERSION" CHANGELOG.md \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/" > "$RUNNER_TEMP/notes/notes.md"
+          cat "$RUNNER_TEMP/notes/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+      # Also checks that web/package.json and deploy/compose/.env.example name
+      # this version.
+      - name: Tool pins
+        run: python3 scripts/check_pins.py
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      - name: Tests
+        run: |
+          uv sync
+          uv run pytest -q
+
+  web:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json  # version from "packageManager"
+      # No pnpm cache: a release must not restore a cache written by main's CI.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build web UI
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: web/dist/
+          if-no-files-found: error
+
+  # The published files come from here: the tagged sources, the web UI built
+  # above, and uv's isolated build backend; nothing installed from the dev
+  # group or by the test run.
+  dist:
+    needs: [check, web]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: packages/server/src/boardtape/web
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build wheels and sdists
+        run: |
+          uv build --package boardtape-sdk --out-dir dist/sdk
+          uv build --package boardtape --out-dir dist/server
+          ls -l dist/*
+      # The same checks as CI's package job.
+      - run: python3 .github/scripts/check-dist.py dist/sdk dist/server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-sdk
+          path: dist/sdk/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-server
+          path: dist/server/
+          if-no-files-found: error
+
+  # After image, so arm64 has been built and smoke-tested before anything goes
+  # to PyPI (CI only builds the image for pull requests and main). The price:
+  # GHCR gets :<version> a few minutes before PyPI, or without it if a publish
+  # job fails (docs/releasing.md, "If a release fails part-way").
+  publish-sdk:
+    needs: [dist, image]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi-sdk
+      url: https://pypi.org/p/boardtape-sdk
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-sdk
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  publish-server:
+    needs: [dist, publish-sdk]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/boardtape
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-server
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Last, once everything it announces exists. A re-run updates the release
+  # (notes and files) rather than failing on it.
+  github-release:
+    needs: [check, publish-server]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist/
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          # Stable releases leave "Latest" to GitHub (the highest version).
+          prerelease="--prerelease=false"
+          [[ "$PRERELEASE" != true ]] || prerelease="--prerelease"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "Boardtape $VERSION" --notes-file notes/notes.md "$prerelease"
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Boardtape $VERSION" --notes-file notes/notes.md "$prerelease" dist/*
+          fi
+
+  # Not in the ghcr-latest concurrency group: only the latest job is.
+  image:
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ github.sha }}
+      tags: ${{ needs.check.outputs.version }}
+      environment: ghcr
+
+  # Prereleases never move :latest.
+  latest:
+    needs: [check, image]
+    if: needs.check.outputs.prerelease == 'false'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/latest.yml
+    with:
+      ref: ${{ github.ref }}  # compared with the highest released tag's ref
+      tag: ${{ needs.check.outputs.version }}
+      environment: ghcr

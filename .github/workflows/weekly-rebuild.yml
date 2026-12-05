@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Rebuild the highest released stable tag with the newest yt-dlp and the
+# Debian security updates published since (DEBIAN_UPGRADE=1, see the
+# Dockerfile's runtime stage), smoke-test it and push :<version>-ytdlp<date>,
+# then move :latest to it (ADR-0005). The release's own base image digests,
+# Python, FFmpeg and Deno stay as tagged: only a new release (Renovate refreshes
+# the digests on main) changes those.
+# "Released" (.github/scripts/latest-stable-tag.sh): a stable tag on main whose
+# :<version> image exists, so a tag whose release failed never counts. Skips
+# until a stable release exists. latest.yml re-checks inside the shared
+# ghcr-latest concurrency group that the tag is still the highest released one,
+# so a release that lands meanwhile keeps :latest.
+#
+# yt-dlp is re-locked once, here, and both arches build from that one uv.lock,
+# so they bundle the same versions (image.yml compares bundled-versions.json).
+# Cooldown: only yt-dlp and yt-dlp-ejs files uploaded at least three days ago
+# qualify, so a brand-new (or hijacked) release has time to be noticed before
+# it ships. If the release itself locked something newer than that (or its
+# yt-dlp floor in pyproject.toml is newer than the cutoff, so nothing older
+# resolves), its lock is kept rather than downgraded. Before anything is built,
+# the release's yt-dlp tests run against the re-locked versions: above all the
+# option audit (test_youtube_extra_args_audit.py), which fails on any yt-dlp
+# option or YouTube extractor argument nobody has reviewed.
+#
+# The pushing jobs run in the `ghcr-weekly` environment (main only, no
+# reviewers, so the schedule is never held up), separate from the releases'
+# `ghcr` (v* tags, reviewers): docs/releasing.md.
+#
+# No caches: like a release, this builds what users pull as :latest.
+
+name: Weekly rebuild
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read  # latest-stable-tag.sh checks that the release's image exists
+    outputs:
+      ref: ${{ steps.tag.outputs.ref }}
+      tags: ${{ steps.tag.outputs.tags }}
+    steps:
+      # All tags and origin/main, for latest-stable-tag.sh's ancestry check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Latest released stable tag
+        id: tag
+        run: |
+          tag="$(.github/scripts/latest-stable-tag.sh)"
+          if [[ -z "$tag" ]]; then
+            echo "no released stable tag yet; nothing to rebuild"
+            exit 0
+          fi
+          echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+          echo "tags=${tag#v}-ytdlp$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - name: Check out the release
+        if: steps.tag.outputs.ref != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.ref }}
+          persist-credentials: false
+      - if: steps.tag.outputs.ref != ''
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      # Inline, not a script: the working tree is now the release's, which may
+      # predate any helper.
+      - name: Re-lock yt-dlp and yt-dlp-ejs (three-day cooldown)
+        if: steps.tag.outputs.ref != ''
+        run: |
+          cp uv.lock "$RUNNER_TEMP/uv.lock.release"
+          # An absolute RFC 3339 cutoff (uv records it in uv.lock's [options]).
+          cutoff="$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          # No solution when the release requires a yt-dlp newer than the
+          # cutoff: keep its lock.
+          if ! uv lock --upgrade-package yt-dlp --upgrade-package yt-dlp-ejs \
+              --exclude-newer-package "yt-dlp=$cutoff" \
+              --exclude-newer-package "yt-dlp-ejs=$cutoff"; then
+            echo "::notice::no yt-dlp/yt-dlp-ejs older than the $cutoff cooldown satisfies the release's requirements; rebuilding with the release's own lock"
+            cp "$RUNNER_TEMP/uv.lock.release" uv.lock
+          elif ! python3 - "$RUNNER_TEMP/uv.lock.release" uv.lock <<'PY'
+          import re, sys, tomllib
+          def versions(path):
+              with open(path, "rb") as f:
+                  return {p["name"]: p["version"] for p in tomllib.load(f)["package"]
+                          if p["name"] in ("yt-dlp", "yt-dlp-ejs")}
+          def key(version):
+              return tuple(int(n) for n in re.findall(r"\d+", version))
+          old, new = versions(sys.argv[1]), versions(sys.argv[2])
+          for name in sorted(old):
+              print(f"{name}: {old[name]} -> {new.get(name)}")
+          sys.exit(1 if any(name not in new or key(new[name]) < key(old[name]) for name in old) else 0)
+          PY
+          then
+            echo "::notice::the release locked a yt-dlp or yt-dlp-ejs newer than the $cutoff cooldown; rebuilding with the release's own lock"
+            cp "$RUNNER_TEMP/uv.lock.release" uv.lock
+          fi
+          git diff --stat -- uv.lock
+      # The release's own yt-dlp tests against the versions about to ship, with
+      # the lock exactly as resolved above (--frozen). No network: the tests
+      # never contact YouTube.
+      - name: yt-dlp option audit and YouTube tests
+        if: steps.tag.outputs.ref != ''
+        run: |
+          shopt -s nullglob
+          tests=(packages/server/tests/test_youtube_*.py)
+          audit=packages/server/tests/test_youtube_extra_args_audit.py
+          [[ -f "$audit" ]] || { echo "::error::$audit is missing from the release"; exit 1; }
+          uv sync --frozen
+          uv run --frozen pytest -q "${tests[@]}"
+      - if: steps.tag.outputs.ref != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ytdlp-lock
+          path: uv.lock
+          if-no-files-found: error
+
+  # Not in the ghcr-latest concurrency group: only the latest job is.
+  image:
+    needs: resolve
+    if: needs.resolve.outputs.ref != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ needs.resolve.outputs.ref }}
+      tags: ${{ needs.resolve.outputs.tags }}
+      lock-artifact: ytdlp-lock
+      debian-upgrade: true
+      environment: ghcr-weekly
+
+  latest:
+    needs: [resolve, image]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/latest.yml
+    with:
+      ref: ${{ needs.resolve.outputs.ref }}
+      tag: ${{ needs.resolve.outputs.tags }}
+      environment: ghcr-weekly

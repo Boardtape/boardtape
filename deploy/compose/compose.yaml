@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Homelab deployment: one Boardtape container (API + UI, SQLite; the worker
+# and scheduler join it in Phase 1) plus the optional bgutil PO-token sidecar
+# for YouTube.
+#
+#   cp .env.example .env                      # then edit (BOARDTAPE_VERSION, ...)
+#   mkdir -p data library                     # must exist before the first up,
+#   sudo chown 1000:1000 data library         # owned by PUID:PGID (see below)
+#   docker compose up -d                      # without YouTube
+#   docker compose --profile youtube up -d    # with the PO-token sidecar
+#
+# This file only pulls the published image. To build it from this checkout
+# instead, add compose.build.yaml (it tags boardtape:dev, never the official
+# name).
+#
+# The port is published on 127.0.0.1 only. To reach Boardtape from other
+# machines, set BOARDTAPE_BIND=0.0.0.0 (or one interface's address) in .env
+# and tell the server the name it is reached by: BOARDTAPE_BASE_URL, or
+# server.allowed_hosts in the config file. It refuses requests for any other
+# Host (DNS rebinding); loopback names and IP literals always work.
+#
+# The container runs as PUID:PGID with a read-only root filesystem. If ./data or
+# ./library do not exist, Docker creates them owned by root and Boardtape
+# cannot write its database; create them first and chown them to PUID:PGID.
+#
+# /tmp, /data and /library are three separate mounts. Library writes are staged
+# inside /library itself, so nothing is ever renamed across them (ADR-0001).
+
+name: boardtape
+
+services:
+  boardtape:
+    # :latest is the highest stable release and exists only after the first
+    # one; pin a version (BOARDTAPE_VERSION in .env, e.g. 0.1.0a1) to stay put.
+    # No build: section here: a failed pull must not quietly build a local
+    # image under the official name (compose.build.yaml does that on purpose).
+    image: ghcr.io/boardtape/boardtape:${BOARDTAPE_VERSION:-latest}
+    pull_policy: missing
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    ports:
+      - "${BOARDTAPE_BIND:-127.0.0.1}:${BOARDTAPE_PORT:-8000}:8000"
+    environment:
+      TZ: ${TZ:-UTC}
+      BOARDTAPE__SERVER__BASE_URL: ${BOARDTAPE_BASE_URL:-}
+      BOARDTAPE__SERVER__ALLOWED_HOSTS: ${BOARDTAPE_ALLOWED_HOSTS:-[]}
+    volumes:
+      - ${BOARDTAPE_DATA:-./data}:/data
+      - ${BOARDTAPE_LIBRARY:-./library}:/library
+    # Scratch space only (chapter metadata files and the like), in memory.
+    tmpfs:
+      - /tmp:rw,size=256m,noexec,nosuid,nodev
+
+  pot:
+    # The default tag@digest is a copy of BGUTIL_IMAGE_TAG in deploy/versions.env
+    # (its bare/-node/-deno flavour is still provisional, ADR-0005);
+    # scripts/check_pins.py keeps them equal and Renovate bumps them together.
+    image: brainicism/bgutil-ytdlp-pot-provider:${BGUTIL_IMAGE_TAG:-2.0.2@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472}
+    profiles: [youtube]
+    restart: unless-stopped
+    init: true
+    # The token server writes no files (checked for 2.0.2); /tmp is there for
+    # Node itself.
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,size=64m,noexec,nosuid,nodev
+    # No published ports: only the boardtape service can reach it, at
+    # http://pot:4416. Nothing passes that URL automatically: the YouTube source
+    # plugin instance must be configured with base URL http://pot:4416 (plugin
+    # settings arrive in Phase 1; until then the plugin's default is
+    # http://127.0.0.1:4416, which does not reach this sidecar).
+    expose: ["4416"]

@@ -26,6 +26,9 @@
   is ``ADD --chmod=644 --checksum=sha256:<hex> .../bgutil-ytdlp-pot-provider/X/LICENSE``
   with X == its ``==`` pin (Renovate bumps each URL with its pin; a checksum, when
   the text changes, is updated by hand)
+- deploy/docker/licenses/deno-third-party-notices.txt was generated (its ``deno:``
+  line) for the Dockerfile's Deno version, and the Dockerfile copies it to
+  /opt/boardtape/licenses/deno/; after a Deno bump, run scripts/deno_notices.py
 - .github/workflows: BuildKit is pinned too. Every docker/setup-buildx-action step
   sets ``driver-opts: image=moby/buildkit:<tag>@sha256:<digest>`` and every ``sbom:``
   input is ``generator=docker/buildkit-syft-scanner:<tag>@sha256:<digest>``, one
@@ -106,6 +109,11 @@ DENO_LICENSE = re.compile(
     r"https://raw\.githubusercontent\.com/denoland/deno/v(\d+\.\d+\.\d+)/LICENSE\.md "
     r"/opt/boardtape/licenses/deno/\S*"
 )
+DENO_NOTICES = "deploy/docker/licenses/deno-third-party-notices.txt"
+DENO_NOTICES_COPY = (
+    f"COPY --chmod=644 {DENO_NOTICES} /opt/boardtape/licenses/deno/THIRD_PARTY_NOTICES.txt"
+)
+DENO_NOTICES_VERSION = re.compile(r"^deno: (\d+\.\d+\.\d+)$", re.M)
 BGUTIL_LICENSE = re.compile(
     r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
     r"https://raw\.githubusercontent\.com/Brainicism/bgutil-ytdlp-pot-provider/(\S+)/LICENSE "
@@ -432,6 +440,25 @@ def uv_build_ranges(uv: str) -> list[str]:
     return errors
 
 
+def deno_notices(dockerfile: str, notices: str | None) -> list[str]:
+    """The generated Deno notices match the Deno pin, and the image ships them."""
+    errors = []
+    if DENO_NOTICES_COPY not in dockerfile.splitlines():
+        errors.append(f"Dockerfile: expected the line {DENO_NOTICES_COPY!r}")
+    deno = DENO_IMAGE.findall(dockerfile)
+    if notices is None:
+        errors.append(f"{DENO_NOTICES} is missing; run scripts/deno_notices.py")
+    elif len(deno) == 1:
+        found = DENO_NOTICES_VERSION.search(notices[:2000])
+        made_for = found.group(1) if found else None
+        if made_for != deno[0]:
+            errors.append(
+                f"{DENO_NOTICES} was generated for Deno {made_for}, the image has {deno[0]}; "
+                "run scripts/deno_notices.py and commit the result"
+            )
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
     pins = env_file(ROOT / "deploy/versions.env")
@@ -487,6 +514,11 @@ def main() -> int:
         errors += uv_build_ranges(rm.group(1))
 
     errors += dockerfile_pins(raw_dockerfile)
+    notices_path = ROOT / DENO_NOTICES
+    errors += deno_notices(
+        dockerfile,
+        notices_path.read_text(encoding="utf-8") if notices_path.is_file() else None,
+    )
     workflows = {
         str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))

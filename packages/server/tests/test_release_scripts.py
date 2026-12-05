@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 import zipfile
 from pathlib import Path
 from types import ModuleType
@@ -130,3 +131,31 @@ def test_server_wheel_must_ship_the_ui_licence_notices(
             assert errors == []
         else:
             assert len(errors) == 1 and expected in errors[0], errors
+
+
+def test_ffmpeg_source_reads_the_dockerfile_pin(tmp_path: Path) -> None:
+    """ffmpeg-source.sh finds the tag and commit (no network in --print-pin)."""
+    script = SCRIPTS / "ffmpeg-source.sh"
+    dockerfile = SCRIPTS.parents[1] / "deploy" / "docker" / "Dockerfile"
+    real = subprocess.run(
+        ["bash", str(script), "--print-pin", str(dockerfile)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert real[0].startswith("n") and len(real[1]) == 40
+
+    fake = tmp_path / "Dockerfile"
+    fake.write_text(
+        "FROM scratch\nADD --checksum="
+        + "a" * 40
+        + " https://github.com/FFmpeg/FFmpeg.git#n8.0.1 /src/ffmpeg\n"
+    )
+    out = subprocess.run(
+        ["bash", str(script), "--print-pin", str(fake)], capture_output=True, text=True, check=True
+    ).stdout
+    assert out == f"n8.0.1 {'a' * 40}\n"
+
+    fake.write_text("FROM scratch\n")
+    missing = subprocess.run(["bash", str(script), "--print-pin", str(fake)], capture_output=True)
+    assert missing.returncode != 0

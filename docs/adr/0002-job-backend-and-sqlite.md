@@ -1,6 +1,6 @@
 # ADR-0002: Job backend and the SQLite connection policy
 
-- **Status:** accepted (2026-12-04). The leasing and SSE spike is pending.
+- **Status:** accepted (2026-12-04). The leasing and SSE spike passed (2026-12-05).
 
 ## Context
 
@@ -100,4 +100,29 @@ We want zero `database is locked` errors, no double-claimed jobs, and bounded la
 - p99 lease latency and SSE delivery latency are recorded;
 - expired leases are reclaimed.
 
-**Outcome:** _pending._
+**Outcome (2026-12-05): passed. No lock errors, every job completed exactly once, and every killed lease was reclaimed.**
+
+*Harness.* `scripts/spikes/sqlite_leasing.py` runs everything in separate processes on one SQLite file, through `boardtape.db.engine.create_engine` and its policy:
+
+- **Workers** lease on an `immediate()` connection: `SELECT` the first queued or expired job, `UPDATE` it to running with a 3 s lease, and log a `leased` event, all in one `BEGIN IMMEDIATE`. A job runs for 10–500 ms (5 % run 1.5–3 s, so heartbeats happen). It writes a `progress` event every 100 ms and heartbeats every second. It completes with an `UPDATE … WHERE lease_owner = me AND status = 'running'`, and records a row in `completions` only if that update hit the job. An idle worker polls every 25–75 ms.
+- **The API process** (FastAPI with `EventSourceResponse`, under uvicorn) has one task that reads new `job_events` every 50 ms and fans them out to every SSE stream. So streams never hold a database connection (ADR-0006, "SSE and the pool"). It also serves `GET /summary`, a `GROUP BY` over `jobs`.
+- **Clients** (httpx, in their own process) keep M SSE streams open and call `/summary` every 200 ms.
+- **Every run** SIGKILLs the worker holding an 8-second job, 1 s into it.
+
+*Results* (Apple M5, macOS, APFS, 301 jobs per run, about 2,000 events per run):
+
+| Workers | SSE clients | Run | Lock errors | Done exactly once | Lease p50 / p99 / max | Complete p99 | Heartbeat p99 | SSE delivery p50 / p99 / max | `/summary` p99 | Killed job reclaimed after |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | 10 | 71 s | 0 | 301 / 301 | 2.0 / 4.0 / 6.3 ms | 4.3 ms | 4.8 ms | 31 / 57 / 63 ms | 7.9 ms | 2.0 s |
+| 2 | 50 | 71 s | 0 | 301 / 301 | 1.8 / 3.9 / 6.6 ms | 6.0 ms | 4.4 ms | 37 / 63 / 86 ms | 15.2 ms | 2.0 s |
+| 4 | 10 | 41 s | 0 | 301 / 301 | 2.0 / 4.7 / 20.0 ms | 5.6 ms | 5.9 ms | 30 / 57 / 62 ms | 8.4 ms | 2.0 s |
+| 4 | 50 | 41 s | 0 | 301 / 301 | 1.7 / 4.4 / 29.9 ms | 5.1 ms | 7.0 ms | 37 / 62 / 69 ms | 16.7 ms | 2.0 s |
+| 8 | 10 | 26 s | 0 | 301 / 301 | 2.0 / 7.5 / 23.8 ms | 13.3 ms | 13.1 ms | 30 / 58 / 74 ms | 9.3 ms | 2.0 s |
+| 8 | 50 | 26 s | 0 | 301 / 301 | 1.4 / 5.5 / 23.4 ms | 5.2 ms | 6.0 ms | 37 / 60 / 68 ms | 16.8 ms | 2.0 s |
+
+- **No lock errors.** No transaction waited anywhere near the 5 s busy timeout: the slowest lease took 30 ms.
+- **Exactly once.** No double completions and no lost leases. Every client received every event.
+- **Reclaimed.** In each run the killed worker's job was leased again by another worker about 2 s after the kill (the rest of its 3 s lease), and finished on its second attempt.
+- **SSE latency is mostly the poll interval.** Delivery is 30–37 ms at the median: the 50 ms poll accounts for about 25 ms of that. In Phase 1 the workers run in the server's process and publish events in memory, so the poll goes away on SQLite.
+
+*Limits.* This was macOS on a fast SSD, where SQLite's `fsync` is cheaper than on a Raspberry Pi's SD card or USB disk, and the jobs table had 301 rows. Expect higher write latencies on a Pi. The slowest transaction was still more than 100 times shorter than the 5 s busy timeout, so there is plenty of room. The killed worker's own latency samples are lost with it, so its numbers are missing from the table.

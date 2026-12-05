@@ -37,7 +37,7 @@ SPDX-License-Identifier = "AGPL-3.0-or-later"
 
 # New in Boardtape, not derived from the prototype.
 [[annotations]]
-path = "packages/server/tests/fixtures/tracklists/bookmarklet_export.json"
+path = ["packages/server/tests/fixtures/tracklists/bookmarklet_export.json", "packages/server/tests/fixtures/ytdlp/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 The Boardtape contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"

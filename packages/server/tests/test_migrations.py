@@ -414,6 +414,7 @@ def downgrade():
 """
 
 
+@pytest.mark.skipif(importlib.util.find_spec("ruff") is None, reason="ruff is not installed")
 def test_autogenerate_on_sqlite_renders_batch_operations(
     settings: Settings, scripts_with, monkeypatch: pytest.MonkeyPatch
 ):

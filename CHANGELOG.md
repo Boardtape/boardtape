@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output.
+- `scripts/spikes/`: the harnesses for the Phase 0 spikes (SQLite leasing with SSE readers, yt-dlp output capture, the 2-hour rendition benchmark).
+
+### Changed
+
+- The Compose PO-token sidecar now uses the Deno flavour of the bgutil image, `2.0.2-deno` (ADR-0005).
+- Four of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002 and ADR-0005, and the Phase 1 work they found is in ADR-0006.
+
 ## [0.1.0a1] - 2026-12-05
 
 The first pre-release: a Phase 0 bootstrap that claims the package names on PyPI and the image name on GHCR. It is not usable yet.

@@ -24,8 +24,9 @@ Source inspection at `4f53f3e23896b17aa6b7a8a63b0e91d4e111b216` confirms:
   optional API docs at `/api/docs`. Cross-site write guards and the default
   1 MiB unsafe-method body limit are already wired as middleware.
   [API assembly](../../packages/server/src/boardtape/api/app.py)
-- The built SPA serves the Phase 0 shell at `/` and `/ingest`, with
-  server-rendered placeholders at those paths when the build is unavailable.
+- The built SPA serves the Phase 0 shell through a generic fallback for
+  non-API paths. When the build is unavailable, the server explicitly
+  registers placeholder handlers for `/` and `/ingest`.
   The shell previews four screens and has a synthetic chapter ruler.
   Its existing theme tokens cover light and dark palettes and tape markers.
   [UI routing](../../packages/server/src/boardtape/api/ui.py)
@@ -86,7 +87,10 @@ are proposed requirements in this draft, pending review.
 
 Phase 1 requires a Home Assistant OS add-on alongside standalone Docker
 and native installs. The Ingress layout, theme integration, routing, session
-behavior, setup and bookmarklet handling below are product requirements. As a Home Assistant administrator, I
+behavior, setup and bookmarklet handling below are planned requirements.
+Current `main` provides generic root-path handling and light/dark tokens.
+Phase 1 must add Supervisor-derived page context, Ingress session and setup
+behavior, and the theme selector. As a Home Assistant administrator, I
 can open Boardtape from the Home Assistant sidebar and use all four screens
 inside its Ingress iframe. The CLI remains a local operator interface.
 
@@ -106,9 +110,9 @@ radii and touch targets at least 56px high on mobile.
 | Settings / Plugins / Diagnostics | Group settings, plugins and diagnostics in flat cards. Keep field errors and secret controls next to their fields. |
 
 Settings must offer **Auto / Ingress** (default), **Boardtape Standalone**,
-**Home Assistant Light**, and **Home Assistant Dark**. Auto detects Ingress
-from server bootstrap context derived from the trusted Supervisor proxy and
-uses the Home Assistant color scheme when available. Fall back to the
+**Home Assistant Light**, and **Home Assistant Dark**. Auto must detect
+Ingress using page context that Boardtape must derive from the trusted
+Supervisor proxy. Use the Home Assistant color scheme when available. Fall back to the
 iframe's preferred color scheme. Outside Ingress, Auto uses the standalone
 Boardtape theme. The three explicit choices change appearance independently
 of embedding, so selecting Boardtape Standalone inside Ingress retains the
@@ -191,7 +195,11 @@ tracklist with a recording, inspect the result and confirm what gets queued.
   null and retain the server's same-origin COOP header. Loading, previewing
   and cancelling create zero jobs. Only explicit confirmation in an
   authenticated session submits the validated draft. The server does not
-  fetch 1001tracklists or receive direct bookmarklet API requests.
+  fetch 1001tracklists or receive direct bookmarklet API requests. Boardtape
+  only accepts metadata that the operator pastes, uploads, or exports from
+  a source they are authorized to use. Boardtape does not grant rights to
+  reuse, republish, or redistribute third-party metadata beyond the
+  operator's own permitted archival use.
 - **Fallback acceptance.** Consume and clear `#paste=<reason>`. Explain that
   the browser blocked a tab (`popup-blocked`), the tab closed (`tab-closed`),
   compression was unavailable (`no-compression`), the link was too long
@@ -279,7 +287,10 @@ dependency, plugin or library cannot be used.
   unreadable, and show the reason if extra arguments are rejected. Draft
   notice for Legal Counsel review: “Archive recordings you have permission to
   save. Check the source platform's terms before downloading. Cookies grant
-  access as your account. Use them only when needed.”
+  access as your account and must not be used to bypass paywalls, geographic
+  limits, account-tier restrictions, login gates, or other platform access
+  controls. Use them only when necessary for recordings you are otherwise
+  authorized to archive.”
 - **Empty and error states.** Show unconfigured capabilities and the setting
   needed to enable them. Distinguish plugin load quarantine, invalid config,
   missing binary, inaccessible library, and unavailable player or sidecar.
@@ -302,13 +313,13 @@ As a local operator, I can bootstrap, run, migrate and diagnose Boardtape and
 queue a library import without browser access. `--help` works at the root and
 on each command without loading instance settings. There are no completion
 flags. Use exit 0 for successful completion or explicit help, 1 for a handled
-operational failure and 2 for invalid invocation. `serve` retains its server
-startup failure code. Command flags below are exhaustive for this proposal,
+operational failure and 2 for invalid invocation. `serve` delegates startup failure
+status to Uvicorn's `STARTUP_FAILURE`. Command flags below are exhaustive for this proposal,
 apart from the shared help flag.
 
 | Command | Arguments and flags | Exit and side effects | Verified status on `main` |
 | --- | --- | --- | --- |
-| `serve` | `--host HOST`, `--port PORT` (0–65535, 0 selects a free port), both default to configuration. | 0 on graceful shutdown, 1 for configuration or preflight failures, 2 for invalid arguments, 3 when Uvicorn startup fails. Checks data directory and database, may create missing directories, listens for API and Web UI. | Exists. Main warns if migration is behind. Startup migration policy is open in proposed ADR-0006. |
+| `serve` | `--host HOST`, `--port PORT` (0–65535, 0 selects a free port), both default to configuration. | 0 on graceful shutdown, 1 for configuration or preflight failures, 2 for invalid arguments, Uvicorn's `STARTUP_FAILURE` when the server fails to start. Checks data directory and database, may create missing directories, listens for API and Web UI. | Exists. Main warns if migration is behind. Startup migration policy is open in proposed ADR-0006. |
 | `migrate` | Optional `REVISION` defaults to `head` for upgrades. `--down` requires an explicit supported revision, including relative `-1` when safe. `--check` is mutually exclusive with both. | 0 for success, 1 for drift, unknown revision or operational failure, 2 for invalid combinations or disallowed destructive targets. Applies schema changes, or checks model drift without changing the schema. Can create the SQLite parent directory during preflight. | Exists. Main permits `--down base`. Proposed ADR-0006 recommends removing that user path. The Phase 1 proposal also rejects equivalent targets that erase the entire schema before writes and keeps reset support internal to tests. |
 | `version` | No arguments or command-specific flags. | 0 prints `boardtape`, `boardtape-sdk` and Python versions. 2 for invalid invocation. No instance changes. | Exists unchanged. |
 | `create-admin` | Proposed `USERNAME`, secret password and confirmation via hidden prompt. | 0 creates the first admin and closes bootstrap. 1 for an existing admin, invalid credentials or operational failure. 2 for invalid invocation. No password in arguments, stdout or logs. | Planned in ADR-0003. Absent on main. |

@@ -7,12 +7,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output, and `LineReader`, which splits the raw stream into bounded lines on `\n`, `\r\n` or a lone `\r`.
-- `scripts/spikes/`: the harnesses for the Phase 0 spikes (SQLite leasing with SSE readers, yt-dlp output capture, the 2-hour rendition benchmark).
+- `scripts/spikes/`: the harnesses for the Phase 0 spikes (SQLite leasing with SSE readers, yt-dlp output capture, the 2-hour rendition benchmark, and the bookmarklet's three-browser hand-off).
 
 ### Changed
 
 - The Compose PO-token sidecar now uses the Deno flavour of the bgutil image, `2.0.2-deno` (ADR-0005). **Upgrading:** a `.env` copied from 0.1.0a1's `.env.example` still sets `BGUTIL_IMAGE_TAG` to the old Node image; copy the new value from `.env.example`, or delete the line to use the Compose default.
-- Four of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002 and ADR-0005, and the Phase 1 work they found is in ADR-0006.
+- Five of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002, ADR-0004 and ADR-0005, and the Phase 1 work they found is in ADR-0004 and ADR-0006.
+- The bookmarklet's `MAX_URL_CHARS` is 200 000 (it was a provisional 32 000): the largest hand-off the three-browser spike verified end to end in Chrome 158, Safari 27.2 and Firefox 161 (ADR-0004). Exports between the two limits now open directly instead of falling back to a download.
 - `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
@@ -21,8 +22,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `PROGRESS_PREFIX`, `PROGRESS_TEMPLATE` and `AFTER_MOVE_PREFIX` in `boardtape.builtin.source_youtube.argv`: the marker prefixes now come from each job's `StdoutMarkers`.
 
+### Fixed
+
+- The bookmarklet's fallback downloads the export before it tries the clipboard, and waits at most 3 s for the copy. A clipboard permission prompt left unanswered could hold back the download, the alert and the tab, and lose the export.
+- If the download fails, the fallback still copies the export, and the alert says only what was actually saved. It no longer reports a download that didn't happen.
+- A pre-opened tab that refuses to load the Ingest screen is closed instead of being left blank. (A navigation the browser drops without an error still leaves it blank.)
+- When the browser suppresses the bookmarklet's video prompt (Firefox does, after several dialogs on a page), the bookmarklet tries to say why in an alert, instead of acting as if the user cancelled. Firefox likely suppresses that alert too.
+- The bookmarklet's fallback alert gives the Ingest screen's address, and no longer tells the user to paste when nothing was copied.
+
 ### Security
 
+- The UI cuts the bookmarklet's handle on its tab (`window.opener = null`) from a classic script in `<head>`, `web/public/cut-opener.js`, before the app bundle runs. It used to run only after the whole bundle had loaded and run, and over plain HTTP the 1001tracklists page could redirect the Ingest tab until then. The server serves top-level scripts with `Cache-Control: no-cache` and answers a missing `.js` with a 404 instead of the SPA page; the wheel check and the image smoke test require `cut-opener.js`.
 - The yt-dlp argument builder takes a per-job `StdoutMarkers`: the `[boardtape:progress]` and `[boardtape:file]` lines now carry a random token. yt-dlp prints a skipped live stream's raw title on stdout, so a title with a line break could otherwise have posed as the finished-file line. `download_argv` and `prepare_download` now require `markers=`. The token is left out of the object's `repr`, so it doesn't end up in logs.
 - `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) and an empty `--match-filters` are refused. New helpers: `split_match_filters` and `match_filter_args`.
 - `extra_args` refuses `--verbose` (its debug log holds media URLs with the PO token), `--download-sections` and `--hls-prefer-ffmpeg` (ffmpeg's log names the media URL), abbreviated long options (another yt-dlp version may resolve them to another option), a `--match-filters` or `--break-match-filters` that is empty, yt-dlp's prompt (`-`) or not valid syntax, and `--extractor-args youtube:getpot_bgutil_baseurl` (the bgutil plugin's deprecated sidecar URL). `pot_base_url` must be a plain http(s) URL with a host and no query or fragment, since it is pasted into an `--extractor-args` value.

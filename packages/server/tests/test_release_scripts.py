@@ -116,13 +116,23 @@ def wheel(path: Path, files: dict[str, str]) -> Path:
 def test_server_wheel_must_ship_the_ui_licence_notices(
     check_dist: ModuleType, tmp_path: Path
 ) -> None:
-    index = {"boardtape/web/index.html": "<html></html>"}
+    index = {"boardtape/web/index.html": '<html><script src="/cut-opener.js"></script></html>'}
     notices = {"boardtape/web/licenses.md": "# Licenses\n\n## react - 19.3.1 (MIT)\n\nMIT\n"}
+    cut = {"boardtape/web/cut-opener.js": "window.opener = null;\n"}
     for files, expected in [
         ({}, "no boardtape/web/index.html"),
         (index, "no boardtape/web/licenses.md"),
         ({**index, "boardtape/web/licenses.md": "# Licenses\n"}, "no notice for react"),
-        ({**index, **notices}, None),
+        ({**index, **notices}, "no boardtape/web/cut-opener.js"),
+        (
+            {**index, **notices, "boardtape/web/cut-opener.js": "// empty\n"},
+            "doesn't cut window.opener",
+        ),
+        (
+            {**notices, **cut, "boardtape/web/index.html": "<html></html>"},
+            "doesn't load /cut-opener.js",
+        ),
+        ({**index, **notices, **cut}, None),
     ]:
         path = wheel(tmp_path / "boardtape-0-py3-none-any.whl", files)
         with zipfile.ZipFile(path) as zf:

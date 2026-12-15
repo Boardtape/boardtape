@@ -55,7 +55,14 @@ export const LOCATION = {
 
 export function fakeEnv({ blockPopup = false, clipboard = true, execCommand = false, answers = [] } = {}) {
   const events = [];
-  const tab = { closed: false, location: { href: "about:blank" }, close: () => events.push("tab.close") };
+  const tab = {
+    closed: false,
+    location: { href: "about:blank" },
+    close() {
+      events.push("tab.close");
+      this.closed = true;
+    },
+  };
   const appended = [];
   const document = {
     body: { appendChild: (node) => appended.push(node) },

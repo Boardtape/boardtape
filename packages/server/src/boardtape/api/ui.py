@@ -91,8 +91,8 @@ class SPAStaticFiles(StaticFiles):
         parts = PurePath(path).parts
         if not parts or ".." in parts or PurePath(path).is_absolute():
             return False
-        if parts[0] == ASSETS_DIR:
-            return False
+        if parts[0] == ASSETS_DIR or parts[-1].endswith((".js", ".mjs")):
+            return False  # a missing script is a 404, never index.html
         assert self.directory is not None
         return not os.path.lexists(os.path.join(self.directory, path))
 
@@ -109,7 +109,9 @@ class SPAStaticFiles(StaticFiles):
             raise HTTPException(status_code=401)  # what StaticFiles uses; see get_response
         response = super().file_response(full_path, stat_result, scope, status_code)
         relative = os.path.relpath(full_path, self.root)
-        if relative.endswith(".html"):
+        if relative.endswith((".html", ".js")) and PurePath(relative).parts[:1] != (ASSETS_DIR,):
+            # Pages, and unhashed scripts such as cut-opener.js (ADR-0004), must
+            # not outlive a release in a browser cache.
             response.headers["Cache-Control"] = NO_CACHE
         elif PurePath(relative).parts[:1] == (ASSETS_DIR,):
             response.headers["Cache-Control"] = IMMUTABLE

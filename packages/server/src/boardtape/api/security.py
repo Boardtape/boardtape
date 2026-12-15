@@ -42,8 +42,11 @@ def csp_hash(source: str) -> str:
 #: COOP same-origin cuts the opener link between the UI and the 1001tracklists
 #: tab that opened it with window.open, in both directions, but browsers only
 #: apply COOP in secure contexts (HTTPS and localhost). On plain HTTP the
-#: opener link survives, and the UI's own ``window.opener = null`` only cuts it
-#: from our side (ADR-0004).
+#: opener link survives. The UI cuts it from our side with
+#: ``window.opener = null`` in ``web/public/cut-opener.js``, a classic script
+#: that runs before the app bundle does; in the ADR-0004 spike that line (on a
+#: stand-in page) also stopped the opener navigating the tab. Until it runs the
+#: opener can still navigate the tab, and it can always read ``closed``.
 SECURITY_HEADERS = {
     "Content-Security-Policy": content_security_policy(),
     "Cross-Origin-Opener-Policy": "same-origin",

@@ -54,6 +54,10 @@ echo "health: ${body:-<none>}"
 
 home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"
 [[ "$home" == *"<title>Boardtape</title>"* ]] || fail "UI not served at /"
+# The first script cuts the bookmarklet's opener link (ADR-0004).
+[[ "$home" == *'<script src="/cut-opener.js">'* ]] || fail "/ does not load /cut-opener.js"
+cut="$(curl -fsS "http://127.0.0.1:$port/cut-opener.js")" || fail "GET /cut-opener.js failed"
+[[ "$cut" == *"window.opener = null;"* ]] || fail "/cut-opener.js does not cut window.opener"
 ingest_status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/ingest")"
 [[ "$ingest_status" == 200 ]] || fail "/ingest returned $ingest_status"
 # The licence notices of the bundled JavaScript dependencies (React is MIT).

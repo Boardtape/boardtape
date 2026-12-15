@@ -60,6 +60,90 @@ operations are implementation decisions. [API assembly](../../packages/server/sr
 [ADR-0003](../adr/0003-users-libraries-authz.md)
 [ADR-0006](../adr/0006-open-interface-decisions.md#deployment-contract)
 
+## Home Assistant OS add-on and Ingress
+
+The initial distribution includes the Home Assistant OS add-on alongside
+standalone Docker and native installs. As a Home Assistant administrator, I
+can open Boardtape from the Home Assistant sidebar and use all four screens
+inside its Ingress iframe. The CLI remains a local operator interface.
+
+### Layout and appearance
+
+Standalone mode keeps the full Boardtape Swiss-minimal header, wordmark
+and navigation. Inside Ingress, omit the standalone masthead and keep a
+compact, keyboard-accessible screen switcher within the iframe. Retain a
+heading for each screen and use flat cards with 1px borders, 12px corner
+radii and touch targets at least 56px high on mobile.
+
+| Screen | Ingress layout |
+| --- | --- |
+| Ingest | Stack inputs, preview and confirmation in reading order. Keep paste and file selection available on narrow screens. |
+| Activity / Jobs | Stack job summaries and put progress, errors and actions on the same card. Contain scrolling for long logs within the job detail. |
+| Library / Publications | Stack performance and publication details, with reconciliation state and actions visible on each item. Keep lengthy paths and timecodes readable. |
+| Settings / Plugins / Diagnostics | Group settings, plugins and diagnostics in flat cards. Keep field errors and secret controls next to their fields. |
+
+Settings offers **Auto / Ingress** (default), **Boardtape Standalone**,
+**Home Assistant Light**, and **Home Assistant Dark**. Auto detects Ingress
+from server bootstrap context derived from the trusted Supervisor proxy and
+uses the Home Assistant color scheme when available. Fall back to the
+iframe's preferred color scheme. Outside Ingress, Auto uses the standalone
+Boardtape theme. The three explicit choices change appearance independently
+of embedding, so selecting Boardtape Standalone inside Ingress retains the
+compact layout. The Home Assistant palettes use
+`--primary-color`, `--primary-background-color`, `--card-background-color`,
+`--primary-text-color` and `--divider-color` for accent, page, card, text and
+border. Provide light and dark fallback values in the iframe, which cannot
+assume access to the parent theme. Preserve focus, text and marker contrast
+in every palette.
+
+### Routing, sessions and setup
+
+- Accept `X-Ingress-Path` only from the configured Supervisor proxy. Validate
+  the expected path shape `/api/hassio_ingress/<token>/` and expose the
+  normalized prefix in the page bootstrap. Resolve assets, navigation,
+  form submissions, API calls and the SSE stream relative to that prefix.
+  At a direct origin the same URLs resolve relative to the application root.
+  Redirects and reloads keep the prefix. Ignore a spoofed ingress header on a
+  direct request and omit the tokenized prefix from logs and diagnostics.
+- Supervisor access permits reaching Boardtape. Boardtape still requires
+  its own single-admin login and runs `authorize()` for protected routes.
+  Use a Boardtape session cookie scoped to the ingress prefix, with
+  `HttpOnly`, same-site protections and `Secure` over HTTPS. Validate unsafe
+  request origins against the trusted external origin and preserve the body
+  size limits. The same session authenticates SSE. If it expires or the
+  prefix changes, stop reconnecting to the stale stream and guide the
+  operator back through the sidebar and sign-in as needed.
+- A Supervisor request does not qualify as loopback. With no configured
+  `server.base_url`, keep the wizard loopback-only and use local
+  `boardtape create-admin` for an Ingress-only install. With an explicitly
+  configured base URL and trusted Supervisor routing, the wizard still
+  requires the one-time token from the Boardtape log. The ingress token
+  cannot substitute for it. Either bootstrap path closes setup once the
+  administrator exists. [ADR-0003](../adr/0003-users-libraries-authz.md)
+  [ADR-0006](../adr/0006-open-interface-decisions.md#deployment-contract)
+
+### Bookmarklet origin
+
+Settings never generates a bookmarklet from the current Ingress URL.
+Offer a stable, browser-reachable Boardtape HTTP(S) origin validated under
+ADR-0004, such as the configured direct origin. Preview the destination
+before generation. If the add-on exposes only Ingress, explain why the
+generator is unavailable and offer manual JSON paste or file import in
+Ingest. A bookmarklet built with a valid direct origin opens that origin's
+Ingest screen and follows the same preview and confirmation requirements.
+[ADR-0004](../adr/0004-bookmarklet-handoff.md)
+
+### Acceptance
+
+Exercise all four screens both directly and in the add-on iframe, including
+on a narrow viewport. Verify theme defaults and overrides, keyboard access
+and 56px mobile controls. Through Supervisor, reload each screen and test
+write requests, session expiry, SSE reconnection and an expired ingress URL.
+Verify a spoofed header cannot activate Ingress routing or bypass setup.
+Test both bootstrap paths and bookmarklet generation with and without a
+stable direct origin. The add-on preserves the same confirmation, job and
+publication outcomes as standalone installs.
+
 ## Ingest
 
 As an administrator, I can add a supported recording URL or associate a

@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 Status: Draft for Founder review.
 
-## Outcome and baseline
+## Product outcome
 
 A homelab administrator can onboard an instance, add a recording and its
 tracklist, follow processing, and keep a local media library in sync with
@@ -16,20 +16,42 @@ recording is a single continuous audio rendition with embedded chapters,
 CUE, tags and artwork as applicable. Local storage and player refresh through
 Music Assistant or a webhook are in scope. [ADR-0001](../adr/0001-architecture.md)
 
-Main at `4f53f3e23896b17aa6b7a8a63b0e91d4e111b216` serves
-`GET /api/v1/system/health` and `/api/v1/openapi.json`, with optional API docs at `/api/docs`.
-The built SPA serves the Phase 0 shell at `/` and `/ingest`, with server-rendered
-placeholders at those paths when the build is unavailable. The shell previews
-four screens and has a synthetic chapter ruler. The screens, write operations,
-job stream and setup flow below are v0.1 requirements. The API paths for those
-operations are implementation decisions. [API assembly](../../packages/server/src/boardtape/api/app.py)
-[UI routing](../../packages/server/src/boardtape/api/ui.py)
-[Web shell](../../web/src/App.tsx)
+## Verified current baseline on `main`
 
-## First run and shared behavior
+Source inspection at `4f53f3e23896b17aa6b7a8a63b0e91d4e111b216` confirms:
 
-- As an operator, I can create the first administrator with the setup wizard
-  or local `boardtape create-admin`, then sign in and curate the library.
+- FastAPI serves `GET /api/v1/system/health` and `/api/v1/openapi.json`, with
+  optional API docs at `/api/docs`. Cross-site write guards and the default
+  1 MiB unsafe-method body limit are already wired as middleware.
+  [API assembly](../../packages/server/src/boardtape/api/app.py)
+- The built SPA serves the Phase 0 shell at `/` and `/ingest`, with
+  server-rendered placeholders at those paths when the build is unavailable.
+  The shell previews four screens and has a synthetic chapter ruler.
+  Its existing theme tokens cover light and dark palettes and tape markers.
+  [UI routing](../../packages/server/src/boardtape/api/ui.py)
+  [Web shell](../../web/src/App.tsx)
+  [Theme](../../web/src/theme/tokens.css)
+- The auth module is a placeholder. Session login, route-level
+  `authorize()` checks and first-run bootstrap are Phase 1 work.
+  [Auth module](../../packages/server/src/boardtape/auth/__init__.py)
+- The CLI registers `serve`, `migrate` and `version`. Current `migrate --down base`
+  can reset the schema. `create-admin`, `import-dir` and `doctor` are proposed
+  commands and are absent from this revision of `main`.
+  [CLI source](../../packages/server/src/boardtape/cli/__init__.py)
+
+## Planned Phase 1 behavior
+
+The workflows and acceptance criteria below describe the v0.1 target.
+The API paths for new operations are implementation decisions. ADR-0003 is
+accepted and defines the single-admin and authorization model. ADR-0006
+is proposed. Its setup, migration and secret-handling recommendations
+are proposed requirements in this draft, pending review.
+
+### First run and shared behavior
+
+- Provide the proposed first-run setup wizard and local
+  `boardtape create-admin` command so an operator can create the first
+  administrator, sign in and curate the library.
   When `server.base_url` is unset, serve the wizard only to loopback hosts.
   Require a one-time setup token printed to the server log for wizard
   bootstrap, including when a base URL is configured. Reject missing, invalid
@@ -62,8 +84,9 @@ operations are implementation decisions. [API assembly](../../packages/server/sr
 
 ## Home Assistant OS add-on and Ingress
 
-The initial distribution includes the Home Assistant OS add-on alongside
-standalone Docker and native installs. As a Home Assistant administrator, I
+Phase 1 requires a Home Assistant OS add-on alongside standalone Docker
+and native installs. The Ingress layout, theme integration, routing, session
+behavior, setup and bookmarklet handling below are product requirements. As a Home Assistant administrator, I
 can open Boardtape from the Home Assistant sidebar and use all four screens
 inside its Ingress iframe. The CLI remains a local operator interface.
 
@@ -82,7 +105,7 @@ radii and touch targets at least 56px high on mobile.
 | Library / Publications | Stack performance and publication details, with reconciliation state and actions visible on each item. Keep lengthy paths and timecodes readable. |
 | Settings / Plugins / Diagnostics | Group settings, plugins and diagnostics in flat cards. Keep field errors and secret controls next to their fields. |
 
-Settings offers **Auto / Ingress** (default), **Boardtape Standalone**,
+Settings must offer **Auto / Ingress** (default), **Boardtape Standalone**,
 **Home Assistant Light**, and **Home Assistant Dark**. Auto detects Ingress
 from server bootstrap context derived from the trusted Supervisor proxy and
 uses the Home Assistant color scheme when available. Fall back to the
@@ -273,7 +296,7 @@ dependency, plugin or library cannot be used.
 [ADR-0005](../adr/0005-ytdlp-lifecycle.md)
 [ADR-0006](../adr/0006-open-interface-decisions.md#job-context)
 
-## Lean CLI
+## Lean CLI requirements
 
 As a local operator, I can bootstrap, run, migrate and diagnose Boardtape and
 queue a library import without browser access. `--help` works at the root and
@@ -283,10 +306,10 @@ operational failure and 2 for invalid invocation. `serve` retains its server
 startup failure code. Command flags below are exhaustive for this proposal,
 apart from the shared help flag.
 
-| Command | Arguments and flags | Exit and side effects | Main comparison |
+| Command | Arguments and flags | Exit and side effects | Verified status on `main` |
 | --- | --- | --- | --- |
-| `serve` | `--host HOST`, `--port PORT` (0–65535, 0 selects a free port), both default to configuration. | 0 on graceful shutdown, 1 for configuration or preflight failures, 2 for invalid arguments, 3 when Uvicorn startup fails. Checks data directory and database, may create missing directories, listens for API and Web UI. | Exists. Main warns if migration is behind. Startup migration policy remains an ADR-0006 decision. |
-| `migrate` | Optional `REVISION` defaults to `head` for upgrades. `--down` requires an explicit supported revision, including relative `-1` when safe. `--check` is mutually exclusive with both. | 0 for success, 1 for drift, unknown revision or operational failure, 2 for invalid combinations or disallowed destructive targets. Applies schema changes, or checks model drift without changing the schema. Can create the SQLite parent directory during preflight. | Exists. Main permits `--down base`. Remove that user path and reject equivalent targets that erase the entire schema before writes. Keep reset support internal to tests. |
+| `serve` | `--host HOST`, `--port PORT` (0–65535, 0 selects a free port), both default to configuration. | 0 on graceful shutdown, 1 for configuration or preflight failures, 2 for invalid arguments, 3 when Uvicorn startup fails. Checks data directory and database, may create missing directories, listens for API and Web UI. | Exists. Main warns if migration is behind. Startup migration policy is open in proposed ADR-0006. |
+| `migrate` | Optional `REVISION` defaults to `head` for upgrades. `--down` requires an explicit supported revision, including relative `-1` when safe. `--check` is mutually exclusive with both. | 0 for success, 1 for drift, unknown revision or operational failure, 2 for invalid combinations or disallowed destructive targets. Applies schema changes, or checks model drift without changing the schema. Can create the SQLite parent directory during preflight. | Exists. Main permits `--down base`. Proposed ADR-0006 recommends removing that user path. The Phase 1 proposal also rejects equivalent targets that erase the entire schema before writes and keeps reset support internal to tests. |
 | `version` | No arguments or command-specific flags. | 0 prints `boardtape`, `boardtape-sdk` and Python versions. 2 for invalid invocation. No instance changes. | Exists unchanged. |
 | `create-admin` | Proposed `USERNAME`, secret password and confirmation via hidden prompt. | 0 creates the first admin and closes bootstrap. 1 for an existing admin, invalid credentials or operational failure. 2 for invalid invocation. No password in arguments, stdout or logs. | Planned in ADR-0003. Absent on main. |
 | `import-dir` | Proposed `DIRECTORY --library LIBRARY [--dry-run]`. Directory is resolved within a configured import root in the operator's runtime. | 0 reports scan results and job IDs for accepted work, including a successful no-op. 1 for invalid/unavailable configured root or library, scan failure or failed enqueue. 2 for invalid invocation. Dry-run reports matches and skips without creating jobs or changing media. | Local detector and atomic staging helpers exist. Command absent on main. |
@@ -326,8 +349,8 @@ multi-user roles and invitation links, and HTTP remote workers. Phase 3
 retains split per-track renditions.
 
 The proposed command syntax and operator behavior are review decisions.
-ADR-0006 lists open recommendations. This PRD adopts its setup token and
-loopback controls, destructive migration restriction and secret redaction as
-v0.1 requirements. The Chief of Staff routes CLI, route and ADR verification
+ADR-0006 remains proposed. This draft carries its setup token and loopback
+controls, destructive migration restriction and secret redaction forward as
+proposed v0.1 requirements pending approval. The Chief of Staff routes CLI, route and ADR verification
 to the Developer Advocate and routes Ingest, bookmarklet and YouTube risk
 copy to Legal Counsel. Founder review is required before adoption.

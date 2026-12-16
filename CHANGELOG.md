@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
 - `EntryTime.start_ms` in the SDK is at most `boardtape_sdk.models.MAX_START_MS`, 1000 hours in milliseconds: the same bound the timestamp parser already applies. A plugin that returns a later start now fails validation instead of reaching the chapter planner.
+- `main` carries the development version `0.1.0a2.dev0` between releases, as `docs/releasing.md` describes, so `boardtape version` on a build from `main` no longer reports the released `0.1.0a1`. `docs/releasing.md` now lists that bump as a step after each release.
 
 ### Removed
 

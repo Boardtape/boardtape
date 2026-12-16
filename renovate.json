@@ -232,22 +232,6 @@
       "enabled": false
     },
     {
-      "description": "Node.js line: the Dockerfile's web stage and actions/setup-node's node-version (CI and release) move together, one major at a time, and only after approval on the Dependency Dashboard. Matched by depName: setup-node's node-version has the package name actions/node-versions",
-      "matchDepNames": [
-        "node"
-      ],
-      "matchManagers": [
-        "dockerfile",
-        "github-actions"
-      ],
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "groupName": "Node.js",
-      "enabled": true,
-      "dependencyDashboardApproval": true
-    },
-    {
       "description": "yt-dlp (floor in packages/server/pyproject.toml, exact version in uv.lock) moves fast, so it is proposed at any time; its transitive yt-dlp-ejs moves with it or with lockFileMaintenance, and the weekly image rebuild re-locks both for released images",
       "matchManagers": [
         "pep621"
@@ -298,6 +282,22 @@
       "matchUpdateTypes": [
         "major"
       ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Node.js line: the Dockerfile's web stage and actions/setup-node's node-version (CI and release) move together, one major at a time, and only after approval on the Dependency Dashboard. Matched by depName: setup-node's node-version has the package name actions/node-versions. It comes after the GitHub Actions rule, whose groupName would otherwise win for setup-node",
+      "matchDepNames": [
+        "node"
+      ],
+      "matchManagers": [
+        "dockerfile",
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "Node.js",
+      "enabled": true,
       "dependencyDashboardApproval": true
     }
   ]

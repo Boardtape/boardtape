@@ -90,7 +90,7 @@ Media tests need `ffmpeg` and `ffprobe`. PostgreSQL tests run only when `BOARDTA
 |---|---|
 | `docs/roadmap.md` | What each phase is for |
 | `docs/prd/` | Product requirements |
-| `docs/adr/` | Technical decisions. ADR-0007 to ADR-0022 are proposed and undecided. |
+| `docs/adr/` | Technical decisions. ADR-0001 to ADR-0005 and ADR-0007 to ADR-0022 are accepted; ADR-0006 is superseded. |
 | `docs/plans/` | Implementation plans |
 | `docs/spikes/` | Spike reports (from now on; older ones are inside ADRs) |
 | `docs/templates/` | Templates for a brief, a PRD and an ADR |

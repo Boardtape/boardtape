@@ -1,6 +1,6 @@
 # ADR-0009: The StorageDriver contract
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) REC-7, REC-8, PUB-7, PUB-9.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -33,8 +33,12 @@ The `StorageDriver` protocol has no soft delete, a conflict rule that object sto
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #23](https://github.com/Boardtape/boardtape/issues/23#issuecomment-7783191805):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.1 adds `trash` and `restore`, reserves the range-read method and its capability, and documents the four semantics in the protocol, before SDK 0.1 on PyPI. Work package 4.1 builds them in the local storage driver, and 6.6 uses them for delete and restore (REC-7, REC-8). Layout templates must never generate a key that is also a prefix of another key.

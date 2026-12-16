@@ -1,6 +1,6 @@
 # ADR-0010: Source-neutral tracklists and tags
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) ING-9, PUB-4, PUB-5.
 - **Deadline:** before Phase 1 publishes files. After that, users' libraries and media servers already hold the old file names, tags and sidecars.
@@ -26,8 +26,12 @@ The tracklist format, the published tags and the CUE sidecar all name YouTube. A
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #24](https://github.com/Boardtape/boardtape/issues/24#issuecomment-7783420398):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before Phase 1 publishes files.
+The bookmarklet, the parser, the published tags and the CUE sidecar change before Phase 1 publishes files: work package 5.1 adds `boardtape.tracklist/1` while still reading `superset.tracklist/1`, and 4.5 moves baseline tagging into the core with `SOURCE` and `SOURCE_ID` in place of `YOUTUBE_ID` (ING-9, PUB-4, PUB-5).

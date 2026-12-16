@@ -1,6 +1,6 @@
 # ADR-0011: The job context
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) ACT-3, CFG-6, PERF-2.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -33,8 +33,12 @@ The context a plugin receives during a job has several ways to cancel, an awaite
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #25](https://github.com/Boardtape/boardtape/issues/25#issuecomment-7783214584):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.1 makes the context changes before SDK 0.1 on PyPI: cancellation through `asyncio.CancelledError` plus a read-only flag, a sync `progress`, `emit_warning` with a message, `search(query)`, a per-instance rate limit, and secrets only in `PluginContext.secrets`. Work package 3.2 coalesces progress in the worker (PERF-2).

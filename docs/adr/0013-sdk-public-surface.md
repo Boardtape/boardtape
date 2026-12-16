@@ -1,6 +1,6 @@
 # ADR-0013: The SDK public surface
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** none directly; it defines what plugin authors may rely on.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -19,8 +19,12 @@ Every module of `boardtape_sdk` is public by default, errors carry free-form cod
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #27](https://github.com/Boardtape/boardtape/issues/27#issuecomment-7783388431):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.1 adds the curated top-level exports, the error subclasses with fixed codes and the capability constants, and moves the CUE timecode module to the server, before SDK 0.1 on PyPI. Anything not re-exported from `boardtape_sdk` is private and may change without notice.

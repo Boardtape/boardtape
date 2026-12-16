@@ -1,6 +1,6 @@
 # ADR-0016: The download job: proxy, audio format, caches, workdir and retries
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SRC-5, SRC-6, PERF-5, PUB-11.
 - **Deadline:** before Phase 1 ships `source_youtube`. After that, people download with it, and work around what it lacks.
@@ -20,8 +20,12 @@ The Phase 0 spikes and reviews left five questions about how a download job runs
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #30](https://github.com/Boardtape/boardtape/issues/30#issuecomment-7783424777):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before Phase 1 ships `source_youtube`.
+All five land before Phase 1 ships `source_youtube`: the proxy setting in Settings (work package 7.3, SRC-5); the job workdir under `/data/work` (1.5, PERF-5); the stereo-first format chain (4.4, SRC-6); and the retry rule (4.5, PUB-11). For Deno's cache, work package 4.4 first checks whether Deno runs with a read-only cache built into the image, and uses it if so; otherwise it uses the shared `DENO_DIR` under `/data/.cache/deno`. The check's result is recorded in this ADR.

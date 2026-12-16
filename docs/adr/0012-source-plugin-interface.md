@@ -1,6 +1,6 @@
 # ADR-0012: The SourcePlugin interface and its neighbours
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SUB-3, SET-3, PLY-2.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -23,8 +23,12 @@ A review of the `SourcePlugin` protocol and the models around it found gaps in d
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #26](https://github.com/Boardtape/boardtape/issues/26#issuecomment-7783235435):
+
+> Accepted as recommended. For EntryKind: keep it, and have the tracklist parser set it.
+
+For `EntryKind`, which the problem list left open, the decision keeps it and has the tracklist parser set it.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.1 makes the interface changes before SDK 0.1 on PyPI. `EntryKind` stays, with its current values, and the tracklist parser sets it (work package 5.1): a line that 1001tracklists marks as an unknown track is `id`, one it marks as a mashup is `mashup`, and anything else is `track`. Under [ADR-0007](0007-stored-values.md) a value added later does not block a rollback.

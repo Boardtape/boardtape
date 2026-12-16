@@ -1,6 +1,6 @@
 # ADR-0017: Database lifecycle: migration at startup, resets, file modes, time zones and errors
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) CLI-2, CLI-3, SEC-9, OPS-5, and open question 5.
 - **Deadline:** before schema 0001. After that, a change needs a migration, and stored rows already use the old form.
@@ -20,8 +20,12 @@ Schema 0001 is the first migration real users keep. These five items change how 
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #31](https://github.com/Boardtape/boardtape/issues/31#issuecomment-7783429043):
+
+> Accepted as recommended, as PRD-0001 CLI-2 states it: on SQLite, serve migrates at startup after backing up the database, keeping the three most recent backups; on PostgreSQL it refuses to start until boardtape migrate has run. This also answers PRD open question 5: keep the automatic backups.
+
+The decision restates the auto-migration item as PRD-0001 CLI-2 already words it, since Boardtape cannot tell how many PostgreSQL replicas exist, and adds that the automatic backups stay.
 
 ## Consequences
 
-To be written with the decision. The code must change before schema 0001.
+As PRD-0001 CLI-2 states it, and as the decision says: on SQLite, `serve` backs up the database file and then migrates at startup, keeping the three most recent backups; on PostgreSQL it refuses to start while the database is behind, and says to run `boardtape migrate`. This also answers PRD-0001 open question 5: the automatic backups stay. `migrate --down base` leaves the user CLI and stays for tests (CLI-3). Work package 1.3 adds the UTC column type and the core exception base, 1.5 the private file modes (SEC-9), and 1.7 the startup migration and the refusals. All of it lands before schema 0001.

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 name: Plugin request
 description: A new source, setlist provider, storage driver or player adapter.
+type: Feature
 labels: [plugin, triage]
 body:
   - type: dropdown

@@ -136,6 +136,62 @@ The engineering lead approves technical decisions. The product owner also approv
 - A requirement is done when its acceptance check exists and passes, not when the code is merged.
 - A release's notes list any Should that was deferred.
 
+## Backlog and roadmap
+
+The documents above say what and why. The [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project on GitHub says when, who and how far along. The two link by ID and never copy each other: an issue links the document it delivers and lists requirement IDs, but does not restate requirements, and a document never holds dates, assignees or progress.
+
+The project is private while it is being set up, and will be public before it is filled.
+
+### Where each document appears
+
+| Document | In the project |
+|---|---|
+| [Roadmap](roadmap.md) | The project's Roadmap view. The document keeps the phases and the reasons; the view keeps the dates. |
+| Brief | A **Spike** issue while the problem is being explored, or a task under the PRD's Epic once it is being written. |
+| PRD | One **Epic** per PRD, titled with its ID, such as "PRD-0001: v0.1", linking the PRD. |
+| Implementation plan | One issue per work package, titled with its number, such as "0.8 Spike: serving inside Home Assistant", as a sub-issue of the PRD's Epic and in the plan's milestone. |
+| ADR | One **Decision** issue per proposed ADR, linking it. Its Target Delivery is the ADR's deadline. It closes when the pull request that records the ADR as accepted or rejected merges, which only a person may do. |
+| Spike report | A **Spike** issue, which closes when the report is merged into `docs/spikes/`. |
+| Change request | A **Decision** issue from the *Requirement change request* form. The product owner decides; an accepted change becomes a new revision of the PRD. |
+
+### Where ideas start
+
+Ideas and questions start in [GitHub Discussions](https://github.com/Boardtape/boardtape/discussions), not in the backlog, so that the backlog holds only work someone has agreed to consider. When the product owner decides an idea is worth pursuing, they open an issue that links the Discussion: a **Spike** if there is an unknown to answer first, otherwise an **Epic** whose first task is a brief. The brief cites the Discussion as evidence.
+
+Bugs and concrete requests for an existing feature go straight to an issue through the issue forms.
+
+### Issue types
+
+Issue types are set for the whole organisation, so they mean the same in every Boardtape repository. The issue forms set them.
+
+| Type | Use for |
+|---|---|
+| **Epic** | A parent for a large piece of work, such as a PRD. Its sub-issues are the work. |
+| **Feature** | New or changed behaviour that needs code. |
+| **Task** | Other work that needs a change: a refactor, a dependency update, a fix to CI or documentation. |
+| **Bug** | Something that does not work as documented. |
+| **Spike** | An experiment or research that answers a question, with no product change. |
+| **Decision** | A choice a person must make: an ADR to accept or reject, or a requirement change request. |
+
+### Fields
+
+| Field | Values | Rule |
+|---|---|---|
+| **Status** | Backlog, Ready, In Progress, In Review, Done, Deferred | **Ready** means the issue is understood, its documents are accepted, and anyone, person or agent, may take it. **In Review** means a pull request is open. |
+| **Priority** | Urgent, High, Medium, Low | How soon we do it. It is not the same as a requirement's Must, Should or Could, which says whether the release needs it. |
+| **Severity** | Critical, Major, Minor, Trivial | Bugs only: how bad the failure is. |
+| **Effort** | XS to XL | A rough size, to help plan a milestone. |
+| **Start Date**, **Target Delivery** | Dates | Set only when someone is committed to them. The Roadmap view places items by them. |
+| **Feature Area** | Core, SDK, UI, Plugins: Source, Plugins: Setlist, Plugins: Storage, Plugins: Player, Home Assistant | Where the work lands. **Core** covers the server, the API, the CLI and the bookmarklet. A change to what every plugin shares, such as a plugin protocol or the contract suites, is **SDK**, not one plugin type. **Home Assistant** is the Home Assistant app and its packaging. |
+| **Requirements** | Text: requirement IDs, comma-separated, such as `ING-6, SEC-1` | Filled on work-package and change-request issues only. The project can then be filtered by a requirement. |
+| **Milestone** | GitHub's own milestones, named after the plan, such as "M4: First vertical slice (0.1.0a2)" | One per milestone of the current implementation plan, with the release it ends in. A repository that has work in a milestone gets a milestone of the same title. |
+
+### Rules
+
+- **An issue is Ready** only when the documents it depends on are accepted. A work package whose ADR is still proposed stays in Backlog.
+- **A pull request closes its issue** (`Closes #123`) and names the same requirement IDs as the issue.
+- **A plan change is a project change.** When a merged pull request adds, moves or drops a work package, whoever wrote it creates, moves or closes the matching issue.
+
 ## What is enforced
 
 GitHub enforces some of this page and not the rest. The `protect-main` ruleset on this repository applies to `main`:

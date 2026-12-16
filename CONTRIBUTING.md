@@ -63,7 +63,7 @@ pyright runs through a Node.js wrapper, so it needs `node` on your `PATH`.
 
 Quote the bookmarklet glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same.
 
-uv must be 0.13.12 (`required-version` in `pyproject.toml`, kept equal to the Dockerfile's uv image); if your installed uv is another version, run the pinned one with `uvx --from 'uv==0.13.12' uv …`. pnpm must be the `packageManager` version in `web/package.json`. corepack selects that version: Node 22–24 bundle it, so `corepack enable` is enough; Node ≥ 25 no longer ships it, so run `npm i -g corepack` first.
+uv must be 0.13.12 (`required-version` in `pyproject.toml`, kept equal to the Dockerfile's uv image and to `constraints.uv` in `renovate.json`); if your installed uv is another version, run the pinned one with `uvx --from 'uv==0.13.12' uv …`. pnpm must be the `packageManager` version in `web/package.json`. corepack selects that version: Node 22–24 bundle it, so `corepack enable` is enough; Node ≥ 25 no longer ships it, so run `npm i -g corepack` first.
 
 pre-commit can run ruff and `reuse lint` on every commit. pyright is slower, so it's a manual stage:
 

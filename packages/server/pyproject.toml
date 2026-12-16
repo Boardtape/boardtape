@@ -44,7 +44,7 @@ dependencies = [
   "websockets>=15",                # player_music_assistant WebSocket client
   "mutagen>=1.47",
   "pillow>=11.3",
-  "yt-dlp[default]>=2026.11.23",   # floor tracked by Renovate; the exact version is in uv.lock
+  "yt-dlp[default]>=2026.12.12",   # floor tracked by Renovate; the exact version is in uv.lock
   "bgutil-ytdlp-pot-provider==2.0.2",  # exact so Renovate bumps it with uv.lock; major must match BGUTIL_IMAGE_TAG (scripts/check_pins.py)
 ]
 

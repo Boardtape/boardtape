@@ -9,6 +9,9 @@
     "security:minimumReleaseAgeNpm"
   ],
   "commitBody": "Signed-off-by: Renovate Bot <bot@renovateapp.com>",
+  "constraints": {
+    "uv": "==0.13.12"
+  },
   "labels": [
     "dependencies"
   ],
@@ -68,6 +71,18 @@
       ],
       "matchStrings": [
         "required-version = \"==(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "description": "constraints.uv above: the uv Renovate runs to update uv.lock, kept equal to [tool.uv] required-version (scripts/check_pins.py). Renovate reads required-version only from the pyproject.toml it is updating, which for packages/* has none.",
+      "managerFilePatterns": [
+        "/^renovate\\.json$/"
+      ],
+      "matchStrings": [
+        "\"uv\": \"==(?<currentValue>[^\"]+)\""
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "ghcr.io/astral-sh/uv"

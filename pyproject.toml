@@ -21,6 +21,7 @@ dev = [
   "pyright>=1.1.400",
   "reuse[charset-normalizer]>=5",  # the extra provides the file-encoding detector reuse needs
   "pre-commit>=4",
+  "zizmor>=1.33",  # GitHub Actions security linter; CI runs it
 ]
 
 [tool.ruff]

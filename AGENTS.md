@@ -76,6 +76,7 @@ uv run pytest
 uv run ruff check && uv run ruff format --check
 uv run pyright
 uv run reuse lint
+uv run zizmor --offline --min-severity medium .github
 uv run python scripts/check_pins.py
 pnpm --dir web install && pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 node --test 'clients/bookmarklet/test/*.test.mjs'

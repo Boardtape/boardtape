@@ -260,3 +260,29 @@ def test_sidecar_tag(pins: ModuleType, tag: str, plugin: str | None, problem: st
         assert errors == []
     else:
         assert len(errors) == 1 and problem in errors[0]
+
+
+def test_real_renovate_uv_constraint_matches_required_version(pins: ModuleType) -> None:
+    required = pins.toml("pyproject.toml")["tool"]["uv"]["required-version"]
+    renovate = (ROOT / "renovate.json").read_text(encoding="utf-8")
+    assert pins.renovate_uv_constraint(renovate, required.removeprefix("==")) == []
+
+
+@pytest.mark.parametrize(
+    ("renovate", "problem"),
+    [
+        ('{"constraints": {"uv": "==1.2.3"}}', None),
+        ('{"constraints": {"uv": "==1.2.4"}}', "expected"),  # drifted from required-version
+        ('{"constraints": {"uv": "1.2.3"}}', "expected"),  # a range, not an exact pin
+        ('{"constraints": {"python": "==3.12"}}', "expected"),  # no uv constraint
+        ("{}", "expected"),
+        ("[]", "not a JSON object"),
+        ("{", "not a JSON object"),
+    ],
+)
+def test_renovate_uv_constraint(pins: ModuleType, renovate: str, problem: str | None) -> None:
+    errors = pins.renovate_uv_constraint(renovate, "1.2.3")
+    if problem is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1 and problem in errors[0]

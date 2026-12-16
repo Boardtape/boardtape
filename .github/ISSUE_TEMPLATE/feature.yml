@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 name: Feature request
 description: Suggest an improvement to Boardtape itself.
+type: Feature
 labels: [enhancement, triage]
 body:
   - type: textarea

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 blank_issues_enabled: false
 contact_links:
+  - name: Ideas and questions
+    url: https://github.com/Boardtape/boardtape/discussions
+    about: Suggest an idea or ask a question in Discussions. Bugs and concrete feature requests use the forms below.
   - name: Security vulnerability
     url: https://github.com/Boardtape/boardtape/security/advisories/new
     about: Report security issues privately, never in a public issue.

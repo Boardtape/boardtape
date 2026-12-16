@@ -8,7 +8,8 @@ Boardtape is an open-source archive for live performances: it downloads recordin
 
 1. Read [How Boardtape plans work](docs/process.md). It says which document a change needs and who may write it.
 2. Find the requirement you are working towards in a PRD under `docs/prd/`, and the ADRs that constrain it under `docs/adr/`. If there is none, see [How much process a change needs](docs/process.md#how-much-process-a-change-needs).
-3. Check the open pull requests and branches for work that overlaps yours.
+3. Take work from the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project: an issue whose Status is **Ready**. Do not start an issue in Backlog; it is waiting on a decision. See [Backlog and roadmap](docs/process.md#backlog-and-roadmap).
+4. Check the open pull requests and branches for work that overlaps yours.
 
 ## Who writes what
 
@@ -33,6 +34,7 @@ GitHub does not enforce all of these: the ruleset on `main` requires a pull requ
 ## Rules for every change
 
 - **One pull request per piece of work,** from a branch, never a push to `main`. Fill in the template's *Requirements and decisions* section: the requirement IDs it works towards (for example `PRD-0001 ING-6`) and the ADRs it implements.
+- **Close the issue you deliver** with `Closes #123` in the pull request, and name the same requirement IDs as the issue's Requirements field. If you open an issue, set its type, and its Feature Area if it is in the project; a change to what every plugin shares is **SDK**, not one plugin type.
 - **To change a requirement,** open an issue with the *Requirement change request* form. Do not edit the PRD to match what you built.
 - **Sign off every commit** (`git commit -s`) and use Conventional Commits. CI rejects a pull request with an unsigned commit.
 - **A requirement is done when its check exists and passes,** not when the code is written. Say in the pull request what you ran and what you did not.

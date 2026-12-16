@@ -3,6 +3,7 @@
 name: Requirement change request
 description: Propose changing a requirement in a PRD that is accepted or in review (see docs/process.md).
 title: "Change request: "
+type: Decision
 labels: [triage]
 body:
   - type: markdown

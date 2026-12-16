@@ -7,7 +7,7 @@
 
 **Changes since the move.** 2026-12-16, by the product owner: the Home Assistant app and Music Assistant support were added to Phase 1.
 
-Each phase is defined in detail by its PRD. This page says what each phase is for and which PRD covers it.
+Each phase is defined in detail by its PRD. This page says what each phase is for and which PRD covers it. Dates and progress are kept in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project's Roadmap view, not here ([Backlog and roadmap](process.md#backlog-and-roadmap)).
 
 | Phase | Version | Scope |
 |---|---|---|

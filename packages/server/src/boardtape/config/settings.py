@@ -116,13 +116,8 @@ def _ascii_host(name: str) -> str:
     """An internationalised name as punycode (IDNA 2008 with UTS 46 mapping)."""
     if name.isascii():
         return name
-    try:
-        import idna
-    except ImportError:  # not a direct dependency: fall back to the stdlib's IDNA 2003
-        try:
-            return name.encode("idna").decode("ascii")
-        except UnicodeError:
-            raise ValueError(f"{_HOST_RULES}: not a valid internationalised name") from None
+    import idna  # a direct dependency, imported only when a name needs it
+
     try:
         return idna.encode(name, uts46=True, transitional=False).decode("ascii")
     except idna.IDNAError:

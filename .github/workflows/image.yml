@@ -61,6 +61,7 @@ jobs:
   # Computed once, so both arches and the index carry the same metadata.
   meta:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       image: ${{ steps.meta.outputs.image }}
       version: ${{ steps.meta.outputs.version }}
@@ -128,6 +129,7 @@ jobs:
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
@@ -204,6 +206,7 @@ jobs:
   merge:
     needs: [meta, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment: ${{ inputs.environment }}
     permissions:
       contents: read

@@ -136,3 +136,4 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 
 - Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
 - Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.
+- In a pull request, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BOARDTAPE_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.

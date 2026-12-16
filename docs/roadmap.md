@@ -1,0 +1,24 @@
+# Roadmap
+
+- **Owner:** the product owner. A change to a phase's scope is a product decision ([How Boardtape plans work](process.md)).
+- **History:** moved here unchanged on 2026-12-15 from [ADR-0001](adr/0001-architecture.md#roadmap), where it was accepted on 2026-12-04.
+
+Each phase is defined in detail by its PRD. This page says what each phase is for and which PRD covers it.
+
+| Phase | Version | Scope |
+|---|---|---|
+| **Phase 0** | — | Bootstrap: repository, licensing, workspace, CI, the ported core, a server shell with health check and placeholder UI, and these ADRs. Six spikes. |
+| **Phase 1** | v0.1 | Parity with the prototype on a homelab. Schema 0001 (users, libraries, jobs, publications), the job runner and scheduler, SSE, all seven first-party plugins, renditions (chapters, CUE, tags, artwork), publication reconciliation, `import-dir`, the bookmarklet hand-off, four screens and the lean CLI. First, the interface decisions split from [ADR-0006](adr/0006-open-interface-decisions.md) (ADR-0007 to ADR-0022). |
+| **Phase 2** | v0.2+ | Live music and cloud: the MV3 extension, Setlist.fm and MusicBrainz, streaming with waveforms, S3, multi-replica PostgreSQL, OIDC, invitations and roles, HTTP leasing and the remote worker. |
+| **Phase 3** | — | Ecosystem: SDK 1.0, more sources and players, split per-track renditions, a docs site. |
+
+## Where each phase stands
+
+| Phase | State | Defined by |
+|---|---|---|
+| **Phase 0** | Closing. The bootstrap is built and released as `0.1.0a1`. Still open: the Music Assistant spike ([ADR-0001](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync)) and the interface decisions in ADR-0007 to ADR-0022. | [ADR-0001](adr/0001-architecture.md) |
+| **Phase 1** | In definition. | [PRD-0001](prd/0001-phase1-v0.1.md) (draft) |
+| **Phase 2** | Not started. No brief yet. | — |
+| **Phase 3** | Not started. No brief yet. | — |
+
+Nothing listed under Phase 2 or Phase 3 is promised for v0.1.

@@ -38,7 +38,7 @@ The check runs on pull requests only. Sign-offs reach `main` because the reposit
 
 - **Synthetic test data only.** Don't commit real artist names, set titles, YouTube IDs or media. CI never contacts YouTube or 1001tracklists, and tests must not either.
 - **Plugin compatibility.** Plugins are loaded into the Boardtape process, so third-party plugins must use an AGPL-compatible licence.
-- **Architecture decisions.** Significant decisions get an ADR in `docs/adr/`.
+- **Planning.** New user-visible behaviour starts with a brief and a PRD; significant technical decisions get an ADR in `docs/adr/`. [How Boardtape plans work](docs/process.md) says which a change needs.
 
 ## Local checks
 

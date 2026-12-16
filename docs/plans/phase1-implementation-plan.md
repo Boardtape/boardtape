@@ -202,6 +202,7 @@ M2 and M3 run in parallel. So do M5 and M6. M4 is the first point at which the p
 | 7.8 | Squash the migrations into 0001. | `db/alembic/versions/**` | M1 schema policy | The migration round trip; `migrate --check`. |
 | 7.9 | Create the Home Assistant app repository (PD-14) with its own branch ruleset, as `docs/process.md` requires for a new repository, and an `AGENTS.md` that points back to this repository's. Package the app there: its configuration pointing at the published image, the shared media folder, data in Home Assistant backups, updates, the PO-token sidecar, and the documentation page. | a new repository in the Boardtape organisation; the name is engineering's choice (for example `home-assistant-app`) | HA-1 to HA-6, HA-10, OPS-1, DOC-1 | An install from that repository on Home Assistant OS passes S6 with a stand-in source. |
 | 7.10 | The bookmarklet route through Home Assistant, or its explained fallback, per ADR-0023. | `clients/bookmarklet/**`, `web/src/routes/ingest/**`, `web/src/routes/settings/bookmarklet/**` | HA-11, HA-12, CFG-7 | Browser checks for the route chosen; the generator refuses a per-session address. |
+| 7.11 | Recruit `0.1.0b1` beta testers with a Raspberry Pi 5 or other arm64 Home Assistant hardware, and supply a script that measures PERF-3 and PERF-4 and prints figures testers can report. | `scripts/measure_performance.py` (new), the Home Assistant documentation page | PERF-3, PERF-4, HA-1 | The script runs against the stand-in source on amd64 and prints both figures; at least one tester has agreed to report before `0.1.0b1` ships. |
 
 **Exit.** Every **Must** in the PRD has its test. Tag `0.1.0b1`. The schema is frozen.
 
@@ -212,8 +213,8 @@ M2 and M3 run in parallel. So do M5 and M6. M4 is the first point at which the p
 | # | Work package | Verify |
 |---|---|---|
 | 8.1 | Finish the end-to-end tests: the main failure paths of each screen, at 360 pixels wide and at desktop width, in the three browser engines. | The CI job passes on all three. |
-| 8.2 | The eight manual release checks of PRD section 11.2, including the Home Assistant install with a real Music Assistant, with results recorded in the release notes or the document each belongs to. | Each check has a dated result. |
-| 8.3 | Measure PERF-3 and PERF-4 on a Raspberry Pi 5 and confirm or revise them in the PRD. | The figures are recorded. |
+| 8.2 | The eight manual release checks of PRD section 11.2: the Home Assistant install in full on amd64 with a real Music Assistant, and the arm64 install and download confirmed by a beta tester or on a rented arm64 virtual machine. Results recorded in the release notes or the document each belongs to. | Each check has a dated result. |
+| 8.3 | Collect PERF-3 from a beta tester's Raspberry Pi 5 with the script from 7.11, measure PERF-4 on amd64 and arm64, and confirm or revise them in the PRD. If no tester has reported PERF-3 by the release candidate, the product owner decides whether it ships unverified (PRD section 11.2, check 4). | The figures, or the product owner's decision, are recorded. |
 | 8.4 | Documentation: the README's install, first-run, bookmarklet, subscription, player, backup and upgrade sections; its status block, feature list and diagram; `SECURITY.md`; the troubleshooting page; the changelog. | DOC-1 to DOC-4, SEC-10, OPS-1, OPS-4 to OPS-6. A person outside the project completes an install from the README alone. |
 | 8.5 | Make the OpenAPI diff blocking. Add a coverage report to CI and set its floor at the figure measured at `0.1.0b1`. | API-2. CI fails on a breaking change and on a coverage drop. |
 | 8.6 | Remove any dependency still declared and unused, and bring `THIRD_PARTY_LICENSES.md` into line. | `uv lock --check`; `uv run reuse lint`. |

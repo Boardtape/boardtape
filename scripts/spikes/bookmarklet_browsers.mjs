@@ -516,7 +516,8 @@ function main() {
           }
           const { results, ua, ...brief } = rec;
           const text = printable(JSON.stringify(brief)).slice(0, MAX_CONSOLE_CHARS);
-          console.log(text, "|", printable(ua ?? "").slice(-60));
+          // A fixed format: a record can't smuggle in %s or %o directives.
+          console.log("%s | %s", text, printable(ua ?? "").slice(-60));
           res.writeHead(204).end();
         } catch (error) {
           console.error("log record failed:", printable(error));

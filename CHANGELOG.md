@@ -28,6 +28,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `boardtape migrate` and `boardtape serve` print a one-line error and exit with status 1 when a database driver error has an empty or blank message. They used to crash with an `IndexError` traceback.
 - The chapter planner raises `PlanError` for a `start_ms` outside 0 to `MAX_START_MS` that reaches it without validation. A huge value used to crash it with an `OverflowError`.
 - The bookmarklet's fallback downloads the export before it tries the clipboard, and waits at most 3 s for the copy. A clipboard permission prompt left unanswered could hold back the download, the alert and the tab, and lose the export.
 - If the download fails, the fallback still copies the export, and the alert says only what was actually saved. It no longer reports a download that didn't happen.

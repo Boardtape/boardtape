@@ -1,6 +1,6 @@
 # ADR-0019: Environment variable namespaces
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** none directly; it changes names operators set.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -16,8 +16,12 @@ Two tool overrides bypass the settings system, and the Compose-only variables sh
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #33](https://github.com/Boardtape/boardtape/issues/33#issuecomment-7783401170):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.5 moves the ffmpeg and ffprobe paths into settings and gives the Compose-only variables a prefix the server never reads, before SDK 0.1 on PyPI. An operator who set the old names on `0.1.0a1` must rename them; the changelog says so.

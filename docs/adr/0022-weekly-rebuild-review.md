@@ -1,6 +1,6 @@
 # ADR-0022: Review of the weekly yt-dlp rebuild
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** none directly.
 - **Deadline:** before Phase 1 publishes files. After that, users' libraries and media servers already hold the old file names, tags and sidecars.
@@ -18,8 +18,12 @@ The weekly rebuild publishes an image with a new yt-dlp and no human in the loop
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #36](https://github.com/Boardtape/boardtape/issues/36#issuecomment-7783513417):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before Phase 1 publishes files.
+No code changes. The weekly rebuild keeps publishing automatically after its cooldown, as [ADR-0005](0005-ytdlp-lifecycle.md) designed it. A review gate is a new ADR if one is wanted later.

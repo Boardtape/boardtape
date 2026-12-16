@@ -1,6 +1,6 @@
 # ADR-0021: Performance of renditions, sweeps, streams and connections
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) ACT-4, PERF-1, PERF-3.
 - **Deadline:** before Phase 1 publishes files. After that, users' libraries and media servers already hold the old file names, tags and sidecars.
@@ -19,8 +19,12 @@ A review found four places where the Phase 0 code does more I/O, or blocks more,
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #35](https://github.com/Boardtape/boardtape/issues/35#issuecomment-7783445093):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before Phase 1 publishes files.
+Before Phase 1 publishes files: work package 4.5 remuxes straight into the library staging file and hashes while copying; 4.6 sweeps only the directories Boardtape wrote to and skips NAS snapshot directories; 3.3 keeps the in-process fan-out, so no stream holds a database connection (ACT-4, PERF-1); and the WAL pragma retry no longer blocks the event loop.

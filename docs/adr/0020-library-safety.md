@@ -1,6 +1,6 @@
 # ADR-0020: Library safety
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) PUB-8, PUB-9, PUB-10, IMP-4.
 - **Deadline:** before Phase 1 publishes files. After that, users' libraries and media servers already hold the old file names, tags and sidecars.
@@ -21,8 +21,12 @@ A review of the storage helpers before `0.1.0a1` found these gaps. None is reach
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #34](https://github.com/Boardtape/boardtape/issues/34#issuecomment-7783440245):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before Phase 1 publishes files.
+Before Phase 1 publishes files: work package 4.1 adds the library marker file, required before every write, and case-folded conflict detection in the local driver; 4.6 runs the staging sweep at startup and on a timer, tracking each job's temp files (PUB-10); layout templates generate case-normalised keys; and the import job opens scanned files only through `open_import_file()` and `stage_copy_fd()` (IMP-4).

@@ -1,6 +1,6 @@
 # ADR-0018: First-run setup and write routes
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)).
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SETUP-1 to SETUP-5, SEC-3, SEC-4, and decision PD-3.
 - **Deadline:** before schema 0001. After that, a change needs a migration, and stored rows already use the old form.
@@ -17,8 +17,12 @@ Phase 1 adds the first account and the first routes that change data. Both need 
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #32](https://github.com/Boardtape/boardtape/issues/32#issuecomment-7783434307):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before schema 0001.
+Work package 2.3 builds the setup token and the host rule (SETUP-1 to SETUP-5). Every write route in Phase 1 keeps the cross-site request guard and the global 1 MiB limit, and adds authentication and `authorize()` (SEC-3, SEC-4); a route that needs a bigger body states its own limit. Inside Home Assistant there is no wizard: a Home Assistant administrator is Boardtape's administrator (HA-8), as the Home Assistant ADR (plan item 0.9) will specify.

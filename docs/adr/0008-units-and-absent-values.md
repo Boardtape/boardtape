@@ -1,6 +1,6 @@
 # ADR-0008: Units and absent values in SDK models
 
-- **Status:** proposed (2026-12-15). Not yet decided. Approver: the engineering lead.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** none directly.
 - **Deadline:** before SDK 0.1 on PyPI. After that, third-party plugins depend on the interface.
@@ -21,8 +21,12 @@ The SDK models mix units and mix two ways of saying "no value". Plugin authors a
 
 ## Decision
 
-Not yet decided. Until it is, [PRD-0001](../prd/0001-phase1-v0.1.md) assumes the recommendation above. Record the outcome here, with the date, and set the status to accepted, or to rejected with the reason.
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #22](https://github.com/Boardtape/boardtape/issues/22#issuecomment-7783171627):
+
+> Accepted as recommended
+
+The recommendation above is the decision.
 
 ## Consequences
 
-To be written with the decision. The code must change before SDK 0.1 on PyPI.
+Plan work package 1.1 renames durations and offsets to int milliseconds with an `_ms` suffix, types dates as `datetime.date` and instants as `AwareDatetime`, and replaces `""` with `None`, before SDK 0.1 on PyPI.

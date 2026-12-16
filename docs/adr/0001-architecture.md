@@ -1,6 +1,6 @@
 # ADR-0001: Architecture, scope and roadmap
 
-- **Status:** accepted (2026-12-04). The arm64 renditions spike is done (2026-12-05); the Music Assistant spike is pending.
+- **Status:** accepted (2026-12-04). The arm64 renditions spike is done (2026-12-05); the Music Assistant spike is done (2026-12-16).
 - **Deciders:** the Boardtape maintainers.
 
 ## Context
@@ -147,7 +147,12 @@ Moved to [Roadmap](../roadmap.md) on 2026-12-15, unchanged. Phase scope is a pro
 - provider IDs can be listed;
 - the protocol is documented here, including the version-compatibility notes.
 
-**Outcome:** _pending._
+**Outcome (2026-12-16): passed, on Music Assistant 2.10.16.** The method, the protocol with its version notes, and the measurements are in the [spike report](../spikes/2026-12-music-assistant-sync.md).
+
+- A `music/sync` with `providers: [<instance id>]` scans that one library folder and no other. It replies in about 50 ms with the background tasks it started, without waiting for the scan; on a small test library a new album, or a removed one, was in the library within 0.5 s.
+- `providers` with `provider_type: "music"` lists instances with `instance_id`, `domain`, `name` and `type`. The folder path is not among them; with several Filesystem instances, `name` ends with the folder's name.
+- The endpoint is `ws://<host>:8095/ws`. The token must be an administrator's Music Assistant token (Home Assistant tokens are rejected), and expires after one year.
+- An embedded chapter is not shown in a Music Assistant folder of content type *Music*: a set is one track, or, with its CUE sheet, an album of one track per tracklist entry. In a folder of content type *Audiobooks*, the chapters are listed and seekable.
 
 ## Phase 0 spike: arm64 renditions
 

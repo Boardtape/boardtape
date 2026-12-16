@@ -83,7 +83,7 @@ Each pin has one home, and every copy of it is checked:
 | bgutil yt-dlp plugin | exact `==` pin in `packages/server/pyproject.toml`, and `uv.lock`; the version in the URL of its licence `ADD` in the Dockerfile | `2.0.2` |
 | bgutil sidecar image | `BGUTIL_IMAGE_TAG` in `deploy/versions.env`; copies in `deploy/compose/.env.example` and the `compose.yaml` default | the exact `brainicism/bgutil-ytdlp-pot-provider` tag (the `-deno` flavour, see the spike below) and the digest of its multi-arch index: `2.0.2-deno@sha256:addc…` |
 | Deno | the `denoland/deno:bin-<version>@sha256:…` stage in `deploy/docker/Dockerfile`; the version in the URL of its licence `ADD` | `2.9.8` |
-| uv | the `ghcr.io/astral-sh/uv` stage in the Dockerfile, and `[tool.uv] required-version` in `pyproject.toml`; the packages' `[build-system]` `uv_build` range must admit it | `0.13.12` (`uv_build>=0.13.12,<0.14`) |
+| uv | the `ghcr.io/astral-sh/uv` stage in the Dockerfile, and `[tool.uv] required-version` in `pyproject.toml`; a copy in `constraints.uv` in `renovate.json`, the uv Renovate runs to update `uv.lock`; the packages' `[build-system]` `uv_build` range must admit it | `0.13.12` (`uv_build>=0.13.12,<0.14`) |
 | FFmpeg | the Dockerfile's `ADD --checksum=<commit> https://github.com/FFmpeg/FFmpeg.git#<tag>` line (built from source, see "Image size") | `n9.1` |
 | BuildKit | the Dockerfile's `# syntax=` line; `driver-opts` of every `docker/setup-buildx-action` step; the `sbom` generator in `image.yml` | `docker/dockerfile:1.29.0`, `moby/buildkit:v0.35.1`, `docker/buildkit-syft-scanner:1.13.0`, each with its digest |
 
@@ -92,7 +92,7 @@ Each pin has one home, and every copy of it is checked:
 - the plugin's pyproject pin equals its `uv.lock` version;
 - the sidecar image is pinned as an exact `-deno` release, `X.Y.Z-deno@sha256:`, and its major version matches the plugin's (the plugin/server protocol);
 - `compose/.env.example` and the `compose.yaml` default carry the `versions.env` tag and digest;
-- `required-version` equals the Dockerfile's uv tag, and each package's `uv_build` range admits it;
+- `required-version` equals the Dockerfile's uv tag and `constraints.uv` in `renovate.json`, and each package's `uv_build` range admits it;
 - every external image in the Dockerfile (`FROM`, `COPY --from=`, `RUN --mount=…,from=`) is `tag@sha256:` pinned, and the build, ffmpeg and runtime stages share one python image;
 - the FFmpeg `ADD` line has a full commit checksum and an `nX.Y[.Z]` tag (the form Renovate's custom manager bumps);
 - the Deno and bgutil plugin licence `ADD`s have sha256 checksums and name the pinned Deno and plugin versions.

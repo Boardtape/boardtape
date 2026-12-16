@@ -12,7 +12,8 @@
   default in deploy/compose/compose.yaml == versions.env
 - /pyproject.toml ``[tool.uv] required-version = "==X"`` == the ghcr.io/astral-sh/uv
   tag in deploy/docker/Dockerfile, and every packages/*/pyproject.toml
-  ``[build-system]`` uv_build range admits X
+  ``[build-system]`` uv_build range admits X, and renovate.json
+  ``constraints.uv`` is ``==X`` (the uv Renovate runs to update uv.lock)
 - packages/server/pyproject.toml pins ``boardtape-sdk==<the SDK's version>``
 - deploy/docker/Dockerfile: the ``# syntax=`` frontend on line 1 and every external
   image (``FROM``, ``COPY --from=``, ``RUN --mount=...,from=``) is
@@ -417,6 +418,22 @@ def admits(specifiers: str, version: str) -> bool:
     return True
 
 
+def renovate_uv_constraint(renovate: str, uv: str) -> list[str]:
+    """renovate.json constraints.uv pins the uv that required-version names.
+
+    Renovate reads ``[tool.uv] required-version`` only from the pyproject.toml it
+    is updating; for a dependency in packages/* it would run its newest uv, which
+    the workspace refuses, and leave uv.lock stale.
+    """
+    try:
+        constraint = json.loads(renovate).get("constraints", {}).get("uv")
+    except (json.JSONDecodeError, AttributeError):
+        return ["renovate.json: not a JSON object"]
+    if constraint != f"=={uv}":
+        return [f'renovate.json constraints.uv is {constraint!r}, expected "=={uv}"']
+    return []
+
+
 def uv_build_ranges(uv: str) -> list[str]:
     """Each packages/*/pyproject.toml [build-system] uv_build requirement admits uv."""
     errors: list[str] = []
@@ -522,6 +539,9 @@ def main() -> int:
         )
     if rm:
         errors += uv_build_ranges(rm.group(1))
+        errors += renovate_uv_constraint(
+            (ROOT / "renovate.json").read_text(encoding="utf-8"), rm.group(1)
+        )
 
     errors += dockerfile_pins(raw_dockerfile)
     notices_path = ROOT / DENO_NOTICES

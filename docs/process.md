@@ -189,6 +189,7 @@ Issue types are set for the whole organisation, so they mean the same in every B
 ### Rules
 
 - **An issue is Ready** only when the documents it depends on are accepted. A work package whose ADR is still proposed stays in Backlog.
+- **A Decision issue is assigned to the person who decides it,** and agents never take one. An agent may draft the ADR or the PRD revision it asks for only under a separate issue that says so.
 - **A pull request closes its issue** (`Closes #123`) and names the same requirement IDs as the issue.
 - **A plan change is a project change.** When a merged pull request adds, moves or drops a work package, whoever wrote it creates, moves or closes the matching issue.
 

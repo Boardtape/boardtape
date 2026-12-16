@@ -8,7 +8,7 @@ Boardtape is an open-source archive for live performances: it downloads recordin
 
 1. Read [How Boardtape plans work](docs/process.md). It says which document a change needs and who may write it.
 2. Find the requirement you are working towards in a PRD under `docs/prd/`, and the ADRs that constrain it under `docs/adr/`. If there is none, see [How much process a change needs](docs/process.md#how-much-process-a-change-needs).
-3. Take work from the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project: an issue whose Status is **Ready**. Do not start an issue in Backlog; it is waiting on a decision. See [Backlog and roadmap](docs/process.md#backlog-and-roadmap).
+3. Take work from the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project: an issue whose Status is **Ready**. Do not start an issue in Backlog; it is waiting on a decision. Do not take a **Decision** issue, or an issue assigned to someone else, even when it is Ready: a Decision is a person's to make, and you may only comment on it when asked. See [Backlog and roadmap](docs/process.md#backlog-and-roadmap).
 4. Check the open pull requests and branches for work that overlaps yours.
 
 ## Who writes what

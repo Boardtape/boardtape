@@ -183,6 +183,16 @@
       "groupName": "uv"
     },
     {
+      "description": "The renovate-config manager reads constraints.uv as a dependency of its own, outside the uv group and from another datasource; the regex manager on that line keeps it with the other uv pins instead",
+      "matchManagers": [
+        "renovate-config"
+      ],
+      "matchDepNames": [
+        "uv"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Pin and refresh Dockerfile base-image digests (tag@sha256 form)",
       "matchManagers": [
         "dockerfile"
@@ -222,8 +232,8 @@
       "enabled": false
     },
     {
-      "description": "Node.js line: the Dockerfile's web stage and actions/setup-node's node-version (CI and release) move together, one major at a time, and only after approval on the Dependency Dashboard",
-      "matchPackageNames": [
+      "description": "Node.js line: the Dockerfile's web stage and actions/setup-node's node-version (CI and release) move together, one major at a time, and only after approval on the Dependency Dashboard. Matched by depName: setup-node's node-version has the package name actions/node-versions",
+      "matchDepNames": [
         "node"
       ],
       "matchManagers": [

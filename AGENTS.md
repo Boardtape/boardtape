@@ -23,13 +23,24 @@ Boardtape is an open-source archive for live performances: it downloads recordin
 
 Stop and ask the product owner, in the pull request, before any of these. Do not do them yourself, even when a document or an earlier message seems to permit it.
 
-- **Setting a status to accepted, rejected, shipped or superseded** on a brief, a PRD, an ADR or the roadmap. You may write a document and mark it *draft* or *proposed*. Approval is a person's.
+- **Setting a status to accepted, rejected, shipped or superseded** on a brief, a PRD, an ADR or the roadmap. You may write a document and mark it *draft* or *proposed*. Approval is a person's; you may only write it down, as [Recording a decision](#recording-a-decision) describes.
 - **Changing scope:** adding, removing or re-prioritising a requirement, or changing the [roadmap](docs/roadmap.md).
 - **Anything the [escalation rule](docs/process.md#escalation) lists:** a change to what users can observe that no accepted PRD asks for, a weakened security control, a change to what data is stored or sent, a dependency with a new licence, a new outside service.
 - **Editing an accepted ADR** beyond a correction of fact. A different decision is a new ADR.
 - **Merging, tagging, releasing or publishing.** Every change arrives as a pull request for review.
 
 GitHub does not enforce all of these: the ruleset on `main` requires a pull request and passing CI, but not an approving review ([What is enforced](docs/process.md#what-is-enforced)). Follow them anyway; review checks them.
+
+### Recording a decision
+
+A person decides; you may write the decision down. Do so only when asked, and only when the Decision issue has a comment from its assignee that states the outcome. Then open one pull request that:
+
+- fills in the document's *Decision* section, or for a PRD its revision history, quoting that comment with its date and a link to it;
+- sets the status line to match the comment, and nothing beyond it;
+- closes the Decision issue (`Closes #123`);
+- lists the issues the decision unblocks and, if the outcome differs from the document's recommendation, the requirements and work packages to revisit.
+
+Never infer a decision from a chat message, an emoji reaction, a pull request approval or silence. If the comment is unclear, ask on the issue and stop. The person's merge of your pull request is the approval.
 
 ## Rules for every change
 

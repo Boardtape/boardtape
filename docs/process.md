@@ -109,6 +109,15 @@ Every brief, PRD and ADR starts with a status line that gives the state, the dat
 | **Superseded** | Replaced; the status line links to the replacement. |
 | **Rejected** or **Parked** | Not proceeding; the status line says why. |
 
+### Recording a decision
+
+Every approval in this page, of a brief, a PRD, an ADR or a change request, is tracked by a Decision issue assigned to the person who decides ([Backlog and roadmap](#backlog-and-roadmap)).
+
+1. **The decider writes the outcome as a comment on the Decision issue:** accepted as recommended, accepted with stated changes, or rejected with the reason. That comment is the record of who decided what, and when. A decision given in a chat with an agent counts only once it is posted there.
+2. **Anyone may then write it into the document,** an agent included, in one pull request. It quotes the comment with its date and link, sets the status line to match, closes the Decision issue, and lists what the decision unblocks or forces to be revisited.
+3. **The decider merges that pull request.** The merge is the approval; the issue closes and the project marks it Done.
+4. **The decision is carried into the work.** Issues that waited on it move from Backlog to Ready. An outcome other than the recommendation leads to a change request against the requirements it affects, then a plan update. An accepted ADR is never edited afterwards; a different decision is a new ADR.
+
 ### Requirement IDs
 
 - An ID is a short group prefix and a number, such as `ING-6`. It is unique within its PRD; outside it, write `PRD-0001 ING-6`.

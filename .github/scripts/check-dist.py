@@ -11,7 +11,9 @@ one wheel and one sdist, and:
   - every wheel and sdist carries LICENSE and NOTICE (PEP 639 license-files);
   - the server wheel ships the built web UI (boardtape/web/index.html) with
     the licence notices of its bundled JavaScript dependencies
-    (boardtape/web/licenses.md, from Vite's build.license; React is MIT);
+    (boardtape/web/licenses.md, from Vite's build.license; React is MIT), and
+    the script that cuts the bookmarklet's opener link, loaded first by
+    index.html (boardtape/web/cut-opener.js; ADR-0004);
   - the server wheel requires exactly the SDK version built alongside it.
 """
 
@@ -49,6 +51,12 @@ def web_ui_errors(wheel_name: str, names: list[str], wheel: zipfile.ZipFile) -> 
     notices = wheel.read("boardtape/web/licenses.md").decode()
     if "## react " not in notices:
         return [f"{wheel_name}: boardtape/web/licenses.md has no notice for react"]
+    if "boardtape/web/cut-opener.js" not in names:
+        return [f"{wheel_name}: no boardtape/web/cut-opener.js (web/public/; ADR-0004)"]
+    if "window.opener = null;" not in wheel.read("boardtape/web/cut-opener.js").decode():
+        return [f"{wheel_name}: boardtape/web/cut-opener.js doesn't cut window.opener"]
+    if '<script src="/cut-opener.js">' not in wheel.read("boardtape/web/index.html").decode():
+        return [f"{wheel_name}: boardtape/web/index.html doesn't load /cut-opener.js"]
     return []
 
 

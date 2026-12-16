@@ -206,8 +206,9 @@ tracklist with a recording, inspect the result and confirm what gets queued.
   (`too-long`), or the handoff failed (`error`). For unknown codes show a
   generic fallback. Offer paste and downloaded JSON selection in every case.
   Clipboard success is optional. When no tab opens, the bookmarklet explains
-  how to open Ingest manually. Check the main and fallback paths in Chrome,
-  Safari and Firefox per the ADR's pending browser spike.
+  how to open Ingest manually. The ADR's browser spike checked the main and
+  fallback paths in Chrome, Safari and Firefox (later changes rerun in Chrome
+  only); check them again in all three once the Ingest screen exists.
 
 [ADR-0004](../adr/0004-bookmarklet-handoff.md)
 

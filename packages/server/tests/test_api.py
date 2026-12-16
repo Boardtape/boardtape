@@ -59,6 +59,7 @@ def dist(tmp_path: Path) -> Path:
     (dist / "index.html").write_text("<!doctype html><title>spa</title>")
     (dist / "assets" / "app-1a2b3c.js").write_text("console.log(1)")
     (dist / "favicon.svg").write_text("<svg/>")
+    (dist / "cut-opener.js").write_text("window.opener = null;")
     return dist
 
 
@@ -129,6 +130,21 @@ def test_index_revalidation_keeps_no_cache(spa: TestClient):
     again = spa.get("/", headers={"if-none-match": first.headers["etag"]})
     assert again.status_code == 304
     assert again.headers["cache-control"] == "no-cache"
+
+
+def test_unhashed_scripts_are_revalidated(spa: TestClient):
+    # cut-opener.js is a security fix (ADR-0004): a release must reach browsers.
+    r = spa.get("/cut-opener.js")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/javascript")
+    assert r.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("path", ["/cut-opener-old.js", "/sets/x.mjs"])
+def test_missing_scripts_are_404_not_index(spa: TestClient, path: str):
+    r = spa.get(path)
+    assert r.status_code == 404
+    assert "spa" not in r.text
 
 
 def test_hashed_assets_are_immutable(spa: TestClient):

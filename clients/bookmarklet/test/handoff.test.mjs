@@ -7,6 +7,7 @@ import { gunzipSync } from "node:zlib";
 
 import { SELECTORS } from "../src/extract.js";
 import {
+  COPY_TIMEOUT_MS,
   MAX_URL_CHARS,
   bytesToBase64Url,
   copyText,
@@ -16,7 +17,7 @@ import {
   ingestUrl,
   preopen,
 } from "../src/handoff.js";
-import { run } from "../src/main.js";
+import { SUPPRESSED_PROMPT_MS, run } from "../src/main.js";
 import { LOCATION, el, fakeEnv, row, tracklistPage } from "./fake-dom.mjs";
 
 function decode(payload) {
@@ -56,9 +57,10 @@ test("run opens the tab synchronously, before any await", async () => {
   const doc = JSON.parse(decode(tab.location.href.split("#tracklist=")[1]));
   assert.equal(doc.youtube_id, "SyntheticB2");
   assert.equal(doc.tracks.length, 4);
+  assert.ok(!events.includes("tab.close"), "the Ingest tab must stay open");
 });
 
-test("blocked popup falls back to clipboard + download and explains", async () => {
+test("blocked popup falls back to download + clipboard and explains", async () => {
   const { env, events } = fakeEnv({ blockPopup: true });
   env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
   const result = await run(env, "https://bt.example");
@@ -68,13 +70,90 @@ test("blocked popup falls back to clipboard + download and explains", async () =
   assert.ok(events.some((e) => e.includes("blocked the new tab") && e.includes("SyntheticB2.json")));
 });
 
-test("oversized payload falls back and points the tab at paste", async () => {
-  const { env, tab } = fakeEnv();
-  const noise = Array.from({ length: 5000 }, (_, i) => `${i}-${Math.random().toString(36)}`).join("");
-  const result = await deliver(env, tab, { youtube_id: "SyntheticB2", tracks: [], noise }, "https://bt.example");
-  assert.ok(noise.length > MAX_URL_CHARS);
+test("when no copy works, the alert still says the file was downloaded", async () => {
+  const { env, events } = fakeEnv({ blockPopup: true, clipboard: false, execCommand: false });
+  env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
+  const result = await run(env, "https://bt.example");
+  assert.deepEqual([result.method, result.reason, result.copied], ["fallback", "popup-blocked", false]);
+  const alerts = events.filter((e) => e.startsWith("alert:"));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /\.\nIt was downloaded as SyntheticB2\.json\. Drop the file on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
+  assert.doesNotMatch(alerts[0], /clipboard|[Pp]aste/);
+});
+
+test("oversized payload falls back, downloads and points the tab at paste", async () => {
+  const { env, tab, events } = fakeEnv();
+  const padding = noise(MAX_URL_CHARS + 60_000);
+  const result = await deliver(env, tab, { youtube_id: "SyntheticB2", tracks: [], padding }, "https://bt.example");
   assert.deepEqual([result.method, result.reason], ["fallback", "too-long"]);
+  assert.ok(events.includes("click:SyntheticB2.json"));
   assert.equal(tab.location.href, "https://bt.example/ingest#paste=too-long");
+  assert.ok(!events.includes("tab.close"), "a tab showing #paste must stay open");
+});
+
+test("a clipboard copy that never settles holds back neither the download nor the tab", async (t) => {
+  const saved = globalThis.CompressionStream;
+  t.after(() => { globalThis.CompressionStream = saved; });
+  delete globalThis.CompressionStream;
+  const { env, tab, events } = fakeEnv();
+  env.navigator = { clipboard: { writeText: () => new Promise(() => {}) } }; // a prompt left open
+  env.copyTimeoutMs = 20;
+  const pending = deliver(env, tab, DOC, "https://bt.example");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(events.includes("click:SyntheticB2.json"), "the download starts before the copy is answered");
+  const stuck = new Promise((_, reject) => setTimeout(() => reject(new Error("deliver() waited on the clipboard")), 1000).unref());
+  const result = await Promise.race([pending, stuck]);
+  assert.deepEqual([result.method, result.downloaded, result.copied], ["fallback", true, false]);
+  assert.equal(tab.location.href, "https://bt.example/ingest#paste=no-compression");
+});
+
+test("COPY_TIMEOUT_MS leaves time to answer a permission prompt", () => {
+  assert.ok(COPY_TIMEOUT_MS >= 2000 && COPY_TIMEOUT_MS <= 5000);
+});
+
+test("a failed download still copies, and the alert says only the clipboard has it", async () => {
+  const { env, events } = fakeEnv({ blockPopup: true });
+  env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
+  const realCreate = env.document.createElement;
+  env.document.createElement = (tag) => {
+    if (tag === "a") throw new Error("download broke");
+    return realCreate(tag);
+  };
+  const result = await run(env, "https://bt.example");
+  assert.deepEqual([result.method, result.downloaded, result.copied], ["fallback", false, true]);
+  const alerts = events.filter((e) => e.startsWith("alert:"));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /could not be downloaded, but it is on your clipboard\. Paste it on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
+  assert.doesNotMatch(alerts[0], /\.json/);
+});
+
+test("when nothing can be saved, the alert doesn't claim a download", async () => {
+  const { env, events } = fakeEnv({ blockPopup: true, clipboard: false, execCommand: false });
+  env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
+  const realCreate = env.document.createElement;
+  env.document.createElement = (tag) => {
+    if (tag === "a") throw new Error("download broke");
+    return realCreate(tag);
+  };
+  const result = await run(env, "https://bt.example");
+  assert.equal(result.method, "error");
+  const alerts = events.filter((e) => e.startsWith("alert:"));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /hand-off failed \(download broke\)\. The export could not be saved either/);
+  assert.doesNotMatch(alerts[0], /was downloaded/);
+});
+
+test("a tab that refuses navigation is closed, not left blank", async () => {
+  const { env, events } = fakeEnv();
+  const tab = {
+    closed: false,
+    location: { set href(_) { throw new Error("SecurityError"); } },
+    close() { events.push("tab.close"); this.closed = true; },
+  };
+  const result = await deliver(env, tab, { youtube_id: "SyntheticB2", tracks: [] }, "https://bt.example");
+  assert.deepEqual([result.method, result.reason], ["fallback", "tab-closed"]);
+  assert.ok(events.includes("click:SyntheticB2.json"));
+  assert.ok(events.includes("tab.close"));
 });
 
 const DOC = { youtube_id: "SyntheticB2", tracks: [] };
@@ -88,6 +167,7 @@ test("missing CompressionStream falls back with no-compression", async (t) => {
   assert.deepEqual([result.method, result.reason, result.copied], ["fallback", "no-compression", true]);
   assert.ok(events.includes("click:SyntheticB2.json"));
   assert.equal(tab.location.href, "https://bt.example/ingest#paste=no-compression");
+  assert.ok(!events.includes("tab.close"));
 });
 
 test("a tab closed before deliver starts is reported as tab-closed, not as success", async () => {
@@ -144,7 +224,7 @@ test("run never fails silently when the hand-off throws", async () => {
   const realCreate = env.document.createElement;
   let calls = 0;
   env.document.createElement = (tag) => {
-    if (++calls === 2) throw new Error("download broke"); // textarea ok, first download throws
+    if (++calls === 1) throw new Error("download broke"); // the fallback's download throws
     return realCreate(tag);
   };
   const result = await run(env, "https://bt.example");
@@ -209,13 +289,126 @@ test("several ids prompt, re-prompt on a bad answer, and accept a URL", async ()
   assert.equal(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).youtube_id, "SyntheticC3");
 });
 
+/** A clock that moves only while prompt() is open, as a real one would. */
+function promptTakes(env, ms) {
+  let clock = 1000;
+  env.now = () => clock;
+  const prompt = env.window.prompt;
+  env.window.prompt = (...args) => {
+    clock += ms;
+    return prompt(...args);
+  };
+}
+
 test("cancelling the prompt opens nothing", async () => {
   const { env, events } = fakeEnv();
   env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
     body: env.document.body, createElement: env.document.createElement,
   });
+  promptTakes(env, SUPPRESSED_PROMPT_MS); // the fastest cancel that still counts as a person
+  assert.equal(await run(env, "https://bt.example"), null);
+  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:")));
+});
+
+/**
+ * run() on a two-video page with its default clocks: performance.now as
+ * given, and a Date.now that moves dateMs while the prompt is open.
+ */
+async function promptWithClocks(t, { perf, dateMs, answer = null }) {
+  const realPerf = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  const realNow = Date.now;
+  t.after(() => { Object.defineProperty(globalThis, "performance", realPerf); Date.now = realNow; });
+  let wall = 1_000_000;
+  Date.now = () => wall;
+  Object.defineProperty(globalThis, "performance", { value: perf, configurable: true, writable: true });
+  const { env, events } = fakeEnv({ answers: answer === null ? [] : [answer] });
+  env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
+    body: env.document.body, createElement: env.document.createElement,
+  });
+  const prompt = env.window.prompt;
+  env.window.prompt = (...args) => { wall += dateMs; return prompt(...args); };
+  try {
+    const result = await run(env, "https://bt.example");
+    return { result, alerted: events.some((e) => e.startsWith("alert:")) };
+  } finally {
+    Date.now = realNow;
+    Object.defineProperty(globalThis, "performance", realPerf);
+  }
+}
+
+test("a real cancel is never read as suppressed, whatever the page did to performance", async (t) => {
+  const broken = {
+    missing: undefined,
+    empty: {},
+    throws: { now: () => { throw new Error("nope"); } },
+    nan: { now: () => NaN },
+    string: { now: () => "12" },
+    frozen: { now: () => 0 }, // says "fast"; the wall clock disagrees
+  };
+  for (const [name, perf] of Object.entries(broken)) {
+    const { result, alerted } = await promptWithClocks(t, { perf, dateMs: 400 });
+    assert.equal(result, null, name);
+    assert.ok(!alerted, `performance ${name}: a 400 ms cancel must not read as suppressed`);
+  }
+  // A page that froze Date.now: performance still sees the 200 ms.
+  let p = 5000;
+  const frozenWall = await promptWithClocks(t, { perf: { now: () => (p += 100) }, dateMs: 0 });
+  assert.ok(!frozenWall.alerted, "a frozen wall clock must not make a cancel look instant");
+  // No performance, and the wall clock went back a minute during the prompt.
+  const jumped = await promptWithClocks(t, { perf: undefined, dateMs: -60_000 });
+  assert.ok(!jumped.alerted, "a wall clock that went back must not read as fast");
+});
+
+test("a performance.now that breaks after the first reading never says fast", async (t) => {
+  let calls = 0;
+  const flaky = { now: () => { calls += 1; if (calls === 2) throw new Error("gone"); return calls === 1 ? 5000 : 0; } };
+  const { alerted } = await promptWithClocks(t, { perf: flaky, dateMs: 0 });
+  assert.ok(!alerted, "an unreadable clock can't vouch for an instant null");
+  let reads = 0;
+  const strings = { now: () => (++reads === 1 ? 5000 : "7") }; // a number, then strings
+  const later = await promptWithClocks(t, { perf: strings, dateMs: 0 });
+  assert.ok(!later.alerted, "a clock that stops returning numbers can't vouch either");
+});
+
+test("an instant null is read as suppressed when the clocks agree", async (t) => {
+  const cases = {
+    missing: undefined,
+    empty: {},
+    throws: { now: () => { throw new Error("nope"); } },
+    nan: { now: () => NaN },
+    string: { now: () => "12" },
+    working: { now: () => 5000 },
+  };
+  for (const [name, perf] of Object.entries(cases)) {
+    const { alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
+    assert.ok(alerted, `performance ${name}: an instant null should be explained`);
+  }
+});
+
+test("a wall clock that jumps back can't fake a fast null", async (t) => {
+  let p = 5000;
+  const { alerted } = await promptWithClocks(t, { perf: { now: () => (p += 200) }, dateMs: -60_000 });
+  assert.ok(!alerted, "performance says 200 ms: a cancel, even though Date.now went back a minute");
+});
+
+test("an answered prompt opens the tab with any performance", async (t) => {
+  for (const perf of [undefined, {}, { now: () => { throw new Error("nope"); } }]) {
+    const { result } = await promptWithClocks(t, { perf, dateMs: 300, answer: "SyntheticC3" });
+    assert.equal(result.method, "open");
+  }
+});
+
+test("a suppressed prompt says why nothing happened", async () => {
+  const { env, events } = fakeEnv();
+  env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
+    body: env.document.body, createElement: env.document.createElement,
+  });
+  promptTakes(env, SUPPRESSED_PROMPT_MS - 1); // null came back at once
   assert.equal(await run(env, "https://bt.example"), null);
   assert.ok(!events.some((e) => e.startsWith("open:")));
+  const alerts = events.filter((e) => e.startsWith("alert:"));
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /blocking dialogs on this page.*new tab/);
 });
 
 test("wrong page alerts and opens nothing", async () => {
@@ -272,16 +465,16 @@ function baseForLength(payload, length) {
   return stem + "x".repeat(pad);
 }
 
-test("a link of exactly 32000 characters opens; one more falls back as too-long", async () => {
-  assert.equal(MAX_URL_CHARS, 32000);
+test("a link of exactly MAX_URL_CHARS characters opens; one more falls back as too-long", async () => {
+  assert.equal(MAX_URL_CHARS, 200_000); // the largest hand-off verified end to end (ADR-0004 spike)
   const doc = { youtube_id: "SyntheticB2", tracks: [], noise: noise(20000) };
   const payload = await encodePayload(JSON.stringify(doc));
 
   const atLimit = fakeEnv();
-  const base = baseForLength(payload, 32000);
+  const base = baseForLength(payload, MAX_URL_CHARS);
   const ok = await deliver(atLimit.env, atLimit.tab, doc, base);
   assert.equal(ok.method, "open");
-  assert.equal(ok.url.length, 32000);
+  assert.equal(ok.url.length, MAX_URL_CHARS);
   assert.equal(atLimit.tab.location.href, ok.url);
 
   const over = fakeEnv();
@@ -293,7 +486,7 @@ test("a link of exactly 32000 characters opens; one more falls back as too-long"
 test("run explains a too-long export in its alert", async () => {
   const { env, tab, events } = fakeEnv();
   const rows = Array.from({ length: 400 }, (_, i) =>
-    row(SELECTORS, { number: String(i + 1), name: `Synthetic Artist ${i} - ${noise(90, i + 1)}`, cue: `${i}:00` }),
+    row(SELECTORS, { number: String(i + 1), name: `Synthetic Artist ${i} - ${noise(700, i + 1)}`, cue: `${i}:00` }),
   );
   const page = el({
     children: {
@@ -306,8 +499,9 @@ test("run explains a too-long export in its alert", async () => {
   const result = await run(env, "https://bt.example");
   assert.deepEqual([result.method, result.reason], ["fallback", "too-long"]);
   assert.equal(tab.location.href, "https://bt.example/ingest#paste=too-long");
+  assert.ok(!events.includes("tab.close"));
   const alerts = events.filter((e) => e.startsWith("alert:"));
   assert.equal(alerts.length, 1);
   assert.match(alerts[0], /exported 400 rows \(0 w\/, 0 without timestamp\), but the export is too large for a link\./);
-  assert.match(alerts[0], /on your clipboard, and it was downloaded as SyntheticB2\.json/);
+  assert.match(alerts[0], /on your clipboard, and it was downloaded as SyntheticB2\.json\. Paste it, or drop the file, on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
 });

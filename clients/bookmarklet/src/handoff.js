@@ -14,11 +14,20 @@
  * Popup blockers only allow window.open during the click's user activation,
  * and compression is async. So preopen() must run synchronously, before any
  * await; deliver() navigates the pre-opened tab once the payload is ready, or
- * falls back to clipboard + file download and says why. (ADR-0004)
+ * falls back to a file download, then a best-effort clipboard copy, and says
+ * why. (ADR-0004)
  */
 
-/** Conservative cross-browser budget for the whole ingest URL; the Phase 0 spike measures it. */
-export var MAX_URL_CHARS = 32000;
+/**
+ * Budget for the whole ingest URL: the largest hand-off the Phase 0 spike
+ * (ADR-0004) verified end to end through the bookmarklet, in Chrome 158,
+ * Safari 27.2 and Firefox 161 (about 203 000 characters arrived intact).
+ * The engines' own limits are far higher (Firefox about 1 046 600, Chrome and
+ * Safari about 2 093 000), but a URL over the limit fails without any error
+ * the bookmarklet can see, so the budget stays at what was proven. A typical
+ * export is under 2 000 characters.
+ */
+export var MAX_URL_CHARS = 200000;
 
 export function bytesToBase64Url(bytes) {
   var bin = "";
@@ -83,6 +92,27 @@ export function preopen(win) {
   }
 }
 
+/**
+ * How long the fallback waits for the clipboard. Chrome can hold the copy on
+ * a permission prompt the user never answers; the alert and the tab must not
+ * wait for it. The file is already downloading by then.
+ */
+export var COPY_TIMEOUT_MS = 3000;
+
+/** copyText, but false once ms have passed without an answer. */
+function copyWithin(env, value, ms) {
+  var timer;
+  var late = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      resolve(false);
+    }, ms);
+  });
+  return Promise.race([copyText(env, value), late]).then(function (copied) {
+    clearTimeout(timer);
+    return copied;
+  });
+}
+
 export async function copyText(env, value) {
   try {
     await env.navigator.clipboard.writeText(value);
@@ -123,7 +153,9 @@ export function download(env, value, filename) {
 
 /**
  * Navigate the pre-opened tab to the Ingest screen, or fall back.
- * Resolves to {method: "open"|"fallback", reason?, copied?, url?}. reason is
+ * Resolves to {method: "open"|"fallback", reason?, downloaded?, copied?, url?},
+ * and rejects only when the export could be neither downloaded nor copied.
+ * reason is
  * "popup-blocked" (window.open returned nothing), "tab-closed" (the tab was
  * closed or stopped accepting navigation), "no-compression" or "too-long".
  */
@@ -151,9 +183,18 @@ export async function deliver(env, tab, doc, base) {
     reason = "tab-closed"; // closed while we were compressing
   }
   var json = JSON.stringify(doc, null, 2) + "\n";
-  var copied = await copyText(env, json);
-  download(env, json, doc.youtube_id + ".json");
-  // Still open the Ingest screen so the user can paste or drop the file there.
-  navigate(tab, ingestUrl(base, null, reason));
-  return { method: "fallback", reason: reason, copied: copied };
+  // The download first: it is the fallback that works everywhere, while the
+  // copy is best effort and may wait on a permission prompt that never ends.
+  var failure = null;
+  try {
+    download(env, json, doc.youtube_id + ".json");
+  } catch (e) {
+    failure = e; // the copy may still save the export
+  }
+  var copied = await copyWithin(env, json, env.copyTimeoutMs || COPY_TIMEOUT_MS);
+  if (failure && !copied) throw failure; // nothing saved: run() reports the error
+  // Still open the Ingest screen so the user can paste or drop the file there;
+  // a tab that won't take it is closed rather than left blank.
+  if (!navigate(tab, ingestUrl(base, null, reason))) closeTab(tab);
+  return { method: "fallback", reason: reason, downloaded: !failure, copied: copied };
 }

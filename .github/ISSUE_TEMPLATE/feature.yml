@@ -3,7 +3,7 @@
 name: Feature request
 description: Suggest an improvement to Boardtape itself.
 type: Feature
-labels: [enhancement, triage]
+labels: [triage]
 body:
   - type: textarea
     id: problem

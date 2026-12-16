@@ -1,0 +1,251 @@
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# Phase 1 implementation plan (v0.1)
+
+- **Status:** draft (2026-12-15). Owner and approver: the engineering lead ([planning process](../process.md#4-delivery)).
+- **Baseline:** `main` at `ad64e44`.
+- **Implements:** [PRD-0001](../prd/0001-phase1-v0.1.md), revision 2. Requirement IDs such as `ING-6` refer to it.
+- **Constrained by:** the accepted ADRs in [`docs/adr/`](../adr/), and ADR-0007 to ADR-0022 once decided.
+
+This plan orders the Phase 1 work into nine milestones. Each milestone lists its work packages, the files they touch, the requirements they satisfy and how to verify them. A work package is sized to be one pull request, or a short stack of them.
+
+This first draft was written alongside the PRD, to show that the requirements can be ordered and built. It belongs to engineering from here. File, module and table names for code that does not exist yet are suggestions, and so is the technical approach in each work package: engineering may change any of them, and records the significant choices as ADRs. What binds is the requirement IDs each milestone must satisfy and the fact that each has a check.
+
+## How the work is organised
+
+**Rules for every pull request**
+
+1. `main` stays releasable: every merge passes the CI lint, test, migrations, web, clients, package and docker jobs.
+2. No test contacts YouTube or 1001tracklists. Pipeline tests use the fake source plugin from M3.
+3. A pull request that adds a route adds its `authorize()` call, its API test and its OpenAPI entry in the same change.
+4. A pull request that changes user-visible behaviour adds a line under *Unreleased* in `CHANGELOG.md`.
+5. A requirement is done when its automated test exists and passes, not when the code is written.
+
+**Tracks.** From M2 onward, three tracks can run in parallel with little overlap in files:
+
+| Track | Owns |
+|---|---|
+| **Core** | `packages/sdk`, `packages/server/src/boardtape/{db,jobs,pipeline,auth,secrets}` |
+| **Plugins** | `packages/server/src/boardtape/builtin/*`, `renditions`, `storage`, `chapters` |
+| **Web** | `web/`, `clients/bookmarklet`, the browser end-to-end tests |
+
+API routes belong to the track whose feature they expose; the Web track consumes them through the generated client only.
+
+**Order and dependencies**
+
+```mermaid
+flowchart LR
+    M0["M0 Decisions<br/>and hygiene"] --> M1["M1 Foundations"]
+    M1 --> M2["M2 Accounts<br/>and shell"]
+    M1 --> M3["M3 Jobs"]
+    M2 --> M4["M4 First<br/>vertical slice"]
+    M3 --> M4
+    M4 --> M5["M5 Tracklists<br/>and chapters"]
+    M4 --> M6["M6 Delivery<br/>and upkeep"]
+    M5 --> M7["M7 Settings and<br/>diagnostics"]
+    M6 --> M7
+    M7 --> M8["M8 Hardening<br/>and release"]
+```
+
+M2 and M3 run in parallel. So do M5 and M6. M4 is the first point at which the product does something for a user, and the first alpha worth publishing after `0.1.0a1`.
+
+**Pre-releases**
+
+| Tag | After | Contents |
+|---|---|---|
+| `0.1.0a2` | M4 | A pasted URL becomes a published file. |
+| `0.1.0a3` | M6 | Tracklists, players, subscriptions, import. |
+| `0.1.0b1` | M7 | Feature complete, and the first build of the Home Assistant app offered to testers. Schema 0001 is frozen from here. |
+| `0.1.0rc1` | M8 checks pass | Release candidate. |
+| `0.1.0` | exit criteria met | First stable release; `:latest` starts to exist. |
+
+## M0. Decisions and hygiene
+
+**Goal.** Nothing below is built on an undecided interface, and the repository's own documents agree with each other.
+
+| # | Work package | Files | Verify |
+|---|---|---|---|
+| 0.1 | Decide ADR-0007 to ADR-0022. Each carries a recommendation, which is the default outcome; PRD section 6.1 lists the requirements to revisit if one is decided otherwise. The ADRs with an SDK or schema deadline come first: 0007 to 0009, 0011 to 0013, 0015, 0017 to 0019. | `docs/adr/0007-*.md` to `docs/adr/0022-*.md` | Each has a dated *Decision* and a status of accepted or rejected. |
+| 0.2 | Approve PRD-0001 revision 2, including decisions PD-1 to PD-14, and answer its open questions. | `docs/prd/0001-phase1-v0.1.md` | Status reads accepted; section 14 is empty or each question has an answer. |
+| 0.3 | Run the Music Assistant spike and record its outcome. Launch depends on it (PRD PD-1), so it runs before any other spike. Besides the scoped rescan, record what Music Assistant shows for a published set: its tags, its artwork, and whether its chapters are visible or seekable, and whether that depends on the kind of content the library folder is set to. | `docs/adr/0001-architecture.md`, `docs/README.md` | The spike table shows an outcome. Resolves PLY-5; if chapters are invisible in Music Assistant, the product owner decides whether that matters for launch. |
+| 0.4 | Fix `_database_failure` for a driver error with an empty message. | `packages/server/src/boardtape/cli/__init__.py` (line 141), `packages/server/tests/test_cli.py` | A new test with an empty-message driver error gets a one-line error and exit code 1. |
+| 0.5 | Turn an out-of-range `start_ms` into a `PlanError`, and bound `EntryTime.start_ms`. | `packages/server/src/boardtape/chapters/planner.py` (line 77), `packages/sdk/src/boardtape_sdk/models.py`, `packages/server/tests/test_chapters_robustness.py` | A new test with `start_ms = 10**400` gets `PlanError`, not `OverflowError`. |
+| 0.6 | Bring the remaining documents into agreement with the code: say in the README that plugin quarantine arrives with the registry's wiring; document `web.dist`, `server.forwarded_allow_ips`, `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`; correct ADR-0004's "2 MB" to 2 MiB; add `ffmpeg-source` to ADR-0001's release table; fix the stale idna comment. | `README.md`, `docs/adr/0001-architecture.md`, `docs/adr/0004-bookmarklet-handoff.md`, `packages/server/src/boardtape/config/settings.py` | `uv run reuse lint` passes; every relative link resolves. |
+| 0.7 | Give both packages a `.dev` version between releases, as `docs/releasing.md` describes, or correct that document. | `packages/*/pyproject.toml`, `uv.lock`, `docs/releasing.md` | `python3 scripts/check_pins.py` passes. |
+| 0.8 | Spike: serving inside Home Assistant. On a real Home Assistant OS install, run a test app that serves a page and a live event stream under the Ingress path; record what the app receives (path, headers, user identity), how framing and cookies behave, and whether a top-level link from another site, such as the bookmarklet's, can reach a page inside Home Assistant with its fragment intact. | `docs/spikes/2026-12-home-assistant-ingress.md` (new) | A report with the question, method, pass criteria and outcome, per the [planning process](../process.md#3-technical-decisions). Resolves the approach for HA-7, HA-8 and HA-11. |
+| 0.9 | ADR: serving Boardtape inside Home Assistant. Decides the path prefix, which origin may frame the UI and how a standalone install stays unframeable, how Home Assistant's sign-in is trusted and from where, and how the bookmarklet reaches Ingest. Supersedes the conflicting parts of ADR-0004 and the framing rule in `SECURITY.md`. Needs the product owner's approval as well ([escalation rule](../process.md#escalation)). | `docs/adr/0023-*.md` (new) | Accepted before M1's work package 1.8 starts. |
+
+**Exit.** The PRD is accepted, the Music Assistant and Home Assistant spikes have outcomes, ADR-0023 is accepted, and the ADRs with an SDK or schema deadline are decided. Work packages 0.4 to 0.7 do not wait for the rest and can merge at once.
+
+## M1. Foundations
+
+**Goal.** The SDK surface and the database schema that everything else is written against.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 1.1 | Apply the SDK decisions: open strings for stored values (ADR-0007); milliseconds and `None` for absent values; the `StorageDriver` additions (`trash`, `restore`, reserved range read) and its stated semantics; the job-context changes (sync `progress`, `emit_warning` with a message, one home for secrets, per-instance rate limit); the `SourcePlugin` changes; curated top-level exports; error subclasses with fixed codes; the capability vocabulary. | `packages/sdk/src/boardtape_sdk/**`, `packages/sdk/tests/**` | ADR-0007 to ADR-0009, ADR-0011 to ADR-0013 | `uv run pytest packages/sdk`; `uv run pyright`. |
+| 1.2 | Contract suites for sources, setlist providers and players, beside the existing storage one, and a fake of each kind. The fake source yields items, metadata and a small generated `.m4a` with no network. | `packages/sdk/src/boardtape_sdk/testing/**` | PRD 11.1 | Each fake passes its own contract suite. |
+| 1.3 | One core exception base with `code` and `retryable`; a UTC column type; the simplified migration target (ADR-0017, ADR-0006 *Simplifications*). | `packages/server/src/boardtape/errors.py` (new), `db/types.py` (new), `db/migrate.py` | ADR-0006, *Before schema 0001* | `uv run pytest packages/server/tests/test_engine.py packages/server/tests/test_migrations.py`. |
+| 1.4 | Schema 0001 as one migration. Tables from ADR-0003 (`users`, `libraries`, `library_members`, `invitations`, `api_keys`, `audit_log`) and ADR-0002 (`jobs`, `schedules`), plus `sessions`, `plugin_instances`, `secrets`, `subscriptions`, `performances`, `recordings`, `tracklists`, `publications`, `publication_files`, `job_logs` and `deliveries`. Every library-scoped row carries `library_id`; every user-created row carries `created_by`. | `packages/server/src/boardtape/db/models.py`, `db/alembic/versions/0001_*.py`, `docs/database.md` | ADR-0003; LIB-1, SET-1, PIPE-1, REC-7 | CI's migration round trip on SQLite and PostgreSQL; `boardtape migrate --check` finds no drift. |
+| 1.5 | Move tool paths and the working directory into settings; rename the Compose-only variables to a prefix the server never reads; create database files and backups with a private mode. | `config/settings.py`, `media/probe.py`, `deploy/compose/*`, `scripts/check_pins.py`, `README.md` | SEC-9, PERF-5 | `uv run pytest packages/server/tests/test_settings.py`; the docker smoke test. |
+| 1.6 | Call plugin discovery from the application factory, hold the result on application state, and stop registering plugins that do nothing. | `api/app.py`, `plugins/registry.py`, `builtin/_skeleton.py`, `packages/server/pyproject.toml` | CFG-4 | A test installs a plugin whose import raises: the application still starts and lists it as failed to load. |
+| 1.7 | Startup migration on SQLite with a kept backup; refusal on PostgreSQL when behind; `migrate --down` refuses a full reset. | `cli/__init__.py`, `db/migrate.py`, `packages/server/tests/test_cli.py`, `.github/workflows/ci.yml` | CLI-2, CLI-3 | New CLI tests; the CI migrations job uses a test-only reset in place of `--down base`. |
+| 1.8 | Serve the API and the UI correctly under a path prefix, and apply the framing rule, as ADR-0023 decides. Doing this before any screen exists means every screen is built prefix-aware. | `api/app.py`, `api/ui.py`, `api/security.py`, `web/vite.config.ts`, `web/src/**` | SEC-1, HA-7 | Tests serve the placeholder UI and the API under a prefix and at the root; a standalone install still refuses framing. |
+
+**Schema policy.** Until `0.1.0b1`, later milestones may add migration revisions. Before `0.1.0b1` they are squashed into 0001, so that the first migration a real user runs is the one they keep. Alphas say in their release notes that their databases are not upgradable.
+
+**Exit.** `boardtape-sdk` builds with the new surface, every table exists, the server starts with plugins discovered, and nothing user-visible has changed yet.
+
+## M2. Accounts and the application shell
+
+**Goal.** A person can set up an instance, sign in and see four empty screens. Runs in parallel with M3.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 2.1 | Password hashing, server-side sessions, the session cookie, sign-in throttling. | `auth/passwords.py`, `auth/sessions.py`, `auth/throttle.py` (new) | AUTH-1 to AUTH-5 | Unit tests for each rule, including cookie flags over HTTP and HTTPS. |
+| 2.2 | `authorize(actor, action, resource)`, the actor dependency, and the test that enumerates routes. | `auth/authorize.py`, `api/deps.py` (new), `packages/server/tests/test_authz_coverage.py` (new) | AUTH-6, SEC-3 | The enumeration test fails when a route is added without a check. |
+| 2.3 | The setup token, the setup routes and their host rule; the closed state. | `auth/setup.py`, `api/v1/setup.py` (new) | SETUP-1 to SETUP-5 | API tests: wrong, missing and reused token; five failures; non-loopback host; setup routes answer `404` afterwards. |
+| 2.4 | Sign-in, sign-out, change password, end other sessions; API keys; the audit log writer and its read route. | `api/v1/auth.py`, `auth/keys.py`, `auth/audit.py` (new) | AUTH-5, AUTH-7 to AUTH-9 | API tests; the secrets-in-output test of SEC-7 starts here and grows with each milestone. |
+| 2.5 | `create-admin` and `reset-password`. | `cli/__init__.py`, `packages/server/tests/test_cli.py` | CLI-1, CLI-4, CLI-5, CLI-8 | CLI tests with a prompt and with `--password-stdin`. |
+| 2.6 | The generated API client and its freshness check; the OpenAPI diff job. | `web/src/api/**`, `web/package.json`, `.github/workflows/ci.yml` | API-1, API-2 | CI fails on a schema change without a regenerated client. |
+| 2.7 | The shell: routing with one URL per screen, navigation, the theme choice, the sign-in and setup pages, the not-found page, an error boundary, and the shared components (table that stacks, form field with error, confirm dialog, status badge). | `web/src/**` | UI-1 to UI-8, PD-2, SEC-1, SEC-2, SEC-6 | `pnpm --dir web test`; an automated accessibility scan of each page. |
+| 2.8 | The browser end-to-end harness, with the first test: fresh instance to signed-in empty Archive. | `e2e/**` (new), `.github/workflows/ci.yml` | S1 | The job runs in CI against the built UI and a temporary data directory. |
+| 2.9 | Error shapes with stable codes; cursor paging helpers. | `api/errors.py`, `api/paging.py` (new) | API-3, API-4 | API tests. |
+| 2.10 | Accept Home Assistant's sign-in for requests that really come through Home Assistant, as ADR-0023 decides, and refuse a forged one. | `auth/home_assistant.py` (new) | HA-8, HA-9, PD-11, PD-12 | Tests with requests from the trusted address and from elsewhere, with and without the identity headers. |
+
+**Exit.** S1 passes in CI.
+
+## M3. Jobs
+
+**Goal.** Durable background work that the UI can watch. Runs in parallel with M2.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 3.1 | The `JobBackend` protocol and its database implementation: enqueue with a dedupe key and dependencies, lease, heartbeat, progress, complete, fail, cancel. Every write is fenced as ADR-0002 specifies. | `jobs/backend.py`, `jobs/db_backend.py` (new) | REL-1, PIPE-3 | The fence cases from `scripts/spikes/sqlite_leasing.py`, ported to tests, on SQLite and PostgreSQL. |
+| 3.2 | The worker: concurrency limits, the job context, coalesced progress, retry with backoff, permanent against transient failure, shutdown with a grace period. | `jobs/worker.py`, `jobs/context.py` (new) | REL-2, REL-3, PERF-2 | Tests with a fake clock; a killed-worker test reclaims the job once. |
+| 3.3 | In-process events and the SSE route. A stream holds no database connection. | `jobs/events.py`, `api/v1/events.py` (new) | ACT-4, PERF-1 | A test opens more streams than the pool has connections and still reads the API. |
+| 3.4 | The scheduler tick over `schedules`, with one catch-up run after downtime. | `jobs/scheduler.py` (new) | SUB-1, SUB-6 | Tests with a fake clock across a simulated outage. |
+| 3.5 | Job routes: list, detail, log, retry, cancel. Redaction on write to the job log. Retention. | `api/v1/jobs.py`, `jobs/redact.py` (new) | ACT-1 to ACT-3, ACT-6, ACT-7, SEC-7 | API tests; the secrets-in-output test covers job logs. |
+| 3.6 | Run the worker and the scheduler inside `serve`; report both in health. | `cli/__init__.py`, `api/app.py`, `api/v1/system.py` | OPS-3 | The docker smoke test checks the richer health body. |
+| 3.7 | The Activity screen: list, filters, detail, live updates, the stale-stream state, retry and cancel. | `web/src/routes/activity/**` | ACT-1 to ACT-8 | Component tests for reconnect and snapshot refresh; an end-to-end test with a fake job. |
+
+**Exit.** A fake job can be queued, watched live in Activity, cancelled, failed and retried, and survives a restart.
+
+## M4. First vertical slice: URL to published file
+
+**Goal.** Success criterion S2. Needs M2 and M3.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 4.1 | The local storage driver over the atomic helpers, with the library marker, case-folded conflict detection, trash and restore. | `builtin/storage_local/__init__.py`, `storage/atomic.py` | PUB-2, PUB-8, PUB-9, LIB-3 | The SDK storage contract suite passes for the driver. |
+| 4.2 | Secrets at rest and plugin instances: create, configure, validate, health. | `secrets/` (new), `plugins/instances.py` (new), `api/v1/plugins.py` (new) | CFG-3, CFG-5, CFG-6 | API tests; a secret value never appears in any response. |
+| 4.3 | Libraries: model, routes, layout templates with a path preview, the genre setting. | `api/v1/libraries.py` (new), `pipeline/layout.py` (new) | LIB-1, LIB-2, LIB-4, LIB-5, PUB-6, PUB-7 | Tests for the template fields, sanitising and collisions. |
+| 4.4 | The yt-dlp runner: process group, minimal environment, marker parsing, the four rules of ADR-0005, scrubbing, redaction, the stereo format chain, the disk-space check. | `builtin/source_youtube/runner.py` (new), `builtin/source_youtube/__init__.py`, `argv.py` | SRC-1 to SRC-4, SRC-6, SRC-7, PUB-11, PERF-6 | Tests drive the runner with a stand-in executable that replays the recorded fixtures, and cancel it mid-run. |
+| 4.5 | The pipeline jobs: ingest, download, probe, plan, render, publish. Baseline tags move into the core. | `pipeline/**` (new), `renditions/**` | PIPE-1 to PIPE-5, PUB-1 to PUB-5, SEC-8 | End to end with the fake source into a temporary library; the fault tests of S4 kill the server at each step. |
+| 4.6 | The staging sweep at startup and on a timer. | `storage/atomic.py`, `pipeline/sweep.py` (new) | PUB-10 | A test leaves staging files for a dead job and for a live one; only the first set goes. |
+| 4.7 | Ingest routes and the URL half of the Ingest screen. | `api/v1/ingest.py` (new), `web/src/routes/ingest/**` | ING-1 to ING-5, ING-12, ING-13, API-5 | The S2 end-to-end test. |
+| 4.8 | The Archive list and a read-only performance page. | `api/v1/performances.py` (new), `web/src/routes/archive/**` | ARC-1 to ARC-3, ARC-5, ARC-6 | A list test with 5,000 seeded performances. |
+| 4.9 | The first library in the setup wizard. | `api/v1/setup.py`, `web/src/routes/setup/**` | SETUP-5 | The S1 test extends to create a library. |
+
+**Exit.** S2 and S4 pass in CI. Tag `0.1.0a2`. One manual real-YouTube download on each architecture confirms the runner outside CI.
+
+## M5. Tracklists and chapters
+
+**Goal.** Success criterion S3. Needs M4; runs in parallel with M6.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 5.1 | A source-neutral tracklist schema beside `superset.tracklist/1`, in the parser and the bookmarklet extractor. | `builtin/setlist_1001tl/parser.py`, `clients/bookmarklet/src/extract.js`, the shared fixture | ING-9 | The shared-fixture tests on both sides. |
+| 5.2 | Tracklist storage, the active-tracklist rule, and the import job that can wait on a download. | `pipeline/tracklists.py` (new), `api/v1/tracklists.py` (new) | SET-1, SET-2, SET-7, PD-5, PD-6 | Tests for each ordering of tracklist and recording arrival. |
+| 5.3 | The YouTube chapters and description-timestamp provider, fed from stored metadata. | `builtin/setlist_youtube/__init__.py` | SET-3 | The setlist contract suite; no network call in the test. |
+| 5.4 | The manual provider: JSON and CUE. | `builtin/setlist_manual/__init__.py` | ING-14 | The setlist contract suite; a round trip through the CUE renderer. |
+| 5.5 | The tracklist half of Ingest: the fragment hand-off, the fallback reasons, file drop and paste, the preview, picking a recording, refusal messages, a draft that survives sign-in. | `web/src/routes/ingest/**`, `web/src/lib/handoff.ts` (new) | ING-6 to ING-11, ING-13 | Unit tests for bounded inflation and fragment clearing; end-to-end tests for the primary route and each `#paste=` reason. |
+| 5.6 | The tracklist submission route with its own body limit. | `api/v1/ingest.py`, `api/app.py` | ING-11, SEC-4 | A 2 MiB document is accepted; a larger one gets `413`; the global limit still applies elsewhere. |
+| 5.7 | The chapter editor and the plan preview. | `api/v1/performances.py`, `web/src/routes/archive/editor/**` | SET-4 to SET-8 | Component tests for each validation rule; the S3 end-to-end test. |
+| 5.8 | Metadata editing and artwork replacement. | `api/v1/performances.py`, `web/src/routes/archive/**` | PUB-3, PUB-5, ARC-4 | A republish after an edit rewrites only the changed files. |
+
+**Exit.** S3 passes in CI.
+
+## M6. Delivery and upkeep
+
+**Goal.** Players are told, subscriptions run, existing files come in, and the library can be checked and repaired. Needs M4; runs in parallel with M5.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 6.1 | The notify job: batching, debounce, retry, a status of its own. | `pipeline/notify.py` (new) | PLY-1, PLY-2, PIPE-2 | A burst of publications causes one notification; a failing player leaves publications published. |
+| 6.2 | The webhook player: signed JSON, then templated requests. | `builtin/player_webhook/__init__.py`, `README.md` | PLY-3, PLY-4, PLY-7, SEC-5 | The player contract suite; signature and replay tests against a test receiver. |
+| 6.3 | The Music Assistant player, per the outcome of work package 0.3, including finding a Music Assistant that runs as a Home Assistant app. | `builtin/player_music_assistant/__init__.py`, the Home Assistant documentation page | PLY-5, PLY-6, PLY-8 | The player contract suite against a recorded exchange; a manual check against a real Music Assistant. |
+| 6.4 | Subscriptions: model, routes, the discovery job with a stored cursor, the backfill choice, the screen section. | `pipeline/subscriptions.py` (new), `api/v1/subscriptions.py` (new), `web/src/routes/settings/sources/**` | SUB-1 to SUB-7, ING-4 | Tests with the fake source across several runs. |
+| 6.5 | Reconciliation: the check job, the report, republish as repair, confirmation before overwriting an outside change. | `pipeline/reconcile.py` (new), `api/v1/performances.py`, `web/src/routes/archive/**` | REC-1 to REC-6, REC-9 | Tests that remove, alter and add files in a temporary library. |
+| 6.6 | Delete to trash, restore, purge after retention. | `pipeline/trash.py` (new), `api/v1/performances.py` | REC-7, REC-8 | Tests; players receive the removal. |
+| 6.7 | Local import: the job, the `import-dir` command, the scan in Ingest. | `pipeline/import_dir.py` (new), `cli/__init__.py`, `builtin/storage_local/detect.py` | IMP-1 to IMP-5, CLI-6, ING-15 | CLI tests in a native directory; the same files through a mount in the Compose smoke test. |
+| 6.8 | Moving files after a layout change. | `pipeline/relayout.py` (new) | PUB-12 | Players receive the old and the new paths. |
+
+**Exit.** The Compose smoke test runs fake source to published files to a received, correctly signed webhook. Tag `0.1.0a3`.
+
+## M7. Settings and diagnostics
+
+**Goal.** Feature complete. Needs M5 and M6.
+
+| # | Work package | Files | Requirements | Verify |
+|---|---|---|---|---|
+| 7.1 | The Settings screen's sections, with forms generated from plugin configuration models and write-only secret fields. | `web/src/routes/settings/**`, `api/v1/settings.py` (new) | CFG-1 to CFG-6, CFG-11 | Component tests; a secret never reaches the page. |
+| 7.2 | The diagnostics report, in the API, the screen and `doctor`. | `diagnostics/` (new), `api/v1/system.py`, `cli/__init__.py` | CFG-10, CLI-7 | The same report from all three; the redaction test covers it. |
+| 7.3 | The YouTube section: effective versions, sidecar reachability and version match, cookies with the notice, proxy, `extra_args` errors. | `builtin/source_youtube/**`, `web/src/routes/settings/sources/**` | CFG-8, CFG-9, SRC-3, SRC-5 | Tests against a stand-in sidecar with matching, minor-mismatched and major-mismatched versions. |
+| 7.4 | *Update yt-dlp now*. | `builtin/source_youtube/override.py` (new) | SRC-8 | Tests with a local package index: self-test failure, not newer, superseded by a newer image. |
+| 7.5 | The bookmarklet generator, sharing the build script's validation. | `api/v1/bookmarklet.py` (new), `clients/bookmarklet/build.mjs`, `web/src/routes/settings/bookmarklet/**` | CFG-7 | The generated link equals the build script's output for the same origin. |
+| 7.6 | The security section: password, sessions, API keys, the audit log. | `web/src/routes/settings/security/**` | AUTH-5, AUTH-7, AUTH-9 | End-to-end tests. |
+| 7.7 | Structured logs and the JSON option. | `logging.py` (new), `config/settings.py` | OPS-2 | A test parses every line of a full pipeline run. |
+| 7.8 | Squash the migrations into 0001. | `db/alembic/versions/**` | M1 schema policy | The migration round trip; `migrate --check`. |
+| 7.9 | Create the Home Assistant app repository (PD-14) with its own branch ruleset, as `docs/process.md` requires for a new repository, and an `AGENTS.md` that points back to this repository's. Package the app there: its configuration pointing at the published image, the shared media folder, data in Home Assistant backups, updates, the PO-token sidecar, and the documentation page. | a new repository in the Boardtape organisation; the name is engineering's choice (for example `home-assistant-app`) | HA-1 to HA-6, HA-10, OPS-1, DOC-1 | An install from that repository on Home Assistant OS passes S6 with a stand-in source. |
+| 7.10 | The bookmarklet route through Home Assistant, or its explained fallback, per ADR-0023. | `clients/bookmarklet/**`, `web/src/routes/ingest/**`, `web/src/routes/settings/bookmarklet/**` | HA-11, HA-12, CFG-7 | Browser checks for the route chosen; the generator refuses a per-session address. |
+
+**Exit.** Every **Must** in the PRD has its test. Tag `0.1.0b1`. The schema is frozen.
+
+## M8. Hardening and release
+
+**Goal.** The exit criteria of PRD section 11.3.
+
+| # | Work package | Verify |
+|---|---|---|
+| 8.1 | Finish the end-to-end tests: the main failure paths of each screen, at 360 pixels wide and at desktop width, in the three browser engines. | The CI job passes on all three. |
+| 8.2 | The eight manual release checks of PRD section 11.2, including the Home Assistant install with a real Music Assistant, with results recorded in the release notes or the document each belongs to. | Each check has a dated result. |
+| 8.3 | Measure PERF-3 and PERF-4 on a Raspberry Pi 5 and confirm or revise them in the PRD. | The figures are recorded. |
+| 8.4 | Documentation: the README's install, first-run, bookmarklet, subscription, player, backup and upgrade sections; its status block, feature list and diagram; `SECURITY.md`; the troubleshooting page; the changelog. | DOC-1 to DOC-4, SEC-10, OPS-1, OPS-4 to OPS-6. A person outside the project completes an install from the README alone. |
+| 8.5 | Make the OpenAPI diff blocking. Add a coverage report to CI and set its floor at the figure measured at `0.1.0b1`. | API-2. CI fails on a breaking change and on a coverage drop. |
+| 8.6 | Remove any dependency still declared and unused, and bring `THIRD_PARTY_LICENSES.md` into line. | `uv lock --check`; `uv run reuse lint`. |
+| 8.7 | Release candidates, then `0.1.0`, following `docs/releasing.md`. | The release workflow is green; `:latest` points at `0.1.0`. |
+
+## Requirement coverage
+
+Each requirement group and the milestone that completes it:
+
+| Group | Milestone | Group | Milestone |
+|---|---|---|---|
+| SETUP, AUTH | M2 (the settings pages in M7) | REC | M6 |
+| LIB | M4 | PLY | M6 |
+| ING, URL half | M4 | ACT | M3 |
+| ING, tracklist half | M5 | ARC | M4 (actions in M5 and M6) |
+| SUB | M3 (schedules) and M6 | CFG | M4 (instances) and M7 |
+| SRC | M4 (override and proxy in M7) | IMP | M6 |
+| SET | M5 | CLI | M1, M2, M6, M7 |
+| PUB | M4 (PUB-12 in M6) | API | M2 |
+| PIPE | M4 | SEC, UI, PERF, REL, OPS, DOC | each with the feature it guards; confirmed in M8 |
+| HA | M0 (spike and ADR), M1 (prefix), M2 (sign-in), M7 (app) | | |
+
+## Risks to the plan
+
+| Risk | Response |
+|---|---|
+| M0 stalls on decisions. | Work packages 0.4 to 0.7 merge at once. M1's work packages 1.3, 1.5 and 1.6 depend on no SDK decision and can start early. |
+| Schema 0001 is wrong in ways only later milestones reveal. | The schema policy allows revisions until `0.1.0b1`, then squashes them. |
+| The yt-dlp runner behaves differently from the recorded fixtures. | The manual download at the end of M4 is the earliest possible check, well before the beta. |
+| The Web track waits on routes. | The generated client and a mock server built from the OpenAPI schema let a screen start as soon as its routes are specified, before they are implemented. |
+| Three tracks collide in `cli/__init__.py`, `api/app.py` and `db/models.py`. | Split the CLI into one module per command and the models into one module per area early in M1, before the tracks diverge. |
+
+## Out of this plan
+
+Everything PRD-0001 lists as out of scope, including the Home Assistant OS add-on, and every ADR-0001 Phase 2 and Phase 3 item.

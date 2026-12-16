@@ -16,7 +16,7 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from boardtape_sdk.models import EntryTime, SetlistEntry
+from boardtape_sdk.models import MAX_START_MS, EntryTime, SetlistEntry
 from boardtape_sdk.timecode import FRAMES_PER_SECOND, format_hms, to_frames
 
 from ..media.probe import Chapter
@@ -69,6 +69,12 @@ def _timing(time: EntryTime | None, min_confidence: float) -> _Timing:
         return _Timing(None, None, False, 1.0, None)
     if time.start_ms is None:
         return _Timing(None, time.raw, time.raw is not None, time.confidence, None)
+    if not 0 <= time.start_ms <= MAX_START_MS:
+        # EntryTime's own bound refuses this, so it was built without validation.
+        # Never format the value: a large enough int cannot even become a string.
+        raise PlanError(
+            f"entry {time.position}: start time out of range (0 to {MAX_START_MS} ms is allowed)"
+        )
     if time.confidence < min_confidence:
         # Treated as untimed, per entry, *before* merging: a confident entry at the
         # same frame must not be dropped together with a low-confidence one.
@@ -87,7 +93,9 @@ def group_entries(
 
     A ``w/`` entry joins the group holding its ``parent_position``; one whose parent
     is unknown is kept as a track of its own. Timings below ``min_confidence`` are
-    ignored (the entry counts as untimed, and the plan says why).
+    ignored (the entry counts as untimed, and the plan says why). Raises
+    :class:`PlanError` for a ``start_ms`` outside ``0`` to :data:`MAX_START_MS`,
+    which only an EntryTime built without validation can hold.
     """
     index: dict[int, EntryTime] = {t.position: t for t in times}
     groups: list[Group] = []

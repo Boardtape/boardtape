@@ -329,6 +329,34 @@ def test_migrate_failures_are_one_line_without_the_password(
     assert PASSWORD not in result.output
 
 
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        ("sqlalchemy-empty", "(builtins.Exception)"),
+        ("sqlalchemy-blank", "(builtins.Exception)"),
+        ("oserror-empty", "OSError"),
+        ("oserror-blank-first-line", "No space left"),
+    ],
+)
+def test_migrate_driver_errors_with_empty_messages_are_one_line(
+    fake_migrations, error: str, shown: str
+):
+    from sqlalchemy.exc import OperationalError
+
+    exc: BaseException = {
+        "sqlalchemy-empty": OperationalError("SELECT 1", None, Exception("")),
+        "sqlalchemy-blank": OperationalError("SELECT 1", None, Exception(" \n ")),
+        "oserror-empty": OSError(),
+        "oserror-blank-first-line": OSError("\nNo space left"),
+    }[error]
+    fake_migrations["upgrade"] = exc
+    result = run("migrate")
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 1
+    assert result.output == f"error: database postgresql+psycopg://bt:***@db/bt: {shown}\n"
+    assert PASSWORD not in result.output
+
+
 def test_migrate_removes_its_alembic_log_handler(fake_migrations):
     import logging
 

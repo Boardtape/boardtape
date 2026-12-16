@@ -135,10 +135,23 @@ _SQLITE_HINTS = {
 }
 
 
+def _first_line(text: str) -> str:
+    """The first line of ``text`` that is not blank, stripped; empty if there is none."""
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
 def _database_failure(where: str, exc: BaseException) -> NoReturn:
-    """One line for a driver error, with a hint for the common SQLite ones."""
+    """One line for a driver error, with a hint for the common SQLite ones.
+
+    The driver's own message comes first. If it is empty, SQLAlchemy's first line
+    (which names the driver's exception type) stands in, then the type's name.
+    """
     orig = getattr(exc, "orig", None)
-    message = str(orig if orig is not None else exc).splitlines()[0] if str(exc) else repr(exc)
+    message = (
+        (_first_line(str(orig)) if orig is not None else "")
+        or _first_line(str(exc))
+        or type(orig if orig is not None else exc).__name__
+    )
     hint = next((h for key, h in _SQLITE_HINTS.items() if key in message), None)
     if hint is not None and "writ" in hint:
         hint = f"{hint} (running as {_whoami()})"

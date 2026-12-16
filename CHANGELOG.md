@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
+- `EntryTime.start_ms` in the SDK is at most `boardtape_sdk.models.MAX_START_MS`, 1000 hours in milliseconds: the same bound the timestamp parser already applies. A plugin that returns a later start now fails validation instead of reaching the chapter planner.
 - `main` carries the development version `0.1.0a2.dev0` between releases, as `docs/releasing.md` describes, so `boardtape version` on a build from `main` no longer reports the released `0.1.0a1`. `docs/releasing.md` now lists that bump as a step after each release.
 
 ### Removed
@@ -28,6 +29,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `boardtape migrate` and `boardtape serve` print a one-line error and exit with status 1 when a database driver error has an empty or blank message. They used to crash with an `IndexError` traceback.
+- The chapter planner raises `PlanError` for a `start_ms` outside 0 to `MAX_START_MS` that reaches it without validation. A huge value used to crash it with an `OverflowError`.
 - The bookmarklet's fallback downloads the export before it tries the clipboard, and waits at most 3 s for the copy. A clipboard permission prompt left unanswered could hold back the download, the alert and the tab, and lose the export.
 - If the download fails, the fallback still copies the export, and the alert says only what was actually saved. It no longer reports a download that didn't happen.
 - A pre-opened tab that refuses to load the Ingest screen is closed instead of being left blank. (A navigation the browser drops without an error still leaves it blank.)

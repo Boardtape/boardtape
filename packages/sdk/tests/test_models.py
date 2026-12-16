@@ -32,6 +32,19 @@ def test_entry_time_confidence_bounds():
         EntryTime(position=0, start_ms=0, confidence=1.5)
 
 
+def test_entry_time_start_bounds():
+    from boardtape_sdk.models import MAX_START_MS
+    from boardtape_sdk.timecode import parse_timestamp
+
+    # The longest timestamp the parser accepts fits, and nothing past it does.
+    seconds = parse_timestamp("1000:00:00")
+    assert seconds is not None
+    assert EntryTime(position=0, start_ms=round(seconds * 1000)).start_ms == MAX_START_MS
+    for start_ms in (MAX_START_MS + 1, 10**400):
+        with pytest.raises(ValidationError):
+            EntryTime(position=0, start_ms=start_ms)
+
+
 def test_plugin_error_fields():
     err = PluginError("source.rate_limited", "slow down", hint="wait", retryable=True)
     assert (err.code, err.hint, err.retryable, str(err)) == (

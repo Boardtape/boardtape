@@ -105,11 +105,12 @@ CI never contacts YouTube or 1001tracklists.
 | `check` (tag, release notes, pins, tests) | no OIDC token |
 | `web` (the UI build) | no OIDC token |
 | `dist` (wheels and sdists, in a clean job) | no OIDC token |
-| `image` (environment `ghcr`, after `check`) | `packages: write`, no OIDC token |
+| `ffmpeg-source` (the FFmpeg source for the GitHub Release, after `check`) | `contents: read`, no OIDC token |
+| `image` (environment `ghcr`, after `check` and `ffmpeg-source`) | `packages: write`, no OIDC token |
 | `publish-sdk` (environment `pypi-sdk`, after `dist` and `image`) | `id-token: write` |
 | `publish-server` (environment `pypi`, after `publish-sdk`) | `id-token: write` |
 | `latest` (environment `ghcr`, stable releases only, after `check` and `image`) | `packages: write`, no OIDC token |
-| `github-release` (after `publish-server`; notes from `CHANGELOG.md`) | `contents: write`, no OIDC token |
+| `github-release` (after `publish-server` and `ffmpeg-source`; notes from `CHANGELOG.md`) | `contents: write`, no OIDC token |
 
 `image` builds and pushes the multi-arch image as `:<version>`; it never touches `:latest`. The `latest` job (`latest.yml`) moves `:latest`, and it's the only job in the `ghcr-latest` concurrency group, which it shares with the weekly rebuild. It runs beside the publish jobs, not before them, so a failed or cancelled `:latest` move never holds up PyPI.
 

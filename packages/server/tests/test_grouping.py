@@ -4,9 +4,11 @@
 
 from pathlib import Path
 
+import pytest
+
 from boardtape.builtin.setlist_1001tl.parser import load_tracklist
-from boardtape.chapters.planner import group_entries
-from boardtape_sdk.models import EntryTime, SetlistEntry, TrackRef
+from boardtape.chapters.planner import PlanError, group_entries
+from boardtape_sdk.models import MAX_START_MS, EntryTime, SetlistEntry, TrackRef
 from boardtape_sdk.timecode import TimecodeError, parse_timestamp
 
 HERE = Path(__file__).parent
@@ -135,7 +137,7 @@ def test_absurd_timestamps_are_unparseable_not_a_crash():
 
 
 def test_huge_stored_times_are_planned_past_the_end():
-    """A stored start_ms far beyond any recording (no parse step) still plans cleanly."""
+    """The largest start_ms EntryTime allows (no parse step) still plans cleanly."""
     from boardtape.chapters.planner import plan_chapters
 
     entries = [
@@ -143,11 +145,25 @@ def test_huge_stored_times_are_planned_past_the_end():
     ]
     times = [
         EntryTime(position=0, start_ms=0),
-        EntryTime(position=1, start_ms=10**30),
-        EntryTime(position=2, start_ms=10**30 + 1),  # the same frame as the one before
+        EntryTime(position=1, start_ms=MAX_START_MS - 1),
+        EntryTime(position=2, start_ms=MAX_START_MS),  # the same frame as the one before
     ]
     groups = group_entries(entries, times)
     assert len(groups) == 2
     plan = plan_chapters(groups, duration=60)
     assert len(plan.tracks) == 1
     assert plan.skipped[0].reason.startswith("beyond end ")
+
+
+@pytest.mark.parametrize("start_ms", [10**400, MAX_START_MS + 1, -1])
+def test_an_out_of_range_start_is_a_plan_error(start_ms: int):
+    """EntryTime refuses these; one built without validation must not overflow."""
+    entries = [
+        SetlistEntry(position=i, track=TrackRef(artist="A", title=f"T{i}")) for i in range(2)
+    ]
+    times = [
+        EntryTime(position=0, start_ms=0),
+        EntryTime.model_construct(position=1, start_ms=start_ms),
+    ]
+    with pytest.raises(PlanError, match=r"^entry 1: start time out of range"):
+        group_entries(entries, times)

@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .timecode import MAX_TIMESTAMP_SECONDS
+
 
 class _Model(BaseModel):
     # frozen: fields can't be reassigned (shallow: a dict field's contents still
@@ -200,15 +202,22 @@ class TimingSource(StrEnum):
     ESTIMATED = "estimated"
 
 
+#: The latest start an :class:`EntryTime` accepts, in milliseconds: the same
+#: 1000 hours as :data:`~boardtape_sdk.timecode.MAX_TIMESTAMP_SECONDS`, so every
+#: parsed timestamp fits and no plugin can hand the planner an unbounded integer.
+MAX_START_MS = MAX_TIMESTAMP_SECONDS * 1000
+
+
 class EntryTime(_Model):
     """When an entry starts in one recording.
 
     ``start_ms is None`` with a ``raw`` value means "a timestamp was given but could
-    not be parsed"; entries without any timestamp simply have no EntryTime.
+    not be parsed"; entries without any timestamp simply have no EntryTime. A
+    ``start_ms`` is at most :data:`MAX_START_MS`.
     """
 
     position: int = Field(ge=0)
-    start_ms: int | None = Field(ge=0)
+    start_ms: int | None = Field(ge=0, le=MAX_START_MS)
     raw: str | None = None
     source: TimingSource = TimingSource.PROVIDER
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)

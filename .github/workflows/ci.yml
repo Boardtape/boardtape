@@ -49,6 +49,9 @@ jobs:
           uv run ruff format --check .
       - run: uv run pyright
       - run: uv run reuse lint
+      # Medium and high findings fail; low ones are advice.
+      - name: zizmor
+        run: uv run zizmor --offline --min-severity medium .github
       # A run step, not `uses: docker://`: the repository only allows actions
       # pinned to a commit SHA, and an image digest is not one.
       - name: actionlint

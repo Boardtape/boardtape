@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The Compose PO-token sidecar now uses the Deno flavour of the bgutil image, `2.0.2-deno` (ADR-0005). **Upgrading:** a `.env` copied from 0.1.0a1's `.env.example` still sets `BGUTIL_IMAGE_TAG` to the old Node image; copy the new value from `.env.example`, or delete the line to use the Compose default.
 - Five of the six Phase 0 spikes are done. Their outcomes are recorded in ADR-0001, ADR-0002, ADR-0004 and ADR-0005, and the Phase 1 work they found is in ADR-0004 and ADR-0006.
 - The bookmarklet's `MAX_URL_CHARS` is 200 000 (it was a provisional 32 000): the largest hand-off the three-browser spike verified end to end in Chrome 158, Safari 27.2 and Firefox 161 (ADR-0004). Exports between the two limits now open directly instead of falling back to a download.
+- CI runs zizmor, a security linter for the GitHub Actions workflows, and fails on medium or high findings. The release workflow no longer lets `setup-node` restore a package cache. `.claude/` holds shared Claude Code settings that deny merging, tagging, releasing and pushing to `main`, and skills for recording a decision, taking an issue and seeding a milestone.
 - `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.

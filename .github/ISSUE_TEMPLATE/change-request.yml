@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Requirement change request
+description: Propose changing a requirement in a PRD that is accepted or in review (see docs/process.md).
+title: "Change request: "
+labels: [triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this when a requirement is wrong, cannot be built as written, or costs far more than it is worth.
+        The product owner decides. An accepted change becomes a new revision of the PRD.
+  - type: input
+    id: requirement
+    attributes:
+      label: Requirement
+      description: The PRD and the requirement ID, such as "PRD-0001 ING-6". List several if they change together.
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: What was found
+      description: Why the requirement should change. Link the spike, ADR, test or measurement that shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: The new wording, a lower priority, or withdrawal. Say what a user would notice.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Effect on work already done or planned
+      description: Code, tests, ADRs and plan milestones that would change with it.

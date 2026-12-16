@@ -11,7 +11,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 > - Nothing is usable end to end yet. The API serves only a health check and a placeholder page. Nothing is downloaded, imported or published.
 > - There is no authentication yet. Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet: [ADR-0006](docs/adr/0006-open-interface-decisions.md) lists the interface decisions still open.
-> - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/adr/0001-architecture.md#roadmap) and the [ADRs](docs/adr/).
+> - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
 
 ## What it will do
 

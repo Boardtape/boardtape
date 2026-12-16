@@ -123,12 +123,7 @@ Both PyPI projects have **pending trusted publishers**. A pending publisher does
 
 ## Roadmap
 
-| Phase | Version | Scope |
-|---|---|---|
-| **Phase 0** | (this ADR) | Bootstrap: repository, licensing, workspace, CI, the ported core, a server shell with health check and placeholder UI, and these ADRs. Six spikes. |
-| **Phase 1** | v0.1 | Parity with the prototype on a homelab. Schema 0001 (users, libraries, jobs, publications), the job runner and scheduler, SSE, all seven first-party plugins, renditions (chapters, CUE, tags, artwork), publication reconciliation, `import-dir`, the bookmarklet hand-off, four screens and the lean CLI. First, the interface decisions in [ADR-0006](0006-open-interface-decisions.md). |
-| **Phase 2** | v0.2+ | Live music and cloud: the MV3 extension, Setlist.fm and MusicBrainz, streaming with waveforms, S3, multi-replica PostgreSQL, OIDC, invitations and roles, HTTP leasing and the remote worker. |
-| **Phase 3** | — | Ecosystem: SDK 1.0, more sources and players, split per-track renditions, a docs site. |
+Moved to [Roadmap](../roadmap.md) on 2026-12-15, unchanged. Phase scope is a product decision, so it no longer lives in an architecture record ([How Boardtape plans work](../process.md#existing-documents)). This ADR still decides the architecture; it no longer decides what each phase contains.
 
 ## Phase 0 spike: Music Assistant `music/sync`
 

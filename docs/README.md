@@ -6,6 +6,9 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 
 - **[Database](database.md):** upgrades, backups (SQLite and PostgreSQL), going back to an older version, and the rules for migration revisions.
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
+- **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
+- **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
+- **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Draft.
 - **Versioning and stability** are covered in the [project README](../README.md#versioning-and-stability).
 - **[Architecture decision records](adr/):**
 
@@ -16,7 +19,23 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0003](adr/0003-users-libraries-authz.md) | Users, libraries and authorization |
   | [0004](adr/0004-bookmarklet-handoff.md) | Bookmarklet hand-off to the UI |
   | [0005](adr/0005-ytdlp-lifecycle.md) | yt-dlp lifecycle and the PO-token sidecar |
-  | [0006](adr/0006-open-interface-decisions.md) | Open interface decisions for Phase 1 (proposed) |
+  | [0006](adr/0006-open-interface-decisions.md) | Open interface decisions for Phase 1 (superseded by 0007 to 0022; now their index) |
+  | [0007](adr/0007-stored-values.md) | Stored values are open strings (proposed) |
+  | [0008](adr/0008-units-and-absent-values.md) | Units and absent values in SDK models (proposed) |
+  | [0009](adr/0009-storage-driver-contract.md) | The StorageDriver contract (proposed) |
+  | [0010](adr/0010-source-neutral-tracklists-and-tags.md) | Source-neutral tracklists and tags (proposed) |
+  | [0011](adr/0011-job-context.md) | The job context (proposed) |
+  | [0012](adr/0012-source-plugin-interface.md) | The SourcePlugin interface and its neighbours (proposed) |
+  | [0013](adr/0013-sdk-public-surface.md) | The SDK public surface (proposed) |
+  | [0014](adr/0014-sdk-licence.md) | The SDK licence (proposed) |
+  | [0015](adr/0015-plugin-install-directory.md) | Where third-party plugins are installed (proposed) |
+  | [0016](adr/0016-download-job-environment.md) | The download job: proxy, audio format, caches, workdir and retries (proposed) |
+  | [0017](adr/0017-database-lifecycle.md) | Database lifecycle: migration at startup, resets, file modes, time zones and errors (proposed) |
+  | [0018](adr/0018-first-run-setup-and-write-routes.md) | First-run setup and write routes (proposed) |
+  | [0019](adr/0019-environment-variable-namespaces.md) | Environment variable namespaces (proposed) |
+  | [0020](adr/0020-library-safety.md) | Library safety (proposed) |
+  | [0021](adr/0021-performance.md) | Performance of renditions, sweeps, streams and connections (proposed) |
+  | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild (proposed) |
 
 ## Phase 0 spikes
 

@@ -5,6 +5,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 ## Contents
 
 - **[Database](database.md):** upgrades, backups (SQLite and PostgreSQL), going back to an older version, and the rules for migration revisions.
+- **[A Home Assistant development VM](development/home-assistant-dev-vm.md):** a disposable Home Assistant OS VM on KVM and libvirt for testing the Home Assistant app and Music Assistant support: a private network, snapshots and how to restore them, and synthetic test media.
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).

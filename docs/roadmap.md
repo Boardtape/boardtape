@@ -21,7 +21,7 @@ Each phase is defined in detail by its PRD. This page says what each phase is fo
 | Phase | State | Defined by |
 |---|---|---|
 | **Phase 0** | Closing. The bootstrap is built and released as `0.1.0a1`. Still open: the Music Assistant spike ([ADR-0001](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync)). The interface decisions in ADR-0007 to ADR-0022 were accepted on 2026-12-16. | [ADR-0001](adr/0001-architecture.md) |
-| **Phase 1** | In definition. | [PRD-0001](prd/0001-phase1-v0.1.md) (draft) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
+| **Phase 1** | In definition. | [PRD-0001](prd/0001-phase1-v0.1.md) (accepted) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
 | **Phase 2** | Not started. No brief yet. | — |
 | **Phase 3** | Not started. No brief yet. | — |
 

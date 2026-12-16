@@ -43,6 +43,7 @@ permissions:
 jobs:
   resolve:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
       packages: read  # latest-stable-tag.sh checks that the release's image exists

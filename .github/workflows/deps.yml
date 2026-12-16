@@ -38,6 +38,7 @@ jobs:
   test:
     name: test (${{ matrix.resolution }}, py${{ matrix.python }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +54,15 @@ jobs:
         with:
           persist-credentials: false
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+        # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
+        # connection that sends nothing for 30 s and tries again; the step's own
+        # limit stops a download that trickles, so a re-run can start sooner.
+        timeout-minutes: 5
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
       # No cache: it is keyed on uv.lock, which this job rewrites.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

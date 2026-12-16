@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
 - `EntryTime.start_ms` in the SDK is at most `boardtape_sdk.models.MAX_START_MS`, 1000 hours in milliseconds: the same bound the timestamp parser already applies. A plugin that returns a later start now fails validation instead of reaching the chapter planner.
+- Every CI and release job has a `timeout-minutes` limit, several times its longest run, instead of GitHub's default of six hours. The steps that install FFmpeg with apt give up on a stalled mirror connection after 30 s and retry, and stop after 5 minutes, so a stall fails quickly and can be re-run.
 
 ### Removed
 

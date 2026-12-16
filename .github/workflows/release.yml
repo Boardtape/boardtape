@@ -52,6 +52,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       UV_FROZEN: "1"
     outputs:
@@ -134,7 +135,15 @@ jobs:
       - name: Tool pins
         run: python3 scripts/check_pins.py
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+        # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
+        # connection that sends nothing for 30 s and tries again; the step's own
+        # limit stops a download that trickles, so a re-run can start sooner.
+        timeout-minutes: 5
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
       - name: Tests
         run: |
           uv sync
@@ -143,6 +152,7 @@ jobs:
   web:
     needs: check
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,6 +182,7 @@ jobs:
   dist:
     needs: [check, web]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,6 +220,7 @@ jobs:
   publish-sdk:
     needs: [dist, image]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment:
       name: pypi-sdk
       url: https://pypi.org/p/boardtape-sdk
@@ -224,6 +236,7 @@ jobs:
   publish-server:
     needs: [dist, publish-sdk]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     environment:
       name: pypi
       url: https://pypi.org/p/boardtape
@@ -244,6 +257,7 @@ jobs:
   ffmpeg-source:
     needs: check
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -260,6 +274,7 @@ jobs:
   github-release:
     needs: [check, publish-server, ffmpeg-source]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

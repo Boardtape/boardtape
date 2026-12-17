@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 - **Status:** draft (2026-12-15). Owner and approver: the engineering lead ([planning process](../process.md#4-delivery)).
 - **Baseline:** `main` at `ad64e44`.
-- **Implements:** [PRD-0001](../prd/0001-phase1-v0.1.md), revision 7. Requirement IDs such as `ING-6` refer to it.
+- **Implements:** [PRD-0001](../prd/0001-phase1-v0.1.md), revision 8. Requirement IDs such as `ING-6` refer to it.
 - **Constrained by:** the accepted ADRs in [`docs/adr/`](../adr/), including ADR-0007 to ADR-0022, accepted on 2026-12-16.
 
 This plan orders the Phase 1 work into nine milestones. Each milestone lists its work packages, the files they touch, the requirements they satisfy and how to verify them. A work package is sized to be one pull request, or a short stack of them.
@@ -115,7 +115,7 @@ M2 and M3 run in parallel. So do M5 and M6. M4 is the first point at which the p
 | 2.7 | The shell: routing with one URL per screen, navigation, the theme choice, the sign-in and setup pages, the not-found page, an error boundary, and the shared components (table that stacks, form field with error, confirm dialog, status badge). | `web/src/**` | UI-1 to UI-8, PD-2, SEC-1, SEC-2, SEC-6 | `pnpm --dir web test`; an automated accessibility scan of each page. |
 | 2.8 | The browser end-to-end harness, with the first test: fresh instance to signed-in empty Archive. | `e2e/**` (new), `.github/workflows/ci.yml` | S1 | The job runs in CI against the built UI and a temporary data directory. |
 | 2.9 | Error shapes with stable codes; cursor paging helpers. | `api/errors.py`, `api/paging.py` (new) | API-3, API-4 | API tests. |
-| 2.10 | Accept Home Assistant's sign-in for requests that really come through Home Assistant, as ADR-0023 decides, and refuse a forged one. | `auth/home_assistant.py` (new) | HA-8, HA-9, PD-11, PD-12 | Tests with requests from the trusted address and from elsewhere, with and without the identity headers. |
+| 2.10 | Accept Home Assistant's sign-in for requests that really come through Home Assistant, as ADR-0023 decides, and refuse a forged one. | `auth/home_assistant.py` (new) | HA-8, HA-9, PD-11, PD-12, SEC-1 | Tests with requests from the trusted address and from elsewhere, with and without the identity headers. A DNS-rebinding test on the [development VM](../development/home-assistant-dev-vm.md): a page on a name that resolves to Home Assistant, but is not Home Assistant's own, gets no answer from Boardtape through Home Assistant ([#63](https://github.com/Boardtape/boardtape/issues/63)). |
 
 **Exit.** S1 passes in CI.
 

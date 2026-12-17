@@ -1,6 +1,6 @@
 # ADR-0023: Serving Boardtape inside Home Assistant
 
-- **Status:** proposed (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users observe, it relaxes the host check for requests that come through Home Assistant, and it accepts that Boardtape shares Home Assistant's origin.
+- **Status:** accepted (2026-12-16). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users observe, it relaxes the host check for requests that come through Home Assistant, and it accepts that Boardtape shares Home Assistant's origin.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-1 to HA-12, SEC-1 and ING-6, with decisions PD-11 and PD-12 ([section 12](../prd/0001-phase1-v0.1.md#12-home-assistant-app), revision 7).
 - **Supersedes:** in part, [ADR-0004](0004-bookmarklet-handoff.md) and the framing rule in [SECURITY.md](../../SECURITY.md#what-protects-an-instance-today); [What this supersedes](#what-this-supersedes) lists the parts.
@@ -117,6 +117,16 @@ A cookie is sent to every port of the host it was set for. A Boardtape session c
 - **B. Serve the separate port under `/boardtape/`** (chosen), with its session cookie scoped to that path, which no Home Assistant or Ingress address uses.
 
 ## Decision
+
+Accepted on 2026-12-16 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #64](https://github.com/Boardtape/boardtape/issues/64#issuecomment-7792586836):
+
+> Accepted as recommended. CFG-7 and the SETUP-1/SETUP-2 reading confirmed.
+
+The decisions below are the decision. The same comment confirms the two readings in [Consequences](#consequences): CFG-7 stands as written, and SETUP-1 and SETUP-2 apply outside Home Assistant only. The change request against SEC-1 that decision 18 needed was accepted with it, in a [comment on #63](https://github.com/Boardtape/boardtape/issues/63#issuecomment-7792580346):
+
+> Accepted as recommended, with a DNS-rebinding test added to work package 2.10's verification.
+
+PRD-0001's revision 8 makes that change to SEC-1.
 
 ### App mode and Ingress requests
 

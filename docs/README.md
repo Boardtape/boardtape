@@ -38,6 +38,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0020](adr/0020-library-safety.md) | Library safety (proposed) |
   | [0021](adr/0021-performance.md) | Performance of renditions, sweeps, streams and connections (proposed) |
   | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild (proposed) |
+  | [0023](adr/0023-serving-inside-home-assistant.md) | Serving Boardtape inside Home Assistant (proposed) |
 
 ## Phase 0 spikes
 
@@ -51,4 +52,4 @@ Each spike's outcome is recorded in the ADR it informs. New spikes are written u
 | 4 | Bookmarklet hand-off in Chrome, Safari and Firefox | [0004](adr/0004-bookmarklet-handoff.md#phase-0-spike-three-browsers) | done (2026-12-06); the later changes rerun in Chrome only (2026-12-15); a denied clipboard and Safari without a tab not run |
 | 5 | Renditions on arm64 | [0001](adr/0001-architecture.md#phase-0-spike-arm64-renditions) | done on Apple silicon (2026-12-05); Raspberry Pi 5 not measured |
 | 6 | bgutil sidecar image flavour (bare/Node or `-deno`) | [0005](adr/0005-ytdlp-lifecycle.md#phase-0-spike-bgutil-image-flavour) | done (2026-12-05): `-deno`; runtime measured on arm64 only |
-| 7 | Serving inside Home Assistant: Ingress path, identity, framing, event stream, bookmarklet link | 0023, not yet written ([#20](https://github.com/Boardtape/boardtape/issues/20)) | done (2026-12-16) on Home Assistant 2026.12.2, Chrome only: identity, framing and the event stream pass; the bookmarklet's fragment survives only when signed in; signing out does not end an Ingress session at once ([report](spikes/2026-12-home-assistant-ingress.md)) |
+| 7 | Serving inside Home Assistant: Ingress path, identity, framing, event stream, bookmarklet link | [0023](adr/0023-serving-inside-home-assistant.md) (proposed) | done (2026-12-16) on Home Assistant 2026.12.2, Chrome only: identity, framing and the event stream pass; the bookmarklet's fragment survives only when signed in; signing out does not end an Ingress session at once ([report](spikes/2026-12-home-assistant-ingress.md)) |

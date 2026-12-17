@@ -182,3 +182,5 @@ Chapters are another matter. In a Music Assistant folder of content type *Music*
 3. **If the user sets the folder's content type to *Audiobooks*,** a set is one item with a chapter list, seek and skip, whether or not there is a CUE sheet. It is then listed under *Audiobooks*, not *Music*, and Music Assistant treats it as a book. That is a Music Assistant setting the user chooses when adding the folder.
 
 Whether this matters for launch, and which of these the documentation should recommend, is yours to decide; this report does not.
+
+**Decided (2026-12-16):** chapters missing from a *Music* folder do not block the launch, and the documentation recommends the *Music* content type, where a listener gets case 1. The product owner's decision is on [#57](https://github.com/Boardtape/boardtape/issues/57) and recorded as [PD-15](../prd/0001-phase1-v0.1.md#62-decisions-made-here) in PRD-0001.

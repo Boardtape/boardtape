@@ -1,0 +1,9 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* Spike #19: the test page's style. */
+body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; }
+pre { background: #8881; padding: 8px; overflow: auto; max-height: 24em; white-space: pre-wrap; }
+button { margin: 2px; }
+h2 { font-size: 1.1em; margin: 1em 0 0.3em; }
+iframe.check { width: 1px; height: 1px; border: 0; }

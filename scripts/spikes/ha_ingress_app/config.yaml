@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Spike #19: a disposable local app for the dev VM. Not Boardtape, and never for
+# a Home Assistant instance anyone depends on. See server.py for what it serves.
+name: Boardtape Ingress Spike
+version: "0.1.0"
+slug: boardtape_ingress_spike
+description: >-
+  Disposable test app for Boardtape spike #19. Records what Ingress delivers.
+  Not Boardtape; install it on a development instance only.
+url: https://github.com/Boardtape/boardtape/issues/19
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: manual
+init: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:flask-outline
+panel_title: Ingress Spike
+panel_admin: true

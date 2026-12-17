@@ -43,6 +43,7 @@ cookies*.txt
 *.key
 config.yaml
 !docs/**/config.yaml
+!scripts/spikes/ha_ingress_app/config.yaml
 
 # Media
 *.m4a

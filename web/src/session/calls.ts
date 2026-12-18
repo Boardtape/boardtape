@@ -1,54 +1,57 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The shell's two calls: who is signed in, and sign out. STAND-IN: the paths
-// and bodies here are this module's guess until work package 2.4 (#96) adds
-// the routes; the tests and `pnpm dev` with VITE_BOARDTAPE_MOCK=1 answer them
-// from mock-server.ts. When #96 merges, replace each call() with the generated
-// client's api().GET or api().POST, and keep the return types.
+// The shell's two calls: who is signed in (GET /api/v1/auth/session), and sign
+// out (POST /api/v1/auth/sign-out), from work package 2.4 (#128). Both go
+// through the generated client with the page's fetch (clientFor), so the tests
+// can answer them from test/mock-server.ts.
 
 import type { ErrorResponse } from "../api";
-import { url } from "../lib/prefix";
-import { call, type Fetch } from "./http";
+import { clientFor, errorOf, UNREACHABLE, type Fetch } from "./http";
 
-// How the actor was signed in (from the server's Actor.via, PR #117).
+// How the actor was signed in (the server's Actor.via). The server may add
+// values; anything else is shown as a Boardtape session.
 export type Via = "session" | "home_assistant";
 
 export type SessionState =
-  | { kind: "signed-in"; username: string; via: Via }
+  // `name` is the name to show: the username, or for a user Home Assistant's
+  // sign-in created (who has none) the name Home Assistant gave them.
+  | { kind: "signed-in"; name: string; via: Via }
   | { kind: "signed-out" }
   // No administrator yet: outside Home Assistant the API answers 503 until
-  // setup is done (SETUP-1).
+  // setup is done (SETUP-1, #121).
   | { kind: "setup" }
   | { kind: "failed"; error: ErrorResponse };
 
-// The ErrorResponse code of the 503 before setup. STAND-IN until #95.
+// The ErrorResponse code of the 503 before setup (api/errors.py SetupRequired).
 export const SETUP_REQUIRED = "setup.required";
 
-const UNEXPECTED: ErrorResponse = {
-  code: "client.unexpected_answer",
-  message: "Boardtape gave an answer this page does not understand.",
-  hint: "Reload the page. If it happens again, the server and the page may be different versions.",
-  retryable: false,
-  fields: [],
-};
+// Shown for a Home Assistant user whose name Home Assistant did not send.
+export const UNNAMED_HOME_ASSISTANT_USER = "Home Assistant user";
 
 export async function currentSession(fetchFn: Fetch): Promise<SessionState> {
-  const answer = await call(fetchFn, "GET", url("/api/v1/auth/session"));
-  if (answer.status === 200) {
-    const body = answer.body as { username?: unknown; via?: unknown } | null;
-    if (typeof body?.username === "string") {
-      const via: Via = body.via === "home_assistant" ? "home_assistant" : "session";
-      return { kind: "signed-in", username: body.username, via };
+  try {
+    const { data, error, response } = await clientFor(fetchFn).GET("/api/v1/auth/session");
+    if (data) {
+      const via: Via = data.via === "home_assistant" ? "home_assistant" : "session";
+      const name = data.username ?? data.display_name ?? UNNAMED_HOME_ASSISTANT_USER;
+      return { kind: "signed-in", name, via };
     }
+    if (response.status === 401) return { kind: "signed-out" };
+    const failure = errorOf(error);
+    if (response.status === 503 && failure.code === SETUP_REQUIRED) return { kind: "setup" };
+    return { kind: "failed", error: failure };
+  } catch {
+    return { kind: "failed", error: UNREACHABLE };
   }
-  if (answer.status === 401) return { kind: "signed-out" };
-  if (answer.status === 503 && answer.error?.code === SETUP_REQUIRED) return { kind: "setup" };
-  return { kind: "failed", error: answer.error ?? { ...UNEXPECTED } };
 }
 
 export async function signOut(fetchFn: Fetch): Promise<ErrorResponse | null> {
-  const answer = await call(fetchFn, "POST", url("/api/v1/auth/sign-out"), {});
-  // A 401 is a session that had already ended: signed out either way.
-  return answer.error && answer.status !== 401 ? answer.error : null;
+  try {
+    const { error, response } = await clientFor(fetchFn).POST("/api/v1/auth/sign-out");
+    // A 401 is a session that had already ended: signed out either way.
+    return response.ok || response.status === 401 ? null : errorOf(error);
+  } catch {
+    return UNREACHABLE;
+  }
 }

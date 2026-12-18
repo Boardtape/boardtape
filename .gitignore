@@ -62,3 +62,7 @@ config.yaml
 # Spike output (scripts/spikes/): raw recordings carry real video IDs
 /out/
 /sqlite-leasing-results.json
+
+# Browser end-to-end tests (e2e/): Playwright's results and report
+e2e/test-results/
+e2e/playwright-report/

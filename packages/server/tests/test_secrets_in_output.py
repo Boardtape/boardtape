@@ -11,8 +11,8 @@ of them:
 - every API response the case's clients received: status line, headers and
   body. ``Set-Cookie`` is the one header left out, since putting the session
   token there is its job; the token must still appear nowhere else;
-- every row of the tables in ``SCANNED_TABLES`` (the audit log, and the job
-  log once work package 3.5 adds it).
+- every row of the tables in ``SCANNED_TABLES``: the audit log, the jobs
+  (with their stored errors) and the job log.
 
 Every case runs twice: once as in production, and once with ``database.echo``
 on, when SQLAlchemy logs every statement the server runs. The engine hides the
@@ -30,8 +30,9 @@ fed the secret through.
 before or after it appears (a session cookie is known only once it is set),
 and drive Boardtape with ``run.client()``, whose responses are recorded, or
 anything else whose output goes to the log or the scanned tables. Use
-``run.signed_in()`` for a client with a session. For a new kind of output,
-such as job logs, add its table to ``SCANNED_TABLES``. Make each value with
+``run.signed_in()`` for a client with a session, and ``in_engine(run, work)``
+to work on the case's database directly, as the job cases do. For a new kind
+of output, add its table to ``SCANNED_TABLES``. Make each value with
 ``synthetic(label)``: random for each run, so that it cannot appear by
 chance, and so that no secret-shaped text is committed for a secret scanner
 to flag.
@@ -40,6 +41,7 @@ to flag.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
@@ -52,19 +54,28 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.sessions import SESSION_COOKIE
-from boardtape.auth.setup import create_administrator
+from boardtape.auth.setup import SetupState, create_administrator
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
+from boardtape.jobs import (
+    DatabaseJobBackend,
+    JobLogEntry,
+    JobSpec,
+    WorkerJobContext,
+    write_job_log,
+)
+from boardtape.jobs.redact import REDACTOR
+from boardtape_sdk import PluginError
 
-#: Every table a secret must never reach. Work package 3.5 adds ``job_logs``.
-SCANNED_TABLES: tuple[str, ...] = ("audit_log",)
+#: Every table a secret must never reach.
+SCANNED_TABLES: tuple[str, ...] = ("audit_log", "jobs", "job_logs")
 
 USERNAME = "synthetic-sec7-admin"
 
@@ -227,6 +238,171 @@ def setting_up(run: Run) -> None:
     c.post("/api/v1/setup", json={**body, "token": wrong})
     c.post("/api/v1/setup", json={**body, "token": token, "password": "short"})
     c.post("/api/v1/setup", json={**body, "token": token})
+
+
+# ---- Job logs (work package 3.5) ----------------------------------------------------
+
+
+def in_engine(run: Run, work: Callable[[AsyncEngine], Awaitable[Any]]) -> Any:
+    """Run ``work`` on an engine of the case's own database, and dispose of it."""
+
+    async def go() -> Any:
+        engine = create_engine(run.app.state.settings.database_url)
+        try:
+            return await work(engine)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
+
+
+def job_secrets(run: Run) -> dict[str, str]:
+    """A value of each kind of secret a job could meet, registered with the case.
+
+    The setup token and a plugin's secret are registered with ``REDACTOR`` as
+    the server does: the setup token when it is issued, a plugin secret when
+    the secret store decrypts it. The case drops them again with
+    ``forget_job_secrets``.
+    """
+    values = {
+        kind: run.secret(kind, synthetic(kind.replace(" ", "-")))
+        for kind in (
+            "password",
+            "session key",
+            "api key",
+            "cookie value",
+            "webhook secret",
+            "po token",
+            "plugin secret",
+        )
+    }
+    values["setup token"] = run.secret("setup token", SetupState().issue_token())
+    REDACTOR.add(values["plugin secret"])
+    return values
+
+
+def forget_job_secrets(values: dict[str, str]) -> None:
+    REDACTOR.discard(values["plugin secret"])
+    REDACTOR.discard(values["setup token"])
+
+
+def job_log_lines(s: dict[str, str]) -> list[str]:
+    """Every way the secrets might turn up in what a job, or the worker, logs."""
+    lines = [
+        # A password on a command line, in a URL, in a config dump.
+        f"Running tool --password {s['password']} --verbose",
+        f"Connecting to https://someone:{s['password']}@feed.example.test/rss",
+        f'config: {{"password": "{s["password"]}"}}',
+        # A session key or an API key in request headers or a query string.
+        f"Request headers: Cookie: boardtape_session={s['session key']}",
+        f"Authorization: Bearer {s['api key']}",
+        f"X-Api-Key: {s['api key']}",
+        f"GET https://api.example.test/items?api_key={s['api key']}&page=2",
+        # The setup token, bare.
+        f"Unexpected value {s['setup token']} in the input",
+        # A cookie value as a server sets it.
+        f"Set-Cookie: visitor={s['cookie value']}; Path=/; HttpOnly",
+        # A webhook secret, in its URL and as a setting.
+        f"Notifying https://hooks.example.test/services/T00/B00/{s['webhook secret']}",
+        f"Posting to https://chat.example.test/api/webhooks/42/{s['webhook secret']}",
+        f"webhook_secret={s['webhook secret']}",
+        # A PO token in a media URL (ADR-0005) and on yt-dlp's command line.
+        f"[download] https://rr1.media.example.test/play?id=x&pot={s['po token']}&itag=140",
+        f"yt-dlp --po-token web+{s['po token']} --format 140",
+        # A plugin's secret, bare.
+        f"The synthetic plugin answered for {s['plugin secret']}",
+    ]
+    # Every secret is fed through: the case tests what it means to.
+    assert all(any(value in line for line in lines) for value in s.values())
+    return lines
+
+
+def read_the_job(run: Run, job_id: int) -> None:
+    """The job routes that show a job's log and error: the list, the detail, the log."""
+    c = run.signed_in()
+    for path in ("/api/v1/jobs", f"/api/v1/jobs/{job_id}", f"/api/v1/jobs/{job_id}/log"):
+        r = c.get(path, params={"limit": 200} if path.endswith("/log") else None)
+        assert r.status_code == 200, r.text
+
+
+@case()
+def a_job_that_logs_secrets(run: Run) -> None:
+    """A job's log lines, warnings and traceback, the worker's entries, and a failure.
+
+    What a job logs reaches the job log and, through ``boardtape.jobs.job``, the
+    server log; its failure's message and hint reach ``jobs.error``, which the
+    job routes and the event stream show.
+    """
+    values = job_secrets(run)
+    lines = job_log_lines(values)
+
+    async def work(engine: AsyncEngine) -> int:
+        backend = DatabaseJobBackend(engine)
+        job = (await backend.enqueue(JobSpec(kind="synthetic.sec7"))).job
+        leased = await backend.lease("synthetic-host:1", kinds=["synthetic.sec7"])
+        assert leased is not None
+        async with httpx.AsyncClient() as http:
+            context = WorkerJobContext(
+                job_id=job.id,
+                library_id=None,
+                attempt=leased.lease.attempt,
+                workdir=Path(run.app.state.settings.data_dir),
+                http=http,
+                clock=lambda: dt.datetime.now(dt.UTC),
+            )
+            for line in lines:
+                context.log.info(line)
+                context.log.info("%s", line)  # the same, as a format argument
+                context.emit_warning("synthetic.warning", line, hint=line)
+            try:
+                raise RuntimeError(lines[0])
+            except RuntimeError:
+                context.log.exception("The step failed: %s", lines[1])
+            for line in lines:  # what the worker adds about an attempt
+                context.add_log("error", line, code="synthetic.failed", hint=line)
+            await write_job_log(engine, context.take_log())
+        await backend.fail(
+            leased.lease,
+            PluginError(code="synthetic.failed", message=" | ".join(lines), hint=lines[-1]),
+        )
+        return job.id
+
+    try:
+        job_id = in_engine(run, work)
+        read_the_job(run, job_id)
+    finally:
+        forget_job_secrets(values)
+
+
+@case()
+def writing_the_job_log_directly(run: Run) -> None:
+    """``write_job_log`` redacts whoever calls it, not only the worker's context."""
+    values = job_secrets(run)
+    lines = job_log_lines(values)
+
+    async def work(engine: AsyncEngine) -> int:
+        job = (await DatabaseJobBackend(engine).enqueue(JobSpec(kind="synthetic.sec7"))).job
+        now = dt.datetime.now(dt.UTC)
+        entries = [
+            JobLogEntry(
+                job_id=job.id,
+                library_id=None,
+                attempt=1,
+                logged_at=now,
+                level="info",
+                message=line,
+                hint=line,
+            )
+            for line in lines
+        ]
+        await write_job_log(engine, entries)
+        return job.id
+
+    try:
+        job_id = in_engine(run, work)
+        read_the_job(run, job_id)
+    finally:
+        forget_job_secrets(values)
 
 
 # ---- The test -----------------------------------------------------------------------

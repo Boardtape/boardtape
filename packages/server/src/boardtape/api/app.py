@@ -21,7 +21,14 @@ from ..auth.setup import SetupState
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..db.models import JobStatus
-from ..jobs import DatabaseJobBackend, JobRecord, Scheduler, Worker, job_log_writer
+from ..jobs import (
+    DatabaseJobBackend,
+    JobRecord,
+    JobRetention,
+    Scheduler,
+    Worker,
+    job_log_writer,
+)
 from ..jobs.events import EventBus
 from ..plugins import load_plugins
 from . import v1
@@ -91,6 +98,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             backend = _create_job_backend(app, engine)
             await _start_worker(app, settings, engine, backend, stack)
             await _start_scheduler(app, engine, backend, stack)
+            await _start_job_retention(app, engine, stack)
             stack.callback(_end_event_streams, app)
             yield
 
@@ -252,6 +260,21 @@ async def _start_scheduler(
     await scheduler.start()
     stack.push_async_callback(scheduler.stop, SCHEDULER_GRACE)
     return scheduler
+
+
+async def _start_job_retention(
+    app: FastAPI, engine: AsyncEngine, stack: AsyncExitStack
+) -> JobRetention:
+    """Job retention, on ``app.state.job_retention``: finished jobs go after 90 days (ACT-7).
+
+    It runs once now, then every 6 hours, and is stopped first on shutdown.
+    Stopping cancels a run in progress at once: the next start finishes it.
+    """
+    retention = JobRetention(engine)
+    app.state.job_retention = retention
+    await retention.start()
+    stack.push_async_callback(retention.stop)
+    return retention
 
 
 def _end_event_streams(app: Starlette) -> None:

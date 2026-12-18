@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // An in-memory stand-in, as a fetch, for the setup routes of work package 2.3
-// (#121), answered as they are, and for the sign-in routes that 2.4 (#96) is
-// adding, answered as session/calls.ts and routes/sign-in/calls.ts guess. For
-// the tests, and for `pnpm dev` with VITE_BOARDTAPE_MOCK=1 (main.tsx), so the
-// shell can be tried before those routes exist. It is never part of a
-// production build. When #96 lands, its routes here answer as the real ones do.
+// (#121) and the session, sign-in and sign-out routes of 2.4 (#128), answered
+// as the real ones are. For the tests only; it is never part of a build. The
+// browser end-to-end tests in e2e/ run the same flows against a real server.
 
 import type { ErrorResponse } from "../api";
-import type { Fetch } from "./http";
+import type { Fetch } from "../session/http";
 
 export interface MockOptions {
   // The path prefix the page is served under.
@@ -56,14 +54,16 @@ export function mockServer(options: MockOptions = {}): MockServer {
 
   const routes: Record<string, (body: Record<string, unknown>) => Response> = {
     "GET api/v1/auth/session": () => {
-      if (state.homeAssistantUser) return json(200, { username: state.homeAssistantUser, via: "home_assistant" });
+      if (state.homeAssistantUser) {
+        return json(200, { user_id: 1, username: null, display_name: state.homeAssistantUser, via: "home_assistant" });
+      }
       if (!state.administrator) {
         return error(503, "setup.required", "Boardtape is not set up yet.", {
           hint: "Open the setup page and enter the setup token from the server's log.",
         });
       }
       if (!state.signedIn) return error(401, "auth.unauthenticated", "Sign in to continue.");
-      return json(200, { username: state.signedIn, via: "session" });
+      return json(200, { user_id: 1, username: state.signedIn, display_name: null, via: "session" });
     },
     "POST api/v1/auth/sign-in": (body) => {
       const admin = state.administrator;
@@ -71,7 +71,7 @@ export function mockServer(options: MockOptions = {}): MockServer {
         state.signedIn = admin.username;
         return new Response(null, { status: 204 });
       }
-      return error(401, "auth.invalid_credentials", "The username or password is not right.");
+      return error(401, "auth.sign_in_refused", "The username or password is not right.");
     },
     "POST api/v1/auth/sign-out": () => {
       state.signedIn = null;

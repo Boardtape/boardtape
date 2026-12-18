@@ -80,6 +80,7 @@ uv run zizmor --offline --min-severity medium .github
 uv run python scripts/check_pins.py
 pnpm --dir web install && pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 node --test 'clients/bookmarklet/test/*.test.mjs'
+pnpm --dir e2e install && pnpm --dir e2e install-browser && pnpm --dir e2e typecheck && pnpm --dir e2e test
 ```
 
 Media tests need `ffmpeg` and `ffprobe`. PostgreSQL tests run only when `BOARDTAPE_TEST_DATABASE_URL` is set, and are skipped otherwise; say so if you did not run them. After editing any `pyproject.toml`, run `uv lock` and commit `uv.lock`.
@@ -98,5 +99,6 @@ Media tests need `ffmpeg` and `ffprobe`. PostgreSQL tests run only when `BOARDTA
 | `packages/server/src/boardtape/` | API, CLI, database, plugins, renditions, storage |
 | `packages/server/tests/` | Server tests, fixtures and golden files |
 | `web/` | The UI |
+| `e2e/` | Browser end-to-end tests (Playwright), against a real server |
 | `clients/bookmarklet/` | The 1001tracklists exporter |
 | `deploy/` | Dockerfile, Compose files, pinned versions |

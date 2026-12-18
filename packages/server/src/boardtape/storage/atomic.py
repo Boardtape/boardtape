@@ -32,7 +32,8 @@ Case-insensitive filesystems (vfat, exFAT, APFS and HFS+ by default, most SMB
 shares) treat ``case.CUE`` and ``Case.cue`` as one name: writing ``Case.cue``
 replaces the existing file but keeps its old spelling, and :func:`move_into`
 counts a name that differs only in case as taken. Layouts should not rely on
-case alone to tell two files apart.
+case alone to tell two files apart, and :func:`check_place` refuses a name that
+differs from an existing one only in case, on every filesystem (ADR-0020).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ import contextlib
 import ctypes
 import errno
 import functools
+import hashlib
 import logging
 import os
 import secrets
@@ -48,6 +50,7 @@ import shutil
 import stat
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -407,7 +410,7 @@ def _has_content(dir_fd: int, name: str, data: bytes) -> bool:
         os.close(fd)
 
 
-def stage_copy(src: Path, dest: Path, *, root: Path, mode: int | None = None) -> None:
+def stage_copy(src: Path, dest: Path, *, root: Path, mode: int | None = None) -> str:
     """Copy ``src`` to ``dest`` (inside the library ``root``) so readers only see it whole.
 
     The copy is staged as a hidden sibling *in the destination directory*, fsynced,
@@ -430,35 +433,69 @@ def stage_copy(src: Path, dest: Path, *, root: Path, mode: int | None = None) ->
     sidecars use :func:`write_if_changed`.
 
     A missing or unreadable ``src`` raises a plain ``OSError`` naming it; failures
-    on the library side raise :class:`LibraryWriteError`.
+    on the library side raise :class:`LibraryWriteError`. Returns the SHA-256 of
+    the copy, as hex.
     """
     src_fd = os.open(src, os.O_RDONLY | os.O_NONBLOCK | _CLOEXEC)  # a FIFO must not block
     try:
-        stage_copy_fd(src_fd, dest, root=root, mode=mode)
+        return stage_copy_fd(src_fd, dest, root=root, mode=mode)
     finally:
         os.close(src_fd)
 
 
-def stage_copy_fd(src_fd: int, dest: Path, *, root: Path, mode: int | None = None) -> None:
+def stage_copy_fd(
+    src_fd: int,
+    dest: Path,
+    *,
+    root: Path,
+    mode: int | None = None,
+    expect_sha256: str | None = None,
+) -> str:
     """:func:`stage_copy` from an open regular file, so its path is never resolved again.
 
     Copies the whole file from its start (the fd's offset moves, and it is made
     blocking); the caller keeps and closes ``src_fd``. Anything but a regular
     file raises ``OSError`` (EINVAL) before the library is touched.
+
+    Returns the SHA-256 of what was copied, as hex. With ``expect_sha256`` (hex),
+    a copy with another digest raises :class:`DigestMismatchError` before the
+    rename, so ``dest`` is left as it was.
     """
     st = os.fstat(src_fd)
     if not stat.S_ISREG(st.st_mode):
         raise OSError(errno.EINVAL, "the copy source is not a regular file")
     os.set_blocking(src_fd, True)
     os.lseek(src_fd, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
     with (
         _library_errors("write", root, dest),
         _library_parent(root, dest, create=True) as (dir_fd, name),
         _staged(dir_fd, name, mode) as fd,
-        os.fdopen(os.dup(src_fd), "rb") as fin,
-        os.fdopen(os.dup(fd), "wb") as fout,
     ):
-        shutil.copyfileobj(fin, fout, length=1024 * 1024)
+        while chunk := os.read(src_fd, _COPY_CHUNK):
+            digest.update(chunk)
+            _write_all(fd, chunk)
+        if expect_sha256 is not None and digest.hexdigest() != expect_sha256:
+            raise DigestMismatchError(
+                f"the copy of {_show(_relative(root, dest))} does not have the expected SHA-256"
+            )
+    return digest.hexdigest()
+
+
+class DigestMismatchError(ValueError):
+    """A copy's SHA-256 is not the one the caller expected; nothing was written."""
+
+
+_COPY_CHUNK = 1024 * 1024
+
+
+def sha256_fd(fd: int) -> str:
+    """The SHA-256 (hex) of an open regular file, read from its start; the offset moves."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    digest = hashlib.sha256()
+    while chunk := os.read(fd, _COPY_CHUNK):
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 def utc_stamp() -> str:
@@ -664,6 +701,266 @@ def move_into(src: Path, dest_dir: Path, name: str | None = None, *, root: Path)
             _fsync_fd(dest_fd)
             return target
         raise FileExistsError(errno.EEXIST, "no free name left")
+
+
+def move_noreplace(src: Path, dest: Path, *, root: Path) -> None:
+    """Move the regular file ``src`` to ``dest``, both inside ``root``; never clobber.
+
+    Unlike :func:`move_into`, a taken ``dest`` raises ``FileExistsError`` instead
+    of picking another name. On a case-insensitive filesystem a name that differs
+    only in case is taken too. ``dest``'s missing directories are created, but
+    only once ``src`` is known to be a regular file: anything else raises
+    ``FileNotFoundError``. Neither side goes through a symlinked directory.
+    Failures raise :class:`LibraryWriteError`, still a ``FileExistsError`` or a
+    ``FileNotFoundError`` where it was one.
+    """
+    with (
+        _library_errors(f"move {_show(src.name)} to", root, dest),
+        _library_parent(root, src, create=False) as (src_fd, src_name),
+    ):
+        st = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+        if not stat.S_ISREG(st.st_mode):
+            raise FileNotFoundError(errno.ENOENT, "not a regular file", src_name)
+        with _library_parent(root, dest, create=True) as (dest_fd, dest_name):
+            if not _link_then_unlink(src_fd, src_name, dest_fd, dest_name):
+                _rename_noreplace(src_fd, src_name, dest_fd, dest_name, is_dir=False)
+            _fsync_fd(dest_fd)
+        _fsync_fd(src_fd)
+
+
+# ---- reading and checking the library ---------------------------------------------
+
+#: Names the core reserves (``boardtape_sdk.check_key`` refuses them in keys):
+#: the library marker, the trash and temp files. Compared case-folded.
+RESERVED_PREFIX = ".boardtape-"
+
+
+def is_reserved_name(name: str) -> bool:
+    """Whether ``name`` belongs to Boardtape itself: marker, trash or temp file."""
+    folded = name.casefold()
+    return folded.startswith(RESERVED_PREFIX) or folded.endswith(TMP_SUFFIX)
+
+
+class NameConflictError(OSError):
+    """A library path can't hold a file: a name on the way is taken by another kind of thing.
+
+    Raised for a file where a directory is needed (``a`` when writing ``a/b``),
+    a directory or anything but a regular file where the file would go, and a
+    name that differs from an existing one only in letter case (PUB-9), which
+    case-insensitive filesystems treat as the same name (ADR-0020).
+    """
+
+
+def _fold(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _same_entry(dir_fd: int, a: str, b: str) -> bool:
+    try:
+        sa = os.stat(a, dir_fd=dir_fd, follow_symlinks=False)
+        sb = os.stat(b, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return os.path.samestat(sa, sb)
+
+
+def _lookup(dir_fd: int, name: str, shown: Path) -> bool:
+    """Whether ``name`` is in the directory; :class:`NameConflictError` for a near miss.
+
+    A near miss is an entry that differs from ``name`` only in letter case or
+    Unicode normalisation. The directory is listed, because a case-insensitive
+    filesystem answers a lookup of ``set.m4a`` with ``Set.m4a``. An entry that is
+    ``name`` in another normalisation and is the very file ``name`` opens (HFS+
+    stores names decomposed) is ``name`` itself.
+    """
+    folded = _fold(name)
+    near: str | None = None
+    for entry in os.listdir(dir_fd):
+        if entry == name:
+            return True
+        if near is None and _fold(entry) == folded:
+            near = entry
+    if near is None:
+        return False
+    if unicodedata.normalize("NFC", near) == name and _same_entry(dir_fd, near, name):
+        return True
+    raise NameConflictError(
+        errno.EEXIST,
+        f"{_show(near)} is already there, and differs from {_show(name)} only in letter case",
+        str(shown),
+    )
+
+
+def check_place(path: Path, *, root: Path) -> bool:
+    """Whether a regular file is at ``path`` (inside ``root``), or :class:`NameConflictError`.
+
+    Walks from ``root`` without creating or following anything. Every name on
+    the way must be a directory or absent, and the last a regular file or
+    absent; none may differ from an existing entry only in letter case. ``True``:
+    a regular file is at ``path``; ``False``: nothing is, and one can be put
+    there. A symlinked directory on the way raises :class:`UnsafePathError`.
+    The answer can be out of date by the time the caller acts on it: Boardtape
+    has one writer per destination (ADR-0002).
+    """
+    parts = _library_parts(root, path)
+    if not parts:
+        raise UnsafePathError(errno.EINVAL, "the library root itself is not a file", str(path))
+    fd = os.open(root, _DIR_FLAGS)
+    shown = Path(root)
+    try:
+        for index, name in enumerate(parts):
+            shown /= name
+            if not _lookup(fd, name, shown):
+                return False
+            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            if index == len(parts) - 1:
+                if stat.S_ISREG(mode):
+                    return True
+                kind = "a folder" if stat.S_ISDIR(mode) else "something other than a file"
+                raise NameConflictError(errno.EEXIST, f"{_show(name)} is {kind}", str(shown))
+            if stat.S_ISLNK(mode):
+                raise UnsafePathError(
+                    errno.ELOOP, "refusing to follow a symlink inside the library", str(shown)
+                )
+            if not stat.S_ISDIR(mode):
+                raise NameConflictError(
+                    errno.ENOTDIR,
+                    f"{_show(name)} is a file, so it can't be a folder of other files",
+                    str(shown),
+                )
+            child = os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
+    return False  # pragma: no cover - the loop returns on its last name
+
+
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
+
+
+def open_library_file(path: Path, *, root: Path) -> int | None:
+    """A read-only fd for the regular file at ``path`` inside ``root``, or ``None``.
+
+    ``None`` when no regular file is there: nothing, a directory, a symlink, a
+    FIFO, or a path through a file or a symlinked directory. The walk follows no
+    symlink and the open never blocks; the fd is made blocking before it is
+    returned, and the caller closes it.
+    """
+    try:
+        with _library_parent(root, path, create=False) as (dir_fd, name):
+            fd = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC, dir_fd=dir_fd
+            )
+    except UnsafePathError:
+        return None
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EISDIR):
+            return None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def list_library_files(directory: Path, *, root: Path) -> list[tuple[str, os.stat_result]]:
+    """Every regular file below ``directory`` (inside ``root``), by its path from ``root``.
+
+    Paths use ``/`` and are sorted. Boardtape's own names (:func:`is_reserved_name`)
+    are skipped, and so is everything below them; symlinks, to files or
+    directories, are neither listed nor followed. A missing ``directory``, or
+    one that is a file or reached through a symlink, holds nothing.
+    """
+    parts = _library_parts(root, directory)
+    try:
+        fd = _open_library_dir(root, parts, create=False)
+    except UnsafePathError:
+        return []
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise
+    base = "/".join(parts)
+    found: list[tuple[str, os.stat_result]] = []
+    try:
+        walk = os.fwalk(".", dir_fd=fd, follow_symlinks=False, onerror=lambda _e: None)
+        for dirpath, dirs, files, dir_fd in walk:
+            dirs[:] = [d for d in dirs if not is_reserved_name(d)]
+            rel = "" if dirpath == "." else dirpath.removeprefix("./")
+            for name in files:
+                if is_reserved_name(name):
+                    continue
+                try:
+                    st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    found.append(("/".join(p for p in (base, rel, name) if p), st))
+    finally:
+        os.close(fd)
+    return sorted(found, key=lambda item: item[0])
+
+
+def list_library_dir(directory: Path, *, root: Path) -> list[str] | None:
+    """The names in ``directory`` (inside ``root``), or ``None`` if it isn't a directory there."""
+    try:
+        fd = _open_library_dir(root, _library_parts(root, directory), create=False)
+    except UnsafePathError:
+        return None
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return None
+        raise
+    try:
+        return sorted(os.listdir(fd))
+    finally:
+        os.close(fd)
+
+
+def unlink_library_file(path: Path, *, root: Path) -> bool:
+    """Remove the regular file at ``path`` inside ``root``; ``False`` if there was none.
+
+    Anything else there (a directory, a symlink) is left alone, as is a path
+    through a file or a symlinked directory. Failures raise :class:`LibraryWriteError`.
+    """
+    with _library_errors("remove", root, path):
+        try:
+            with _library_parent(root, path, create=False) as (dir_fd, name):
+                st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode):
+                    return False
+                os.unlink(name, dir_fd=dir_fd)
+                _fsync_fd(dir_fd)
+        except UnsafePathError:
+            return False
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                return False
+            raise
+    return True
+
+
+def remove_library_tree(path: Path, *, root: Path) -> None:
+    """Remove the directory ``path`` inside ``root`` and everything in it.
+
+    Never follows a symlink, at ``path`` or below it; nothing at ``path`` is not
+    an error. Failures raise :class:`LibraryWriteError`.
+    """
+    with _library_errors("remove", root, path):
+        try:
+            with _library_parent(root, path, create=False) as (dir_fd, name):
+                shutil.rmtree(name, dir_fd=dir_fd)
+                _fsync_fd(dir_fd)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                return
+            raise
 
 
 def fsync_dir(path: Path) -> None:

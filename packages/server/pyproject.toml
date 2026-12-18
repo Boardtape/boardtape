@@ -67,6 +67,9 @@ boardtape = "boardtape.cli:app"  # the only script; the README documents `alias 
 [project.entry-points."boardtape.setlists"]
 1001tracklists = "boardtape.builtin.setlist_1001tl:TracklistImporter"
 
+[project.entry-points."boardtape.storage"]
+local = "boardtape.builtin.storage_local:LocalStorage"
+
 [tool.uv.sources]
 boardtape-sdk = { workspace = true }
 

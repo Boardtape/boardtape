@@ -79,6 +79,8 @@ KILL_WAIT_SECONDS = 5.0
 _POLL_SECONDS = 0.05
 #: stdout is read in chunks of this size.
 _CHUNK = 64 * 1024
+#: The stream buffer limit, ``create_subprocess_exec``'s default.
+_STREAM_LIMIT = 64 * 1024
 #: ``ERROR:`` lines kept for the job's error, the last ones.
 _ERRORS_KEPT = 5
 #: Longest message an error carries.
@@ -249,6 +251,25 @@ class RunResult:
 _FILTERED = re.compile(r"does not pass filter \(.*\), skipping")
 
 
+class _Protocol(asyncio.subprocess.SubprocessStreamProtocol):
+    """The protocol of ``create_subprocess_exec``, and an event for yt-dlp's exit.
+
+    ``Process.wait()`` will not do: on some Python versions (3.12 is one) it
+    returns only once every pipe has closed, and a child that inherited stdout
+    or stderr (ffmpeg) keeps them open after yt-dlp has gone, so rule 1 would
+    wait for that child instead of stopping it. ``process_exited`` is called as
+    soon as yt-dlp is reaped, whatever its pipes.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(limit=_STREAM_LIMIT, loop=loop)
+        self.exited = asyncio.Event()
+
+    def process_exited(self) -> None:
+        super().process_exited()
+        self.exited.set()
+
+
 class YtDlpRun:
     """One yt-dlp subprocess. Use as ``async with YtDlpRun(...) as run:``.
 
@@ -279,6 +300,7 @@ class YtDlpRun:
         self._kill_wait = kill_wait
         self._environ = os.environ if environ is None else environ
         self._proc: asyncio.subprocess.Process | None = None
+        self._protocol: _Protocol | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._stage: Stage | None = None
         self.result = RunResult()
@@ -292,7 +314,10 @@ class YtDlpRun:
         self._workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         env = subprocess_env(self._workdir, self._environ)
         try:
-            self._proc = await asyncio.create_subprocess_exec(
+            # create_subprocess_exec, with our protocol (see _Protocol).
+            loop = asyncio.get_running_loop()
+            transport, protocol = await loop.subprocess_exec(
+                lambda: _Protocol(loop),
                 *self._argv,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -307,6 +332,8 @@ class YtDlpRun:
                 f"could not run yt-dlp ({self._argv[0]}): {exc.strerror or type(exc).__name__}",
                 hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
             ) from None
+        self._protocol = protocol
+        self._proc = asyncio.subprocess.Process(transport, protocol, loop)
         self._stderr_task = asyncio.create_task(self._read_stderr())
         return self
 
@@ -330,7 +357,7 @@ class YtDlpRun:
         stdout = self._proc.stdout
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         reader = LineReader()
-        exited = asyncio.ensure_future(self._proc.wait())
+        exited = asyncio.ensure_future(self._exited())
         try:
             while True:
                 read = asyncio.ensure_future(stdout.read(_CHUNK))
@@ -357,7 +384,7 @@ class YtDlpRun:
     async def wait(self) -> RunResult:
         """Wait for yt-dlp and the rest of its group; the result is in :attr:`result`."""
         assert self._proc is not None
-        self.result.returncode = await self._proc.wait()
+        self.result.returncode = await self._exited()
         await self._stop()
         if self._stderr_task is not None:
             await self._stderr_task
@@ -422,6 +449,14 @@ class YtDlpRun:
 
     # ---------------------------------------------------------------- stopping
 
+    async def _exited(self) -> int:
+        """yt-dlp's exit status, as soon as it has been reaped (see :class:`_Protocol`)."""
+        assert self._proc is not None and self._protocol is not None
+        await self._protocol.exited.wait()
+        code = self._proc.returncode
+        assert code is not None
+        return code
+
     def _group_alive(self) -> bool:
         assert self._proc is not None
         try:
@@ -443,7 +478,7 @@ class YtDlpRun:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + seconds
         try:
-            await asyncio.wait_for(self._proc.wait(), seconds)
+            await asyncio.wait_for(self._exited(), seconds)
         except TimeoutError:
             return False
         while self._group_alive():

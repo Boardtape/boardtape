@@ -88,7 +88,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
         url = PG_URL
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=url))
     if request.param == "postgres":
-        await migrate.downgrade_async(url, "base")
+        await migrate.reset_async(url)
     assert await migrate.upgrade_async(settings.database_url) == "0001"
     eng = create_engine(settings.database_url)
     try:
@@ -96,7 +96,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     finally:
         await eng.dispose()
         if request.param == "postgres":
-            await migrate.downgrade_async(url, "base")
+            await migrate.reset_async(url)
 
 
 @pytest.fixture

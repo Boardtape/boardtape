@@ -158,11 +158,18 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --all-extras
-      - name: upgrade -> downgrade base -> upgrade (SQLite runs in batch mode)
+      - name: upgrade -> test-only reset -> upgrade (SQLite runs in batch mode)
         run: |
           uv run boardtape migrate head
-          uv run boardtape migrate base --down
+          uv run python .github/scripts/reset-database.py
           uv run boardtape migrate head
+      - name: migrate --down refuses a full reset (exit code 2)
+        run: |
+          for target in base 0000 -1; do
+            status=0
+            uv run boardtape migrate --down "$target" || status=$?
+            test "$status" -eq 2
+          done
       - name: autogenerate drift check
         run: uv run boardtape migrate --check
 

@@ -10,22 +10,31 @@ Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (
 
 1. Read [CHANGELOG.md](../CHANGELOG.md) for every version between yours and the new one.
 2. Stop Boardtape and take a backup (below).
-3. Change `BOARDTAPE_VERSION` in `.env`, then pull and start the new image:
+3. Change `BOARDTAPE_VERSION` in `.env`, then pull the new image:
 
    ```bash
    docker compose pull
+   ```
+
+4. On PostgreSQL only, migrate the database with the new image:
+
+   ```bash
+   docker compose run --rm boardtape boardtape migrate
+   ```
+
+5. Start it:
+
+   ```bash
    docker compose up -d
    ```
 
-4. Migrate the database:
+`migrate` prints which database it's working on, with any password hidden.
 
-   ```bash
-   docker compose exec boardtape boardtape migrate
-   ```
+**On SQLite, `serve` migrates at startup** ([ADR-0017](adr/0017-database-lifecycle.md)). When the database is behind, it first copies it to a backup beside it, `boardtape.db.backup-<UTC time>` (for example `boardtape.db.backup-20261218T093000.123456Z`), then applies the migrations, and prints a line for each of the two. It keeps the three newest such backups and deletes older ones; any other file is left alone. A backup is a consistent single-file copy, private to the user Boardtape runs as, like the database. A new, empty database is migrated without one. If the backup fails, for example on a full disk, `serve` stops and changes nothing. The automatic backup is a safety net for the migration, not a replacement for your own backups (step 2): it sits on the same disk as the database.
 
-`migrate` prints which database it's working on, with any password hidden. `serve` doesn't migrate on its own (the image runs `serve` alone); it starts with a warning when the database is behind, so run `migrate` after every upgrade. Whether `serve` should migrate is an open item in [ADR-0006](adr/0006-open-interface-decisions.md#deployment-contract).
+**On PostgreSQL, `serve` refuses to start while the database is behind,** and says to run `boardtape migrate`. Other replicas may still be running the old version against the same database, so the migration is a step you take, not one `serve` takes when it happens to start.
 
-If two `migrate` runs start at once, for example from two containers, the second waits for the first. On PostgreSQL it prints that it's waiting and waits as long as it takes. On SQLite it waits up to 5 seconds, then fails with `database is locked`; run it again.
+If two migrations start at once, for example `migrate` from two containers or two `serve`s on one SQLite file, the second waits for the first. On PostgreSQL it prints that it's waiting and waits as long as it takes. On SQLite it waits up to 5 seconds, then fails with `database is locked`; run it again.
 
 ## Backups
 
@@ -65,9 +74,9 @@ Back up `config.yaml` and your Docker secrets too. They aren't in the database.
 
 ## Going back to an older version
 
-The supported way back is to **restore the backup** you took before the upgrade, and run the version that wrote it.
+The supported way back is to **restore the backup** you took before the upgrade, or on SQLite the newest `boardtape.db.backup-*` that `serve` took, and run the version that wrote it. Restore a startup backup as the other SQLite backups above: stop Boardtape, put it in place as `boardtape.db`, and delete any `boardtape.db-wal` and `boardtape.db-shm` files left beside it.
 
-`boardtape migrate --down <revision>` runs the migrations' `downgrade()` steps instead. Run it with the *newer* version, before you switch the image back: an older version doesn't know the newer revisions, so it can't undo them. A downgrade can only remove what a migration added. Data that only the newer schema can hold is lost, and some changes can't be undone at all: a release that adds a value to a stored enum (see [ADR-0001](adr/0001-architecture.md)) says in the changelog that going back past it needs a restore.
+`boardtape migrate --down <revision>` runs the migrations' `downgrade()` steps instead. It refuses, with exit code 2 and changing nothing, any target that would drop every table: `base`, the empty baseline `0000`, or a relative step such as `-1` that reaches either ([PRD-0001](prd/0001-phase1-v0.1.md) CLI-3). To start again with an empty database, delete the SQLite file, or drop and create the PostgreSQL database, then run `boardtape migrate`. Run it with the *newer* version, before you switch the image back: an older version doesn't know the newer revisions, so it can't undo them. A downgrade can only remove what a migration added. Data that only the newer schema can hold is lost, and some changes can't be undone at all: a release that adds a value to a stored enum (see [ADR-0001](adr/0001-architecture.md)) says in the changelog that going back past it needs a restore.
 
 **An older version refuses a newer database.** If the database is at a revision this version doesn't know, `serve`, `migrate`, `migrate --check` and `migrate --down` all stop with a one-line message saying the database is newer than this version knows, and change nothing. Upgrade Boardtape again, or restore the backup.
 

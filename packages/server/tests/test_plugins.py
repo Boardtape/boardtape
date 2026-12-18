@@ -32,6 +32,12 @@ from boardtape_sdk.testing import FakePluginContext
 EXPECTED = {
     ("boardtape.sources", "youtube"),
     ("boardtape.setlists", "1001tracklists"),
+    ("boardtape.storage", "local"),
+}
+#: A valid configuration for each registered plugin whose config_model has
+#: required fields, by plugin id. Constructing a plugin touches nothing.
+SAMPLE_CONFIG: dict[str, dict[str, object]] = {
+    "local": {"root": "/library"},
 }
 PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
 
@@ -71,7 +77,8 @@ def test_builtin_entry_points_load():
     }
     for p in found:
         assert isinstance(p, LoadedPlugin)
-        plugin = p.cls(p.cls.config_model(), FakePluginContext())
+        config = p.cls.config_model.model_validate(SAMPLE_CONFIG.get(p.name, {}))
+        plugin = p.cls(config, FakePluginContext())
         assert isinstance(plugin, PluginBase) and isinstance(plugin, protocols[p.group])
 
 
@@ -90,28 +97,20 @@ def test_no_registered_plugin_is_a_stub():
     assert stubs == {
         "YouTubeChapters",
         "ManualImporter",
-        "LocalStorage",
         "MusicAssistant",
         "Webhook",
     }
 
 
-async def test_phase1_plugins_say_so_instead_of_pretending():
-    from boardtape.builtin.storage_local import LocalStorage
+async def test_phase1_plugins_say_so_instead_of_pretending(tmp_path: Path):
+    from boardtape.builtin.player_webhook import Webhook
+    from boardtape_sdk.testing import FakeJobContext
 
-    storage = LocalStorage(NoConfig(), FakePluginContext())
-    assert (await storage.health()).status == "warn"
+    webhook = Webhook(NoConfig(), FakePluginContext())
+    assert (await webhook.health()).status == "warn"
     with pytest.raises(NotImplementedError, match="Phase 1"):
-        await storage.stat("a")
-    with pytest.raises(NotImplementedError, match="Phase 1"):
-        [o async for o in storage.iter_objects("")]
-    await storage.aclose()
-
-
-def test_local_storage_docstring_says_it_is_planned():
-    import boardtape.builtin.storage_local as module
-
-    assert module.__doc__ is not None and "planned for Phase 1" in module.__doc__
+        await webhook.notify([], FakeJobContext(workdir=tmp_path))
+    await webhook.aclose()
 
 
 class FakeEP:

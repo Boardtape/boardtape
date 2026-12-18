@@ -35,6 +35,7 @@ from ..api.errors import Forbidden
 from ..db.models import Role, User
 
 __all__ = [
+    "EVENTS_READ",
     "INSTANCE",
     "Action",
     "Actor",
@@ -121,9 +122,11 @@ class Action:
 #
 #   JOBS_READ = Action("jobs.read", InLibrary)
 #   SETTINGS_UPDATE = Action("settings.update", Instance)
-#
-# No route checks an action yet: every route that exists in this change is on
-# the public list in tests/test_authz_coverage.py.
+
+#: Watch the live event stream of every library's jobs (``GET /api/v1/events``,
+#: work package 3.3). Instance-wide in Phase 1, where the stream carries every
+#: library; Phase 2 filters it by membership.
+EVENTS_READ = Action("events.read", Instance)
 
 
 def is_permitted(actor: Actor, action: Action, resource: Resource) -> bool:

@@ -1,6 +1,6 @@
 # ADR-0024: Checking who can write the plugin install directory
 
-- **Status:** proposed (2026-12-18). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it decides a security control on the code the server loads, and the recommended outcome adds a warning that operators see.
+- **Status:** accepted (2026-12-18). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it decides a security control on the code the server loads, and the recommended outcome adds a warning that operators see.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) CFG-4, with OPS-2 for the log line.
 - **Builds on:** [ADR-0015](0015-plugin-install-directory.md), which puts the install directory on `sys.path`. It does not supersede it.
@@ -129,7 +129,14 @@ With option 1 an override is needed, because a check that refuses will refuse so
 
 ## Decision
 
-Proposed: **option 2, warn**, with checks B and C, on the owner and on write by others. It is the recommended outcome, not yet decided: the product owner decides it on this ADR's Decision issue.
+Accepted on 2026-12-18 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #112](https://github.com/Boardtape/boardtape/issues/112#issuecomment-7847736204):
+
+> Accepted as recommended (2026-12-18): option 2, warn, with checks B and C, on the owner and on write by others, as ADR-0024's Decision section sets out in decisions 1 to 10.
+>
+> - No override setting, no new plugin state, and no change to diagnostics or the plugin list. No requirement changes.
+> - The code is its own work package in M4, beside 4.2, so `0.1.0a2` has it. The documentation goes into 8.4.
+
+**Option 2, warn**, with checks B and C, on the owner and on write by others. The decisions below are the decision.
 
 It is chosen over skip because the evidence shows skip would break plugins on default setups of a common homelab platform (Unraid) and on Docker Desktop for Windows, and would need a setting and a new plugin state to recover from it. It is chosen over no check because the cost is a few `stat` calls and a paragraph of documentation, and an operator with a share that others can write gets told. It does not claim to stop a malicious plugin.
 
@@ -143,8 +150,6 @@ It is chosen over skip because the evidence shows skip would break plugins on de
 8. **The plugin list and diagnostics are unchanged.** A plugin still shows one of CFG-4's states. The warning is about the directory, not a plugin, and needs no new state. CFG-10 does not list the directory's permissions; if the product owner wants them in diagnostics, or on the plugin list screen, that is a change request against CFG-10 or CFG-4, and not part of this decision.
 9. **The trust model is documented,** for operators and plugin authors: a plugin is trusted code with the server's rights. The check guards against a misconfiguration, not against a malicious plugin. The documentation also says what to do on Unraid (`chmod o-w`, and that *New Permissions* undoes it), and that on Docker Desktop for Windows the warning shows for every bind mount and a named volume avoids it.
 10. **Deadline.** The code lands in M4, as its own work package beside 4.2, if this is decided in time. Otherwise it lands in M7 at the latest, before testers get `0.1.0b1`. The documentation goes into work package 8.4.
-
-If the product owner chooses option 3 instead, decision 9 still applies, and decisions 1 to 8 and 10 do not.
 
 ## Consequences
 

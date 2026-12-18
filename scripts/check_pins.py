@@ -42,6 +42,9 @@
 - web/package.json ``packageManager`` is ``pnpm@X.Y.Z+sha512.<hex>`` (corepack
   in the Dockerfile verifies the download against that hash), and its
   ``version`` is the server's in semver (0.1.0a1 -> 0.1.0-alpha.1)
+- e2e/package.json ``packageManager`` is pinned the same way and names the same
+  pnpm as web/package.json (CI's e2e job installs pnpm from it); its ``version``
+  is not checked, since the e2e harness is never published
 - deploy/compose/.env.example ``BT_VERSION`` == the server's version,
   except while that is a development version (X.Y.Z.devN, never published)
 """
@@ -322,18 +325,31 @@ def workflow_pins(workflows: dict[str, str]) -> list[str]:
 PACKAGE_MANAGER = re.compile(r"pnpm@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}")
 
 
-def package_manager_pin(package_json: str) -> list[str]:
-    """web/package.json's packageManager names pnpm with its sha512 (hex, corepack's form)."""
+def _package_manager(package_json: str) -> object:
     try:
         manifest = json.loads(package_json)
     except ValueError:
-        manifest = None
-    value = manifest.get("packageManager") if isinstance(manifest, dict) else None
+        return None
+    return manifest.get("packageManager") if isinstance(manifest, dict) else None
+
+
+def package_manager_pin(package_json: str, path: str = "web/package.json") -> list[str]:
+    """A package.json's packageManager names pnpm with its sha512 (hex, corepack's form)."""
+    value = _package_manager(package_json)
     if not isinstance(value, str) or not PACKAGE_MANAGER.fullmatch(value):
-        return [
-            f"web/package.json: packageManager {value!r} is not pnpm@X.Y.Z+sha512.<128 hex digits>"
-        ]
+        return [f"{path}: packageManager {value!r} is not pnpm@X.Y.Z+sha512.<128 hex digits>"]
     return []
+
+
+def package_managers_agree(web_json: str, e2e_json: str) -> list[str]:
+    """e2e/package.json is pinned like web/package.json, and to the same pnpm."""
+    errors = package_manager_pin(e2e_json, "e2e/package.json")
+    web, e2e = _package_manager(web_json), _package_manager(e2e_json)
+    if not errors and web != e2e:
+        errors.append(
+            f"e2e/package.json: packageManager {e2e!r} differs from web/package.json's {web!r}"
+        )
+    return errors
 
 
 def compose_version(server_version: str, example: str | None) -> list[str]:
@@ -554,7 +570,11 @@ def main() -> int:
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
     }
     errors += workflow_pins(workflows)
-    errors += package_manager_pin((ROOT / "web/package.json").read_text(encoding="utf-8"))
+    web_package = (ROOT / "web/package.json").read_text(encoding="utf-8")
+    errors += package_manager_pin(web_package)
+    errors += package_managers_agree(
+        web_package, (ROOT / "e2e/package.json").read_text(encoding="utf-8")
+    )
     adds = re.findall(r"^ADD\s.*bgutil-ytdlp-pot-provider.*$", dockerfile, re.M | re.I)
     licence = BGUTIL_LICENSE.fullmatch(adds[0].strip()) if len(adds) == 1 else None
     if not licence:

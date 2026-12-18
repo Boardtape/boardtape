@@ -77,6 +77,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `CHANGELOG.md` is the source of the public changelog at `boardtape.org/changelog/`. `CLAUDE.md` describes the convention: each release section opens with a short summary and a `### Highlights` list, which the site shows, and internal work goes under `### Internal`, which it leaves out. A new workflow, `notify-changelog.yml`, sends a `repository_dispatch` to `Boardtape/boardtape.org` when `CHANGELOG.md` changes on `main` or a release is published, using the `BOARDTAPE_ORG_DISPATCH_TOKEN` secret; without the secret it does nothing.
+- The CLI is one module per command, `cli/serve.py`, `cli/migrate.py` and `cli/version.py`, with what they share in `cli/common.py`; `cli/__init__.py` holds the Typer application. The commands and their options are unchanged.
 
 ## [0.1.0a1] - 2026-12-05
 

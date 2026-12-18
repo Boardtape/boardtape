@@ -17,6 +17,8 @@ they did not exist. Before that they answer only a loopback ``Host`` or
   success the administrator exists, setup is closed for good, and the
   response signs the new administrator in with a session cookie, so the
   wizard can go on to the first library (SETUP-5): ``201`` with the user.
+  The audit log records both: the administrator's creation by setup, and
+  their sign-in.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
+from ...auth import audit
+from ...auth.authorize import Actor, Via
 from ...auth.passwords import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
@@ -122,10 +126,12 @@ async def setup_create_admin(
         if not setup.check_token(form.token):
             raise SetupTokenRefused()
         try:
-            user = await create_administrator(db, form.username, form.password)
+            user = await create_administrator(db, form.username, form.password, by=audit.SETUP)
         except PasswordRejected as err:
             raise _password_refused(err) from None
         token, session = await create_session(db, user.id)
+        signed_in = Actor.of(user, Via.SESSION, session.id)
+        await audit.record(db, signed_in, audit.SIGN_IN, audit.Target.user(user.id))
         await db.commit()
         setup.mark_complete()
     set_session_cookie(response, request, token, session.expires_at)

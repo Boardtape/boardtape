@@ -37,9 +37,9 @@ API key that does not exist, say) may raise ``NotSignedIn`` itself to stop
 the search. ``get_db`` leaves committing to the route, so a source that writes
 (a session's or a key's last use) commits its own change: it runs before the
 route has changed anything. The session source
-(``auth.sessions.session_actor``, work package 2.1) is the first; the API key
-source (2.4) and Home Assistant's (2.10) each add one line to
-``actor_sources``.
+(``auth.sessions.session_actor``, work package 2.1) is the first, then the
+API key source (``auth.keys.api_key_actor``, 2.4); Home Assistant's (2.10)
+adds one line to ``actor_sources``.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads the signature of the
@@ -54,6 +54,7 @@ from fastapi.dependencies.models import Dependant
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.authorize import INSTANCE, Action, Actor, InLibrary, Instance, Resource, authorize
+from ..auth.keys import api_key_actor
 from ..auth.sessions import session_actor
 from ..config import Settings
 from .errors import NotSignedIn
@@ -92,11 +93,11 @@ class ActorSource(Protocol):
 def actor_sources(settings: Settings) -> tuple[ActorSource, ...]:
     """The actor sources, in the order they are tried. ``create_app`` keeps them in app state.
 
-    The session cookie (2.1). The API key source (2.4) and Home Assistant's
-    (2.10) are added here when they exist.
+    The session cookie (2.1), then an API key (2.4). Home Assistant's (2.10)
+    is added here when it exists.
     """
     del settings  # 2.10 adds Home Assistant's source only when home_assistant.enabled
-    return (session_actor,)
+    return (session_actor, api_key_actor)
 
 
 async def resolve_actor(request: Request, db: AsyncSession) -> Actor | None:

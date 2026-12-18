@@ -27,6 +27,7 @@ from boardtape.auth.authorize import (
     authorize,
     is_permitted,
 )
+from boardtape.auth.keys import api_key_actor
 from boardtape.auth.sessions import session_actor
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
@@ -132,10 +133,11 @@ def client(app: FastAPI, *sources: Source) -> TestClient:
 
 
 def test_a_request_without_a_credential_has_no_actor(app: FastAPI):
-    assert app.state.actor_sources == (session_actor,)
+    assert app.state.actor_sources == (session_actor, api_key_actor)
     with TestClient(app, base_url="http://localhost") as c:
         r = c.get("/api/v1/configure")
     assert r.status_code == 401
+    assert r.headers["www-authenticate"] == 'Bearer realm="Boardtape"'
     assert r.json() == {
         "code": "auth.unauthenticated",
         "message": "Sign in to do this.",

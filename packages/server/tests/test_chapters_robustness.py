@@ -78,7 +78,7 @@ def test_a_timeout_kills_ffmpegs_grandchildren(audio, tmp_path, monkeypatch):
     # A generous timeout and deadlines: under a loaded run the wrapper must get to
     # start its grandchild before it is killed, and the kill takes time to land.
     tool, pidfile = wrapper_with_a_grandchild(tmp_path)
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tool))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(tool))
     before = audio.read_bytes()
     with pytest.raises(ChapterError, match=r"^ffmpeg timed out after 3s$"):
         write_chapters(audio, CHAPTERS, timeout=3)
@@ -87,7 +87,7 @@ def test_a_timeout_kills_ffmpegs_grandchildren(audio, tmp_path, monkeypatch):
 
 
 def test_a_silent_ffmpeg_failure_names_the_exit_status(audio, tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, "exit 3\n")))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(fake_tool(tmp_path, "exit 3\n")))
     before = audio.read_bytes()
     with pytest.raises(ChapterError) as err:
         write_chapters(audio, CHAPTERS)
@@ -96,7 +96,7 @@ def test_a_silent_ffmpeg_failure_names_the_exit_status(audio, tmp_path, monkeypa
 
 
 def test_a_killed_ffmpeg_names_the_signal(audio, tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, "kill -9 $$\n")))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(fake_tool(tmp_path, "kill -9 $$\n")))
     with pytest.raises(ChapterError) as err:
         write_chapters(audio, CHAPTERS)
     assert str(err.value) == "ffmpeg failed (killed by signal 9 (SIGKILL))"
@@ -104,7 +104,7 @@ def test_a_killed_ffmpeg_names_the_signal(audio, tmp_path, monkeypatch):
 
 def test_ffmpeg_stderr_follows_the_exit_status(audio, tmp_path, monkeypatch):
     script = "echo 'Invalid data found' >&2\nexit 1\n"
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(fake_tool(tmp_path, script)))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(fake_tool(tmp_path, script)))
     with pytest.raises(ChapterError) as err:
         write_chapters(audio, CHAPTERS)
     assert str(err.value) == "ffmpeg failed (exit status 1): Invalid data found"
@@ -113,16 +113,16 @@ def test_ffmpeg_stderr_follows_the_exit_status(audio, tmp_path, monkeypatch):
 def test_a_non_executable_ffmpeg_is_a_chapter_error(audio, tmp_path, monkeypatch):
     tool = fake_tool(tmp_path, "exit 0\n")
     tool.chmod(0o644)
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tool))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(tool))
     before = audio.read_bytes()
-    with pytest.raises(ChapterError, match="is not executable; set BOARDTAPE_FFMPEG"):
+    with pytest.raises(ChapterError, match=r"is not executable; set tools\.ffmpeg"):
         write_chapters(audio, CHAPTERS)
     assert_untouched(audio, before)
 
 
 def test_a_missing_ffmpeg_names_the_override(audio, tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(tmp_path / "nonexistent"))
-    with pytest.raises(ChapterError, match="not found on PATH; set BOARDTAPE_FFMPEG"):
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(tmp_path / "nonexistent"))
+    with pytest.raises(ChapterError, match=r"not found on PATH; set tools\.ffmpeg"):
         write_chapters(audio, CHAPTERS)
 
 

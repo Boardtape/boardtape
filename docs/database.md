@@ -10,7 +10,7 @@ Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (
 
 1. Read [CHANGELOG.md](../CHANGELOG.md) for every version between yours and the new one.
 2. Stop Boardtape and take a backup (below).
-3. Change `BOARDTAPE_VERSION` in `.env`, then pull and start the new image:
+3. Change `BT_VERSION` in `.env`, then pull and start the new image:
 
    ```bash
    docker compose pull

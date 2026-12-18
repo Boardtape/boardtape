@@ -99,7 +99,7 @@ def test_ffmpeg_failure_leaves_original(tiny_m4a, tmp_path, monkeypatch):
     audio = tmp_path / "Set [SyntheticE5].m4a"
     shutil.copyfile(tiny_m4a, audio)
     before = audio.read_bytes()
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", "false")
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", "false")
     with pytest.raises(ChapterError, match="ffmpeg failed"):
         write_chapters(audio, CHAPTERS)
     assert audio.read_bytes() == before
@@ -109,7 +109,7 @@ def test_ffmpeg_failure_leaves_original(tiny_m4a, tmp_path, monkeypatch):
 def test_missing_ffmpeg_binary(tmp_path, monkeypatch, tiny_m4a):
     audio = tmp_path / "Set [SyntheticE5].m4a"
     shutil.copyfile(tiny_m4a, audio)
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", "/nonexistent/ffmpeg")
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", "/nonexistent/ffmpeg")
     with pytest.raises(ChapterError, match="not found"):
         write_chapters(audio, CHAPTERS)
 
@@ -242,7 +242,9 @@ LATIN1_FAILURE = (
 def test_ffmpeg_stderr_that_is_not_utf8_is_still_a_chapter_error(tiny_m4a, tmp_path, monkeypatch):
     audio = tmp_path / "Set.m4a"
     shutil.copyfile(tiny_m4a, audio)
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(_fake_tool(tmp_path, "ffmpeg", LATIN1_FAILURE)))
+    monkeypatch.setenv(
+        "BOARDTAPE__TOOLS__FFMPEG", str(_fake_tool(tmp_path, "ffmpeg", LATIN1_FAILURE))
+    )
     with pytest.raises(ChapterError, match="Invalid data found") as err:
         write_chapters(audio, CHAPTERS)
     assert "/lib/x\ufffd.m4a" in str(err.value)
@@ -254,7 +256,7 @@ def test_ffmpeg_errors_cannot_inject_control_characters(tiny_m4a, tmp_path, monk
     script = (
         'for a; do last=$a; done\nprintf "%s: Invalid data\\033[2J\\007\\n" "$last" >&2\nexit 1\n'
     )
-    monkeypatch.setenv("BOARDTAPE_FFMPEG", str(_fake_tool(tmp_path, "ffmpeg", script)))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(_fake_tool(tmp_path, "ffmpeg", script)))
     with pytest.raises(ChapterError, match="Invalid data") as err:
         write_chapters(audio, CHAPTERS)
     message = str(err.value)
@@ -273,7 +275,9 @@ def test_unreadable_mp4_names_the_file_escaped(tmp_path):
 
 
 def test_ffprobe_stderr_that_is_not_utf8_is_a_probe_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(_fake_tool(tmp_path, "ffprobe", LATIN1_FAILURE)))
+    monkeypatch.setenv(
+        "BOARDTAPE__TOOLS__FFPROBE", str(_fake_tool(tmp_path, "ffprobe", LATIN1_FAILURE))
+    )
     with pytest.raises(ProbeError, match="Invalid data found") as err:
         probe(tmp_path / "x.m4a")
     assert "\ufffd" in str(err.value)
@@ -284,7 +288,7 @@ def test_ffprobe_stdout_that_is_not_utf8_is_still_parsed(tmp_path, monkeypatch):
         'printf \'{"format": {"duration": "6.0"}, "chapters": [{"start_time": "0", \''
         '\'"end_time": "6", "tags": {"title": "Caf\\351"}}]}\'\n'
     )
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(_fake_tool(tmp_path, "ffprobe", out)))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(_fake_tool(tmp_path, "ffprobe", out)))
     result = probe(tmp_path / "x.m4a")
     assert result.duration == 6.0
     assert [c.title for c in result.chapters] == ["Caf\ufffd"]

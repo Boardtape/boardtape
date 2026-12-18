@@ -455,6 +455,40 @@ def test_serve_creates_a_private_data_dir(
         assert (tmp_path / "data" / "boardtape.db").stat().st_mode & 0o777 == 0o600
 
 
+def test_serve_creates_a_private_work_dir(
+    uvicorn_calls: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    result = run("serve")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "data" / "work").is_dir()
+    if os.name == "posix":
+        assert (tmp_path / "data" / "work").stat().st_mode & 0o777 == 0o700
+
+
+def test_serve_creates_the_work_dir_it_is_given(
+    uvicorn_calls: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BOARDTAPE__WORK_DIR", str(tmp_path / "scratch" / "jobs"))
+    result = run("serve")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "scratch" / "jobs").is_dir()
+    assert not (tmp_path / "data" / "work").exists()
+
+
+def test_work_dir_that_is_a_file_is_one_line(
+    uvicorn_calls: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    (tmp_path / "scratch").write_text("")
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BOARDTAPE__WORK_DIR", str(tmp_path / "scratch"))
+    result = run("serve")
+    assert result.exit_code == 1, result.output
+    assert result.output == f"error: work directory {tmp_path / 'scratch'} is not a directory\n"
+    assert uvicorn_calls == []
+
+
 @pytest.mark.parametrize("args", [("serve",), ("migrate",)])
 def test_data_dir_that_is_a_file_is_one_line(
     uvicorn_calls: list[dict], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args

@@ -42,7 +42,7 @@
 - web/package.json ``packageManager`` is ``pnpm@X.Y.Z+sha512.<hex>`` (corepack
   in the Dockerfile verifies the download against that hash), and its
   ``version`` is the server's in semver (0.1.0a1 -> 0.1.0-alpha.1)
-- deploy/compose/.env.example ``BOARDTAPE_VERSION`` == the server's version,
+- deploy/compose/.env.example ``BT_VERSION`` == the server's version,
   except while that is a development version (X.Y.Z.devN, never published)
 """
 
@@ -337,7 +337,7 @@ def package_manager_pin(package_json: str) -> list[str]:
 
 
 def compose_version(server_version: str, example: str | None) -> list[str]:
-    """deploy/compose/.env.example's BOARDTAPE_VERSION is the release this tree is.
+    """deploy/compose/.env.example's BT_VERSION is the release this tree is.
 
     Between releases the packages carry a development version (X.Y.Z.devN),
     which is never published, and the example keeps naming the release it
@@ -347,7 +347,7 @@ def compose_version(server_version: str, example: str | None) -> list[str]:
         return []
     if example != server_version:
         return [
-            f"deploy/compose/.env.example BOARDTAPE_VERSION={example}, "
+            f"deploy/compose/.env.example BT_VERSION={example}, "
             f"packages/server/pyproject.toml is {server_version}: set it to {server_version}"
         ]
     return []
@@ -579,7 +579,7 @@ def main() -> int:
         )
     errors += compose_version(
         server.get("version", ""),
-        env_file(ROOT / "deploy/compose/.env.example").get("BOARDTAPE_VERSION"),
+        env_file(ROOT / "deploy/compose/.env.example").get("BT_VERSION"),
     )
     errors += web_version(
         server.get("version", ""), (ROOT / "web/package.json").read_text(encoding="utf-8")

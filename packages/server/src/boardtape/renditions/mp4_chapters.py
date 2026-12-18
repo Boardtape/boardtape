@@ -192,7 +192,7 @@ def _remux(
         f"file:{out.absolute()}",
     ]
     try:
-        proc = run_tool(cmd, timeout=timeout, tool="ffmpeg", env_var="BOARDTAPE_FFMPEG")
+        proc = run_tool(cmd, timeout=timeout, tool="ffmpeg")
     except ToolError as exc:
         raise ChapterError(str(exc)) from exc
     if proc.returncode != 0:

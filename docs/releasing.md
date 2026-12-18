@@ -46,7 +46,7 @@ Some of these settings can only be made once the repository exists, but all of t
 - [ ] **The GHCR package is public.** It starts private. Make it public after the first image push (see below).
 - [ ] **No aborted stable tag stays in the repository.** The weekly rebuild only picks a stable tag that is on `main` and has a published image, so an aborted tag doesn't break it. Delete an aborted tag anyway, so it can't be picked up later or mistaken for a release.
 
-`:latest` only appears after the first *stable* release. Until then, Compose users run the version pinned in `.env.example` (`BOARDTAPE_VERSION`) or build the image locally.
+`:latest` only appears after the first *stable* release. Until then, Compose users run the version pinned in `.env.example` (`BT_VERSION`) or build the image locally.
 
 ### Settings
 
@@ -101,7 +101,7 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 1. Bump the version everywhere it appears, in one commit; `scripts/check_pins.py` checks that they agree:
    - `version` in `packages/sdk/pyproject.toml` and `packages/server/pyproject.toml`, and the server's `boardtape-sdk==<version>` requirement;
    - `version` in `web/package.json`, in its semver form (`0.1.0a1` becomes `0.1.0-alpha.1`);
-   - `BOARDTAPE_VERSION` in `deploy/compose/.env.example`. The check skips this one while the version is a `.devN`, as it is between releases.
+   - `BT_VERSION` in `deploy/compose/.env.example`. The check skips this one while the version is a `.devN`, as it is between releases.
 
    Then update the lock with the pinned uv; a newer uv refuses to touch this workspace:
 
@@ -136,4 +136,4 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 
 - Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
 - Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.
-- In a pull request, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BOARDTAPE_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.
+- In a pull request, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BT_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.

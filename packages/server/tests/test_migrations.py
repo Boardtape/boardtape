@@ -328,7 +328,11 @@ def test_a_newer_database_is_an_unknown_revision_error(settings: Settings):
 # ---------------------------------------------------------------- full resets (CLI-3)
 
 
-@pytest.mark.parametrize("target", ["base", "0000", "-1", "-2"])
+#: The steps from the real head down to the empty baseline 0000.
+HEAD_DEPTH = len(list(ScriptDirectory.from_config(migrate.alembic_config()).walk_revisions())) - 1
+
+
+@pytest.mark.parametrize("target", ["base", "0000", f"-{HEAD_DEPTH}", f"-{HEAD_DEPTH + 1}"])
 def test_downgrade_refuses_a_full_reset(settings: Settings, target: str):
     assert migrate.upgrade("head", settings) == HEAD
     with pytest.raises(migrate.ResetRefusedError, match="would drop every table") as caught:
@@ -554,6 +558,7 @@ def test_autogenerate_on_sqlite_renders_batch_operations(
 
     from boardtape.db import models
 
+    real_revisions = sorted((ALEMBIC_DIR / "versions").glob("*.py"))
     scripts = scripts_with(WIDGET_MIGRATION)
     assert migrate.upgrade("head", settings) == "0001"
 
@@ -581,7 +586,7 @@ def test_autogenerate_on_sqlite_renders_batch_operations(
     assert re.search(r"with op\.batch_alter_table\([\"']widget[\"']", source), source
     assert "batch_op.add_column(" in source and "batch_op.alter_column(" in source
     assert not re.search(r"(?<!batch_)op\.(add|alter)_column\(", source), source
-    assert not list((ALEMBIC_DIR / "versions").glob("0002_*"))  # the real dir is untouched
+    assert sorted((ALEMBIC_DIR / "versions").glob("*.py")) == real_revisions  # untouched
 
 
 STAMPED_MIGRATION = """

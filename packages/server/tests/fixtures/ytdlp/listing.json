@@ -1,0 +1,8 @@
+[
+  {"id": "BTlist00004", "title": "Synthetic Set Four", "timestamp": 1767657600, "release_timestamp": null, "upload_date": "20260106", "live_status": "was_live", "duration": 7200},
+  {"id": "BTlist00003", "title": "Synthetic Set Three", "timestamp": null, "release_timestamp": null, "upload_date": "20260104", "live_status": "not_live", "duration": 3600.5},
+  {"id": "BTlist00003", "title": "Synthetic Set Three, listed again", "timestamp": null, "release_timestamp": null, "upload_date": "20260104", "live_status": "not_live", "duration": 3600.5},
+  {"id": "UCsyntheticchannel0000_videos", "title": "Videos", "timestamp": null, "release_timestamp": null, "upload_date": null, "live_status": null, "duration": null},
+  {"id": "BTlist00002", "title": "Synthetic Set Two", "timestamp": 1767312000, "release_timestamp": null, "upload_date": "20260102", "live_status": "is_upcoming", "duration": null},
+  {"id": "BTlist00001", "title": "Synthetic Set One", "timestamp": null, "release_timestamp": null, "upload_date": null, "live_status": null, "duration": null}
+]

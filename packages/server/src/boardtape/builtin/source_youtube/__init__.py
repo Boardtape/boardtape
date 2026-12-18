@@ -32,21 +32,60 @@ Recognised hosts (case-insensitive, http or https): youtube.com with the
 youtu.be. Recognised item paths: ``/watch?v=``, ``/shorts/``, ``/live/``,
 ``/embed/``, ``/v/`` and ``youtu.be/<id>``; ``/embed/videoseries?list=`` is a
 playlist. URLs containing whitespace or control characters are refused outright.
+
+**Running yt-dlp.** ``discover``, ``metadata`` and ``download`` each run the
+``yt-dlp`` executable once, through ``runner.YtDlpRun`` (ADR-0005), with a URL
+rebuilt from the ref's or item's id, never the string the operator typed
+(SRC-2). Each run has its own directory under ``ctx.workdir``:
+
+- ``download`` writes into ``ctx.workdir/download``. It starts from an empty
+  directory (rule 3: a retry never builds on what an earlier attempt left),
+  checks the free space first (PERF-6), and deletes the directory again if the
+  run is cancelled or fails. Only the file line with the job's token, naming
+  ``<id>.m4a`` in that directory, a regular file, says the download finished
+  (rule 2). Every ``*.info.json`` is scrubbed of cookie values before it is
+  read (``infojson.scrub_info_json``), and the subprocess's ``HOME``, the
+  partial files and the cookie copy are removed: what is left is
+  ``<id>.m4a``, ``<id>.jpg`` and ``<id>.info.json``.
+- ``metadata`` writes ``<id>.info.json`` into a directory of its own, scrubs
+  and reads it, and deletes the directory.
+- ``discover`` lists a playlist or channel lazily (``--flat-playlist``), in
+  the order yt-dlp gives, which is newest first for a channel's tab or a
+  playlist of uploads. A channel URL without a tab lists each of its tabs
+  (videos, live, shorts) one after the other. An item's ``cursor`` is its id;
+  ``discover`` stops at the cursor's item, and at the first item published at
+  or before ``since``. An item ref yields that item without running yt-dlp.
+
+The instance's runs share one ``runner.RunLimiter`` (SRC-7).
 """
 
 from __future__ import annotations
 
+import contextlib
+import datetime as dt
+import json
+import math
+import os
 import re
+import secrets
+import shutil
+import stat
 import unicodedata
-from collections.abc import AsyncIterator
-from typing import ClassVar
+from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
+from typing import Any, ClassVar
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from boardtape_sdk import (
     DownloadedMedia,
+    HealthStatus,
     JobContext,
+    LiveStatus,
+    PluginContext,
+    PluginError,
+    PluginHealth,
     RateLimitPolicy,
     SourceCapability,
     SourceItem,
@@ -55,7 +94,30 @@ from boardtape_sdk import (
     SourceRef,
 )
 
-from .._skeleton import Phase1Plugin
+from .._skeleton import BuiltinPlugin
+from .argv import (
+    DEFAULT_POT_BASE_URL,
+    DownloadOptions,
+    StdoutMarkers,
+    discover_argv,
+    install_cookies,
+    metadata_argv,
+    prepare_download,
+)
+from .infojson import scrub_info_json
+from .metadata import metadata_from_info
+from .progress import FileDone
+from .runner import (
+    GRACE_SECONDS,
+    Entry,
+    ProcessGroupStuck,
+    RunLimiter,
+    YtDlpRun,
+    bytes_needed,
+    check_free_space,
+    failure,
+    find_ytdlp,
+)
 
 VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{2,64}")
@@ -183,17 +245,249 @@ def _fold(name: str, pattern: re.Pattern[str]) -> str | None:
     return folded
 
 
-class YouTubeSource(Phase1Plugin):
+#: Where ``download`` runs yt-dlp, inside ``ctx.workdir``.
+DOWNLOAD_DIR = "download"
+#: What ``download`` removes after the run: the subprocess's HOME (Deno's cache,
+#: 85 MB), the partial files, and the job's cookie copy.
+_AFTER_DOWNLOAD = (".home", ".partial", ".cookies.txt")
+#: An info.json larger than this is not read.
+_MAX_INFO_BYTES = 64 * 1024 * 1024
+_LIVE_STATUS = {
+    "is_live": LiveStatus.LIVE,
+    "is_upcoming": LiveStatus.UPCOMING,
+    "post_live": LiveStatus.POST_LIVE,
+    "was_live": LiveStatus.NONE,
+    "not_live": LiveStatus.NONE,
+}
+
+
+class YouTubeConfig(BaseModel):
+    """The settings of one YouTube source instance (ADR-0005)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    pot_base_url: str = Field(
+        default=DEFAULT_POT_BASE_URL,
+        description="The PO-token sidecar's URL. In the Compose stack: http://pot:4416.",
+    )
+    verbose: bool = Field(
+        default=False,
+        description="yt-dlp's debug log, for troubleshooting. It names each media URL.",
+    )
+    extra_args: tuple[str, ...] = Field(
+        default=(),
+        description="Extra yt-dlp options, for emergencies. Options that run programs, "
+        "read or write files elsewhere, or reach other hosts are refused.",
+    )
+
+    @model_validator(mode="after")
+    def _valid_options(self) -> YouTubeConfig:
+        try:
+            self.options()
+        except (TypeError, ValueError) as exc:
+            raise ValueError(str(exc)) from None
+        return self
+
+    def options(self) -> DownloadOptions:
+        return DownloadOptions(
+            pot_base_url=self.pot_base_url, verbose=self.verbose, extra_args=self.extra_args
+        )
+
+
+def _invalid_ref(ref: SourceRef) -> PluginError:
+    return PluginError(
+        "youtube.invalid_ref", f"not a YouTube {ref.kind} this source recognises: {ref.id!r}"
+    )
+
+
+def _canonical(ref: SourceRef) -> SourceRef:
+    """``ref`` rebuilt from its kind and id alone, with its canonical URL (SRC-2)."""
+    if ref.source != YouTubeSource.id:
+        raise _invalid_ref(ref)
+    if ref.kind == SourceKind.ITEM:
+        rebuilt = _item(ref.id)
+    elif ref.kind == SourceKind.PLAYLIST:
+        rebuilt = _playlist(ref.id)
+    elif ref.kind == SourceKind.CHANNEL and ref.id and not has_unsafe_chars(ref.id):
+        rebuilt = _channel(ref.id)
+    else:
+        rebuilt = None
+    # The URL must parse back to the same ref: this refuses a channel id that
+    # claims() would never produce ("UCshort", "@Upper", "c/..").
+    if rebuilt is None or rebuilt.url is None or parse_youtube_url(rebuilt.url) != rebuilt:
+        raise _invalid_ref(ref)
+    return rebuilt
+
+
+def _item_ref(ref: SourceRef) -> SourceRef:
+    if ref.kind != SourceKind.ITEM:
+        raise _invalid_ref(ref)
+    return _canonical(ref)
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _published(entry: Mapping[str, Any]) -> dt.datetime | None:
+    for key in ("timestamp", "release_timestamp"):
+        seconds = _number(entry.get(key))
+        if seconds is not None:
+            with contextlib.suppress(OverflowError, OSError, ValueError):
+                return dt.datetime.fromtimestamp(seconds, dt.UTC)
+    date = entry.get("upload_date")
+    if isinstance(date, str) and len(date) == 8 and date.isascii() and date.isdigit():
+        with contextlib.suppress(ValueError):
+            return dt.datetime(int(date[:4]), int(date[4:6]), int(date[6:]), tzinfo=dt.UTC)
+    return None
+
+
+def _entry_item(payload: str) -> SourceItem | None:
+    """A listing's JSON line as a ``SourceItem``, or None if it is not a video."""
+    try:
+        entry = json.loads(payload)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+        return None
+    ref = _item(entry["id"])
+    if ref is None:
+        return None
+    title = entry.get("title")
+    duration = _number(entry.get("duration"))
+    status = entry.get("live_status")
+    try:
+        return SourceItem(
+            ref=ref,
+            title=title if isinstance(title, str) else None,
+            published_at=_published(entry),
+            live_status=_LIVE_STATUS.get(status, LiveStatus.UNKNOWN)
+            if isinstance(status, str)
+            else LiveStatus.UNKNOWN,
+            cursor=ref.id,
+            provider_data={"duration": duration} if duration is not None else {},
+        )
+    except ValueError:  # pydantic's ValidationError
+        return None
+
+
+def _duration(item: SourceItem) -> float | None:
+    return _number(item.provider_data.get("duration"))
+
+
+def _remove(path: Path) -> None:
+    """Delete ``path``, a directory tree or a file; a symlink itself, never its target."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+
+
+def _regular_file(path: Path) -> bool:
+    """A regular file, not a symlink, and not empty."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+
+def _read_info(path: Path) -> dict[str, Any] | None:
+    """The scrubbed ``info.json`` at ``path``, or None if there is none to read."""
+    if not _regular_file(path):
+        return None
+    scrub_info_json(path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as src:
+            raw = src.read(_MAX_INFO_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > _MAX_INFO_BYTES:
+        return None
+    try:
+        info = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _text(info: Mapping[str, Any], key: str) -> str | None:
+    value = info.get(key)
+    return value if isinstance(value, str) and value and value != "none" else None
+
+
+def _absolute(path: Path) -> Path:
+    """``path`` made absolute without resolving symlinks, as yt-dlp will print it."""
+    return Path(os.path.abspath(path))
+
+
+def _run_dir(ctx: JobContext) -> Path:
+    """A fresh directory for one listing or metadata run, inside the job's workdir."""
+    return _absolute(ctx.workdir) / f".run-{secrets.token_hex(8)}"
+
+
+def _names(files: list[str], expected: Path) -> bool:
+    """Whether one of the printed file lines names ``expected`` (rule 2)."""
+    return str(expected) in {os.path.normpath(f) for f in files}
+
+
+def _at_or_before(item: SourceItem, since: dt.datetime) -> bool:
+    return item.published_at is not None and item.published_at <= since
+
+
+class YouTubeSource(BuiltinPlugin):
     id: ClassVar[str] = "youtube"
     capabilities: ClassVar[frozenset[str]] = frozenset(
         {SourceCapability.ITEM, SourceCapability.PLAYLIST, SourceCapability.CHANNEL}
     )
+    config_model: ClassVar[type[BaseModel]] = YouTubeConfig
     #: The default for every instance (ADR-0011); a request is one yt-dlp run.
     rate_limit: RateLimitPolicy = RateLimitPolicy(requests_per_minute=20)
+
+    def __init__(self, config: BaseModel, context: PluginContext) -> None:
+        super().__init__(config, context)
+        settings = (
+            config
+            if isinstance(config, YouTubeConfig)
+            else YouTubeConfig.model_validate(config.model_dump())
+        )
+        self.options: DownloadOptions = settings.options()
+        #: The yt-dlp executable; None if there is none to run.
+        self.ytdlp: Path | None = find_ytdlp()
+        #: Seconds between SIGTERM and SIGKILL when a run is stopped.
+        self.grace: float = GRACE_SECONDS
+        self._limiter = RunLimiter(lambda: self.rate_limit)
+
+    async def health(self) -> PluginHealth:
+        if self.ytdlp is None:
+            return PluginHealth(
+                status=HealthStatus.FAIL,
+                message="yt-dlp is not installed",
+                hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
+            )
+        return PluginHealth(status=HealthStatus.OK)
 
     def claims(self, url: str) -> SourceRef | None:
         """A canonical ``SourceRef`` for a YouTube URL, else None (see module docstring)."""
         return parse_youtube_url(url)
+
+    def _run(
+        self, args: list[str], workdir: Path, markers: StdoutMarkers, ctx: JobContext
+    ) -> YtDlpRun:
+        if self.ytdlp is None:
+            raise PluginError(
+                "youtube.ytdlp_missing",
+                "yt-dlp is not installed",
+                hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
+            )
+        return YtDlpRun(
+            self.ytdlp, args, workdir=workdir, markers=markers, ctx=ctx, grace=self.grace
+        )
 
     async def discover(
         self,
@@ -203,11 +497,137 @@ class YouTubeSource(Phase1Plugin):
         since: AwareDatetime | None = None,
         cursor: str | None = None,
     ) -> AsyncIterator[SourceItem]:
-        self._todo()
-        yield  # pragma: no cover - makes this an async generator
+        listing = _canonical(ref)
+        if listing.kind == SourceKind.ITEM:
+            if cursor != listing.id:
+                yield SourceItem(ref=listing, cursor=listing.id)
+            return
+        assert listing.url is not None
+        markers = StdoutMarkers.new()
+        rundir = _run_dir(ctx)
+        try:
+            async with self._limiter.run():
+                cookie_file = install_cookies(self.options, rundir)
+                args = discover_argv(
+                    listing.url, rundir, self.options, markers=markers, cookie_file=cookie_file
+                )
+                async with self._run(args, rundir, markers, ctx) as run:
+                    seen: set[str] = set()
+                    async for event in run.events():
+                        if not isinstance(event, Entry):
+                            continue
+                        item = _entry_item(event.payload)
+                        if item is None or item.ref.id in seen:
+                            continue
+                        seen.add(item.ref.id)
+                        if cursor is not None and item.ref.id == cursor:
+                            return
+                        if since is not None and _at_or_before(item, since):
+                            return
+                        yield item
+                    result = await run.wait()
+            if result.returncode != 0:
+                raise failure(result, f"list {listing.url}")
+        finally:
+            _remove(rundir)
 
     async def metadata(self, item: SourceItem, ctx: JobContext) -> SourceMetadata:
-        self._todo()
+        ref = _item_ref(item.ref)
+        assert ref.url is not None
+        rundir = _run_dir(ctx)
+        try:
+            async with self._limiter.run():
+                cookie_file = install_cookies(self.options, rundir)
+                args = metadata_argv(ref.url, rundir, self.options, cookie_file=cookie_file)
+                async with self._run(args, rundir, StdoutMarkers.new(), ctx) as run:
+                    async for _event in run.events():
+                        pass
+                    result = await run.wait()
+            if result.returncode != 0:
+                raise failure(result, f"read the details of {ref.id}")
+            info = _read_info(rundir / f"{ref.id}.info.json")
+            if info is None:
+                raise PluginError(
+                    "youtube.no_metadata",
+                    f"yt-dlp wrote no details for {ref.id}",
+                    retryable=True,
+                )
+            meta = metadata_from_info(info)
+            if meta.id != ref.id:
+                raise PluginError(
+                    "youtube.wrong_item", f"yt-dlp described {meta.id!r}, not {ref.id!r}"
+                )
+            return meta
+        finally:
+            _remove(rundir)
 
     async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
-        self._todo()
+        ref = _item_ref(item.ref)
+        assert ref.url is not None
+        workdir = _absolute(ctx.workdir)
+        target = workdir / DOWNLOAD_DIR
+        _remove(target)  # rule 3: every attempt starts from an empty directory
+        check_free_space(workdir, bytes_needed(_duration(item)))
+        expected = target / f"{ref.id}.m4a"
+        markers = StdoutMarkers.new()
+        try:
+            async with self._limiter.run(download=True):
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                args = prepare_download(ref.url, target, self.options, markers=markers)
+                files: list[str] = []
+                async with self._run(args, target, markers, ctx) as run:
+                    async for event in run.events():
+                        if isinstance(event, FileDone):
+                            files.append(event.path)
+                    result = await run.wait()
+            if result.returncode != 0:
+                raise failure(result, f"download {ref.id}")
+            if not files:
+                if result.filtered:
+                    raise PluginError(
+                        "youtube.live_or_upcoming",
+                        f"{ref.id} is a live stream or an upcoming premiere: yt-dlp skipped it",
+                        hint="Add it again once the stream has ended or the premiere has begun.",
+                    )
+                raise PluginError(
+                    "youtube.no_file",
+                    "yt-dlp ended without reporting a finished file",
+                    retryable=True,
+                )
+            # Rule 2: only the file line, naming the expected file, says it is done.
+            if not _names(files, expected):
+                raise PluginError(
+                    "youtube.unexpected_file",
+                    f"yt-dlp reported a file other than {expected.name}",
+                )
+            if not _regular_file(expected):
+                raise PluginError(
+                    "youtube.no_file",
+                    f"{expected.name} is missing, empty or not a regular file",
+                    retryable=True,
+                )
+            for info_json in sorted(target.glob("*.info.json")):
+                scrub_info_json(info_json)
+            for name in _AFTER_DOWNLOAD:
+                _remove(target / name)
+            info = _read_info(target / f"{ref.id}.info.json") or {}
+            meta = metadata_from_info(info) if info else None
+            if meta is not None and meta.id != ref.id:
+                raise PluginError(
+                    "youtube.wrong_item", f"yt-dlp downloaded {meta.id!r}, not {ref.id!r}"
+                )
+            thumbnail = target / f"{ref.id}.jpg"
+            bitrate = _number(info.get("abr"))
+            return DownloadedMedia(
+                path=expected,
+                format_id=_text(info, "format_id"),
+                codec=_text(info, "acodec"),
+                bitrate_kbps=bitrate or None,
+                thumbnail_path=thumbnail if _regular_file(thumbnail) else None,
+                metadata=meta,
+            )
+        except ProcessGroupStuck:
+            raise  # rule 1: a process may still write there; leave it alone
+        except BaseException:
+            _remove(target)  # rule 3: cancelled or failed, nothing to build on
+            raise

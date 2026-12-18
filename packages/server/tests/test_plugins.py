@@ -30,6 +30,7 @@ from boardtape_sdk.testing import FakePluginContext
 #: The first-party plugins that work, so are registered (CFG-4). The rest are
 #: Phase1Plugin stubs, registered by the work package that implements each.
 EXPECTED = {
+    ("boardtape.sources", "youtube"),
     ("boardtape.setlists", "1001tracklists"),
 }
 PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
@@ -87,7 +88,6 @@ def test_no_registered_plugin_is_a_stub():
         assert not issubclass(cls, Phase1Plugin), value
     stubs = {c.__qualname__ for c in builtin_plugin_classes() if issubclass(c, Phase1Plugin)}
     assert stubs == {
-        "YouTubeSource",
         "YouTubeChapters",
         "ManualImporter",
         "LocalStorage",

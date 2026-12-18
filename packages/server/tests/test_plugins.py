@@ -1,15 +1,20 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import importlib
 import inspect
+import pkgutil
+import tomllib
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
+import boardtape.builtin
 import boardtape_sdk
-from boardtape.builtin._skeleton import SDK_RANGE, NoConfig
+from boardtape.builtin._skeleton import SDK_RANGE, BuiltinPlugin, NoConfig, Phase1Plugin
 from boardtape.plugins import GROUPS, LoadedPlugin, QuarantinedPlugin, discover, registry
 from boardtape_sdk import (
     PlayerAdapter,
@@ -22,15 +27,29 @@ from boardtape_sdk import (
 )
 from boardtape_sdk.testing import FakePluginContext
 
+#: The first-party plugins that work, so are registered (CFG-4). The rest are
+#: Phase1Plugin stubs, registered by the work package that implements each.
 EXPECTED = {
-    ("boardtape.sources", "youtube"),
     ("boardtape.setlists", "1001tracklists"),
-    ("boardtape.setlists", "youtube"),
-    ("boardtape.setlists", "manual"),
-    ("boardtape.storage", "local"),
-    ("boardtape.players", "music_assistant"),
-    ("boardtape.players", "webhook"),
 }
+PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
+
+
+def builtin_plugin_classes() -> list[type[BuiltinPlugin]]:
+    """Every plugin class in boardtape.builtin, registered or not."""
+    classes: list[type[BuiltinPlugin]] = []
+    for info in pkgutil.iter_modules(boardtape.builtin.__path__):
+        if info.name.startswith("_"):
+            continue
+        module = importlib.import_module(f"boardtape.builtin.{info.name}")
+        classes += [
+            obj
+            for obj in vars(module).values()
+            if isinstance(obj, type)
+            and issubclass(obj, BuiltinPlugin)
+            and obj.__module__ == module.__name__
+        ]
+    return classes
 
 
 def test_builtin_entry_points_load():
@@ -53,6 +72,28 @@ def test_builtin_entry_points_load():
         assert isinstance(p, LoadedPlugin)
         plugin = p.cls(p.cls.config_model(), FakePluginContext())
         assert isinstance(plugin, PluginBase) and isinstance(plugin, protocols[p.group])
+
+
+def test_no_registered_plugin_is_a_stub():
+    """CFG-4: a plugin that does nothing is not listed, so it is not registered."""
+    groups = tomllib.loads(PYPROJECT.read_text("utf-8"))["project"]["entry-points"]
+    registered = {
+        value: (group, name) for group, eps in groups.items() for name, value in eps.items()
+    }
+    assert set(registered.values()) == EXPECTED
+    for value in registered:
+        module, _, attribute = value.partition(":")
+        cls = getattr(importlib.import_module(module), attribute)
+        assert not issubclass(cls, Phase1Plugin), value
+    stubs = {c.__qualname__ for c in builtin_plugin_classes() if issubclass(c, Phase1Plugin)}
+    assert stubs == {
+        "YouTubeSource",
+        "YouTubeChapters",
+        "ManualImporter",
+        "LocalStorage",
+        "MusicAssistant",
+        "Webhook",
+    }
 
 
 async def test_phase1_plugins_say_so_instead_of_pretending():
@@ -433,7 +474,9 @@ def test_valid_plugin_ids_load(monkeypatch: pytest.MonkeyPatch, plugin_id: str):
 
 
 def test_first_party_ids_match_the_id_rule():
-    assert all(registry.PLUGIN_ID_RE.fullmatch(name) for _, name in EXPECTED)
+    classes = builtin_plugin_classes()
+    assert len(classes) == 7
+    assert all(registry.PLUGIN_ID_RE.fullmatch(c.id) for c in classes)
 
 
 STORAGE_METHODS = registry.LIFECYCLE + registry.GROUP_METHODS["boardtape.storage"]

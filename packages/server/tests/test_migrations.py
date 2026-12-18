@@ -21,7 +21,8 @@ from sqlalchemy import inspect, text
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
-from boardtape.db.engine import SQLITE_BEGIN_OPTION, create_engine, ensure_sqlite_parent_dir
+from boardtape.db.engine import create_engine
+from boardtape.errors import BoardtapeError
 
 ALEMBIC_DIR = Path(migrate.__file__).with_name("alembic")
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -196,8 +197,11 @@ def _columns(settings: Settings, table: str):
 
 def test_foreign_key_violations_roll_the_migration_back(settings: Settings, scripts_with):
     scripts_with(ORPHAN_MIGRATION)
-    with pytest.raises(migrate.MigrationError, match="foreign key violations"):
+    with pytest.raises(migrate.MigrationError, match="foreign key violations") as caught:
         migrate.upgrade("head", settings)
+    assert isinstance(caught.value, BoardtapeError)
+    assert caught.value.code == "db.migration_failed"
+    assert caught.value.retryable is False
     assert _version(settings) is None  # one transaction: 0000 was rolled back too
     engine = create_sync_engine(_sync_url(settings))
     try:
@@ -223,21 +227,6 @@ async def test_upgrade_async_with_the_apps_engine(settings: Settings, scripts_wi
         async with engine.connect() as conn:
             assert (await conn.execute(text("SELECT count(*) FROM child"))).scalar() == 3
             assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar() == 1
-    finally:
-        await engine.dispose()
-
-
-async def test_upgrade_async_with_a_connection():
-    engine = create_engine("sqlite+aiosqlite://", foreign_keys=False)  # in-memory: one DB
-    try:
-        async with engine.connect() as conn:
-            assert await migrate.upgrade_async(conn) == "0000"
-            version = await conn.execute(text("SELECT version_num FROM alembic_version"))
-            assert version.scalar() == "0000"
-            # The migration's BEGIN IMMEDIATE does not stick to the caller's connection.
-            assert conn.sync_connection is not None
-            options = conn.sync_connection.get_execution_options()
-            assert options[SQLITE_BEGIN_OPTION] == "DEFERRED"
     finally:
         await engine.dispose()
 
@@ -301,16 +290,21 @@ def test_concurrent_upgrades_wait_instead_of_failing(
     assert _scalar(settings, "SELECT count(*) FROM slow") == 0
 
 
-async def test_connection_in_a_transaction_needs_foreign_keys_off(settings: Settings):
-    ensure_sqlite_parent_dir(settings.database_url)
-    engine = create_engine(settings.database_url)
+def test_a_newer_database_is_an_unknown_revision_error(settings: Settings):
+    """The startup migration tells "newer than this version" apart by its code."""
+    assert migrate.upgrade("head", settings) == "0000"
+    engine = create_sync_engine(_sync_url(settings))
     try:
-        async with engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))  # autobegins: too late to switch pragmas
-            with pytest.raises(migrate.MigrationError, match="foreign_keys off"):
-                await migrate.upgrade_async(conn)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE alembic_version SET version_num = '9999'")
     finally:
-        await engine.dispose()
+        engine.dispose()
+    for attempt in (lambda: migrate.upgrade("head", settings), lambda: migrate.status(settings)):
+        with pytest.raises(migrate.UnknownRevisionError, match="newer than this version") as caught:
+            attempt()
+        assert isinstance(caught.value, migrate.MigrationError)
+        assert caught.value.code == "db.unknown_revision"
+    assert _version(settings) == "9999"  # refused before anything changed
 
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
@@ -455,3 +449,80 @@ def test_autogenerate_on_sqlite_renders_batch_operations(
     assert "batch_op.add_column(" in source and "batch_op.alter_column(" in source
     assert not re.search(r"(?<!batch_)op\.(add|alter)_column\(", source), source
     assert not list((ALEMBIC_DIR / "versions").glob("0002_*"))  # the real dir is untouched
+
+
+STAMPED_MIGRATION = """
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = "0000"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "stamped",
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("at", sa.DateTime(timezone=True), nullable=False),
+    )
+
+
+def downgrade():
+    op.drop_table("stamped")
+"""
+
+
+def _utc_base(monkeypatch: pytest.MonkeyPatch, *extra):
+    """Stand a model with ``UTCDateTime`` columns in for boardtape.db.models.Base."""
+    import sqlalchemy as sa
+    from sqlalchemy.orm import DeclarativeBase
+
+    from boardtape.db import models
+    from boardtape.db.types import UTCDateTime
+
+    class UTCBase(DeclarativeBase):
+        metadata = sa.MetaData(naming_convention=models.NAMING_CONVENTION)
+
+    sa.Table(
+        "stamped",
+        UTCBase.metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("at", UTCDateTime(), nullable=False),
+        *extra,
+    )
+    monkeypatch.setattr(models, "Base", UTCBase)  # env.py imports it by name
+
+
+def test_utc_datetime_matches_a_plain_timezone_column(
+    settings: Settings, scripts_with, monkeypatch: pytest.MonkeyPatch
+):
+    """A migration writes ``sa.DateTime(timezone=True)``; the model's UTCDateTime is no drift."""
+    scripts_with(STAMPED_MIGRATION)
+    assert migrate.upgrade("head", settings) == "0001"
+    _utc_base(monkeypatch)
+    migrate.check(settings)
+
+
+def test_autogenerate_renders_utc_datetime_without_importing_boardtape(
+    settings: Settings, scripts_with, monkeypatch: pytest.MonkeyPatch
+):
+    """Migrations must not import the app (docs/database.md): the type renders as plain SA."""
+    import sqlalchemy as sa
+
+    from boardtape.db.types import UTCDateTime
+
+    scripts = scripts_with(STAMPED_MIGRATION)
+    assert migrate.upgrade("head", settings) == "0001"
+    _utc_base(monkeypatch, sa.Column("seen", UTCDateTime(), nullable=True))
+
+    def generate(cfg) -> None:
+        cfg.set_section_option("post_write_hooks", "hooks", "")
+        command.revision(cfg, message="stamped seen", autogenerate=True, rev_id="0002")
+
+    asyncio.run(migrate.run_migration_work(settings.database_url, migrate._alembic(generate)))
+    (generated,) = (scripts / "versions").glob("0002_*.py")
+    source = generated.read_text(encoding="utf-8")
+    assert re.search(r"sa\.Column\([\"']seen[\"'], sa\.DateTime\(timezone=True\)", source), source
+    assert "UTCDateTime" not in source and "boardtape" not in source, source

@@ -9,11 +9,13 @@ use the real ``sessions`` table. Usernames are synthetic.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 from collections.abc import AsyncIterator
 from http.cookies import SimpleCookie
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 from fastapi import FastAPI, Request, Response
@@ -25,7 +27,9 @@ from starlette.responses import Response as StarletteResponse
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
+from boardtape.api.deps import require
 from boardtape.api.ingress import SCOPE_KEY, Ingress
+from boardtape.auth.authorize import Action, Actor, Instance, Via
 from boardtape.auth.sessions import (
     LAST_USE_RESOLUTION,
     SESSION_COOKIE,
@@ -39,6 +43,7 @@ from boardtape.auth.sessions import (
     hash_token,
     purge_ended_sessions,
     resolve_session,
+    session_actor,
     session_token,
     set_session_cookie,
 )
@@ -390,3 +395,103 @@ def test_the_app_sets_the_cookie_and_reads_it_back(app: FastAPI, scheme: str):
         assert "httponly" in header and "samesite=lax" in header and "path=/" in header
         assert ("secure" in header) is (scheme == "https")
         assert client.get("/api/v1/test-token").json() == {"token": TOKEN}
+
+
+# ---- The actor source (api.deps.actor_sources) -----------------------------------
+
+WHOAMI = Action("test.whoami", Instance)
+
+
+@pytest.fixture
+def signed_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    """The application, on a database that migration 0001 made, with a checked GET route."""
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'data' / 'boardtape.db'}"
+    (tmp_path / "data").mkdir()
+    asyncio.run(migrate.upgrade_async(url))
+    app = create_app(Settings(data_dir=tmp_path / "data", database=DatabaseSettings(url=url)))
+    app.state.test_url = url
+
+    @app.get("/api/v1/test-whoami")
+    async def whoami(actor: Annotated[Actor, require(WHOAMI)]) -> dict[str, int | str | None]:
+        return {"user_id": actor.user_id, "via": actor.via, "credential_id": actor.credential_id}
+
+    return app
+
+
+def in_db(app: FastAPI, work):
+    """Run ``work(db)`` on the app's database, outside any request, and commit."""
+
+    async def run():
+        engine = create_engine(app.state.test_url)
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                result = await work(db)
+                await db.commit()
+                return result
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def start_session(app: FastAPI, at: dt.datetime) -> tuple[str, int, int]:
+    """A user and a session for them that began, and was last used, ``at``."""
+
+    async def work(db: AsyncSession) -> tuple[str, int, int]:
+        user = await add_user(db, "admin-one")
+        token, session = await create_session(db, user.id, now=at)
+        return token, session.id, user.id
+
+    return in_db(app, work)
+
+
+def last_used(app: FastAPI, session_id: int) -> dt.datetime | None:
+    async def work(db: AsyncSession) -> dt.datetime | None:
+        return await db.scalar(select(Session.last_used_at).where(Session.id == session_id))
+
+    return in_db(app, work)
+
+
+def test_the_session_source_is_wired_first(signed_app: FastAPI):
+    assert signed_app.state.actor_sources[0] is session_actor
+
+
+def test_a_session_cookie_signs_the_request_in(signed_app: FastAPI):
+    token, session_id, user_id = start_session(signed_app, dt.datetime.now(dt.UTC))
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        r = client.get("/api/v1/test-whoami")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"user_id": user_id, "via": Via.SESSION, "credential_id": session_id}
+
+
+def test_a_get_records_the_last_use(signed_app: FastAPI):
+    """get_db does not commit; the source must, or a GET-only session would end in 7 days."""
+    began = dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)
+    token, session_id, _ = start_session(signed_app, began)
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        assert client.get("/api/v1/test-whoami").status_code == 200
+    used = last_used(signed_app, session_id)
+    assert used is not None
+    assert used - began > dt.timedelta(minutes=59)
+
+
+def test_an_ended_session_is_not_signed_in_and_its_row_is_deleted(signed_app: FastAPI):
+    began = dt.datetime.now(dt.UTC) - SESSION_IDLE_TIMEOUT - DAY
+    token, session_id, _ = start_session(signed_app, began)
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        client.cookies.set(SESSION_COOKIE, token)
+        r = client.get("/api/v1/test-whoami")
+    assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")
+    assert last_used(signed_app, session_id) is None, "the deletion was committed"
+
+
+@pytest.mark.parametrize("cookie", [None, "", TOKEN])
+def test_no_session_no_actor(signed_app: FastAPI, cookie: str | None):
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        if cookie is not None:
+            client.cookies.set(SESSION_COOKIE, cookie)
+        r = client.get("/api/v1/test-whoami")
+    assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")

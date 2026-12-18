@@ -36,6 +36,11 @@ The cookie (``SESSION_COOKIE``) is:
 A request that came through Home Assistant's Ingress never gets or uses a
 Boardtape session (ADR-0023 decisions 13 and 16): ``session_token`` ignores
 the cookie on one, and ``set_session_cookie`` refuses to set it.
+
+``session_actor`` is the actor source for the cookie, the first in
+``api.deps.actor_sources``. Unlike the functions above it commits, as an
+actor source that writes must: it runs before the route has changed anything,
+and a read-only route never commits, so the last use would otherwise be lost.
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ from starlette.responses import Response
 from ..api.ingress import ingress_of
 from ..api.ui import url_prefix
 from ..db.models import Session, User, utcnow
+from .authorize import Actor, Via
 
 __all__ = [
     "LAST_USE_RESOLUTION",
@@ -72,6 +78,7 @@ __all__ = [
     "new_token",
     "purge_ended_sessions",
     "resolve_session",
+    "session_actor",
     "session_token",
     "set_session_cookie",
 ]
@@ -202,6 +209,23 @@ async def purge_ended_sessions(db: AsyncSession, *, now: dt.datetime | None = No
         )
     )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def session_actor(request: Request, db: AsyncSession) -> Actor | None:
+    """The actor source for the session cookie: its user, or None (``api.deps``).
+
+    None for a request with no cookie, through Ingress, or whose session is
+    unknown or has ended; another source may still find an actor. Commits the
+    lookup's change (the last use, or the deletion of an ended session).
+    """
+    token = session_token(request)
+    if token is None:
+        return None
+    found = await resolve_session(db, token)
+    await db.commit()
+    if found is None:
+        return None
+    return Actor.of(found.user, Via.SESSION, found.session.id)
 
 
 # ---- The cookie ------------------------------------------------------------------

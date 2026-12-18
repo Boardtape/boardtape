@@ -261,7 +261,8 @@ def test_websockets_follow_the_host_policy(tmp_path: Path):
 
 
 def test_trailing_slash_redirect_stays_on_an_allowed_host(tmp_path: Path):
-    """The redirect is built from Host; only allowed hosts get that far."""
+    """The redirect is built from Host; only allowed hosts get that far. Its Location
+    keeps only the path, which carries the prefix (ADR-0023 decision 6)."""
     with client(tmp_path) as c:
         r = c.get(
             "/api/v1/system/health/",
@@ -274,7 +275,7 @@ def test_trailing_slash_redirect_stays_on_an_allowed_host(tmp_path: Path):
             "/api/v1/system/health/", headers={"host": "localhost:8000"}, follow_redirects=False
         )
     assert r.status_code == 307
-    assert r.headers["location"] == "http://localhost:8000/api/v1/system/health"
+    assert r.headers["location"] == "/api/v1/system/health"
 
 
 # ---- Cross-site writes (CSRF) ----------------------------------------------------

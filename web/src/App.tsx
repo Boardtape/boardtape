@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useState } from "react";
 
+import { url } from "./lib/prefix";
 import { formatTimecode, markerOffset } from "./lib/timecode";
 
 type Health = { status: "ok"; version: string };
@@ -28,7 +29,7 @@ export function App() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch("/api/v1/system/health", { signal: ctrl.signal })
+    fetch(url("/api/v1/system/health"), { signal: ctrl.signal })
       .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(r.statusText))))
       .then((body) => setHealth(isHealth(body) ? body : "down"))
       .catch((e: unknown) => {

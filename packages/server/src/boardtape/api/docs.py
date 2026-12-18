@@ -21,8 +21,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 
 from .security import content_security_policy, csp_hash
+from .ui import url_prefix
 
 DOCS_PATH = "/api/docs"
+OPENAPI_PATH = "/api/v1/openapi.json"
 SWAGGER_UI_VERSION = "5.36.0"
 _CDN = f"https://cdn.jsdelivr.net/npm/swagger-ui-dist@{SWAGGER_UI_VERSION}"
 SWAGGER_JS = f"{_CDN}/swagger-ui-bundle.js"
@@ -66,19 +68,15 @@ _PAGE = """<!doctype html>
 
 
 def mount_api_docs(app: FastAPI) -> None:
-    assert app.openapi_url is not None
-    openapi_url = app.openapi_url
-
     @app.get(DOCS_PATH, include_in_schema=False)
     async def api_docs(request: Request) -> HTMLResponse:
-        root_path = request.scope.get("root_path", "").rstrip("/")
         page = _PAGE.format(
             title=escape(app.title),
             css=SWAGGER_CSS,
             css_sri=SWAGGER_CSS_SRI,
             js=SWAGGER_JS,
             js_sri=SWAGGER_JS_SRI,
-            openapi_url=escape(root_path + openapi_url, quote=True),
+            openapi_url=escape(url_prefix(request.scope) + OPENAPI_PATH, quote=True),
             init=INIT_SCRIPT,
         )
         return HTMLResponse(page, headers={"Content-Security-Policy": DOCS_CSP})

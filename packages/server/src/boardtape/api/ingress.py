@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Tell a request that came through Home Assistant's Ingress from a forged one (ADR-0023).
+
+In app mode (``home_assistant.enabled``) a request is an *Ingress request* only
+when all of these hold (decision 2):
+
+- its TCP peer is exactly ``172.30.32.2``, the Supervisor. A constant here, not
+  a setting; ``server.forwarded_allow_ips`` is refused in app mode (decision
+  4), so the peer is always the socket's;
+- it has exactly one ``X-Ingress-Path``, of the shape the Supervisor sends;
+- it has exactly one ``X-Remote-User-Id``, 32 lowercase hexadecimal digits.
+
+Every other request, in app mode or not, has ``X-Ingress-Path``,
+``X-Forwarded-Prefix``, ``X-Hass-Source`` and every ``X-Remote-User-*`` header
+removed before anything else sees it, and is served exactly as in a standalone
+install (decision 3).
+
+An Ingress request is served under its prefix (decisions 5 and 6): the
+Supervisor has already stripped it from the path, so it is put back as the ASGI
+``root_path`` (and in front of ``path``, which per the ASGI spec includes it).
+Routing still matches below ``root_path``, and every URL built from the request
+(redirects, the API docs, the UI's ``index.html``) carries the prefix.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from typing import Final
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+log = logging.getLogger(__name__)
+
+#: The Supervisor's address on Home Assistant's internal network; the only peer
+#: whose Ingress headers are believed (decision 2, option 4B).
+SUPERVISOR_ADDRESS: Final = "172.30.32.2"
+
+INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]{1,128}")
+REMOTE_USER_ID = re.compile(r"[0-9a-f]{32}")
+
+#: Removed from every request that is not an Ingress request (decision 3).
+STRIPPED_HEADERS: Final = frozenset({b"x-ingress-path", b"x-forwarded-prefix", b"x-hass-source"})
+STRIPPED_PREFIX: Final = b"x-remote-user-"
+
+#: Where the classification is kept in the ASGI scope.
+SCOPE_KEY: Final = "boardtape.ingress"
+
+
+@dataclass(frozen=True, slots=True)
+class Ingress:
+    """What a request that really came through Ingress carries."""
+
+    #: ``X-Ingress-Path``: ``/api/hassio_ingress/<token>``, no trailing slash.
+    prefix: str
+
+
+def ingress_of(scope: Scope) -> Ingress | None:
+    """The request's Ingress classification, or None for every other request."""
+    value = scope.get(SCOPE_KEY)
+    return value if isinstance(value, Ingress) else None
+
+
+def is_stripped(name: bytes) -> bool:
+    """Whether a (lowercase) header name is one that only Ingress may carry."""
+    return name in STRIPPED_HEADERS or name.startswith(STRIPPED_PREFIX)
+
+
+def _single(headers: list[tuple[bytes, bytes]], name: bytes) -> str | None:
+    values = [value for key, value in headers if key.lower() == name]
+    if len(values) != 1:
+        return None
+    return values[0].decode("latin-1")
+
+
+def classify(scope: Scope) -> Ingress | None:
+    """An :class:`Ingress` if the request meets decision 2, else None. App mode only."""
+    client = scope.get("client")
+    if not client or client[0] != SUPERVISOR_ADDRESS:
+        return None
+    headers: list[tuple[bytes, bytes]] = list(scope.get("headers", ()))
+    prefix = _single(headers, b"x-ingress-path")
+    user_id = _single(headers, b"x-remote-user-id")
+    if prefix is None or user_id is None:
+        return None
+    if not INGRESS_PATH.fullmatch(prefix) or not REMOTE_USER_ID.fullmatch(user_id):
+        return None
+    return Ingress(prefix=prefix)
+
+
+def with_prefix(scope: Scope, prefix: str) -> Scope:
+    """A copy of ``scope`` served under ``prefix``: as ``root_path`` and in ``path``."""
+    encoded = prefix.encode("ascii")  # INGRESS_PATH allows ASCII only
+    scoped = dict(scope)
+    scoped["root_path"] = prefix + scope.get("root_path", "")
+    scoped["path"] = prefix + scope["path"]
+    if "raw_path" in scope and scope["raw_path"] is not None:
+        scoped["raw_path"] = encoded + scope["raw_path"]
+    return scoped
+
+
+class IngressGate:
+    """Outermost layer: classify each request, strip forged headers, apply the prefix.
+
+    ``enabled`` is ``home_assistant.enabled``. Off, no request is an Ingress
+    request, and the headers are removed from all of them.
+    """
+
+    def __init__(self, app: ASGIApp, enabled: bool) -> None:
+        self.app = app
+        self.enabled = enabled
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        ingress = classify(scope) if self.enabled else None
+        if ingress is not None:
+            scope = with_prefix(scope, ingress.prefix)
+        else:
+            scope = self._standalone(scope)
+        scope[SCOPE_KEY] = ingress
+        await self.app(scope, receive, self._sender(scope, send))
+
+    def _standalone(self, scope: Scope) -> Scope:
+        headers = scope.get("headers", ())
+        kept = [(name, value) for name, value in headers if not is_stripped(name.lower())]
+        scope = dict(scope)
+        # A client cannot set a scope key, but a test or an outer layer might:
+        # only this layer decides.
+        scope.pop(SCOPE_KEY, None)
+        if len(kept) != len(headers):
+            scope["headers"] = kept
+            if self.enabled:
+                client = scope.get("client")
+                log.warning(
+                    "removed Home Assistant headers from a request that did not come "
+                    "through Ingress (peer %s)",
+                    client[0] if client else "unknown",
+                )
+        return scope
+
+    def _sender(self, scope: Scope, send: Send) -> Send:
+        """``send``, with same-origin absolute ``Location`` headers made path-absolute.
+
+        Starlette builds redirects (the trailing-slash one) as absolute URLs
+        from the request's scheme and ``Host``. Through Ingress the scheme is
+        the Supervisor's plain HTTP, not the browser's, so a redirect keeps
+        only the path, which carries the prefix (decision 6).
+        """
+        if scope["type"] != "http":
+            return send
+        own = _own_origin(scope)
+
+        async def sender(message: Message) -> None:
+            if message["type"] == "http.response.start" and own is not None:
+                message["headers"] = [
+                    (name, _relative_location(value, own) if name.lower() == b"location" else value)
+                    for name, value in message.get("headers", ())
+                ]
+            await send(message)
+
+        return sender
+
+
+def _own_origin(scope: Scope) -> bytes | None:
+    hosts = [value for name, value in scope.get("headers", ()) if name.lower() == b"host"]
+    if len(hosts) != 1:
+        return None
+    scheme = str(scope.get("scheme", "http")).encode("latin-1")
+    return scheme + b"://" + hosts[0]
+
+
+def _relative_location(value: bytes, own: bytes) -> bytes:
+    """``value`` without the request's own ``scheme://host``, if it starts with it."""
+    if value.lower().startswith(own.lower()) and value[len(own) : len(own) + 1] == b"/":
+        rest = value[len(own) :]
+        if not rest.startswith(b"//"):  # never turn it into a scheme-relative URL
+            return rest
+    return value

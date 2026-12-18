@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
@@ -17,7 +18,7 @@ from .. import __version__
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from . import v1
-from .docs import mount_api_docs
+from .docs import OPENAPI_PATH, mount_api_docs
 from .guards import (
     MAX_BODY_BYTES,
     BodyLimit,
@@ -27,8 +28,9 @@ from .guards import (
     allowed_host_names,
     json_error,
 )
+from .ingress import IngressGate
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
-from .ui import mount_ui
+from .ui import mount_ui, url_prefix
 
 __all__ = ["MAX_BODY_BYTES", "SECURITY_HEADERS", "create_app"]
 
@@ -36,8 +38,13 @@ __all__ = ["MAX_BODY_BYTES", "SECURITY_HEADERS", "create_app"]
 class _App(FastAPI):
     def build_middleware_stack(self) -> ASGIApp:
         # Outermost, around Starlette's ServerErrorMiddleware: added with
-        # add_middleware() it would sit inside it and miss the 500 responses.
-        return SecurityHeadersMiddleware(super().build_middleware_stack())
+        # add_middleware() they would sit inside it and miss the 500 responses.
+        # IngressGate is outside the headers, which depend on what it decided.
+        settings: Settings = self.state.settings
+        return IngressGate(
+            SecurityHeadersMiddleware(super().build_middleware_stack()),
+            enabled=settings.home_assistant.enabled,
+        )
 
 
 async def internal_error(request: Request, exc: Exception) -> Response:
@@ -61,7 +68,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = _App(
         title="Boardtape",
         version=__version__,
-        openapi_url="/api/v1/openapi.json",
+        # Served below, by openapi(): FastAPI's own route would add each request's
+        # root_path to the cached schema's servers, mixing one prefix into the
+        # answers for another.
+        openapi_url=None,
         # FastAPI's own docs page loads a floating swagger-ui-dist@5 from a CDN;
         # ours is opt-in and pinned (see .docs).
         docs_url=None,
@@ -76,6 +86,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Middleware, outermost first (add_middleware() puts each new layer outside
     # the previous ones, so they are added innermost first below):
     #
+    #   IngressGate                Ingress or not (ADR-0023), forged headers removed,
+    #                              the prefix applied (see _App)
     #   SecurityHeadersMiddleware  every response, 500s included (see _App)
     #   ServerErrorMiddleware      Starlette's; answers via internal_error
     #   HostGuard                  unknown Host -> 400, before anything else runs
@@ -101,6 +113,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(HostGuard, names=allowed_host_names(server.base_url, server.allowed_hosts))
 
     app.include_router(v1.router, prefix="/api/v1")
+
+    @app.get(OPENAPI_PATH, include_in_schema=False)
+    async def openapi(request: Request) -> JSONResponse:
+        schema = app.openapi()
+        prefix = url_prefix(request.scope)
+        if prefix:  # the API is under the prefix too, for the docs page's "Try it out"
+            schema = {**schema, "servers": [{"url": prefix}]}
+        return JSONResponse(schema)
+
     if server.api_docs:
         mount_api_docs(app)
     app.state.ui = mount_ui(app, settings.web.dist)

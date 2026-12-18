@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- `serve` now migrates a SQLite database at startup (PRD-0001 CLI-2, ADR-0017). When the database is behind, it is first copied to `boardtape.db.backup-<UTC time>` beside it, and the three newest such backups are kept. On PostgreSQL, `serve` refuses to start while the database is behind and says to run `boardtape migrate`; it used to start with a warning on either. **Upgrading:** on PostgreSQL, run `boardtape migrate` before starting the new version.
+- `boardtape migrate --down` refuses, with exit code 2, a target that would drop every table: `base`, `0000`, or a relative step that reaches either (PRD-0001 CLI-3). CI resets its test databases with a test-only script instead.
 - The web UI is built with relative URLs, and the server makes its references absolute when it serves `index.html`, under the request's path prefix, which it also gives the UI in `<meta name="boardtape-prefix">`. The UI builds every URL from that prefix. The server's redirects now carry a path (`/api/v1/system/health`) in `Location`, not an absolute URL, and the OpenAPI schema names the prefix in `servers` when there is one.
 - The SDK applies the accepted interface decisions (ADR-0007 to ADR-0009, ADR-0011 to ADR-0013). **Plugin authors:** every plugin needs changes.
   - Import from `boardtape_sdk` itself: it re-exports the public surface, and every other module except `boardtape_sdk.testing` is private.

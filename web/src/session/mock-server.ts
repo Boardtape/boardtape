@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// An in-memory stand-in for the setup and sign-in routes that work packages 2.3
-// (#95) and 2.4 (#96) are adding, as a fetch: for the tests, and for
-// `pnpm dev` with VITE_BOARDTAPE_MOCK=1 (main.tsx), so the shell can be tried
-// before those routes exist. It is never part of a production build. Every
-// answer it gives is the shape session/calls.ts, routes/sign-in/calls.ts and
-// routes/setup/calls.ts expect; when the real routes land, those modules switch
-// to the generated client and this file goes, or answers as they do.
+// An in-memory stand-in, as a fetch, for the setup routes of work package 2.3
+// (#121), answered as they are, and for the sign-in routes that 2.4 (#96) is
+// adding, answered as session/calls.ts and routes/sign-in/calls.ts guess. For
+// the tests, and for `pnpm dev` with VITE_BOARDTAPE_MOCK=1 (main.tsx), so the
+// shell can be tried before those routes exist. It is never part of a
+// production build. When #96 lands, its routes here answer as the real ones do.
 
 import type { ErrorResponse } from "../api";
 import type { Fetch } from "./http";
@@ -99,7 +98,9 @@ export function mockServer(options: MockOptions = {}): MockServer {
       }
       if (fields.length) return error(422, "request.invalid", "Check the fields marked below.", { fields });
       state.administrator = { username: String(body.username), password: String(body.password) };
-      return new Response(null, { status: 204 });
+      // Setup signs the new administrator in (#121).
+      state.signedIn = state.administrator.username;
+      return json(201, { id: 1, username: state.administrator.username, role: "admin" });
     },
   };
 

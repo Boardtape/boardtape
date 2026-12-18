@@ -9,7 +9,6 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from "rea
 
 import type { ErrorResponse } from "../../api";
 import { ErrorSummary, FormField } from "../../components/FormField";
-import { useRouter } from "../../router/context";
 import { useSession } from "../../session/context";
 import { useFetch } from "../../session/http";
 import { Gate } from "../../shell/Gate";
@@ -24,7 +23,6 @@ interface Missing {
 export function SignInPage() {
   const fetchFn = useFetch();
   const session = useSession();
-  const { note } = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [missing, setMissing] = useState<Missing>({});
@@ -67,11 +65,6 @@ export function SignInPage() {
   return (
     <Gate>
       <Page title="Sign in">
-        {note.setUp && !refused && !problems && (
-          <p className="notice" role="status">
-            The administrator has been created. Sign in with its username and password.
-          </p>
-        )}
         {refused && (
           <ErrorSummary title={refused.message}>{refused.hint && <p>{refused.hint}</p>}</ErrorSummary>
         )}

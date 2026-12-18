@@ -202,12 +202,6 @@ main { display: block; }
 .gate .page-title { font-size: clamp(2rem, 8vw, 3rem); }
 .gate-loading { color: var(--bt-muted); }
 
-.notice {
-  border-inline-start: 4px solid var(--bt-tape);
-  box-shadow: -1px 0 0 var(--bt-tape-edge);
-  padding: var(--bt-space-2) var(--bt-space-3);
-}
-
 /* --- Forms --------------------------------------------------------------- */
 
 .form { display: grid; gap: var(--bt-space-4); justify-items: start; }

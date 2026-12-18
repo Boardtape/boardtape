@@ -9,10 +9,9 @@ import type { Page } from "./routes";
 
 // What a redirect carries to the next page, kept in the history entry's state
 // so it lasts through a reload: the path the user asked for before signing in
-// (or setting up), and whether setup has just been done.
+// (or setting up).
 export interface RouteNote {
   from?: string;
-  setUp?: boolean;
 }
 
 export interface NavigateOptions {

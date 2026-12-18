@@ -4,8 +4,10 @@
 // First-run setup: the one-time setup token from the server's log, and the
 // first administrator's username and password, with confirmation (SETUP-4).
 // The password rule is shown before submission (AUTH-2). Never shown inside
-// Home Assistant, which has no setup (ADR-0023 decision 17). Once done, the
-// shell opens the sign-in page.
+// Home Assistant, which has no setup (ADR-0023 decision 17). Setup signs the
+// new administrator in (#121), and the shell then opens the screen first asked
+// for, or the Archive. A refusal shows the server's message and hint: for a
+// host the wizard is not served to, they say what to do instead (SETUP-3).
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 

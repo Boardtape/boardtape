@@ -141,7 +141,7 @@ test("signing out returns to sign-in", async () => {
   expect(queryText("p", "Signed in through Home Assistant")).toBeUndefined();
 });
 
-test("before setup, every page opens setup; setup leads to sign-in and then the Archive", async () => {
+test("before setup, every page opens setup, which signs in and returns to the screen asked for", async () => {
   at("/ingest");
   const server = mockServer({ prefix: PREFIX, setupToken: "synthetic-token-0001" });
   await render(<App fetch={server.fetch} />);
@@ -170,16 +170,10 @@ test("before setup, every page opens setup; setup leads to sign-in and then the 
   await type(field("Setup token"), " synthetic-token-0001 ");
   await click(byText("button", "Create the administrator"));
   expect(server.state.administrator).toEqual(ADMIN);
-  expect(window.location.pathname).toBe(url("/sign-in"));
-  expect(document.querySelector('[role="status"]')?.textContent).toBe(
-    "The administrator has been created. Sign in with its username and password.",
-  );
-
-  await type(field("Username"), ADMIN.username);
-  await type(field("Password"), ADMIN.password);
-  await click(byText("button", "Sign in"));
-  // Back to the screen first asked for.
+  // Setup signs the administrator in, and opens the screen first asked for.
   expect(window.location.pathname).toBe(url("/ingest"));
+  expect(heading()).toBe("Ingest");
+  expect(document.activeElement).toBe(document.querySelector("h1"));
 });
 
 test("setup's fields show the server's own refusals", async () => {
@@ -210,6 +204,43 @@ test("setup's fields show the server's own refusals", async () => {
   expect(document.activeElement).toBe(field("Username"));
   const ids = field("Username").getAttribute("aria-describedby")!;
   expect(document.getElementById(ids)?.textContent).toBe("Error: That username is taken.");
+});
+
+test("a host the setup page is not served to gets the server's explanation (SETUP-3)", async () => {
+  const server = mockServer({ prefix: PREFIX });
+  const refused = {
+    code: "setup.host_not_allowed",
+    message: "Setup is only open on the computer Boardtape runs on.",
+    hint: "Set server.base_url, or run boardtape create-admin.",
+    retryable: false,
+    fields: [],
+  };
+  const sent: string[] = [];
+  at("/setup");
+  await render(
+    <App
+      fetch={async (input, init) => {
+        if (init?.method === "POST") {
+          sent.push(String(init.body));
+          return new Response(JSON.stringify(refused), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
+        return server.fetch(input, init);
+      }}
+    />,
+  );
+  await type(field("Setup token"), "synthetic-setup-token");
+  await type(field("Username"), " synthetic-admin ");
+  await type(field("Password"), ADMIN.password);
+  await type(field("Confirm the password"), ADMIN.password);
+  await click(byText("button", "Create the administrator"));
+  // The generated client's body: no confirmation, the token in the body only.
+  expect(sent.map((b) => JSON.parse(b))).toEqual([
+    { token: "synthetic-setup-token", username: " synthetic-admin ", password: ADMIN.password },
+  ]);
+  const alert = document.querySelector('[role="alert"]')?.textContent;
+  expect(alert).toContain(refused.message);
+  expect(alert).toContain(refused.hint);
+  expect(heading()).toBe("Set up Boardtape");
 });
 
 test("once set up, the setup address leads to sign-in, and once signed in to the Archive", async () => {

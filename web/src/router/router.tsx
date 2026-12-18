@@ -30,7 +30,6 @@ function noteOf(value: unknown): RouteNote {
   const note: RouteNote = {};
   // Only a path that names a screen; nothing else is followed after sign-in.
   if (typeof v.from === "string" && isScreen(pageOf(pathOf(v.from)))) note.from = pathOf(v.from);
-  if (v.setUp === true) note.setUp = true;
   return note;
 }
 
@@ -140,7 +139,6 @@ export function Link({
 export function Redirect({ to, quiet = false, note }: { to: string; quiet?: boolean; note?: RouteNote }) {
   const { navigate } = useRouter();
   const from = note?.from;
-  const setUp = note?.setUp;
-  useEffect(() => navigate(to, { replace: true, quiet, note: { from, setUp } }), [navigate, to, quiet, from, setUp]);
+  useEffect(() => navigate(to, { replace: true, quiet, note: { from } }), [navigate, to, quiet, from]);
   return null;
 }

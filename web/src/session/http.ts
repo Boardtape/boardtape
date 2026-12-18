@@ -9,7 +9,7 @@
 
 import { createContext, useContext } from "react";
 
-import { isErrorResponse, type ErrorResponse } from "../api";
+import { createApiClient, isErrorResponse, type ApiClient, type ErrorResponse } from "../api";
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -72,4 +72,34 @@ export async function call(
 // The message for a field from an ErrorResponse's `fields`, if it names it.
 export function fieldError(error: ErrorResponse | null, field: string): string | undefined {
   return error?.fields.find((f) => f.field === field)?.message;
+}
+
+// A browser resolves the client's prefix-relative URLs against the page; Node,
+// where the tests run, needs them absolute.
+class PageRequest extends Request {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    super(typeof input === "string" ? new URL(input, document.baseURI) : input, init);
+  }
+}
+
+// The generated client, calling through the page's fetch (useFetch), so the
+// pages that use it can be tested against the mock server. For the routes that
+// are in the schema; call() above is for those that are not yet.
+export function clientFor(fetchFn: Fetch): ApiClient {
+  return createApiClient({
+    Request: PageRequest,
+    fetch: async (request: Request) =>
+      fetchFn(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body ? await request.text() : undefined,
+        credentials: "same-origin",
+      }),
+  });
+}
+
+// The error of a call through the generated client: the server's
+// ErrorResponse, or UNREACHABLE for an answer that is not one.
+export function errorOf(error: unknown): ErrorResponse {
+  return isErrorResponse(error) ? error : UNREACHABLE;
 }

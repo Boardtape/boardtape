@@ -56,7 +56,6 @@ function Pages() {
 
   if (state.kind !== "signed-in") {
     if (homeAssistant) return <HomeAssistantSignedOut />;
-    if (page === "setup") return <Redirect to="sign-in" quiet={quiet} note={{ from: note.from, setUp: true }} />;
     if (page !== "sign-in") return <Redirect to="sign-in" quiet={quiet} note={{ from: from ?? note.from }} />;
     return <SignInPage />;
   }

@@ -41,7 +41,7 @@ def test_migrate_creates_sqlite_db_and_reports(tmp_path: Path, monkeypatch: pyte
     assert result.exit_code == 0, result.output
     assert (tmp_path / "data" / "boardtape.db").is_file()
     lines = result.output.strip().splitlines()
-    assert len(lines) == 1 and "Upgraded" in lines[0] and "0000" in lines[0]
+    assert len(lines) == 1 and "Upgraded" in lines[0] and "revision 0001" in lines[0]
     check = run("migrate", "--check")
     assert check.exit_code == 0, check.output
     assert "match" in check.output
@@ -54,7 +54,7 @@ def test_migrate_down_needs_a_revision(db: Path):
     assert "explicit" in result.output
     down = run("migrate", "--down", "-1")  # relative revisions pass through
     assert down.exit_code == 0, down.output
-    assert "Downgraded" in down.output and "base" in down.output
+    assert "Downgraded" in down.output and "revision 0000" in down.output
 
 
 @pytest.mark.parametrize(
@@ -233,7 +233,7 @@ def test_migrate_relative_revisions_in_any_position(db: Path):
     assert run("migrate", "head").exit_code == 0
     explicit = run("migrate", "--down", "--", "-1")  # an explicit -- still works
     assert explicit.exit_code == 0, explicit.output
-    assert "base" in explicit.output
+    assert "revision 0000" in explicit.output
 
 
 @pytest.fixture

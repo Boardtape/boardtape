@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Database revision `0001`: every table of Phase 1, for accounts and sessions, libraries, plugin instances and their secrets, jobs and schedules, subscriptions, performances and their recordings, tracklists and publications, player notifications and the audit log. `docs/database.md` describes them. Nothing uses them yet. `boardtape migrate` now upgrades to `0001`; until `0.1.0b1` this revision may still change, so a database migrated by a build from `main` may need to be recreated.
 - `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output, and `LineReader`, which splits the raw stream into bounded lines on `\n`, `\r\n` or a lone `\r`.
 - `docs/development/home-assistant-dev-vm.md`: how to set up a disposable Home Assistant OS VM on KVM and libvirt, kept apart from any home instance, with snapshots, the Terminal & SSH and Music Assistant apps, and generated test media.
 - `scripts/spikes/`: the harnesses for the Phase 0 spikes (SQLite leasing with SSE readers, yt-dlp output capture, the 2-hour rendition benchmark, and the bookmarklet's three-browser hand-off), and a disposable Home Assistant test app with a cross-site launcher, for the spike on serving inside Home Assistant (`docs/spikes/2026-12-home-assistant-ingress.md`).

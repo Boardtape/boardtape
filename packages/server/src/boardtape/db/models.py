@@ -1,12 +1,59 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""ORM base. The schema itself (migration 0001) lands in Phase 1."""
+"""The ORM models: schema 0001 (``docs/database.md`` describes every table).
+
+Conventions, the same on every table:
+
+- **Ids** are integers, ``BIGINT`` on PostgreSQL and SQLite's ``INTEGER PRIMARY
+  KEY AUTOINCREMENT``, so an id is never reused after its row is deleted (a
+  purged performance, a job past retention) and a stale link can never name a
+  different row.
+- **Timestamps** are ``UTCDateTime`` (ADR-0017): stored in UTC, read back aware.
+  Defaults are ``utcnow()``, never a naive ``datetime.now()``.
+- **Stored values are open strings** (the core's side of ADR-0007): a state, a
+  status, a kind or a role is a ``String(64)`` with no ``CHECK`` on its values,
+  so a release that adds a value can be rolled back without a restore. The
+  known values are the ``StrEnum`` constants below; readers keep a value they
+  don't know and treat it as "other".
+- **Durations are milliseconds** (``*_ms``) and absent values are ``NULL``,
+  never ``""`` (ADR-0008).
+- **``library_id``** is on every row that belongs to a library (ADR-0003).
+  It is ``NULL`` only on a job (and its ``job_logs``), a schedule or an audit
+  entry that is about no library, such as a plugin health check.
+- **``created_by``** is on every row a person's action creates (ADR-0003). It
+  is ``NULL`` when no person did: the CLI, the scheduler, a subscription run.
+  Deleting a user keeps the rows and clears it.
+- **No default lives in the database:** every default is set in Python, so the
+  models and migration 0001 are the only two places that define the schema.
+"""
 
 from __future__ import annotations
 
-from sqlalchemy import MetaData
-from sqlalchemy.orm import DeclarativeBase
+import datetime as dt
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+
+from .types import UTCDateTime
 
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -16,6 +63,625 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
+#: Every primary and foreign key. ``INTEGER`` on SQLite, where only that exact
+#: type is an alias of the rowid (and can be ``AUTOINCREMENT``).
+Id = BigInteger().with_variant(Integer(), "sqlite")
+#: A JSON document: ``JSONB`` on PostgreSQL, JSON text on SQLite.
+Json = JSON().with_variant(JSONB(), "postgresql")
+#: An open stored value (ADR-0007): a state, status, kind, role or action.
+Value = String(64)
+#: A short, untrusted display string: a name, a username.
+Name = String(255)
+
+
+def utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def _table_args(*items: Any) -> tuple[Any, ...]:
+    """``__table_args__`` with the options every table shares."""
+    return (*items, {"sqlite_autoincrement": True})
+
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+    id: Mapped[int] = mapped_column(Id, primary_key=True, sort_order=-100)
+    #: Inherited by every table that declares no arguments of its own.
+    __table_args__: Any = _table_args()
+
+
+# ---------------------------------------------------------------- known values
+
+
+class Role(StrEnum):
+    """``users.role``, ``library_members.role``, ``invitations.role`` (ADR-0003)."""
+
+    ADMIN = "admin"  # users.role: the only instance role in v0.1
+    OWNER = "owner"  # the library roles below arrive in Phase 2
+    EDITOR = "editor"
+    CONTRIBUTOR = "contributor"
+    VIEWER = "viewer"
+
+
+class PerformanceState(StrEnum):
+    """``performances.state``: the one visible state of PIPE-1."""
+
+    QUEUED = "queued"
+    DOWNLOADING = "downloading"
+    PROCESSING = "processing"
+    PUBLISHED = "published"
+    NEEDS_ATTENTION = "needs_attention"
+    DELETED = "deleted"
+
+
+class JobStatus(StrEnum):
+    """``jobs.status`` (ADR-0002). A job waiting on ``depends_on_id`` is still queued."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    CANCELLING = "cancelling"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class PluginKind(StrEnum):
+    """``plugin_instances.kind``: the four entry-point groups (ADR-0001)."""
+
+    SOURCE = "source"
+    SETLIST = "setlist"
+    STORAGE = "storage"
+    PLAYER = "player"
+
+
+class TracklistOrigin(StrEnum):
+    """``tracklists.origin``, in the order SET-2 prefers them."""
+
+    IMPORT = "import"  # the operator imported it: the bookmarklet or a file
+    EDIT = "edit"  # the operator saved an edit of another tracklist (SET-7)
+    SOURCE_CHAPTERS = "source_chapters"  # e.g. YouTube chapters (SET-3)
+    SOURCE_DESCRIPTION = "source_description"  # timestamps in the description
+
+
+class FileStatus(StrEnum):
+    """``publication_files.status``: what the last reconciliation found (REC-1)."""
+
+    UNCHECKED = "unchecked"
+    UNCHANGED = "unchanged"
+    MISSING = "missing"
+    CHANGED = "changed"
+    CONFLICTING = "conflicting"
+    TRASHED = "trashed"  # moved into the library's trash with its performance (REC-7)
+
+
+class DeliveryStatus(StrEnum):
+    """``deliveries.status``: one player target's result for one change (PLY-2)."""
+
+    PENDING = "pending"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+
+
+# ---------------------------------------------------------------- shared columns
+
+
+class _Timestamps:
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow, sort_order=90)
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow, sort_order=91
+    )
+
+
+class _CreatedBy:
+    @declared_attr
+    def created_by(cls) -> Mapped[int | None]:
+        return mapped_column(
+            Id, ForeignKey("users.id", ondelete="SET NULL"), index=True, sort_order=100
+        )
+
+
+class _Library:
+    """A row that belongs to one library. Deleting a library is refused while it has any."""
+
+    @declared_attr
+    def library_id(cls) -> Mapped[int]:
+        return mapped_column(
+            Id, ForeignKey("libraries.id", ondelete="RESTRICT"), index=True, sort_order=-50
+        )
+
+
+class _LibraryChild:
+    """A row that exists only as part of its library, and goes with it."""
+
+    @declared_attr
+    def library_id(cls) -> Mapped[int]:
+        return mapped_column(
+            Id, ForeignKey("libraries.id", ondelete="CASCADE"), index=True, sort_order=-50
+        )
+
+
+# ---------------------------------------------------------------- accounts (ADR-0003)
+
+
+class User(_Timestamps, _CreatedBy, Base):
+    """A person. Signs in with a username and password, or through Home Assistant.
+
+    ``home_assistant_user_id`` links a user that Home Assistant's sign-in
+    created (ADR-0023 decision 15, HA-8): such a user has no username and no
+    password, and ``display_name`` comes from ``X-Remote-User-Display-Name``.
+    """
+
+    __tablename__ = "users"
+    __table_args__ = _table_args(
+        CheckConstraint(
+            "username IS NOT NULL OR home_assistant_user_id IS NOT NULL", name="identified"
+        ),
+    )
+
+    username: Mapped[str | None] = mapped_column(Name, unique=True)
+    display_name: Mapped[str | None] = mapped_column(Name)
+    #: Argon2id, through pwdlib (ADR-0003). NULL: no password sign-in.
+    password_hash: Mapped[str | None] = mapped_column(Name)
+    role: Mapped[str] = mapped_column(Value, default=Role.ADMIN)
+    home_assistant_user_id: Mapped[str | None] = mapped_column(Name, unique=True)
+
+
+class Session(Base):
+    """A Boardtape sign-in (AUTH-4). Only the token's hash is stored; ``user_id`` made it."""
+
+    __tablename__ = "sessions"
+
+    user_id: Mapped[int] = mapped_column(Id, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(Name, unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_used_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    #: The absolute end (30 days); idleness (7 days) is measured from last_used_at.
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), index=True)
+
+
+class ApiKey(_CreatedBy, Base):
+    """An API key (AUTH-7): acts as ``user_id``, capped at that user's role. Stored as a hash."""
+
+    __tablename__ = "api_keys"
+
+    user_id: Mapped[int] = mapped_column(Id, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(Name)
+    key_hash: Mapped[str] = mapped_column(Name, unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_used_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class Library(_Timestamps, _CreatedBy, Base):
+    """A library (LIB-1): a name, a storage instance, a path layout, a genre, player targets."""
+
+    __tablename__ = "libraries"
+
+    name: Mapped[str] = mapped_column(Name, unique=True)
+    #: A storage instance holds one library: its marker file names it (LIB-3, ADR-0020).
+    storage_instance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="RESTRICT"), unique=True
+    )
+    #: The path template (PUB-6), over its documented fields.
+    path_layout: Mapped[str] = mapped_column(
+        Text, default="{performer}/{date} {title}/{performer} - {title}.m4a"
+    )
+    #: Written to tags and CUE files (LIB-2).
+    genre: Mapped[str] = mapped_column(Name, default="DJ Set")
+
+
+class LibraryMember(_LibraryChild, _CreatedBy, Base):
+    """A user's role in one library. Phase 2 (ADR-0003); empty in v0.1."""
+
+    __tablename__ = "library_members"
+    __table_args__ = _table_args(UniqueConstraint("library_id", "user_id"))
+
+    user_id: Mapped[int] = mapped_column(Id, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(Value)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class Invitation(_LibraryChild, _CreatedBy, Base):
+    """A one-time link to join a library with a role. Phase 2 (ADR-0003); empty in v0.1."""
+
+    __tablename__ = "invitations"
+
+    role: Mapped[str] = mapped_column(Value)
+    token_hash: Mapped[str] = mapped_column(Name, unique=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    expires_at: Mapped[dt.datetime] = mapped_column(UTCDateTime())
+    accepted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    accepted_by: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class AuditEntry(Base):
+    """One audited action (AUTH-8): the actor, the action, the target and the time.
+
+    ``actor_kind`` says who acted: ``user`` (``actor_user_id``, with
+    ``actor_api_key_id`` when through a key), ``cli`` (access to the data
+    directory, CLI-5) or ``system``. ``details`` never holds a secret (SEC-7).
+    ``library_id`` is set when the target is in a library, and cleared if it is deleted.
+    """
+
+    __tablename__ = "audit_log"
+
+    occurred_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    actor_kind: Mapped[str] = mapped_column(Value)
+    actor_user_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    actor_api_key_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("api_keys.id", ondelete="SET NULL")
+    )
+    action: Mapped[str] = mapped_column(Value, index=True)
+    target_type: Mapped[str | None] = mapped_column(Value)
+    target_id: Mapped[str | None] = mapped_column(Name)
+    library_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("libraries.id", ondelete="SET NULL"), index=True
+    )
+    details: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+
+
+# ---------------------------------------------------------------- plugins and secrets
+
+
+class PluginInstance(_Timestamps, _CreatedBy, Base):
+    """One configured use of a plugin (CFG-3 to CFG-5). Instance-wide, never library-scoped.
+
+    ``config`` holds the validated, non-secret settings; secret fields live in
+    ``secrets`` (CFG-6). ``last_health`` is the last ``PluginHealth`` result.
+    """
+
+    __tablename__ = "plugin_instances"
+    __table_args__ = _table_args(UniqueConstraint("kind", "name"))
+
+    kind: Mapped[str] = mapped_column(Value)
+    #: The plugin's entry-point name in its group, e.g. ``youtube``.
+    plugin: Mapped[str] = mapped_column(Name)
+    name: Mapped[str] = mapped_column(Name)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+    last_health: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    health_checked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class Secret(_Timestamps, _CreatedBy, Base):
+    """The value of one secret field of a plugin instance, encrypted (CFG-6).
+
+    ``ciphertext`` is unreadable without the secrets key, which is not in the
+    database: a copy of the database alone reveals no secret.
+    """
+
+    __tablename__ = "secrets"
+    __table_args__ = _table_args(UniqueConstraint("plugin_instance_id", "field"))
+
+    plugin_instance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="CASCADE"), index=True
+    )
+    field: Mapped[str] = mapped_column(Name)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class PlayerTarget(_LibraryChild, _CreatedBy, Base):
+    """A player plugin instance that a library notifies after publication (LIB-1, PLY-1)."""
+
+    __tablename__ = "player_targets"
+    __table_args__ = _table_args(UniqueConstraint("library_id", "player_instance_id"))
+
+    player_instance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+# ---------------------------------------------------------------- jobs (ADR-0002)
+
+
+class Job(_CreatedBy, Base):
+    """A durable unit of background work (ADR-0002).
+
+    ``created_at`` is when it was queued. ``progress`` is the latest progress
+    report (fraction, stage, message, done, total); ``error`` is
+    ``boardtape.errors.ErrorFields``. Leasing and every write for a running job
+    are fenced on ``lease_owner``, ``status`` and ``lease_expires_at``.
+    ``library_id`` is NULL for a job about no library.
+    """
+
+    __tablename__ = "jobs"
+    __table_args__ = _table_args(
+        Index("ix_jobs_lease", "status", "run_after", "priority"),
+        Index("ix_jobs_performance_kind", "performance_id", "kind", "created_at"),
+    )
+
+    library_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("libraries.id", ondelete="RESTRICT"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Value)
+    status: Mapped[str] = mapped_column(Value, default=JobStatus.QUEUED)
+    priority: Mapped[int] = mapped_column(Integer, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    run_after: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    dedupe_key: Mapped[str | None] = mapped_column(Name, index=True)
+    #: ADR-0002's ``depends_on``: the job this one waits for.
+    depends_on_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+    progress: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    result: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    error: Mapped[dict[str, Any] | None] = mapped_column(Json)
+    lease_owner: Mapped[str | None] = mapped_column(Name)
+    lease_expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    heartbeat_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    #: What the job is about, for Activity's links (ACT-1).
+    performance_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("performances.id", ondelete="SET NULL")
+    )
+    subscription_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("subscriptions.id", ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    started_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    finished_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), index=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class JobLog(Base):
+    """One line of a job's log, redacted before it is written (ACT-3, SEC-7).
+
+    A warning carries its ``code`` and ``hint``. ``library_id`` is the job's.
+    """
+
+    __tablename__ = "job_logs"
+    __table_args__ = _table_args(Index("ix_job_logs_job_id_id", "job_id", "id"))
+
+    job_id: Mapped[int] = mapped_column(Id, ForeignKey("jobs.id", ondelete="CASCADE"))
+    library_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("libraries.id", ondelete="RESTRICT"), index=True
+    )
+    attempt: Mapped[int] = mapped_column(Integer)
+    logged_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    level: Mapped[str] = mapped_column(Value)
+    message: Mapped[str] = mapped_column(Text)
+    code: Mapped[str | None] = mapped_column(Value)
+    hint: Mapped[str | None] = mapped_column(Text)
+
+
+class Schedule(_Timestamps, _CreatedBy, Base):
+    """A recurring run for the scheduler's tick (ADR-0002, SUB-1, REC-9).
+
+    ``kind`` says what runs: a subscription's discovery, a library's check.
+    ``enabled`` false pauses it (SUB-4). ``cron`` is the expression a preset
+    stands for, evaluated in ``timezone``.
+    """
+
+    __tablename__ = "schedules"
+    __table_args__ = _table_args(Index("ix_schedules_due", "enabled", "next_run_at"))
+
+    kind: Mapped[str] = mapped_column(Value)
+    library_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("libraries.id", ondelete="CASCADE"), index=True
+    )
+    subscription_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("subscriptions.id", ondelete="CASCADE"), unique=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    cron: Mapped[str] = mapped_column(Name)
+    timezone: Mapped[str] = mapped_column(Value, default="UTC")
+    next_run_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    last_run_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    payload: Mapped[dict[str, Any]] = mapped_column(Json, default=dict)
+
+
+# ---------------------------------------------------------------- the archive
+
+
+class Subscription(_Library, _Timestamps, _CreatedBy, Base):
+    """A playlist or channel that yields source items over time (SUB-1 to SUB-7).
+
+    ``source``, ``source_kind``, ``external_id`` and ``source_url`` are the
+    SDK's ``SourceRef``; ``cursor`` and ``since`` are what discovery stores
+    between runs (ADR-0012). ``backfill`` is the choice of SUB-2: ``new``,
+    ``recent`` (with ``backfill_count``) or ``all``. The schedule is in
+    ``schedules``. Deleting a subscription keeps its performances (SUB-4).
+    """
+
+    __tablename__ = "subscriptions"
+    __table_args__ = _table_args(
+        UniqueConstraint("library_id", "source", "source_kind", "external_id"),
+    )
+
+    source_instance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="RESTRICT"), index=True
+    )
+    source: Mapped[str] = mapped_column(Value)
+    source_kind: Mapped[str] = mapped_column(Value)
+    external_id: Mapped[str] = mapped_column(Name)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    backfill: Mapped[str] = mapped_column(Value, default="new")
+    backfill_count: Mapped[int | None] = mapped_column(Integer)
+    cursor: Mapped[str | None] = mapped_column(Text)
+    since: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class Performance(_Library, _Timestamps, _CreatedBy, Base):
+    """One recorded event, the unit the Archive lists (ARC-1).
+
+    ``state`` is PIPE-1's one visible state; a failed step's job is the
+    performance's latest failed job of that kind (``jobs.performance_id``).
+    ``title``, ``performer`` and ``performed_on`` start as the source's and are
+    the operator's once edited (PUB-5). ``tracklist_chosen`` is true once the
+    operator has picked or edited the active tracklist (SET-2). ``deleted_at``
+    is when it moved to the trash (REC-7), for the 30 days of REC-8.
+    """
+
+    __tablename__ = "performances"
+    __table_args__ = _table_args(
+        Index("ix_performances_library_state", "library_id", "state"),
+        Index("ix_performances_library_created", "library_id", "created_at"),
+    )
+
+    state: Mapped[str] = mapped_column(Value, default=PerformanceState.QUEUED)
+    title: Mapped[str | None] = mapped_column(Text)
+    performer: Mapped[str | None] = mapped_column(Text)
+    performed_on: Mapped[dt.date | None] = mapped_column(Date)
+    subscription_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("subscriptions.id", ondelete="SET NULL"), index=True
+    )
+    tracklist_chosen: Mapped[bool] = mapped_column(Boolean, default=False)
+    deleted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class Recording(_Library, _Timestamps, _CreatedBy, Base):
+    """The audio of a performance, with the source item it came from (PRD section 7).
+
+    ``source``, ``source_kind``, ``external_id`` and ``source_url`` are the
+    source item's ``SourceRef``: the same item is in a library at most once
+    (PIPE-3). An imported file has them too, from its name (IMP-1);
+    ``origin`` is ``download`` or ``import``. ``metadata`` is the source's
+    ``SourceMetadata`` as fetched, ``provider_data`` included (ADR-0012, SET-3).
+    """
+
+    __tablename__ = "recordings"
+    __table_args__ = _table_args(
+        UniqueConstraint("library_id", "source", "source_kind", "external_id"),
+    )
+
+    performance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("performances.id", ondelete="CASCADE"), index=True
+    )
+    origin: Mapped[str] = mapped_column(Value)
+    source_instance_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="SET NULL"), index=True
+    )
+    source: Mapped[str] = mapped_column(Value)
+    source_kind: Mapped[str] = mapped_column(Value)
+    external_id: Mapped[str] = mapped_column(Name)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    #: Where an import came from, as the import root sees it (IMP-1, IMP-3).
+    import_path: Mapped[str | None] = mapped_column(Text)
+    duration_ms: Mapped[int | None] = mapped_column(BigInteger)
+    metadata_: Mapped[dict[str, Any] | None] = mapped_column("metadata", Json)
+
+
+class Tracklist(_Library, _CreatedBy, Base):
+    """One provider's tracklist for a performance (SET-1): one per provider and import.
+
+    ``candidate`` is the SDK's ``SetlistCandidate`` as validated.
+    ``row_count`` and ``timed`` are kept for the Archive (SET-1). At most one
+    tracklist of a performance is active (``uq_tracklists_active``); the
+    pipeline keeps exactly one active while there are any. An edit is a new
+    tracklist whose ``edited_from_id`` is the original, which is kept (SET-7).
+    ``created_at`` is when it was imported.
+    """
+
+    __tablename__ = "tracklists"
+    __table_args__ = _table_args(
+        Index(
+            "uq_tracklists_active",
+            "performance_id",
+            unique=True,
+            sqlite_where=text("is_active"),
+            postgresql_where=text("is_active"),
+        ),
+    )
+
+    performance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("performances.id", ondelete="CASCADE"), index=True
+    )
+    recording_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("recordings.id", ondelete="SET NULL"), index=True
+    )
+    provider: Mapped[str] = mapped_column(Name)
+    provider_ref: Mapped[str | None] = mapped_column(Text)
+    origin: Mapped[str] = mapped_column(Value)
+    edited_from_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("tracklists.id", ondelete="SET NULL")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    row_count: Mapped[int] = mapped_column(Integer)
+    timed: Mapped[bool] = mapped_column(Boolean)
+    candidate: Mapped[dict[str, Any]] = mapped_column(Json)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class Publication(_Library, _Timestamps, Base):
+    """A performance's renditions at their paths in its library (PRD section 7).
+
+    One per performance. Its files are ``publication_files``; its player
+    results are ``deliveries``. ``checked_at`` is the last reconciliation (ARC-3).
+    """
+
+    __tablename__ = "publications"
+
+    performance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("performances.id", ondelete="CASCADE"), unique=True
+    )
+    published_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    checked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class PublicationFile(_Library, _Timestamps, Base):
+    """One published file: its storage key in the library and its recorded hash.
+
+    ``key_folded`` is the key case-folded: two files whose keys differ only by
+    letter case are the same path (PUB-9), and no two may share one in a
+    library (PUB-7), whichever performances they belong to. A trashed file
+    keeps its key, so restoring it (REC-8) can never collide; ``trash_key``
+    is where the storage driver put it.
+    """
+
+    __tablename__ = "publication_files"
+    __table_args__ = _table_args(UniqueConstraint("library_id", "key_folded"))
+
+    publication_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("publications.id", ondelete="CASCADE"), index=True
+    )
+    #: Which rendition: the audio, the CUE sidecar, the cover (PUB-1).
+    rendition: Mapped[str] = mapped_column(Value)
+    key: Mapped[str] = mapped_column(Text)
+    key_folded: Mapped[str] = mapped_column(Text)
+    #: ``sha256:`` and 64 hex digits, as the SDK's ``ObjectMeta.content_hash``.
+    content_hash: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(Value, default=FileStatus.UNCHECKED)
+    checked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    trash_key: Mapped[str | None] = mapped_column(Text)
+
+
+class Delivery(_Library, Base):
+    """One player target's notification of one published change (PLY-1, PLY-2).
+
+    The notify job (``job_id``) sends a debounced batch; each change in it has
+    its row and its result here, so the result is recorded on the publication
+    and never changes its status (PIPE-2). ``change`` is the SDK's
+    ``PublishedChange``, kept when the publication itself is purged.
+    """
+
+    __tablename__ = "deliveries"
+    __table_args__ = _table_args(
+        Index("ix_deliveries_publication_created", "publication_id", "created_at")
+    )
+
+    publication_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("publications.id", ondelete="SET NULL")
+    )
+    player_instance_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="CASCADE"), index=True
+    )
+    job_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+    )
+    event: Mapped[str] = mapped_column(Value)
+    change: Mapped[dict[str, Any]] = mapped_column(Json)
+    status: Mapped[str] = mapped_column(Value, default=DeliveryStatus.PENDING)
+    detail: Mapped[str | None] = mapped_column(Text)
+    retryable: Mapped[bool | None] = mapped_column(Boolean)
+    created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    attempted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())

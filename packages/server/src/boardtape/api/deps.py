@@ -34,8 +34,11 @@ takes the request and the database session and returns an ``Actor`` if the
 request carries its kind of credential, or ``None`` if it does not; the first
 ``Actor`` wins. A source that finds its credential present but not valid (an
 API key that does not exist, say) may raise ``NotSignedIn`` itself to stop
-the search. The session source (work package 2.1), the API key source (2.4)
-and Home Assistant's (2.10) each add one line to ``actor_sources``.
+the search. ``get_db`` leaves committing to the route, so a source that writes
+(a session's or a key's last use) commits its own change: it runs before the
+route has changed anything. The session source (work package 2.1), the API
+key source (2.4) and Home Assistant's (2.10) each add one line to
+``actor_sources``.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads the signature of the

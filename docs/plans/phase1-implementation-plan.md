@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # Phase 1 implementation plan (v0.1)
 
 - **Status:** draft (2026-12-15). Owner and approver: the engineering lead ([planning process](../process.md#4-delivery)).
-- **Baseline:** `main` at `ad64e44`. Re-planned after M0 (2026-12-16) and after M1 (2026-12-18, against `main` at `6ac2c8c`).
+- **Baseline:** `main` at `ad64e44`. Re-planned after M0 (2026-12-16) and after M1 (2026-12-18, against `main` at `6ac2c8c`). M4 re-planned after M3 (2026-12-18, against `main` at `917dfae`).
 - **Implements:** [PRD-0001](../prd/0001-phase1-v0.1.md), revision 9. Requirement IDs such as `ING-6` refer to it.
 - **Constrained by:** the accepted ADRs in [`docs/adr/`](../adr/), including ADR-0007 to ADR-0023, accepted on 2026-12-16, and ADR-0024, accepted on 2026-12-18.
 
@@ -158,7 +158,7 @@ The risk of three tracks colliding in `cli/__init__.py`, `api/app.py` and `db/mo
 
 ## M4. First vertical slice: URL to published file
 
-**Goal.** Success criterion S2. Needs M2 and M3.
+**Goal.** Success criterion S2 up to the published file: a pasted URL becomes a published `.m4a` with tags and artwork, with no further input after confirmation. The rest of S2, notifying the configured player, needs the notify job and a player, and comes in M6. Needs M2 and M3.
 
 | # | Work package | Files | Requirements | Verify |
 |---|---|---|---|---|
@@ -168,12 +168,14 @@ The risk of three tracks colliding in `cli/__init__.py`, `api/app.py` and `db/mo
 | 4.4 | The yt-dlp runner: process group, minimal environment, marker parsing, the four rules of ADR-0005, scrubbing, redaction, the stereo format chain, the disk-space check on `work_dir`. It replaces the `Phase1Plugin` stub (rule 9). | `builtin/source_youtube/runner.py` (new), `builtin/source_youtube/__init__.py`, `argv.py`, `packages/server/pyproject.toml` | SRC-1 to SRC-4, SRC-6, SRC-7, PUB-11, PERF-6 | Tests drive the runner with a stand-in executable that replays the recorded fixtures, and cancel it mid-run; the source contract suite runs against the same stand-in. |
 | 4.5 | The pipeline jobs: ingest, download, probe, plan, render, publish. Baseline tags move into the core. Tools come from `tools.ffmpeg` and `tools.ffprobe`. The column for the working copy that REC-6 needs comes with a revision. | `pipeline/**` (new), `renditions/**`, `db/alembic/versions/**` | PIPE-1 to PIPE-5, PUB-1 to PUB-5, SEC-8 | End to end with the fake source into a temporary library; the fault tests of S4 kill the server at each step. |
 | 4.6 | The staging sweep at startup and on a timer. | `storage/atomic.py`, `pipeline/sweep.py` (new) | PUB-10 | A test leaves staging files for a dead job and for a live one; only the first set goes. |
-| 4.7 | Ingest routes and the URL half of the Ingest screen. | `api/v1/ingest.py` (new), `web/src/routes/ingest/**` | ING-1 to ING-5, ING-12, ING-13, API-5 | The S2 end-to-end test. |
+| 4.7 | Ingest routes and the URL half of the Ingest screen. | `api/v1/ingest.py` (new), `web/src/routes/ingest/**` | ING-1 to ING-5, ING-12, ING-13, API-5 | The S2 end-to-end test, up to the published file. |
 | 4.8 | The Archive list and a read-only performance page. | `api/v1/performances.py` (new), `web/src/routes/archive/**` | ARC-1 to ARC-3, ARC-5, ARC-6 | A list test with 5,000 seeded performances. |
 | 4.9 | The first library in the setup wizard. | `api/v1/setup.py`, `web/src/routes/setup/**` | SETUP-5 | The S1 test extends to create a library. |
 | 4.10 | Check who can write the plugin install directory, as [ADR-0024](../adr/0024-plugin-directory-writers.md) decides in decisions 1 to 8: at startup, before the directory is added to `sys.path`, check `data_dir`, the install directory and each entry at its top level, following symbolic links; a path fails when its owner is neither the server's effective user nor root, or when others can write it. Plugins load as before, and one warning per start names the first path that failed, its owner and mode, how many others failed, and the fix. No setting, no new plugin state, and no check on a native Windows install. | `plugins/install.py`, `packages/server/tests/test_plugin_install.py` | CFG-4, OPS-2 | A test makes the install directory, `data_dir` and a top-level entry each writable by others, and each owned by another user, one at a time, and checks the warning and that every plugin still loads; a directory that passes logs nothing. |
 
-**Exit.** S2 and S4 pass in CI. Tag `0.1.0a2`. One manual real-YouTube download on each architecture confirms the runner outside CI.
+**Order.** 4.1, 4.2, 4.4 and 4.10 come first, in parallel: none needs another M4 work package. 4.3 follows 4.1 and 4.2, because a library is held by a storage plugin instance and named by the driver's marker. Then 4.5, which needs 4.1 to 4.3; its tests use the fake source, so it does not wait for 4.4. 4.8 needs only 4.3, because it builds on seeded performances, and 4.9 needs 4.1 and 4.3; both can run beside 4.5. 4.6 needs 4.5, to tell a dead job's staging files from a live one's. 4.7 comes last, once 4.3, 4.4 and 4.5 have merged, because its S2 test drives the whole slice.
+
+**Exit.** S2 up to the published file passes in CI, and so does S4 for every pipeline step up to publish. Tag `0.1.0a2`. One manual real-YouTube download on each architecture confirms the runner outside CI.
 
 **Decided.** [ADR-0024](../adr/0024-plugin-directory-writers.md) answers [#86](https://github.com/Boardtape/boardtape/issues/86): the server warns, but still loads plugins, when others can write the plugin install directory. Work package 4.10 builds it, so that `0.1.0a2`, the first published release that loads plugins from the install directory, has the check. Its documentation goes into 8.4.
 
@@ -209,7 +211,7 @@ The risk of three tracks colliding in `cli/__init__.py`, `api/app.py` and `db/mo
 | 6.7 | Local import: the job, the `import-dir` command, the scan in Ingest. | `pipeline/import_dir.py` (new), `cli/import_dir.py` (new), `builtin/storage_local/detect.py` | IMP-1 to IMP-5, CLI-6, ING-15 | CLI tests in a native directory; the same files through a mount in the Compose smoke test. |
 | 6.8 | Moving files after a layout change. | `pipeline/relayout.py` (new) | PUB-12 | Players receive the old and the new paths. |
 
-**Exit.** The Compose smoke test runs fake source to published files to a received, correctly signed webhook. Tag `0.1.0a3`.
+**Exit.** S2 passes in full: its end-to-end test goes on to a received, correctly signed webhook, and S4's fault tests cover the notify step. The Compose smoke test runs fake source to published files to a received, correctly signed webhook. Tag `0.1.0a3`.
 
 ## M7. Settings and diagnostics
 

@@ -26,6 +26,8 @@ from boardtape.errors import BoardtapeError
 
 ALEMBIC_DIR = Path(migrate.__file__).with_name("alembic")
 REPO_ROOT = Path(__file__).resolve().parents[3]
+#: The real head revision.
+HEAD = ScriptDirectory.from_config(migrate.alembic_config()).get_current_head()
 
 CASCADE_MIGRATION = '''
 """Parent/child with ON DELETE CASCADE, then a batch rebuild of the parent."""
@@ -140,13 +142,27 @@ def _scalar(settings: Settings, sql: str):
         engine.dispose()
 
 
+def _baseline_scripts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the migration environment with only the empty baseline, ``0000``.
+
+    The tests of the migration machinery run their own revisions on it, apart
+    from the real schema (``test_schema.py`` covers that).
+    """
+    scripts = tmp_path / "alembic"
+    shutil.copytree(ALEMBIC_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    for revision in (scripts / "versions").glob("*.py"):
+        if not revision.name.startswith("0000_"):
+            revision.unlink()
+    monkeypatch.setattr(migrate, "SCRIPT_LOCATION", scripts)
+    return scripts
+
+
 @pytest.fixture
 def scripts_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A copy of the real migration scripts plus one extra revision."""
+    """The baseline alone plus one extra revision, ``0001``."""
 
     def install(source: str) -> Path:
-        scripts = tmp_path / "alembic"
-        shutil.copytree(ALEMBIC_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        scripts = _baseline_scripts(tmp_path, monkeypatch)
         (scripts / "versions" / "0001_test.py").write_text(source, encoding="utf-8")
         monkeypatch.setattr(migrate, "SCRIPT_LOCATION", scripts)
         return scripts
@@ -155,12 +171,14 @@ def scripts_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_up_down_up_and_no_drift(settings: Settings):
-    assert migrate.upgrade("head", settings) == "0000"
-    assert _version(settings) == "0000"
+    assert migrate.upgrade("head", settings) == HEAD
+    assert _version(settings) == HEAD
     assert migrate.downgrade("base", settings) == "base"
     assert _version(settings) is None
+    tables = "SELECT group_concat(name) FROM sqlite_master WHERE type = 'table'"
+    assert _scalar(settings, tables + " AND name NOT LIKE 'sqlite_%'") == "alembic_version"
     migrate.upgrade("head", settings)
-    assert _version(settings) == "0000"
+    assert _version(settings) == HEAD
     migrate.check(settings)
 
 
@@ -292,7 +310,7 @@ def test_concurrent_upgrades_wait_instead_of_failing(
 
 def test_a_newer_database_is_an_unknown_revision_error(settings: Settings):
     """The startup migration tells "newer than this version" apart by its code."""
-    assert migrate.upgrade("head", settings) == "0000"
+    assert migrate.upgrade("head", settings) == HEAD
     engine = create_sync_engine(_sync_url(settings))
     try:
         with engine.begin() as conn:
@@ -313,7 +331,7 @@ PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 @pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
 def test_postgres_up_down_up_and_no_drift(tmp_path: Path):
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
-    assert migrate.upgrade("head", settings) == "0000"
+    assert migrate.upgrade("head", settings) == HEAD
     assert migrate.downgrade("base", settings) == "base"
     migrate.upgrade("head", settings)
     migrate.check(settings)
@@ -321,9 +339,9 @@ def test_postgres_up_down_up_and_no_drift(tmp_path: Path):
 
 @pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
 def test_postgres_concurrent_upgrades_wait_instead_of_failing(tmp_path: Path, scripts_with):
-    scripts = scripts_with(SLOW_MIGRATION)
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
-    migrate.downgrade("base", settings)
+    migrate.downgrade("base", settings)  # with the real scripts, which know its revision
+    scripts = scripts_with(SLOW_MIGRATION)
     try:
         assert _concurrent_upgrades(PG_URL, scripts, tmp_path) == ["0001", "0001"]
     finally:
@@ -334,7 +352,7 @@ def test_postgres_concurrent_upgrades_wait_instead_of_failing(tmp_path: Path, sc
 async def test_postgres_upgrade_async(tmp_path: Path):
     engine = create_engine(PG_URL)
     try:
-        assert await migrate.upgrade_async(engine) == "0000"
+        assert await migrate.upgrade_async(engine) == HEAD
     finally:
         await engine.dispose()
 
@@ -367,9 +385,7 @@ def test_new_revision_passes_ruff(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     template-only proves script.py.mako on its own; post-write-hooks runs
     alembic.ini's ruff hooks the way a contributor's `alembic revision` does.
     """
-    scripts = tmp_path / "alembic"
-    shutil.copytree(ALEMBIC_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
-    monkeypatch.setattr(migrate, "SCRIPT_LOCATION", scripts)
+    scripts = _baseline_scripts(tmp_path, monkeypatch)
     cfg = migrate.alembic_config()
     assert cfg.get_section_option("post_write_hooks", "hooks") == "ruff_fix, ruff_format"
     if not hooks:

@@ -21,15 +21,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, Request
-from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
+from fastapi import routing as fastapi_routing
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.responses import PlainTextResponse
+from starlette.routing import BaseRoute
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
@@ -96,21 +100,51 @@ def apps(tmp_path: Path, dist: Path, monkeypatch: pytest.MonkeyPatch) -> list[Fa
     ]
 
 
-def routes(app: FastAPI) -> list[RouteContext]:
-    """Every route of the app as FastAPI resolves it, those in included routers too."""
-    return list(iter_route_contexts(app.routes))
+@dataclass(frozen=True)
+class Found:
+    """One route as FastAPI serves it: its full path, methods and dependencies."""
+
+    route: BaseRoute
+    path: str | None
+    methods: set[str] | None
+    dependant: Dependant | None
 
 
-def is_checked(route: RouteContext) -> bool:
-    return isinstance(route.original_route, APIRoute) and bool(checks_of(route.dependant))
+def routes(app: FastAPI) -> list[Found]:
+    """Every route of the app as FastAPI serves it, those in included routers too.
+
+    FastAPI 0.135, the lowest version pyproject.toml allows, copies an included
+    router's routes into ``app.routes``, each with the router's prefix and
+    dependencies. Later versions keep the router as one entry there, and
+    ``fastapi.routing.iter_route_contexts`` gives what it serves. Either way
+    this is every route, with the dependencies FastAPI runs for it.
+    """
+    contexts = getattr(fastapi_routing, "iter_route_contexts", None)
+    if contexts is None:
+        found = [(route, route) for route in app.routes]
+    else:
+        found = [(context.original_route, context) for context in contexts(app.routes)]
+    return [
+        Found(
+            route=route,
+            path=getattr(served, "path", None),
+            methods=getattr(served, "methods", None),
+            dependant=getattr(served, "dependant", None),
+        )
+        for route, served in found
+    ]
 
 
-def endpoints(route: RouteContext) -> list[tuple[str, str]]:
+def is_checked(route: Found) -> bool:
+    return isinstance(route.route, APIRoute) and bool(checks_of(route.dependant))
+
+
+def endpoints(route: Found) -> list[tuple[str, str]]:
     """The (method, path) pairs a route answers; ("WEBSOCKET", path) for a websocket."""
-    path = route.path or repr(route.original_route)
+    path = route.path or repr(route.route)
     if route.methods:
         return sorted((method, path) for method in route.methods)
-    kind = type(route.original_route).__name__
+    kind = type(route.route).__name__
     return [("WEBSOCKET" if "WebSocket" in kind else "ANY", path)]
 
 
@@ -124,7 +158,7 @@ def problems(app: FastAPI, public: dict[tuple[str, str], Public]) -> list[str]:
             if checked and listed:
                 found.append(f"{method} {path}: checked, so take it off the public list")
             elif not checked and not listed:
-                kind = type(route.original_route).__name__
+                kind = type(route.route).__name__
                 found.append(f"{method} {path} ({kind}): no require() check and not public")
     return found
 
@@ -133,7 +167,7 @@ def all_endpoints(apps: Iterable[FastAPI]) -> set[tuple[str, str]]:
     return {endpoint for app in apps for route in routes(app) for endpoint in endpoints(route)}
 
 
-def checked_routes(apps: Iterable[FastAPI]) -> Iterator[tuple[FastAPI, RouteContext]]:
+def checked_routes(apps: Iterable[FastAPI]) -> Iterator[tuple[FastAPI, Found]]:
     for app in apps:
         for route in routes(app):
             if is_checked(route):

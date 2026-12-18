@@ -159,9 +159,10 @@ def require(action: Action, resource: Callable[..., Any] = instance) -> Any:
 def checks_of(dependant: Dependant | None) -> list[Action]:
     """The actions a route's ``require()`` dependencies check, at any depth.
 
-    ``dependant`` is the route's, as FastAPI resolves it: for a route in an
-    included router, that of its ``fastapi.routing.iter_route_contexts`` entry,
-    which carries the router's own dependencies too.
+    ``dependant`` is the route's as FastAPI serves it, with an included
+    router's dependencies: ``APIRoute.dependant`` where FastAPI copies the
+    router's routes into ``app.routes`` (0.135), or the dependant of the
+    route's ``fastapi.routing.iter_route_contexts`` entry where it does not.
     """
     found: list[Action] = []
 

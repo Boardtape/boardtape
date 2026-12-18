@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 
 """The SDK decisions: ADR-0007 to ADR-0009 and ADR-0011 to ADR-0013."""
 

@@ -53,7 +53,7 @@ Hexagons are plugins. Solid shapes exist today, tested and ported from the proto
 
 | Path | Contents |
 |---|---|
-| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (timecodes, text) |
+| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (text cleaning, storage keys) |
 | `packages/server` | `boardtape`: API, jobs, renditions, storage, CLI and the first-party plugins |
 | `web/` | React + TypeScript + Vite UI |
 | `clients/bookmarklet` | the 1001tracklists exporter and its hand-off to the UI |
@@ -226,6 +226,8 @@ alias bt=boardtape
 ## Licence
 
 Boardtape is free software, licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+The plugin SDK in [`packages/sdk`](packages/sdk) (`boardtape-sdk`) is the exception: it is licensed under the **Apache License 2.0** (`Apache-2.0`), so its own licence places no copyleft terms on a plugin ([ADR-0014](docs/adr/0014-sdk-licence.md)). See [its LICENSE](packages/sdk/LICENSE) and [NOTICE](packages/sdk/NOTICE).
 
 What that means in practice:
 

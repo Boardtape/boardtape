@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 
 """The capability vocabulary: what a plugin may put in its ``capabilities`` (ADR-0013).
 

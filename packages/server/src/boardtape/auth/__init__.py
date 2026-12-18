@@ -11,4 +11,7 @@
 - ``throttle``: slowing repeated failed sign-ins (AUTH-3).
 - ``setup``: first-run setup: the one-time setup token, whether an
   administrator exists yet, and the host rule (SETUP-1 to SETUP-5).
+- ``home_assistant``: Home Assistant's sign-in on Ingress requests: the
+  administrators-only rule and one Boardtape user per Home Assistant user
+  (HA-8, PD-11, PD-12, ADR-0023).
 """

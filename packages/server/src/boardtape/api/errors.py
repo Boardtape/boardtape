@@ -195,6 +195,19 @@ class Forbidden(ApiError):
     default_message = "You are not allowed to do this."
 
 
+class HomeAssistantAdminRequired(ApiError):
+    """An Ingress request from a Home Assistant user who is not an administrator (PD-12).
+
+    ADR-0023 decision 14: Home Assistant already refuses such users for an app
+    with ``panel_admin: true``; this is the second check.
+    """
+
+    status_code = 403
+    code = "auth.home_assistant_admin_required"
+    default_message = "Only Home Assistant administrators can open Boardtape."
+    default_hint = "Ask an administrator of this Home Assistant to open it, or to make you one."
+
+
 class SetupRequired(ApiError):
     """No administrator yet: every route but health, static assets and setup (SETUP-1)."""
 
@@ -255,6 +268,18 @@ class HostNotAllowed(ApiError):
         "If this is your Boardtape address, set server.base_url "
         "or add the name to server.allowed_hosts."
     )
+
+
+class HostMalformed(ApiError):
+    """An Ingress request with no ``Host``, more than one, or one that does not parse.
+
+    Through Ingress any single, well-formed name is accepted (ADR-0023
+    decision 18), so ``HostNotAllowed``'s hint about the settings would not help.
+    """
+
+    status_code = 400
+    code = "request.host_malformed"
+    default_message = "The Host header is missing, repeated or malformed."
 
 
 class CrossSiteRefused(ApiError):

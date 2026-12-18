@@ -11,7 +11,18 @@ server's address; the browser then sends that name in ``Host``. So a request is
 served only when ``Host`` is a loopback name (``localhost``, ``*.localhost``),
 an IP literal (``192.0.2.10``, ``[2001:db8::1]``, with or without a port: a
 rebinding attack always carries the attacker's *name*), ``server.base_url``'s
-host, or one of ``server.allowed_hosts``. Anything else is a 400.
+host, or one of ``server.allowed_hosts``. Anything else is a 400. An Ingress
+request (``.ingress``) is the one exception (ADR-0023 decision 18): it is
+answered under any single ``Host`` that ``split_host`` parses, because inside
+Home Assistant the name is whatever the user reached Home Assistant by. A
+rebinding page gets no Ingress request through: the Supervisor answers it
+``401`` first, as it has no ``ingress_session`` cookie for that name. A
+missing, repeated or malformed ``Host`` on an Ingress request is still a 400.
+
+Home Assistant administrators only (ADR-0023 decision 14, PD-12). In app mode,
+an Ingress request from a Home Assistant user who is not an administrator is
+refused with 403 before any route runs: a short page for a page, the JSON
+error for the API.
 
 Cross-site writes (CSRF). POST, PUT, PATCH and DELETE are refused (403) when the
 browser says the request comes from another site: ``Origin`` present and not
@@ -36,6 +47,7 @@ keep doing so.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import logging
 from collections.abc import Iterable, Mapping
@@ -45,16 +57,21 @@ import idna
 from pydantic_settings import SettingsError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
+from starlette.responses import HTMLResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ..auth.home_assistant import identity_of
 from .errors import (
     ApiError,
     CrossSiteRefused,
+    HomeAssistantAdminRequired,
+    HostMalformed,
     HostNotAllowed,
     RequestTooLarge,
     UnsupportedContentType,
     error_response,
 )
+from .ingress import ingress_of
 from .ui import route_path
 
 log = logging.getLogger(__name__)
@@ -177,6 +194,14 @@ class HostGuard:
             await self.app(scope, receive, send)
             return
         hosts = Headers(scope=scope).getlist("host")
+        if ingress_of(scope) is not None:
+            # Decision 18: any single, well-formed name through Ingress.
+            if len(hosts) == 1 and split_host(hosts[0]) is not None:
+                await self.app(scope, receive, send)
+                return
+            log.warning("refused an Ingress request with a missing, repeated or malformed Host")
+            await refuse(scope, receive, send, HostMalformed())
+            return
         if len(hosts) == 1 and host_allowed(hosts[0], self.names):
             await self.app(scope, receive, send)
             return
@@ -194,6 +219,57 @@ async def refuse(scope: Scope, receive: Receive, send: Send, error: ApiError) ->
         await send({"type": "websocket.close", "code": 1008, "reason": ""})
         return
     await error_response(error)(scope, receive, send)
+
+
+# ---- Home Assistant administrators only ------------------------------------------
+
+#: The page a Home Assistant user who is not an administrator sees (decision 14).
+#: Static: it names no one and echoes nothing from the request.
+ADMIN_REQUIRED_PAGE = f"""<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Boardtape</title>
+  </head>
+  <body>
+    <main>
+      <h1>{html.escape(HomeAssistantAdminRequired.default_message)}</h1>
+      <p>{html.escape(HomeAssistantAdminRequired.default_hint or "")}</p>
+    </main>
+  </body>
+</html>
+"""
+
+
+class HomeAssistantAdminGuard:
+    """Refuse Ingress requests from Home Assistant users who are not administrators.
+
+    Installed in app mode only. Every other request, Ingress from an
+    administrator or not Ingress at all, passes untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        identity = identity_of(scope)
+        if identity is None or identity.is_admin:
+            await self.app(scope, receive, send)
+            return
+        path = route_path(scope)
+        if scope["type"] == "websocket" or path == "/api" or path.startswith("/api/"):
+            await refuse(scope, receive, send, HomeAssistantAdminRequired())
+            return
+        page = HTMLResponse(
+            ADMIN_REQUIRED_PAGE,
+            status_code=HomeAssistantAdminRequired.status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+        await page(scope, receive, send)
 
 
 # ---- Cross-site writes -----------------------------------------------------------

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The plugin install directory and discovery at startup (ADR-0015, CFG-4).
+"""The plugin install directory and discovery at startup (ADR-0015, ADR-0024, CFG-4).
 
 Every plugin here is synthetic, written into a temporary data directory the way
 ``pip install --target <data_dir>/plugins`` would lay it out.
@@ -10,6 +10,7 @@ Every plugin here is synthetic, written into a temporary data directory the way
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import sys
 from collections.abc import Iterator
@@ -29,7 +30,13 @@ from boardtape.plugins import (
     install_directory,
     load_plugins,
 )
-from boardtape.plugins.install import add_install_directory
+from boardtape.plugins import install as install_module
+from boardtape.plugins.install import (
+    OpenPath,
+    add_install_directory,
+    open_paths,
+    warn_if_others_can_write,
+)
 
 ECHO_MODULE = "boardtape_synthetic_echo"
 BROKEN_MODULE = "boardtape_synthetic_broken"
@@ -250,3 +257,188 @@ def test_a_copy_already_installed_with_boardtape_wins(data_dir: Path):
     found = by_name(load_plugins(data_dir))
     assert "synthetic_echo" not in found  # the shadow copy's entry points are not read
     assert isinstance(found["1001tracklists"], LoadedPlugin)
+
+
+# Who can write the install directory (ADR-0024).
+
+requires_posix = pytest.mark.skipif(os.name == "nt", reason="mode bits mean nothing on Windows")
+
+#: A user id that is neither the test's nor root's.
+OTHER_UID = 54321
+
+
+def install_both(data_dir: Path) -> Path:
+    """Install the echo and broken plugins, with modes that pass the check."""
+    plugins = install_directory(data_dir)
+    install_echo(plugins)
+    install_broken(plugins)
+    data_dir.chmod(0o755)
+    plugins.chmod(0o755)
+    for entry in plugins.iterdir():
+        entry.chmod(0o755 if entry.is_dir() else 0o644)
+    return plugins
+
+
+def warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.name == install_module.__name__ and record.levelno >= logging.WARNING
+    ]
+
+
+def owned_by_another_user(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
+    """Report ``target`` as owned by another user: a test cannot chown it."""
+    real = install_module._owner_and_mode  # pyright: ignore[reportPrivateUsage]
+
+    def owner_and_mode(path: Path) -> tuple[int, int]:
+        owner, mode = real(path)
+        return (OTHER_UID if path == target else owner), mode
+
+    monkeypatch.setattr(install_module, "_owner_and_mode", owner_and_mode)
+
+
+def assert_every_plugin_loads(results: list[LoadedPlugin | QuarantinedPlugin]) -> None:
+    """The check changes nothing but the log: plugins load, and fail, as before."""
+    found = by_name(results)
+    assert isinstance(found["synthetic_echo"], LoadedPlugin)
+    assert isinstance(found["synthetic_broken"], QuarantinedPlugin)
+    assert isinstance(found["1001tracklists"], LoadedPlugin)
+
+
+def checked_path(data_dir: Path, which: str) -> Path:
+    plugins = install_directory(data_dir)
+    return {
+        "data_dir": Path(os.path.abspath(data_dir)),
+        "install directory": plugins,
+        "top-level entry": plugins / f"{ECHO_MODULE}.py",
+        "top-level directory": plugins / "synthetic_echo-0.1.0.dist-info",
+    }[which]
+
+
+WHICH = ["data_dir", "install directory", "top-level entry", "top-level directory"]
+
+
+@requires_posix
+def test_a_directory_that_passes_logs_nothing(data_dir: Path, caplog: pytest.LogCaptureFixture):
+    install_both(data_dir)
+    caplog.set_level(logging.DEBUG)
+    assert_every_plugin_loads(load_plugins(data_dir))
+    assert warnings(caplog) == []
+
+
+@requires_posix
+def test_group_write_does_not_count(data_dir: Path, caplog: pytest.LogCaptureFixture):
+    plugins = install_both(data_dir)
+    data_dir.chmod(0o775)
+    plugins.chmod(0o2775)
+    (plugins / f"{ECHO_MODULE}.py").chmod(0o664)
+    assert_every_plugin_loads(load_plugins(data_dir))
+    assert warnings(caplog) == []
+
+
+@requires_posix
+def test_root_counts_as_the_servers_own(data_dir: Path, monkeypatch: pytest.MonkeyPatch):
+    plugins = install_both(data_dir)
+    real = install_module._owner_and_mode  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(install_module, "_owner_and_mode", lambda path: (0, real(path)[1]))
+    assert open_paths(data_dir, plugins, os.geteuid()) == []
+
+
+@requires_posix
+@pytest.mark.parametrize("which", WHICH)
+def test_a_path_others_can_write_warns_and_plugins_still_load(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, which: str
+):
+    plugins = install_both(data_dir)
+    target = checked_path(data_dir, which)
+    target.chmod(0o777 if target.is_dir() else 0o666)
+    results = load_plugins(data_dir)
+    assert_every_plugin_loads(results)
+    assert str(plugins) in sys.path
+    [record] = warnings(caplog)
+    assert record.levelno == logging.WARNING
+    message = record.getMessage()
+    assert f"{target} is owned by uid {os.geteuid()} with mode " in message
+    assert "(others can write it), and 0 other path(s) fail" in message
+    assert "run code as Boardtape" in message
+    assert "chmod o-w" in message and "chown" in message
+
+
+@requires_posix
+@pytest.mark.parametrize("which", WHICH)
+def test_a_path_another_user_owns_warns_and_plugins_still_load(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, which: str
+):
+    plugins = install_both(data_dir)
+    target = checked_path(data_dir, which)
+    owned_by_another_user(monkeypatch, target)
+    results = load_plugins(data_dir)
+    assert_every_plugin_loads(results)
+    assert str(plugins) in sys.path
+    [record] = warnings(caplog)
+    message = record.getMessage()
+    mode = 0o755 if target.is_dir() else 0o644
+    assert f"{target} is owned by uid {OTHER_UID} with mode {mode:04o}" in message
+    assert "(another user owns it), and 0 other path(s) fail" in message
+
+
+@requires_posix
+def test_the_sticky_bit_is_no_excuse(data_dir: Path):
+    plugins = install_both(data_dir)
+    plugins.chmod(0o1777)
+    assert open_paths(data_dir, plugins, os.geteuid()) == [OpenPath(plugins, os.geteuid(), 0o1777)]
+
+
+@requires_posix
+def test_one_warning_names_the_first_and_counts_the_rest(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    plugins = install_both(data_dir)
+    (plugins / f"{ECHO_MODULE}.py").chmod(0o666)
+    (plugins / f"{BROKEN_MODULE}.py").chmod(0o666)
+    owned_by_another_user(monkeypatch, plugins)
+    assert_every_plugin_loads(load_plugins(data_dir))
+    [record] = warnings(caplog)
+    message = record.getMessage()
+    assert f"{plugins} is owned by uid {OTHER_UID} with mode 0755" in message
+    assert "and 2 other path(s) fail" in message
+
+
+@requires_posix
+def test_symbolic_links_are_followed(data_dir: Path, tmp_path: Path):
+    plugins = install_both(data_dir)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    elsewhere.chmod(0o777)
+    link = plugins / "synthetic_linked"
+    link.symlink_to(elsewhere, target_is_directory=True)
+    (plugins / "synthetic_dangling").symlink_to(tmp_path / "missing")
+    assert open_paths(data_dir, plugins, os.geteuid()) == [OpenPath(link, os.geteuid(), 0o777)]
+
+
+@requires_posix
+def test_nothing_below_the_top_level_is_read(data_dir: Path, caplog: pytest.LogCaptureFixture):
+    plugins = install_both(data_dir)
+    (plugins / "synthetic_echo-0.1.0.dist-info" / "METADATA").chmod(0o666)
+    load_plugins(data_dir)
+    assert warnings(caplog) == []
+
+
+def test_a_missing_directory_is_not_checked(data_dir: Path, caplog: pytest.LogCaptureFixture):
+    data_dir.mkdir()
+    data_dir.chmod(0o777)
+    assert warn_if_others_can_write(data_dir, install_directory(data_dir)) == []
+    assert warnings(caplog) == []
+
+
+def test_there_is_no_check_on_windows(
+    data_dir: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    plugins = install_directory(data_dir)
+    plugins.mkdir(parents=True)
+    data_dir.chmod(0o777)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "name", "nt")
+        assert warn_if_others_can_write(data_dir, plugins) == []
+    assert warnings(caplog) == []

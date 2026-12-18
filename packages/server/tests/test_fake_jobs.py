@@ -14,6 +14,7 @@ synthetic.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Iterator
@@ -136,6 +137,16 @@ def test_off_or_on_a_caller_who_is_not_signed_in_gets_401(off: tuple[FastAPI, Te
     app, client = off
     app.state.actor_sources = ()
     assert client.post(FAKE_JOBS, json={}).status_code == 401
+
+
+@pytest.mark.parametrize("fake_jobs", [False, True])
+def test_the_route_is_not_in_the_openapi_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_jobs: bool
+):
+    schema = create_app(_settings(tmp_path, monkeypatch, fake_jobs=fake_jobs)).openapi()
+    assert not [path for path in schema["paths"] if "/development" in path]
+    assert "FakeJobRequest" not in schema.get("components", {}).get("schemas", {})
+    assert "development_fake_jobs_create" not in json.dumps(schema)
 
 
 # ---------------------------------------------------------------- on

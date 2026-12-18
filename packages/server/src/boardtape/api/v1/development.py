@@ -9,11 +9,15 @@
   shape as an item of ``GET /api/v1/jobs`` and a ``job`` event.
 
 Every route here answers ``404 http.not_found`` unless the
-``development.fake_jobs`` setting is on, which it is not by default. The
-route is in the OpenAPI schema either way, so that the schema, and the
-generated client, do not depend on a setting; and like every other route it
-checks its action (``DEVELOPMENT_FAKE_JOBS``) first, so a caller who is not
-signed in gets ``401`` and learns nothing about the setting.
+``development.fake_jobs`` setting is on, which it is not by default. Like
+every other route it checks its action (``DEVELOPMENT_FAKE_JOBS``) first, so
+a caller who is not signed in gets ``401`` and learns nothing about the
+setting.
+
+The routes here are left out of the OpenAPI schema, whatever the setting:
+``/api/v1`` is a public contract that only grows (PRD-0001 API-1, API-2), and
+these are not part of it. Nothing that uses the generated client calls them;
+the browser end-to-end tests call them directly.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
@@ -55,6 +59,7 @@ def _no_such_route() -> NotFound:
     "/fake-jobs",
     operation_id="development_fake_jobs_create",
     status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
 )
 async def create_fake_job(
     body: FakeJobRequest,

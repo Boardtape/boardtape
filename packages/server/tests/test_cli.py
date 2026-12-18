@@ -5,6 +5,7 @@ import importlib
 import os
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -1143,3 +1144,272 @@ def test_force_quit_still_runs_the_app_shutdown():
     sock.close()
     assert not thread.is_alive()
     assert events == ["shutdown"]
+
+
+# ---------------------------------------------------------------- create-admin, reset-password
+
+#: Synthetic passwords: long enough for AUTH-2, and easy to search output for.
+PASSWORD = "synthetic-password-0123"
+NEW_PASSWORD = "synthetic-password-4567"
+COMMANDS = ("serve", "migrate", "version", "create-admin", "reset-password")
+
+
+def _users(db: Path) -> list[tuple[str, str, str | None]]:
+    """``(username, role, password_hash)`` of every user, straight from the file."""
+    import sqlite3
+
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute(
+            "SELECT username, role, password_hash FROM users ORDER BY id"
+        ).fetchall()
+
+
+def _sessions(db: Path) -> int:
+    import sqlite3
+
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute("SELECT count(*) FROM sessions").fetchone()[0]
+
+
+def _add_sessions(username: str, count: int) -> None:
+    """``count`` signed-in sessions for ``username``, through the real session code."""
+    import asyncio
+
+    from sqlalchemy import pool, select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from boardtape.auth.sessions import create_session
+    from boardtape.db.engine import create_engine
+    from boardtape.db.models import User
+
+    async def add() -> None:
+        engine = create_engine(get_settings().database_url, poolclass=pool.NullPool)
+        try:
+            async with AsyncSession(engine) as session:
+                user_id = await session.scalar(select(User.id).where(User.username == username))
+                assert user_id is not None
+                for _ in range(count):
+                    await create_session(session, user_id)
+                await session.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(add())
+
+
+def _verifies(password: str, password_hash: str | None) -> bool:
+    from boardtape.auth.passwords import verify_password
+
+    return verify_password(password, password_hash).ok
+
+
+def _invoke(*args: str, input: str | None = None):
+    return CliRunner().invoke(app, list(args), input=input)
+
+
+@pytest.fixture
+def migrated(db: Path, not_set_up: None) -> Path:
+    """A SQLite database at head, with no administrator: the real setup check."""
+    del not_set_up
+    result = run("migrate")
+    assert result.exit_code == 0, result.output
+    return db
+
+
+@pytest.fixture
+def admin(migrated: Path) -> Path:
+    """``migrated``, with the administrator ``ada`` (password ``PASSWORD``)."""
+    result = _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    return migrated
+
+
+def test_help_lists_the_admin_commands():
+    result = run("--help")
+    assert result.exit_code == 0
+    for command in COMMANDS:
+        assert command in result.output
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_command_help_reads_no_settings(
+    command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """CLI-1: ``--help`` works even when the configuration cannot be read."""
+    _config(tmp_path, monkeypatch, "server: [not, a, mapping\n")
+    get_settings.cache_clear()
+    result = run(command, "--help")
+    assert result.exit_code == 0, result.output
+    assert "Usage:" in result.output
+
+
+@pytest.mark.parametrize("command", ["create-admin", "reset-password"])
+def test_password_is_never_an_argument(command: str, migrated: Path):
+    """CLI-4: there is no option that takes the password itself."""
+    result = run(command, "ada", "--password", PASSWORD)
+    assert result.exit_code == 2
+    assert PASSWORD not in result.output
+    assert _users(migrated) == []
+
+
+def test_create_admin_with_a_prompt(migrated: Path):
+    result = _invoke("create-admin", "  ada  ", input=f"{PASSWORD}\n{PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    assert "New password" in result.output and "Repeat for confirmation" in result.output
+    assert PASSWORD not in result.output  # the prompt hides it
+    assert "Created the administrator 'ada'" in result.output
+    [(username, role, password_hash)] = _users(migrated)
+    assert (username, role) == ("ada", "admin")  # stripped, as the wizard does
+    assert password_hash is not None and PASSWORD not in password_hash
+    assert _verifies(PASSWORD, password_hash)
+
+
+def test_create_admin_prompt_asks_again_when_the_two_differ(migrated: Path):
+    typed = f"{PASSWORD}\n{NEW_PASSWORD}\n{PASSWORD}\n{PASSWORD}\n"
+    result = _invoke("create-admin", "ada", input=typed)
+    assert result.exit_code == 0, result.output
+    assert "do not match" in result.output
+    [(_, _, password_hash)] = _users(migrated)
+    assert _verifies(PASSWORD, password_hash)
+
+
+def test_create_admin_with_password_stdin(migrated: Path):
+    result = _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\r\nignored\n")
+    assert result.exit_code == 0, result.output
+    assert "password" not in result.output.lower().split("created")[0]  # no prompt
+    assert PASSWORD not in result.output
+    [(username, role, password_hash)] = _users(migrated)
+    assert (username, role) == ("ada", "admin")
+    assert _verifies(PASSWORD, password_hash)  # only the line ending was removed
+
+
+def test_create_admin_closes_setup(migrated: Path):
+    from boardtape.auth.setup import admin_exists_at
+
+    assert not admin_exists_at(get_settings())
+    _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    assert admin_exists_at(get_settings())
+
+
+def test_create_admin_refuses_a_second_administrator(admin: Path):
+    """CLI-4: exit 1, before asking for a password, when an administrator exists."""
+    result = _invoke("create-admin", "grace", input=f"{PASSWORD}\n{PASSWORD}\n")
+    assert result.exit_code == 1
+    lines = result.output.strip().splitlines()
+    assert len(lines) == 1, result.output
+    assert lines[0].startswith("error: an administrator already exists")
+    assert "reset-password" in lines[0]
+    assert [u for u, _, _ in _users(admin)] == ["ada"]
+
+
+@pytest.mark.parametrize(
+    ("password", "message"),
+    [("q7-z9-k3", "shorter than 12"), ("q7z" * 342, "longer than 1,024")],
+)
+@pytest.mark.parametrize("stdin", [True, False])
+def test_create_admin_refuses_a_password_that_breaks_the_rule(
+    migrated: Path, password: str, message: str, stdin: bool
+):
+    args = ["create-admin", "ada"] + (["--password-stdin"] if stdin else [])
+    typed = f"{password}\n" if stdin else f"{password}\n{password}\n"
+    result = _invoke(*args, input=typed)
+    assert result.exit_code == 1
+    error = result.output.strip().splitlines()[-1]
+    assert error.startswith("error: ") and message in error
+    assert "Use at least 12 characters" in error  # the rule (AUTH-2)
+    assert password not in error
+    assert _users(migrated) == []
+
+
+def test_create_admin_with_empty_stdin_is_one_line(migrated: Path):
+    result = _invoke("create-admin", "ada", "--password-stdin", input="")
+    assert result.exit_code == 1
+    assert result.output.strip() == (
+        "error: no password on standard input (--password-stdin reads its first line)"
+    )
+    assert _users(migrated) == []
+
+
+@pytest.mark.parametrize("command", ["create-admin", "reset-password"])
+@pytest.mark.parametrize("username", ["", "   ", "x" * 256])
+def test_admin_commands_refuse_a_bad_username(command: str, username: str, migrated: Path):
+    result = _invoke(command, username, "--password-stdin", input=f"{PASSWORD}\n")
+    assert result.exit_code == 2
+    assert "USERNAME" in result.output
+    assert _users(migrated) == []
+
+
+@pytest.mark.parametrize("command", ["create-admin", "reset-password"])
+def test_admin_commands_refuse_a_database_behind_head(command: str, db: Path, not_set_up: None):
+    """They never migrate: that is ``serve``'s and ``migrate``'s job."""
+    del not_set_up
+    result = _invoke(command, "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    assert result.exit_code == 1
+    lines = result.output.strip().splitlines()
+    assert len(lines) == 1, result.output
+    assert lines[0].startswith("error: the database ")
+    assert f"is at revision base, not {HEAD}" in lines[0]
+    assert "boardtape migrate" in lines[0]
+
+
+def test_reset_password_with_a_prompt(admin: Path):
+    _add_sessions("ada", 2)
+    result = _invoke("reset-password", "ada", input=f"{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    assert NEW_PASSWORD not in result.output
+    assert "Set a new password for 'ada' and ended 2 sessions." in result.output
+    [(_, role, password_hash)] = _users(admin)
+    assert role == "admin"
+    assert _verifies(NEW_PASSWORD, password_hash)
+    assert not _verifies(PASSWORD, password_hash)
+    assert _sessions(admin) == 0  # CLI-5: every session ends
+
+
+def test_reset_password_with_password_stdin(admin: Path):
+    _add_sessions("ada", 1)
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    assert NEW_PASSWORD not in result.output
+    assert "ended 1 session." in result.output
+    [(_, _, password_hash)] = _users(admin)
+    assert _verifies(NEW_PASSWORD, password_hash)
+    assert _sessions(admin) == 0
+
+
+def test_reset_password_ends_only_that_users_sessions(admin: Path):
+    import sqlite3
+
+    with closing(sqlite3.connect(admin)) as conn:
+        conn.execute(
+            "INSERT INTO users (username, role, created_at, updated_at) "
+            "VALUES ('grace', 'admin', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+        )
+        conn.commit()
+    _add_sessions("ada", 1)
+    _add_sessions("grace", 1)
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    assert _sessions(admin) == 1
+
+
+def test_reset_password_for_an_unknown_user_exits_1(admin: Path):
+    """CLI-5: before asking for the password."""
+    result = _invoke("reset-password", "grace", input=f"{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+    assert result.exit_code == 1
+    assert result.output.strip() == "error: no user named 'grace'"
+    [(_, _, password_hash)] = _users(admin)
+    assert _verifies(PASSWORD, password_hash)
+
+
+@pytest.mark.parametrize("stdin", [True, False])
+def test_reset_password_refuses_a_password_that_breaks_the_rule(admin: Path, stdin: bool):
+    _add_sessions("ada", 1)
+    args = ["reset-password", "ada"] + (["--password-stdin"] if stdin else [])
+    result = _invoke(*args, input="q7-z9-k3\n" if stdin else "q7-z9-k3\nq7-z9-k3\n")
+    assert result.exit_code == 1
+    error = result.output.strip().splitlines()[-1]
+    assert error.startswith("error: The password is shorter than 12 characters.")
+    assert "Use at least 12 characters" in error
+    [(_, _, password_hash)] = _users(admin)
+    assert _verifies(PASSWORD, password_hash)  # unchanged
+    assert _sessions(admin) == 1  # and nobody signed out

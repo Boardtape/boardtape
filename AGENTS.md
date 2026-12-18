@@ -51,7 +51,7 @@ Never infer a decision from a chat message, an emoji reaction, a pull request ap
 - **A requirement is done when its check exists and passes,** not when the code is written. Say in the pull request what you ran and what you did not.
 - **Tests never use the network.** CI never contacts YouTube or 1001tracklists, and tests must not either. Use the recorded fixtures and the SDK's fakes.
 - **Synthetic test data only.** No real artist names, set titles, video IDs or media.
-- **Every new file states its licence:** an SPDX header, or an entry in `REUSE.toml` for files that cannot hold comments. The project is AGPL-3.0-or-later.
+- **Every new file states its licence:** an SPDX header, or an entry in `REUSE.toml` for files that cannot hold comments. The project is AGPL-3.0-or-later, except the plugin SDK in `packages/sdk`, which is Apache-2.0 (ADR-0014).
 - **Add a line under *Unreleased* in `CHANGELOG.md`** for any change a user, an operator or a plugin author would notice.
 - **Do not weaken a check to make it pass.** A failing test, lint rule, type check, pin check or licence check is fixed at its cause, or raised in the pull request.
 - **Never commit a secret,** and never put one in a log line, an error message or a test fixture.

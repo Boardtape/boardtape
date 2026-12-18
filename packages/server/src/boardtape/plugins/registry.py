@@ -13,8 +13,9 @@ An entry point is quarantined (kept out of the app, reported with its error) whe
   URLs and secret names;
 - its ``version`` isn't a non-empty string, ``capabilities`` isn't a frozenset
   of strings, ``config_model`` isn't a pydantic model class, or (for sources)
-  ``rate_limit`` isn't a ``RateLimitPolicy``: the core needs all of them to
-  build and schedule an instance;
+  the class's default ``rate_limit`` isn't a ``RateLimitPolicy`` (an instance
+  may replace it with its own, ADR-0011): the core needs all of them to build
+  and schedule an instance;
 - it lacks the lifecycle methods (``health``, ``aclose``) or its group's methods
   (for ``boardtape.setlists``: ``accepts`` + ``import_`` when it declares the
   ``import`` capability, ``search`` for ``search``, and at least one of the two),
@@ -52,7 +53,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
 
 import boardtape_sdk
-from boardtape_sdk.models import RateLimitPolicy
+from boardtape_sdk import RateLimitPolicy
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,9 @@ GROUP_METHODS: dict[str, tuple[str, ...]] = {
         "stat",
         "move",
         "delete",
+        "trash",
+        "restore",
+        "purge",
         "iter_objects",
         "local_path",
         "presign_get",

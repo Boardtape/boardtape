@@ -16,8 +16,7 @@ from boardtape.builtin.setlist_1001tl.parser import (
     parse_bytes,
     parse_tracklist,
 )
-from boardtape_sdk.errors import PluginError
-from boardtape_sdk.models import ImportPayload
+from boardtape_sdk import ImportPayload, PluginError
 from boardtape_sdk.testing import FakeJobContext, FakePluginContext
 
 HERE = Path(__file__).parent
@@ -272,7 +271,7 @@ def test_http_source_url_kept(url: str):
 
 def test_missing_source_url_is_fine():
     t = parse_tracklist(_doc())
-    assert t.source_url == "" and t.provider_ref is None
+    assert t.source_url is None and t.provider_ref is None
 
 
 def test_accepts_checks_size_before_decoding(monkeypatch: pytest.MonkeyPatch):

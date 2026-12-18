@@ -8,8 +8,8 @@ import pytest
 
 from boardtape.builtin.setlist_1001tl.parser import load_tracklist
 from boardtape.chapters.planner import PlanError, group_entries
-from boardtape_sdk.models import MAX_START_MS, EntryTime, SetlistEntry, TrackRef
-from boardtape_sdk.timecode import TimecodeError, parse_timestamp
+from boardtape.chapters.timecode import TimecodeError, parse_timestamp
+from boardtape_sdk import MAX_START_MS, EntryTime, SetlistEntry, TrackRef
 
 HERE = Path(__file__).parent
 TRACKLISTS = HERE / "fixtures" / "tracklists"

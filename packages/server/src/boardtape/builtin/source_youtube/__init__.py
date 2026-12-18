@@ -42,11 +42,15 @@ from collections.abc import AsyncIterator
 from typing import ClassVar
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from boardtape_sdk.context import JobContext
-from boardtape_sdk.models import (
+from pydantic import AwareDatetime
+
+from boardtape_sdk import (
     DownloadedMedia,
+    JobContext,
     RateLimitPolicy,
+    SourceCapability,
     SourceItem,
+    SourceKind,
     SourceMetadata,
     SourceRef,
 )
@@ -77,7 +81,10 @@ def _item(video_id: str) -> SourceRef | None:
     if not VIDEO_ID_RE.fullmatch(video_id):
         return None
     return SourceRef(
-        source=YouTubeSource.id, kind="item", id=video_id, url=f"{CANONICAL}/watch?v={video_id}"
+        source=YouTubeSource.id,
+        kind=SourceKind.ITEM,
+        id=video_id,
+        url=f"{CANONICAL}/watch?v={video_id}",
     )
 
 
@@ -86,7 +93,7 @@ def _playlist(list_id: str) -> SourceRef | None:
         return None
     return SourceRef(
         source=YouTubeSource.id,
-        kind="playlist",
+        kind=SourceKind.PLAYLIST,
         id=list_id,
         url=f"{CANONICAL}/playlist?list={list_id}",
     )
@@ -96,7 +103,7 @@ def _channel(channel_id: str) -> SourceRef:
     path = f"channel/{channel_id}" if channel_id.startswith("UC") else channel_id
     return SourceRef(
         source=YouTubeSource.id,
-        kind="channel",
+        kind=SourceKind.CHANNEL,
         id=channel_id,
         url=f"{CANONICAL}/{quote(path, safe='/@')}",
     )
@@ -178,14 +185,24 @@ def _fold(name: str, pattern: re.Pattern[str]) -> str | None:
 
 class YouTubeSource(Phase1Plugin):
     id: ClassVar[str] = "youtube"
-    capabilities: ClassVar[frozenset[str]] = frozenset({"item", "playlist", "channel"})
-    rate_limit: ClassVar[RateLimitPolicy] = RateLimitPolicy(requests_per_minute=20)
+    capabilities: ClassVar[frozenset[str]] = frozenset(
+        {SourceCapability.ITEM, SourceCapability.PLAYLIST, SourceCapability.CHANNEL}
+    )
+    #: The default for every instance (ADR-0011); a request is one yt-dlp run.
+    rate_limit: RateLimitPolicy = RateLimitPolicy(requests_per_minute=20)
 
     def claims(self, url: str) -> SourceRef | None:
         """A canonical ``SourceRef`` for a YouTube URL, else None (see module docstring)."""
         return parse_youtube_url(url)
 
-    async def discover(self, ref: SourceRef, ctx: JobContext) -> AsyncIterator[SourceItem]:
+    async def discover(
+        self,
+        ref: SourceRef,
+        ctx: JobContext,
+        *,
+        since: AwareDatetime | None = None,
+        cursor: str | None = None,
+    ) -> AsyncIterator[SourceItem]:
         self._todo()
         yield  # pragma: no cover - makes this an async generator
 

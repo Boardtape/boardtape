@@ -11,9 +11,14 @@ from __future__ import annotations
 import json
 from typing import ClassVar
 
-from boardtape_sdk.context import JobContext
-from boardtape_sdk.errors import PluginError
-from boardtape_sdk.models import ImportPayload, SetlistCandidate
+from boardtape_sdk import (
+    EmptyImportError,
+    ImportPayload,
+    InvalidSetlistError,
+    JobContext,
+    SetlistCandidate,
+    SetlistCapability,
+)
 
 from .._skeleton import BuiltinPlugin
 from . import parser
@@ -22,7 +27,9 @@ from .parser import SCHEMA_ID, TracklistError, parse_bytes, parse_tracklist
 
 class TracklistImporter(BuiltinPlugin):
     id: ClassVar[str] = "1001tracklists"
-    capabilities: ClassVar[frozenset[str]] = frozenset({"import", "timed"})
+    capabilities: ClassVar[frozenset[str]] = frozenset(
+        {SetlistCapability.IMPORT, SetlistCapability.TIMED}
+    )
 
     def accepts(self, payload: ImportPayload) -> bool:
         data = payload.data
@@ -42,9 +49,8 @@ class TracklistImporter(BuiltinPlugin):
             if payload.content is not None:
                 return [parse_bytes(payload.content, name=payload.filename or "tracklist")]
         except TracklistError as exc:
-            raise PluginError(
-                "setlist.invalid",
+            raise InvalidSetlistError(
                 str(exc),
                 hint="Re-export the tracklist with the Boardtape bookmarklet.",
             ) from exc
-        raise PluginError("setlist.empty_payload", "no tracklist content in the import")
+        raise EmptyImportError("no tracklist content in the import")

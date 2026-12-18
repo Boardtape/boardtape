@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Andrew Egenes
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Timestamp parsing and CUE MM:SS:FF formatting.
+"""Timestamp parsing and CUE MM:SS:FF formatting (moved from the SDK, ADR-0013).
 
 CUE sheets address audio in minutes:seconds:frames with 75 frames per second.
 Minutes are unbounded (a 2h set's last track is e.g. ``143:12:00``); the
@@ -31,7 +31,8 @@ _INT_RE = re.compile(r"^[0-9]+$")
 _SEC_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 #: Longer than any real timestamp; bounds float()/int() work on hostile input.
 _MAX_LEN = 32
-#: The longest timestamp :func:`parse_timestamp` accepts: 1000 hours.
+#: The longest timestamp :func:`parse_timestamp` accepts: 1000 hours, the SDK's
+#: ``MAX_START_MS`` in seconds.
 MAX_TIMESTAMP_SECONDS = 1000 * 3600
 
 

@@ -11,10 +11,10 @@ from packaging.version import Version
 import boardtape_sdk
 from boardtape.builtin._skeleton import SDK_RANGE, NoConfig
 from boardtape.plugins import GROUPS, LoadedPlugin, QuarantinedPlugin, discover, registry
-from boardtape_sdk.models import RateLimitPolicy
-from boardtape_sdk.protocols import (
+from boardtape_sdk import (
     PlayerAdapter,
     PluginBase,
+    RateLimitPolicy,
     SetlistImporter,
     SetlistSearcher,
     SourcePlugin,
@@ -217,7 +217,8 @@ MISSING_METHOD_CASES = [
     (
         "boardtape.storage",
         frozenset(),
-        "put, get, stat, move, delete, iter_objects, local_path, presign_get",
+        "put, get, stat, move, delete, trash, restore, purge, iter_objects, local_path,"
+        " presign_get",
     ),
     ("boardtape.players", frozenset(), "wants, notify"),
 ]

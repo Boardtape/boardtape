@@ -16,10 +16,10 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from boardtape_sdk.models import MAX_START_MS, EntryTime, SetlistEntry
-from boardtape_sdk.timecode import FRAMES_PER_SECOND, format_hms, to_frames
+from boardtape_sdk import MAX_START_MS, EntryTime, SetlistEntry
 
 from ..media.probe import Chapter
+from .timecode import FRAMES_PER_SECOND, format_hms, to_frames
 
 log = logging.getLogger(__name__)
 

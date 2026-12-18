@@ -90,7 +90,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from boardtape_sdk.errors import PluginError
+from boardtape_sdk import PluginError
 
 #: 141 (256k AAC) needs Premium cookies; without them yt-dlp picks the best
 #: remaining m4a stream, else Opus (transcoded to m4a). The best m4a can be

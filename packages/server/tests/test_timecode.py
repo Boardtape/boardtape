@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Andrew Egenes
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
 import math
 import re
 
 import pytest
 
-from boardtape_sdk.timecode import (
+from boardtape.chapters.timecode import (
     TimecodeError,
     format_cue_time,
     format_hms,
@@ -108,7 +108,7 @@ def test_to_frames_and_hms():
 def test_hostile_timestamps_are_timecode_errors():
     import pytest
 
-    from boardtape_sdk.timecode import TimecodeError, format_hms, parse_timestamp
+    from boardtape.chapters.timecode import TimecodeError, format_hms, parse_timestamp
 
     for value in ("9" * 400, "9" * 400 + ":00", "9" * 5000, "\uff11\uff12:00", "\u0661:00"):
         with pytest.raises(TimecodeError):
@@ -179,7 +179,7 @@ def test_timestamps_past_1000_hours_are_timecode_errors(raw: object):
     [("1000:00:00", 3_600_000.0), ("60000:00", 3_600_000.0), (3_600_000, 3_600_000.0)],
 )
 def test_the_1000_hour_bound_is_inclusive(raw: object, seconds: float):
-    from boardtape_sdk.timecode import MAX_TIMESTAMP_SECONDS
+    from boardtape.chapters.timecode import MAX_TIMESTAMP_SECONDS
 
     assert parse_timestamp(raw) == seconds == MAX_TIMESTAMP_SECONDS
     assert format_cue_time(seconds) == "60000:00:00"  # minutes are never wrapped into hours
@@ -215,3 +215,12 @@ def test_to_frames_only_raises_value_errors():
 )
 def test_to_frames_rounds_half_up_on_the_shortest_decimal(seconds: float, frames: int):
     assert to_frames(seconds) == frames
+
+
+def test_the_longest_timestamp_fits_an_entry_time():
+    """The parser's bound and the SDK's are the same 1000 hours."""
+    from boardtape_sdk import MAX_START_MS, EntryTime
+
+    seconds = parse_timestamp("1000:00:00")
+    assert seconds is not None
+    assert EntryTime(position=0, start_ms=round(seconds * 1000)).start_ms == MAX_START_MS

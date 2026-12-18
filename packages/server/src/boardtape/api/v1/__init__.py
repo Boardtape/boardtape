@@ -5,9 +5,11 @@
 
 from fastapi import APIRouter
 
-from . import system
+from . import events, setup, system
 
 router = APIRouter()
 router.include_router(system.router)
+router.include_router(setup.router)
+router.include_router(events.router)
 
 __all__ = ["router"]

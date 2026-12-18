@@ -14,10 +14,12 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp
 
 from .. import __version__
+from ..auth.setup import SetupState
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..plugins import load_plugins
 from . import v1
+from .deps import actor_sources
 from .docs import OPENAPI_PATH, mount_api_docs
 from .errors import ERROR_RESPONSES, add_error_handlers
 from .guards import (
@@ -30,6 +32,7 @@ from .guards import (
 )
 from .ingress import IngressGate
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
+from .setup_gate import add_setup_gate
 from .ui import mount_ui, url_prefix
 
 __all__ = ["MAX_BODY_BYTES", "SECURITY_HEADERS", "create_app"]
@@ -76,6 +79,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    #: Where a request's actor comes from, in order (see .deps).
+    app.state.actor_sources = actor_sources(settings)
+    #: Whether an administrator exists yet, and the setup token (see ..auth.setup).
+    app.state.setup = SetupState()
     add_error_handlers(app)
     #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
     app.state.plugins = []
@@ -94,7 +101,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #   CSRFGuard                  cross-site writes -> 403, form body types -> 415
     #   BodyLimit                  bodies over MAX_BODY_BYTES -> 413
     #   HeadFallback               HEAD on GET routes
+    #   SetupGate                  before setup: pages -> 307 to setup, the rest -> 503
+    #                              (not in app mode; see .setup_gate)
     #   (FastAPI's ExceptionMiddleware and the router)
+    add_setup_gate(app, settings)
     app.add_middleware(HeadFallback)
     app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
     app.add_middleware(

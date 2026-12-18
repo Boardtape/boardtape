@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""``authorize(actor, action, resource)``: the one authorization check (ADR-0003, AUTH-6).
+
+Every route that is not on the short public list checks, through
+``boardtape.api.deps.require``, that its actor may perform its action on its
+resource. This module holds the parts that do not depend on HTTP:
+
+- ``Actor``: who is asking. A Boardtape user, and the credential that proved
+  it: a session cookie, an API key or, from work package 2.10, Home
+  Assistant's identity on an Ingress request (``Via``).
+- ``Resource``: what the action is on. ``INSTANCE`` for anything
+  instance-wide (settings, plugins, storage, secrets, import roots, the
+  system), or ``InLibrary(library_id)`` for anything that belongs to one
+  library.
+- ``Action``: what the actor wants to do, named ``<area>.<verb>`` like an
+  error code, with the kind of resource it applies to. Each route's work
+  package declares its own actions here, next to the others.
+- ``authorize()``, which raises ``Forbidden`` unless the actor may.
+
+The rule in Phase 1: an instance administrator may do everything, and v0.1
+has no other kind of user. Phase 2 adds library roles (owner, editor,
+contributor, viewer). A role can then only grant an action whose scope is
+``InLibrary``: instance-wide actions stay with administrators, so a library
+role can never reach the instance's settings (ADR-0003).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from ..api.errors import Forbidden
+from ..db.models import Role, User
+
+__all__ = [
+    "EVENTS_READ",
+    "INSTANCE",
+    "Action",
+    "Actor",
+    "InLibrary",
+    "Instance",
+    "Resource",
+    "Via",
+    "authorize",
+    "is_permitted",
+]
+
+
+class Via(StrEnum):
+    """The credential an actor arrived with."""
+
+    SESSION = "session"  # the session cookie (AUTH-4, work package 2.1)
+    API_KEY = "api_key"  # an API key (AUTH-7, work package 2.4)
+    HOME_ASSISTANT = "home_assistant"  # an Ingress request (HA-8, work package 2.10)
+
+
+@dataclass(frozen=True, slots=True)
+class Actor:
+    """Who is making a request: a Boardtape user and how they proved it.
+
+    ``credential_id`` is the id of the ``sessions`` or ``api_keys`` row that
+    proved it, so a route can tell "this session" from the others (AUTH-9) or
+    record a key's last use; ``None`` for Home Assistant's identity, which has
+    no row of its own. An API key acts as its user, capped at that user's role
+    (ADR-0003): it carries the user's ``role``, never more.
+    """
+
+    user_id: int
+    role: str
+    via: Via
+    credential_id: int | None = None
+
+    @classmethod
+    def of(cls, user: User, via: Via, credential_id: int | None = None) -> Actor:
+        return cls(user_id=user.id, role=user.role, via=via, credential_id=credential_id)
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == Role.ADMIN
+
+
+@dataclass(frozen=True, slots=True)
+class Instance:
+    """The instance as a whole: settings, plugins, storage, secrets, import roots, the system."""
+
+
+#: The one instance-wide resource.
+INSTANCE = Instance()
+
+
+@dataclass(frozen=True, slots=True)
+class InLibrary:
+    """Anything in one library: the library itself, or a row with its ``library_id``."""
+
+    library_id: int
+
+
+type Resource = Instance | InLibrary
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """Something an actor may do, and the kind of resource it is done to.
+
+    ``name`` is ``<area>.<verb>`` (``jobs.read``, ``libraries.update``), unique
+    and stable: the audit log records it (AUTH-8). ``scope`` is ``Instance``
+    or ``InLibrary``; ``authorize()`` refuses a resource of the other kind, as
+    a bug in the route.
+    """
+
+    name: str
+    scope: type[Instance] | type[InLibrary]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+# The actions. Each work package that adds a route adds the actions it checks
+# here, for example:
+#
+#   JOBS_READ = Action("jobs.read", InLibrary)
+#   SETTINGS_UPDATE = Action("settings.update", Instance)
+
+#: Watch the live event stream of every library's jobs (``GET /api/v1/events``,
+#: work package 3.3). Instance-wide in Phase 1, where the stream carries every
+#: library; Phase 2 filters it by membership.
+EVENTS_READ = Action("events.read", Instance)
+
+
+def is_permitted(actor: Actor, action: Action, resource: Resource) -> bool:
+    """Whether ``actor`` may perform ``action`` on ``resource``."""
+    if not isinstance(resource, action.scope):
+        raise TypeError(
+            f"{action} applies to {action.scope.__name__}, not {type(resource).__name__}"
+        )
+    # Phase 1 (ADR-0003): an instance administrator passes every check. Phase 2
+    # looks up the actor's library_members role here for an InLibrary resource.
+    return actor.is_admin
+
+
+def authorize(actor: Actor, action: Action, resource: Resource) -> None:
+    """Raise ``Forbidden`` (403) unless ``actor`` may perform ``action`` on ``resource``.
+
+    Routes call it through ``boardtape.api.deps.require``, which also finds
+    the actor; a route may call it again in its body for a further resource.
+    """
+    if not is_permitted(actor, action, resource):
+        raise Forbidden()

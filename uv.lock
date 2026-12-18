@@ -197,7 +197,7 @@ requires-dist = [
     { name = "boardtape-sdk", editable = "packages/sdk" },
     { name = "cronsim", specifier = ">=2.6" },
     { name = "cryptography", specifier = ">=44" },
-    { name = "fastapi", specifier = ">=0.135" },
+    { name = "fastapi", specifier = ">=0.140.8" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "idna", specifier = ">=3.7" },
     { name = "mutagen", specifier = ">=1.47" },

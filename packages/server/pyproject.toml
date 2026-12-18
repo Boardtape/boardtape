@@ -28,7 +28,7 @@ classifiers = [
 # every direct dependency at its floor (uv --resolution lowest-direct).
 dependencies = [
   "boardtape-sdk==0.1.0a2.dev0",   # lockstep with this package's version (the release workflow checks)
-  "fastapi>=0.135",                # built-in fastapi.sse.EventSourceResponse
+  "fastapi>=0.140.8",              # fastapi.sse; 0.140.8 keeps an SSE stream's item type in include_router
   "uvicorn[standard]>=0.35",
   "sqlalchemy[asyncio]>=2.1",
   "aiosqlite>=0.22",               # default SQLite driver (sqlite+aiosqlite)

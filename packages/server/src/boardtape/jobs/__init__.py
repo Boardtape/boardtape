@@ -4,8 +4,9 @@
 """Durable job queue behind the JobBackend protocol (ADR-0002).
 
 ``backend`` defines the protocol and its data; ``db_backend`` implements it over
-the ``jobs`` table. ``worker`` runs leased jobs, and ``context`` is the job
-context it hands them, with the job log it fills (ADR-0011).
+the ``jobs`` table. ``scheduler`` queues the runs of the ``schedules`` table.
+``worker`` runs leased jobs, and ``context`` is the job context it hands them,
+with the job log it fills (ADR-0011).
 """
 
 from .backend import (
@@ -24,11 +25,20 @@ from .backend import (
 )
 from .context import JobLogEntry, JobLogWriter, WorkerJobContext, job_log_writer, write_job_log
 from .db_backend import DatabaseJobBackend
+from .scheduler import (
+    DEFAULT_TICK,
+    ScheduledRun,
+    ScheduleInvalidError,
+    Scheduler,
+    next_run_after,
+    upcoming_runs,
+)
 from .worker import Backoff, Clock, JobHandler, SystemClock, Worker, WorkerState
 
 __all__ = [
     "ACTIVE_STATUSES",
     "DEFAULT_LEASE",
+    "DEFAULT_TICK",
     "LEASED_STATUSES",
     "Backoff",
     "Clock",
@@ -45,10 +55,15 @@ __all__ = [
     "LeaseExpiredError",
     "LeaseLostError",
     "LeasedJob",
+    "ScheduleInvalidError",
+    "ScheduledRun",
+    "Scheduler",
     "SystemClock",
     "Worker",
     "WorkerJobContext",
     "WorkerState",
     "job_log_writer",
+    "next_run_after",
+    "upcoming_runs",
     "write_job_log",
 ]

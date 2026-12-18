@@ -41,6 +41,17 @@
     },
     {
       "customType": "regex",
+      "description": "oasdiff image run by .github/workflows/ci.yml's openapi-diff job (a docker run step, like actionlint)",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "OASDIFF_IMAGE: (?<depName>tufin/oasdiff):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "Tool pins in deploy/versions.env (annotated with # renovate: comments); an optional @sha256: digest is kept current too",
       "managerFilePatterns": [
         "/^deploy/versions\\.env$/"

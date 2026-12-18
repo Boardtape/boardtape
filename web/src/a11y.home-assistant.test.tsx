@@ -6,7 +6,7 @@ import { afterEach, beforeAll, expect, test } from "vitest";
 import { App } from "./App";
 import { url } from "./lib/prefix";
 import { SCREENS } from "./router/routes";
-import { mockServer } from "./session/mock-server";
+import { mockServer } from "./test/mock-server";
 import { render, servePage, unmount, violations } from "./test/dom";
 
 // The accessibility scan of the pages inside Home Assistant (UI-3, HA-7): the

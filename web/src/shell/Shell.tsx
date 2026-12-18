@@ -40,7 +40,7 @@ function Account() {
   const session = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorResponse | null>(null);
-  const username = session.state.kind === "signed-in" ? session.state.username : null;
+  const username = session.state.kind === "signed-in" ? session.state.name : null;
 
   const signOut = async () => {
     setBusy(true);

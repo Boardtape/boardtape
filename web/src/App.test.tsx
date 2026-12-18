@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { App } from "./App";
 import { url } from "./lib/prefix";
-import { mockServer, type MockServer } from "./session/mock-server";
+import { mockServer, type MockServer } from "./test/mock-server";
 import { THEME_KEY } from "./theme/theme";
 import { byText, choose, click, field, queryText, render, servePage, settle, type, unmount } from "./test/dom";
 

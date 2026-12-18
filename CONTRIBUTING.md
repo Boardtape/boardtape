@@ -57,6 +57,7 @@ uv run zizmor --offline --min-severity medium .github
 uv run python scripts/check_pins.py
 pnpm --dir web install && pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 node --test 'clients/bookmarklet/test/*.test.mjs'
+pnpm --dir e2e install && pnpm --dir e2e install-browser && pnpm --dir e2e test
 ```
 
 After editing any `pyproject.toml`, run `uv lock` (`uvx --from 'uv==0.13.12' uv lock` if your uv is another version) and commit the updated `uv.lock`: CI's lint job runs `uv lock --check` and fails if the lock is out of date.
@@ -102,6 +103,7 @@ CI runs `uv sync --all-extras` and `uv run pytest` with `UV_FROZEN=1`, so the lo
   BOARDTAPE_REQUIRE_WEB_DIST=1 uv run pytest packages/server/tests/test_api.py -k built_ui
   ```
 
+- **The browser tests.** `e2e/` drives the built UI in headless Chromium against a real `boardtape serve`, one server and temporary data directory per test; build the UI first. [`e2e/README.md`](e2e/README.md) says how to run them and how to add one.
 - **ffmpeg.** The media tests need `ffmpeg` and `ffprobe` and are skipped without them.
 - **Dependency ranges.** Besides the lock, the "Dependency range" workflow (`deps.yml`) tests the newest versions the packages allow and the lowest versions of their direct dependencies. So a lower bound in a `pyproject.toml` must be a version the code really works with. It is informational and doesn't block a pull request, but look at it when it fails. Its runs re-lock in the runner's working tree only; if you repeat them locally, don't commit the changed `uv.lock`.
 

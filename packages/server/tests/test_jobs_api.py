@@ -1,0 +1,647 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The job routes: list, detail, log, retry and cancel (work package 3.5; ACT-1 to ACT-3, ACT-6).
+
+The app is driven over ASGI with ``httpx``, with a fake actor source in
+place of a session. Jobs are written straight into the table in the state a
+test needs, keeping the backend's rule that ``finished_at`` is set exactly
+when a job is no longer active. Tests run on SQLite, and on PostgreSQL when
+``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from sqlalchemy import Table, delete, insert, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from boardtape.api import ui
+from boardtape.api.app import create_app
+from boardtape.api.v1.events import event_bus
+from boardtape.api.v1.jobs import job_backend, job_resource
+from boardtape.auth.authorize import (
+    INSTANCE,
+    JOBS_CANCEL,
+    JOBS_LIST,
+    JOBS_READ,
+    JOBS_RETRY,
+    Actor,
+    InLibrary,
+    Instance,
+    Via,
+    authorize,
+    is_permitted,
+)
+from boardtape.config import Settings
+from boardtape.config.settings import DatabaseSettings
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import (
+    Job,
+    JobLog,
+    JobStatus,
+    Library,
+    PluginInstance,
+    Role,
+)
+from boardtape.jobs import DatabaseJobBackend, JobRecord
+from boardtape.jobs.events import JobChanged
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+NOW = dt.datetime.now(dt.UTC).replace(microsecond=0)
+ADMIN = Actor(user_id=1, role=Role.ADMIN, via=Via.SESSION, credential_id=10)
+VIEWER = Actor(user_id=2, role=Role.VIEWER, via=Via.SESSION, credential_id=20)
+FINISHED = {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}
+jobs = cast(Table, Job.__table__)
+job_logs = cast(Table, JobLog.__table__)
+libraries = cast(Table, Library.__table__)
+plugin_instances = cast(Table, PluginInstance.__table__)
+
+
+class Source:
+    """A fake actor source: the actor every request has."""
+
+    def __init__(self, actor: Actor | None = ADMIN) -> None:
+        self.actor = actor
+
+    async def __call__(self, request: Request, db: AsyncSession) -> Actor | None:
+        return self.actor
+
+
+class FakeWorker:
+    def __init__(self) -> None:
+        self.notified = 0
+
+    def notify(self) -> None:
+        self.notified += 1
+
+
+# ---------------------------------------------------------------- fixtures
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'jobs.db'}"
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+@pytest.fixture
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=2)
+    try:
+        await migrate.upgrade_async(engine)
+        async with engine.begin() as conn:  # PostgreSQL: a shared database
+            await conn.execute(delete(job_logs))
+            await conn.execute(delete(jobs))
+            await conn.execute(delete(libraries))
+            await conn.execute(delete(plugin_instances))
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def library(engine: AsyncEngine) -> int:
+    return await add_library(engine, "Synthetic Library A")
+
+
+@pytest.fixture
+def source() -> Source:
+    return Source()
+
+
+@pytest.fixture
+def worker() -> FakeWorker:
+    return FakeWorker()
+
+
+@pytest.fixture
+def app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    engine: AsyncEngine,
+    source: Source,
+    worker: FakeWorker,
+) -> FastAPI:
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'unused.db'}"),
+        )
+    )
+    app.state.engine = engine
+    app.state.actor_sources = (source,)
+    app.state.job_worker = worker
+    return app
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        yield client
+
+
+# ---------------------------------------------------------------- helpers
+
+
+async def add_library(engine: AsyncEngine, name: str) -> int:
+    async with engine.begin() as conn:
+        storage = (
+            await conn.execute(
+                insert(plugin_instances)
+                .values(kind="storage", plugin="local", name=f"storage for {name}", config={})
+                .returning(plugin_instances.c.id)
+            )
+        ).scalar_one()
+        return (
+            await conn.execute(
+                insert(libraries)
+                .values(name=name, storage_instance_id=storage)
+                .returning(libraries.c.id)
+            )
+        ).scalar_one()
+
+
+async def add_job(engine: AsyncEngine, **values: Any) -> int:
+    """A job row in the state ``values`` give, with ``finished_at`` set when it is finished."""
+    status = values.setdefault("status", JobStatus.QUEUED)
+    created = values.setdefault("created_at", NOW)
+    values.setdefault("kind", "synthetic.work")
+    values.setdefault("run_after", created)
+    values.setdefault("updated_at", created)
+    values.setdefault("payload", {"url": "https://media.example.test/a"})
+    if status in FINISHED:
+        values.setdefault("finished_at", created + dt.timedelta(minutes=1))
+    if status in (JobStatus.RUNNING, JobStatus.CANCELLING):
+        values.setdefault("lease_owner", "host-a:4242:0123456789abcdef")
+        values.setdefault("lease_expires_at", NOW + dt.timedelta(minutes=5))
+        values.setdefault("started_at", created)
+        values.setdefault("attempts", 1)
+    async with engine.begin() as conn:
+        return (await conn.execute(insert(jobs).values(**values).returning(jobs.c.id))).scalar_one()
+
+
+async def add_log(engine: AsyncEngine, job_id: int, *lines: tuple[int, str, str]) -> None:
+    """Log lines for ``job_id``: (attempt, level, message) each, in order."""
+    async with engine.begin() as conn:
+        for i, (attempt, level, message) in enumerate(lines):
+            await conn.execute(
+                insert(job_logs).values(
+                    job_id=job_id,
+                    attempt=attempt,
+                    level=level,
+                    message=message,
+                    logged_at=NOW + dt.timedelta(seconds=i),
+                    code="synthetic.warning" if level == "warning" else None,
+                )
+            )
+
+
+async def status_of(engine: AsyncEngine, job_id: int) -> str:
+    async with engine.connect() as conn:
+        return (await conn.execute(select(jobs.c.status).where(jobs.c.id == job_id))).scalar_one()
+
+
+FAILURE = {
+    "code": "synthetic.failed",
+    "message": "The synthetic source refused.",
+    "hint": "Try again later.",
+    "retryable": True,
+}
+
+
+# ---------------------------------------------------------------- the list
+
+
+async def test_the_list_is_newest_first_and_pages(client: httpx.AsyncClient, engine: AsyncEngine):
+    ids = [await add_job(engine, created_at=NOW - dt.timedelta(minutes=10 - i)) for i in range(5)]
+    first = (await client.get("/api/v1/jobs", params={"limit": 2})).json()
+    assert [item["id"] for item in first["items"]] == ids[::-1][:2]
+    second = (
+        await client.get("/api/v1/jobs", params={"limit": 2, "cursor": first["next_cursor"]})
+    ).json()
+    third = (
+        await client.get("/api/v1/jobs", params={"limit": 2, "cursor": second["next_cursor"]})
+    ).json()
+    seen = [item["id"] for page in (first, second, third) for item in page["items"]]
+    assert seen == ids[::-1]
+    assert third["next_cursor"] is None
+
+
+async def test_jobs_created_at_once_page_by_id(client: httpx.AsyncClient, engine: AsyncEngine):
+    ids = [await add_job(engine) for _ in range(3)]
+    first = (await client.get("/api/v1/jobs", params={"limit": 2})).json()
+    rest = (
+        await client.get("/api/v1/jobs", params={"limit": 2, "cursor": first["next_cursor"]})
+    ).json()
+    assert [i["id"] for i in first["items"] + rest["items"]] == ids[::-1]
+
+
+async def test_an_empty_list(client: httpx.AsyncClient):
+    r = await client.get("/api/v1/jobs")
+    assert r.status_code == 200
+    assert r.json() == {"items": [], "next_cursor": None}
+
+
+async def test_the_list_filters_by_status_and_library(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    other = await add_library(engine, "Synthetic Library B")
+    queued = await add_job(engine, library_id=library)
+    failed = await add_job(engine, library_id=library, status=JobStatus.FAILED, error=FAILURE)
+    running = await add_job(engine, library_id=other, status=JobStatus.RUNNING)
+    instance_job = await add_job(engine, status=JobStatus.SUCCEEDED)
+
+    async def ids(**params: Any) -> set[int]:
+        r = await client.get("/api/v1/jobs", params=params)
+        assert r.status_code == 200, r.text
+        return {item["id"] for item in r.json()["items"]}
+
+    assert await ids() == {queued, failed, running, instance_job}
+    assert await ids(status="failed") == {failed}
+    assert await ids(status=["queued", "running"]) == {queued, running}
+    assert await ids(library_id=library) == {queued, failed}
+    assert await ids(library_id=other, status="queued") == set()
+
+
+async def test_an_unknown_status_filter_is_refused(client: httpx.AsyncClient):
+    r = await client.get("/api/v1/jobs", params={"status": "exploded"})
+    assert r.status_code == 422
+    assert r.json()["fields"][0]["field"] == "status.0"  # the first value given
+
+
+async def test_a_list_item_is_the_stream_summary(client: httpx.AsyncClient, engine: AsyncEngine):
+    job_id = await add_job(
+        engine,
+        status=JobStatus.RUNNING,
+        progress={"fraction": 0.5, "stage": "download", "message": None, "done": 5, "total": 10},
+        dedupe_key="synthetic:1",
+        result=None,
+    )
+    item = (await client.get("/api/v1/jobs")).json()["items"][0]
+    assert item["id"] == job_id
+    assert item["status"] == "running"
+    assert item["worker"] == "host-a:4242"  # never the lease token
+    assert item["progress"]["stage"] == "download"
+    assert item["attempts"] == 1
+    for hidden in ("payload", "result", "lease_owner", "dedupe_key", "created_by"):
+        assert hidden not in item
+    assert "0123456789abcdef" not in str(item)
+
+
+# ---------------------------------------------------------------- detail
+
+
+async def test_the_detail_of_a_failed_job(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    job_id = await add_job(
+        engine, library_id=library, status=JobStatus.FAILED, error=FAILURE, attempts=5
+    )
+    await add_log(
+        engine,
+        job_id,
+        (1, "info", "Started."),
+        (1, "warning", "Slow source."),
+        (2, "warning", "Slow source again."),
+        (5, "error", "The synthetic source refused."),
+    )
+    r = await client.get(f"/api/v1/jobs/{job_id}")
+    assert r.status_code == 200, r.text
+    detail = r.json()
+    assert detail["status"] == "failed"
+    assert detail["library_id"] == library
+    assert detail["error"] == FAILURE
+    assert detail["warnings"] == 2
+    assert detail["waits_on"] is None
+    assert detail["retry"] == {"available": True, "reason": None}
+    assert detail["cancel"] == {"available": False, "reason": "The job has finished."}
+
+
+async def test_a_waiting_job_names_the_job_it_waits_on(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    first = await add_job(engine, kind="synthetic.download", status=JobStatus.RUNNING)
+    second = await add_job(engine, kind="synthetic.publish", depends_on_id=first)
+    detail = (await client.get(f"/api/v1/jobs/{second}")).json()
+    assert detail["depends_on_id"] == first
+    assert detail["waits_on"] == {"id": first, "kind": "synthetic.download", "status": "running"}
+
+
+@pytest.mark.parametrize(
+    ("status", "retry", "cancel"),
+    [
+        (JobStatus.QUEUED, "The job has not finished.", None),
+        (JobStatus.RUNNING, "The job has not finished.", None),
+        (JobStatus.CANCELLING, "The job is being cancelled.", "The job is being cancelled."),
+        (JobStatus.SUCCEEDED, "The job succeeded.", "The job has finished."),
+        (JobStatus.FAILED, None, "The job has finished."),
+        (JobStatus.CANCELLED, None, "The job was cancelled."),
+    ],
+)
+async def test_the_detail_says_why_an_action_is_not_available(
+    client: httpx.AsyncClient,
+    engine: AsyncEngine,
+    status: JobStatus,
+    retry: str | None,
+    cancel: str | None,
+):
+    job_id = await add_job(engine, status=status)
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["retry"] == {"available": retry is None, "reason": retry}
+    assert detail["cancel"] == {"available": cancel is None, "reason": cancel}
+
+
+async def test_a_missing_job_is_not_found(client: httpx.AsyncClient):
+    for method, path in [
+        ("GET", "/api/v1/jobs/999999"),
+        ("GET", "/api/v1/jobs/999999/log"),
+        ("POST", "/api/v1/jobs/999999/retry"),
+        ("POST", "/api/v1/jobs/999999/cancel"),
+    ]:
+        r = await client.request(method, path)
+        assert (r.status_code, r.json()["code"]) == (404, "http.not_found"), path
+
+
+# ---------------------------------------------------------------- the log
+
+
+async def test_the_log_is_oldest_first_and_pages(client: httpx.AsyncClient, engine: AsyncEngine):
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
+    other = await add_job(engine)
+    await add_log(engine, job_id, *[(1, "info", f"Line {i}.") for i in range(5)])
+    await add_log(engine, other, (1, "info", "Another job's line."))
+    first = (await client.get(f"/api/v1/jobs/{job_id}/log", params={"limit": 3})).json()
+    assert [line["message"] for line in first["items"]] == ["Line 0.", "Line 1.", "Line 2."]
+    rest = (
+        await client.get(
+            f"/api/v1/jobs/{job_id}/log", params={"limit": 3, "cursor": first["next_cursor"]}
+        )
+    ).json()
+    assert [line["message"] for line in rest["items"]] == ["Line 3.", "Line 4."]
+    assert rest["next_cursor"] is None
+    line = first["items"][0]
+    assert set(line) == {"id", "attempt", "logged_at", "level", "message", "code", "hint"}
+
+
+async def test_the_log_filters(client: httpx.AsyncClient, engine: AsyncEngine):
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
+    await add_log(
+        engine,
+        job_id,
+        (1, "info", "First attempt."),
+        (1, "warning", "First warning."),
+        (2, "info", "Second attempt."),
+        (2, "error", "Second failure."),
+    )
+
+    async def messages(**params: Any) -> list[str]:
+        r = await client.get(f"/api/v1/jobs/{job_id}/log", params=params)
+        assert r.status_code == 200, r.text
+        return [line["message"] for line in r.json()["items"]]
+
+    assert await messages(attempt=2) == ["Second attempt.", "Second failure."]
+    assert await messages(level=["warning", "error"]) == ["First warning.", "Second failure."]
+    everything = (await client.get(f"/api/v1/jobs/{job_id}/log")).json()["items"]
+    assert await messages(after_id=everything[1]["id"]) == ["Second attempt.", "Second failure."]
+    assert (
+        await client.get(f"/api/v1/jobs/{job_id}/log", params={"attempt": 0})
+    ).status_code == 422
+
+
+# ---------------------------------------------------------------- retry
+
+
+async def test_retry_queues_a_failed_job_again(
+    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
+):
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE, attempts=5)
+    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert r.status_code == 200, r.text
+    detail = r.json()
+    assert (detail["id"], detail["status"], detail["attempts"]) == (job_id, "queued", 0)
+    assert detail["error"] is None
+    assert detail["finished_at"] is None
+    assert detail["cancel"]["available"]
+    assert await status_of(engine, job_id) == "queued"
+    assert worker.notified == 1
+
+
+async def test_retry_is_idempotent(
+    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
+):
+    job_id = await add_job(engine, status=JobStatus.CANCELLED)
+    first = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    second = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert first.status_code == second.status_code == 200
+    assert first.json()["status"] == second.json()["status"] == "queued"
+    assert first.json()["updated_at"] == second.json()["updated_at"]
+
+
+async def test_retry_leaves_an_active_job_as_it_is(
+    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
+):
+    job_id = await add_job(engine, status=JobStatus.RUNNING)
+    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert r.status_code == 200
+    assert r.json()["status"] == "running"
+    assert worker.notified == 0
+
+
+async def test_a_job_that_succeeded_cannot_be_retried(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    job_id = await add_job(engine, status=JobStatus.SUCCEEDED)
+    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert (r.status_code, r.json()["code"]) == (409, "job.not_retryable")
+    assert await status_of(engine, job_id) == "succeeded"
+
+
+async def test_retry_answers_with_the_active_job_doing_the_same_work(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    failed = await add_job(
+        engine, status=JobStatus.FAILED, error=FAILURE, dedupe_key="synthetic:same"
+    )
+    active = await add_job(engine, dedupe_key="synthetic:same")
+    r = await client.post(f"/api/v1/jobs/{failed}/retry")
+    assert r.status_code == 200
+    assert (r.json()["id"], r.json()["status"]) == (active, "queued")
+    assert await status_of(engine, failed) == "failed"
+
+
+# ---------------------------------------------------------------- cancel
+
+
+async def test_cancel_a_queued_job_and_what_waits_on_it(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    job_id = await add_job(engine)
+    waiting = await add_job(engine, depends_on_id=job_id)
+    r = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert r.status_code == 200, r.text
+    detail = r.json()
+    assert detail["status"] == "cancelled"
+    assert detail["retry"]["available"]
+    assert detail["cancel"] == {"available": False, "reason": "The job was cancelled."}
+    assert await status_of(engine, waiting) == "cancelled"
+
+
+async def test_cancel_a_running_job_makes_it_cancelling(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    job_id = await add_job(engine, status=JobStatus.RUNNING)
+    first = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    second = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert first.json()["status"] == second.json()["status"] == "cancelling"
+    assert first.json()["updated_at"] == second.json()["updated_at"]
+    assert first.json()["worker"] == "host-a:4242"
+
+
+async def test_cancel_a_cancelled_job_changes_nothing(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    job_id = await add_job(engine, status=JobStatus.CANCELLED)
+    r = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert (r.status_code, r.json()["status"]) == (200, "cancelled")
+
+
+@pytest.mark.parametrize("status", [JobStatus.SUCCEEDED, JobStatus.FAILED])
+async def test_a_finished_job_cannot_be_cancelled(
+    client: httpx.AsyncClient, engine: AsyncEngine, status: JobStatus
+):
+    job_id = await add_job(engine, status=status, error=FAILURE)
+    r = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert (r.status_code, r.json()["code"]) == (409, "job.not_cancellable")
+    assert await status_of(engine, job_id) == status
+
+
+# ---------------------------------------------------------------- the backend
+
+
+async def test_a_change_through_the_routes_reaches_the_event_bus(
+    app: FastAPI, client: httpx.AsyncClient, engine: AsyncEngine
+):
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
+    with event_bus(app).subscribe() as subscription:
+        await client.post(f"/api/v1/jobs/{job_id}/retry")
+        events = subscription.drain()
+    assert [(e.job.id, e.job.status) for e in events if isinstance(e, JobChanged)] == [
+        (job_id, "queued")
+    ]
+
+
+async def test_the_routes_use_the_apps_backend_when_it_has_one(
+    app: FastAPI, client: httpx.AsyncClient, engine: AsyncEngine
+):
+    changed: list[JobRecord] = []
+    backend = DatabaseJobBackend(engine, on_change=changed.append)
+    app.state.job_backend = backend
+    job_id = await add_job(engine)
+    await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert [(job.id, job.status) for job in changed] == [(job_id, "cancelled")]
+
+
+def test_without_a_backend_one_is_made_once(app: FastAPI):
+    request = Request({"type": "http", "app": app})
+    first = job_backend(request)
+    assert isinstance(first, DatabaseJobBackend)
+    assert job_backend(request) is first
+    assert app.state.job_backend is first
+
+
+async def test_a_retry_without_a_worker_still_queues(
+    app: FastAPI, client: httpx.AsyncClient, engine: AsyncEngine
+):
+    del app.state.job_worker
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
+    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert r.json()["status"] == "queued"
+
+
+# ---------------------------------------------------------------- authorization
+
+
+async def test_a_job_belongs_to_its_library_or_the_instance(engine: AsyncEngine, library: int):
+    in_library = await add_job(engine, library_id=library)
+    of_instance = await add_job(engine)
+    async with AsyncSession(engine) as db:
+        assert await job_resource(in_library, db) == InLibrary(library)
+        assert await job_resource(of_instance, db) == INSTANCE
+
+
+@pytest.mark.parametrize("action", [JOBS_READ, JOBS_RETRY, JOBS_CANCEL])
+def test_a_jobs_actions_apply_to_a_library_or_the_instance(action):
+    for resource in (InLibrary(3), INSTANCE):
+        assert is_permitted(ADMIN, action, resource)
+        assert not is_permitted(VIEWER, action, resource)
+    assert JOBS_LIST.scope is Instance
+    with pytest.raises(TypeError, match=r"jobs\.list applies to Instance, not InLibrary"):
+        authorize(ADMIN, JOBS_LIST, InLibrary(3))
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/jobs"),
+        ("GET", "/api/v1/jobs/{id}"),
+        ("GET", "/api/v1/jobs/{id}/log"),
+        ("POST", "/api/v1/jobs/{id}/retry"),
+        ("POST", "/api/v1/jobs/{id}/cancel"),
+    ],
+)
+async def test_an_actor_who_may_not_is_refused(
+    client: httpx.AsyncClient,
+    engine: AsyncEngine,
+    source: Source,
+    library: int,
+    method: str,
+    path: str,
+):
+    job_id = await add_job(engine, library_id=library, status=JobStatus.FAILED, error=FAILURE)
+    source.actor = VIEWER
+    r = await client.request(method, path.format(id=job_id))
+    assert (r.status_code, r.json()["code"]) == (403, "auth.forbidden")
+    source.actor = None
+    r = await client.request(method, path.format(id=job_id))
+    assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")
+    assert await status_of(engine, job_id) == "failed"
+
+
+# ---------------------------------------------------------------- OpenAPI
+
+
+def test_the_openapi_entries(app: FastAPI):
+    schema = app.openapi()
+    paths = schema["paths"]
+    operations = {
+        ("/api/v1/jobs", "get"): "jobs_list",
+        ("/api/v1/jobs/{job_id}", "get"): "jobs_get",
+        ("/api/v1/jobs/{job_id}/log", "get"): "jobs_log",
+        ("/api/v1/jobs/{job_id}/retry", "post"): "jobs_retry",
+        ("/api/v1/jobs/{job_id}/cancel", "post"): "jobs_cancel",
+    }
+    for (path, method), operation_id in operations.items():
+        operation = paths[path][method]
+        assert operation["operationId"] == operation_id
+        assert operation["tags"] == ["jobs"]
+        assert "default" in operation["responses"]  # ErrorResponse
+    components = schema["components"]["schemas"]
+    assert {"JobSummary", "JobDetail", "JobLogLine", "JobAction", "JobWaitsOn"} <= set(components)
+    assert "payload" not in components["JobDetail"]["properties"]
+    list_params = {p["name"] for p in paths["/api/v1/jobs"]["get"]["parameters"]}
+    assert list_params == {"status", "library_id", "limit", "cursor"}

@@ -10,15 +10,19 @@ memory and returns at once; the worker takes it from there at its own pace:
 - ``progress()`` keeps only the latest report. The worker writes it at most
   once a second or so, however often the job calls (PERF-2).
 - ``emit_warning()`` and every record sent to ``log`` become job log entries,
-  which the worker writes in batches through ``write_job_log``.
+  which the worker writes in batches through ``write_job_log``. A record is
+  redacted before any handler sees it, so the server log, which the job's
+  logger propagates to, gets the redacted text too.
 - ``cancelled`` turns true once the worker has been asked to stop the job,
   just before it cancels the task running it.
 
 The context holds no secrets, and no way to reach them: a plugin reads its
 secrets from its ``PluginContext`` (ADR-0011).
 
-``write_job_log`` is the one place the core writes ``job_logs`` rows, so that
-redaction (work package 3.5, SEC-7) can be put on that write.
+``write_job_log`` is the one place the core writes ``job_logs`` rows, and it
+redacts every message and hint on the way in (``boardtape.jobs.redact``,
+ACT-3, SEC-7). The context also redacts each entry before it clips it to
+``MAX_LOG_MESSAGE``, so that a clip cannot cut a known secret in two.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from boardtape.db.engine import immediate
 from boardtape.db.models import JobLog
+from boardtape.jobs.redact import REDACTOR
 
 #: The parent of every job's logger, so a job's lines also reach the server log.
 JOB_LOGGER: Final = logging.getLogger("boardtape.jobs.job")
@@ -74,11 +79,17 @@ class JobLogEntry:
 JobLogWriter = Callable[[Sequence[JobLogEntry]], Awaitable[None]]
 
 
-async def write_job_log(engine: AsyncEngine, entries: Sequence[JobLogEntry]) -> None:
-    """Write ``entries`` to ``job_logs`` in one transaction.
+async def write_job_log(
+    engine: AsyncEngine,
+    entries: Sequence[JobLogEntry],
+    *,
+    redact: Callable[[str], str] = REDACTOR,
+) -> None:
+    """Write ``entries`` to ``job_logs`` in one transaction, each redacted first.
 
-    The only writer of ``job_logs``. Work package 3.5 redacts each entry here,
-    before it is stored (ACT-3, SEC-7).
+    The only writer of ``job_logs``. Every message and hint goes through
+    ``redact`` before it is stored (ACT-3, SEC-7): the server's ``REDACTOR``
+    unless a test passes its own.
     """
     if not entries:
         return
@@ -89,9 +100,9 @@ async def write_job_log(engine: AsyncEngine, entries: Sequence[JobLogEntry]) -> 
             "attempt": entry.attempt,
             "logged_at": entry.logged_at,
             "level": entry.level,
-            "message": entry.message,
+            "message": redact(entry.message),
             "code": entry.code,
-            "hint": entry.hint,
+            "hint": None if entry.hint is None else redact(entry.hint),
         }
         for entry in entries
     ]
@@ -133,6 +144,33 @@ def _fraction(value: float | None) -> float | None:
     if value is None or math.isnan(value):
         return None
     return min(1.0, max(0.0, float(value)))
+
+
+class _RedactingFilter(logging.Filter):
+    """Redacts a job's log record in place, before any handler sees it (SEC-7).
+
+    It sits on the job's own logger, so the record is clean both in the job
+    log and in the server log it propagates to. The message is formatted and
+    redacted once; an exception's traceback is formatted, redacted and kept as
+    text only.
+    """
+
+    _formatter = logging.Formatter()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # a bad format string in a plugin's log call
+            message = str(record.msg)
+        record.msg, record.args = REDACTOR(message), None
+        if record.exc_info:
+            record.exc_text = REDACTOR(self._formatter.formatException(record.exc_info))
+            record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = REDACTOR(record.exc_text)
+        if record.stack_info:
+            record.stack_info = REDACTOR(record.stack_info)
+        return True
 
 
 class _ContextHandler(logging.Handler):
@@ -185,6 +223,7 @@ class WorkerJobContext:
         # one per attempt does not pile up; its parent passes records on.
         self._log = logging.Logger(f"{JOB_LOGGER.name}.{job_id}", level=logging.INFO)
         self._log.parent = JOB_LOGGER
+        self._log.addFilter(_RedactingFilter())
         self._log.addHandler(_ContextHandler(self))
 
     # ------------------------------------------------------------- JobContext
@@ -282,9 +321,9 @@ class WorkerJobContext:
             attempt=self._attempt,
             logged_at=self._clock(),
             level=level,
-            message=_clip(message),
+            message=_clip(REDACTOR(message)),
             code=code,
-            hint=None if hint is None else _clip(hint),
+            hint=None if hint is None else _clip(REDACTOR(hint)),
         )
 
     def _add_entry(

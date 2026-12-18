@@ -303,9 +303,11 @@ def test_a_public_route_that_gains_a_check_must_leave_the_list(app: FastAPI):
 
 
 def test_the_refusal_check_reaches_added_routes(app: FastAPI):
+    already = {route.path for _, route in checked_routes([app])}
+
     @app.post("/api/v1/libraries/{library_id}/things", dependencies=[require(READ)])
     async def add(library_id: int, body: dict[str, int]) -> None: ...
 
-    checked = list(checked_routes([app]))
-    assert [route.path for _, route in checked] == ["/api/v1/libraries/{library_id}/things"]
+    added = [route.path for _, route in checked_routes([app]) if route.path not in already]
+    assert added == ["/api/v1/libraries/{library_id}/things"]
     test_every_checked_route_refuses_a_request_without_an_actor([app])

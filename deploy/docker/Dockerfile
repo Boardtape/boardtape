@@ -217,10 +217,15 @@ EXPOSE 8000
 # it, so an unmounted /library stays on the read-only root filesystem and
 # publishing fails loudly instead.
 VOLUME ["/data"]
+# Healthy only when health's `status` is "ok" (OPS-3): a degraded server (the
+# database unreachable, the worker or the scheduler not running) answers 200
+# too, so the body decides. Unhealthy prints the status, which `docker inspect`
+# keeps. The address is an IP literal, which the Host guard always accepts, and
+# health is open before setup. Only the image's Python, no curl or jq.
 # -I (isolated): the working directory is /data, which is writable, so a plain
 # `python -c` would import a planted /data/urllib before the standard library's.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD ["python", "-I", "-c", "import os, urllib.request as u; u.urlopen('http://127.0.0.1:%s/api/v1/system/health' % os.environ.get('BOARDTAPE__SERVER__PORT', '8000'), timeout=3)"]
+  CMD ["python", "-I", "-c", "import json, os, sys, urllib.request as u; s = json.load(u.urlopen('http://127.0.0.1:%s/api/v1/system/health' % os.environ.get('BOARDTAPE__SERVER__PORT', '8000'), timeout=3)).get('status'); sys.exit(0 if s == 'ok' else 'health status: %r' % (s,))"]
 ENTRYPOINT ["tini", "--"]
 CMD ["boardtape", "serve"]
 # OCI labels last, so a new revision or version changes only metadata layers.

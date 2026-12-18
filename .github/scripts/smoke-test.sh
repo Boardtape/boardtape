@@ -5,7 +5,9 @@
 # Phase 0 container smoke test: start the image hardened as Compose runs it
 # (read-only root, no capabilities, no-new-privileges, a noexec /tmp), wait for
 # /api/v1/system/health and check that it reports the database, the worker and
-# the scheduler working, check that a fresh instance sends everything to setup
+# the scheduler working, check that the image's health check fails on a
+# degraded body and that the container becomes healthy, check that a fresh
+# instance sends everything to setup
 # and that the setup token in the log creates the administrator, check that the bundled UI and its third-party licence
 # notices (/licenses.md, Vite's build.license) are served, that the database
 # files are private and old environment names refused, that the image has
@@ -196,4 +198,47 @@ assert impl == "python", impl
   [ "$chapters" -eq 2 ] || { echo "expected 2 chapters, got $chapters"; exit 1; }
   echo "ffmpeg components and chapter remux ok"
 ' || fail "ffmpeg check failed"
+# The image's HEALTHCHECK (OPS-3): health answers 200 even when degraded, so the
+# command must read `status`. Run the image's own command against a stand-in
+# server in the container that answers a degraded body, then wait for Docker to
+# call the real server healthy (within the start period, Docker 25 and later
+# check every 5 s; older engines wait one interval, 30 s).
+check="$(docker image inspect --format '{{json .Config.Healthcheck.Test}}' "$image")"
+[[ "$check" == '["CMD","python","-I","-c",'* ]] || fail "unexpected health check: $check"
+code="$(docker image inspect --format '{{index .Config.Healthcheck.Test 4}}' "$image")"
+docker exec -d "$name" python -I -c '
+import http.server as h
+BODY = b"{\"status\":\"degraded\",\"version\":\"0.0.0\",\"database\":\"unreachable\",\"worker\":\"running\",\"scheduler\":\"running\"}"
+class Degraded(h.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(BODY)))
+        self.end_headers()
+        self.wfile.write(BODY)
+    def log_message(self, *args):
+        pass
+h.HTTPServer(("127.0.0.1", 18999), Degraded).serve_forever()
+'
+stand_in=""
+for _ in $(seq 1 20); do
+  status=0
+  stand_in="$(docker exec -e BOARDTAPE__SERVER__PORT=18999 "$name" python -I -c "$code" 2>&1)" || status=$?
+  [[ "$stand_in" == *"Connection refused"* ]] || break
+  sleep 0.5
+done
+echo "health check on a degraded body: exit $status, $stand_in"
+[[ "$status" == 1 && "$stand_in" == *"health status: 'degraded'"* ]] \
+  || fail "the health check did not fail on a degraded body"
+docker exec "$name" python -I -c "$code" || fail "the health check failed against the server"
+health=""
+for _ in $(seq 1 90); do
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
+  [[ "$health" == starting ]] || break
+  sleep 1
+done
+[[ "$health" == healthy ]] \
+  || fail "container is $health: $(docker inspect --format '{{json .State.Health.Log}}' "$name")"
+echo "container is healthy"
+
 echo "smoke test passed"

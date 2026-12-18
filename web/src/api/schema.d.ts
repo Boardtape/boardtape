@@ -346,6 +346,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/development/fake-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Fake Job
+         * @description Queue a fake job. Only while the ``development.fake_jobs`` setting is on; 404 otherwise.
+         */
+        post: operations["development_fake_jobs_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -535,6 +555,41 @@ export interface components {
             fields: components["schemas"]["FieldError"][];
         };
         EventData: components["schemas"]["StreamReady"] | components["schemas"]["JobSummary"] | components["schemas"]["StreamReconnect"];
+        /**
+         * FakeJobRequest
+         * @description A fake job to queue: what it does, and the job it waits for, if any.
+         */
+        FakeJobRequest: {
+            /**
+             * Steps
+             * @description How many steps it counts through.
+             * @default 5
+             */
+            steps: number;
+            /**
+             * Step Seconds
+             * @description How long each step takes. Long enough, it leaves time to cancel the job.
+             * @default 1
+             */
+            step_seconds: number;
+            /**
+             * Fail Runs
+             * @description How many of its runs fail, after their last step, before one succeeds. Counted by the running server, from its start: a retry is another run, and a restart counts from 0 again.
+             * @default 0
+             */
+            fail_runs: number;
+            /**
+             * Warn
+             * @description Log one warning on each run.
+             * @default false
+             */
+            warn: boolean;
+            /**
+             * Depends On
+             * @description The id of a job this one waits for before it runs.
+             */
+            depends_on?: number | null;
+        };
         /**
          * FieldError
          * @description One field a validation error is about.
@@ -934,6 +989,7 @@ export type CreatedApiKey = components['schemas']['CreatedApiKey'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
+export type FakeJobRequest = components['schemas']['FakeJobRequest'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
 export type JobAction = components['schemas']['JobAction'];
@@ -1516,6 +1572,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    development_fake_jobs_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FakeJobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummary"];
                 };
             };
             /** @description Error */

@@ -43,6 +43,7 @@ __all__ = [
     "API_KEYS_READ",
     "API_KEYS_REVOKE",
     "AUDIT_READ",
+    "DEVELOPMENT_FAKE_JOBS",
     "EVENTS_READ",
     "INSTANCE",
     "JOBS_CANCEL",
@@ -181,6 +182,10 @@ JOBS_READ = Action("jobs.read", LIBRARY_OR_INSTANCE)
 JOBS_RETRY = Action("jobs.retry", LIBRARY_OR_INSTANCE)
 #: Cancel a queued or running job, on the same resource as ``JOBS_READ``.
 JOBS_CANCEL = Action("jobs.cancel", LIBRARY_OR_INSTANCE)
+
+#: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
+#: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).
+DEVELOPMENT_FAKE_JOBS = Action("development.fake_jobs", Instance)
 
 
 def is_permitted(actor: Actor, action: Action, resource: Resource) -> bool:

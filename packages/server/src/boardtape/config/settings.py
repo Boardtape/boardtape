@@ -325,6 +325,17 @@ class ToolsSettings(_Section):
         return value
 
 
+class DevelopmentSettings(_Section):
+    #: For development and the browser end-to-end tests only; never turn it on
+    #: in an install that keeps real recordings. On, the server runs a fake job
+    #: kind (``development.fake``, ``boardtape.jobs.fake``) that counts through
+    #: steps and succeeds or fails on request, and ``POST
+    #: /api/v1/development/fake-jobs`` queues one, for a signed-in administrator.
+    #: Off (the default), the worker has no handler for that kind and the route
+    #: answers 404. ``serve`` logs a warning at startup while it is on.
+    fake_jobs: bool = False
+
+
 def config_file() -> Path:
     """The YAML file to read.
 
@@ -540,6 +551,7 @@ class Settings(BaseSettings):
     web: WebSettings = WebSettings()
     home_assistant: HomeAssistantSettings = HomeAssistantSettings()
     tools: ToolsSettings = ToolsSettings()
+    development: DevelopmentSettings = DevelopmentSettings()
 
     @field_validator("data_dir", "work_dir", mode="before")
     @classmethod

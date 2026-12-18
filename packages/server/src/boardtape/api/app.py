@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from starlette.responses import Response
 from starlette.types import ASGIApp
 
 from .. import __version__
@@ -20,6 +19,7 @@ from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..plugins import load_plugins
 from . import v1
 from .docs import OPENAPI_PATH, mount_api_docs
+from .errors import ERROR_RESPONSES, add_error_handlers
 from .guards import (
     MAX_BODY_BYTES,
     BodyLimit,
@@ -27,7 +27,6 @@ from .guards import (
     HeadFallback,
     HostGuard,
     allowed_host_names,
-    json_error,
 )
 from .ingress import IngressGate
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
@@ -46,11 +45,6 @@ class _App(FastAPI):
             SecurityHeadersMiddleware(super().build_middleware_stack()),
             enabled=settings.home_assistant.enabled,
         )
-
-
-async def internal_error(request: Request, exc: Exception) -> Response:
-    """Unhandled exceptions: a JSON 500 with no detail (the traceback goes to the log)."""
-    return json_error(500, "Internal Server Error")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -80,9 +74,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,
         lifespan=lifespan,
-        exception_handlers={Exception: internal_error},
     )
     app.state.settings = settings
+    add_error_handlers(app)
     #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
     app.state.plugins = []
     server = settings.server
@@ -93,7 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #   IngressGate                Ingress or not (ADR-0023), forged headers removed,
     #                              the prefix applied (see _App)
     #   SecurityHeadersMiddleware  every response, 500s included (see _App)
-    #   ServerErrorMiddleware      Starlette's; answers via internal_error
+    #   ServerErrorMiddleware      Starlette's; answers via errors.internal_error
     #   HostGuard                  unknown Host -> 400, before anything else runs
     #   CORSMiddleware             outside the guards below, so the configured
     #                              web client can read their errors
@@ -116,7 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Raises SettingsError for a base_url or allowed_hosts name IDNA refuses.
     app.add_middleware(HostGuard, names=allowed_host_names(server.base_url, server.allowed_hosts))
 
-    app.include_router(v1.router, prefix="/api/v1")
+    app.include_router(v1.router, prefix="/api/v1", responses=ERROR_RESPONSES)
 
     @app.get(OPENAPI_PATH, include_in_schema=False)
     async def openapi(request: Request) -> JSONResponse:

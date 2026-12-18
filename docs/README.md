@@ -39,6 +39,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0021](adr/0021-performance.md) | Performance of renditions, sweeps, streams and connections (proposed) |
   | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild (proposed) |
   | [0023](adr/0023-serving-inside-home-assistant.md) | Serving Boardtape inside Home Assistant |
+  | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory (proposed) |
 
 ## Phase 0 spikes
 

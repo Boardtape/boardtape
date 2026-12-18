@@ -3,8 +3,8 @@
 
 """Request guards that run before any route: Host, cross-site writes, body size, HEAD.
 
-All of them answer with the API's usual JSON error body, ``{"detail": "..."}``,
-and never echo the offending header back.
+All of them answer with the API's usual JSON error body, ``.errors.ErrorResponse``,
+each with its own code, and never echo the offending header back.
 
 Host policy (DNS rebinding). A hostile page can point its own name at this
 server's address; the browser then sends that name in ``Host``. So a request is
@@ -45,9 +45,16 @@ import idna
 from pydantic_settings import SettingsError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .errors import (
+    ApiError,
+    CrossSiteRefused,
+    HostNotAllowed,
+    RequestTooLarge,
+    UnsupportedContentType,
+    error_response,
+)
 from .ui import route_path
 
 log = logging.getLogger(__name__)
@@ -66,22 +73,6 @@ REFUSED_CONTENT_TYPES = frozenset({"text/plain", "application/x-www-form-urlenco
 SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
 
 DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
-
-HOST_REFUSED = (
-    "Host not allowed. If this is your Boardtape address, set server.base_url "
-    "or add the name to server.allowed_hosts."
-)
-CROSS_SITE_REFUSED = (
-    "Cross-site request refused. If this is your own web client, add its origin "
-    "to cors.allowed_origins."
-)
-CONTENT_TYPE_REFUSED = "Unsupported content type: send JSON (Content-Type: application/json)."
-BODY_TOO_LARGE = "Request body too large."
-
-
-def json_error(status_code: int, detail: str) -> JSONResponse:
-    """The API's error body: ``{"detail": "..."}``."""
-    return JSONResponse({"detail": detail}, status_code=status_code)
 
 
 # ---- Host ----------------------------------------------------------------------
@@ -194,15 +185,15 @@ class HostGuard:
             "server.base_url's host or in server.allowed_hosts",
             hosts[0][:255] if len(hosts) == 1 else hosts[:2],
         )
-        await refuse(scope, receive, send, 400, HOST_REFUSED)
+        await refuse(scope, receive, send, HostNotAllowed())
 
 
-async def refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:
+async def refuse(scope: Scope, receive: Receive, send: Send, error: ApiError) -> None:
     if scope["type"] == "websocket":
         # Closing before accepting makes the server answer the handshake with 403.
         await send({"type": "websocket.close", "code": 1008, "reason": ""})
         return
-    await json_error(status, detail)(scope, receive, send)
+    await error_response(error)(scope, receive, send)
 
 
 # ---- Cross-site writes -----------------------------------------------------------
@@ -284,12 +275,12 @@ class CSRFGuard:
             await self.app(scope, receive, send)
             return
         if self.cross_site(scope):
-            await refuse(scope, receive, send, 403, CROSS_SITE_REFUSED)
+            await refuse(scope, receive, send, CrossSiteRefused())
             return
         if scope["type"] == "http":
             content_type = Headers(scope=scope).get("content-type", "")
             if content_type.split(";", 1)[0].strip().lower() in REFUSED_CONTENT_TYPES:
-                await json_error(415, CONTENT_TYPE_REFUSED)(scope, receive, send)
+                await error_response(UnsupportedContentType())(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
@@ -298,10 +289,14 @@ class CSRFGuard:
 
 
 class BodyTooLarge(HTTPException):
-    """Raised from ``receive()``; FastAPI turns it into the usual JSON 413."""
+    """Raised from ``receive()``; the API's handler turns it into ``RequestTooLarge``'s 413.
+
+    An ``HTTPException``, not an ``ApiError``: FastAPI passes an ``HTTPException``
+    from reading the body through, and turns anything else into a 400.
+    """
 
     def __init__(self) -> None:
-        super().__init__(status_code=413, detail=BODY_TOO_LARGE)
+        super().__init__(status_code=413, detail=RequestTooLarge.default_message)
 
 
 class BodyLimit:
@@ -332,7 +327,7 @@ class BodyLimit:
         limit = self.limit_for(scope)
         declared = Headers(scope=scope).get("content-length", "")
         if declared.isascii() and declared.isdigit() and int(declared) > limit:
-            await json_error(413, BODY_TOO_LARGE)(scope, receive, send)
+            await error_response(RequestTooLarge())(scope, receive, send)
             return
 
         received = 0
@@ -360,7 +355,7 @@ class BodyLimit:
             # outside a route (and can't help once a response has started).
             if started:
                 raise
-            await json_error(413, BODY_TOO_LARGE)(scope, receive, send)
+            await error_response(RequestTooLarge())(scope, receive, send)
 
 
 # ---- HEAD ------------------------------------------------------------------------

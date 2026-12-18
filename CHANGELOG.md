@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **API clients: a new error body (PRD-0001 API-3). It replaces `{"detail": "..."}`, so a client that reads `detail` must change.** Every error the API answers with, from a route, a request guard, request validation or an unhandled exception, is now `{"code", "message", "hint", "retryable", "fields"}`: `code` is stable and machine-readable (`http.not_found`, `request.host_not_allowed`, `request.cross_site`, `request.body_too_large`, `request.invalid`, `server.internal_error`), `hint` says what to do where there is something to do, and `fields` names each field a validation error is about, with no echo of the value refused. The OpenAPI schema lists it as `ErrorResponse`, the `default` response of every operation, and no longer lists FastAPI's `HTTPValidationError`. A `500` still says nothing about its cause.
 - **Renamed environment variables (ADR-0019). Operators who set the old names must rename them.**
   - Docker Compose's variables in `.env` now start with `BT_`, a prefix the server never reads: `BOARDTAPE_VERSION` is `BT_VERSION`, and likewise `BT_BIND`, `BT_PORT`, `BT_BASE_URL`, `BT_ALLOWED_HOSTS`, `BT_DATA` and `BT_LIBRARY`. Compose ignores the old names, so a `.env` copied from 0.1.0a1 falls back to the defaults, `./data` and `./library` included, until you rename them. Copying the new `.env.example` and filling it in again is the simplest way.
   - The FFmpeg tools are settings: `tools.ffmpeg` and `tools.ffprobe` (`BOARDTAPE__TOOLS__FFMPEG` and `BOARDTAPE__TOOLS__FFPROBE`) replace `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`. They can now also be set in `config.yaml` or as Docker secrets. An old name in the environment stops startup with an error that gives the new one, and so does an old Compose name passed into the container.
@@ -77,6 +78,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `CHANGELOG.md` is the source of the public changelog at `boardtape.org/changelog/`. `CLAUDE.md` describes the convention: each release section opens with a short summary and a `### Highlights` list, which the site shows, and internal work goes under `### Internal`, which it leaves out. A new workflow, `notify-changelog.yml`, sends a `repository_dispatch` to `Boardtape/boardtape.org` when `CHANGELOG.md` changes on `main` or a release is published, using the `BOARDTAPE_ORG_DISPATCH_TOKEN` secret; without the secret it does nothing.
+- The CLI is one module per command, `cli/serve.py`, `cli/migrate.py` and `cli/version.py`, with what they share in `cli/common.py`; `cli/__init__.py` holds the Typer application. The commands and their options are unchanged.
 
 ## [0.1.0a1] - 2026-12-05
 

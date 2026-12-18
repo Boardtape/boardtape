@@ -68,6 +68,29 @@
   accent-color: var(--bt-tape);
 }
 
+/*
+ * An explicit light or dark theme (UI-1), or Home Assistant's inside Home
+ * Assistant (HA-7): theme.tsx sets data-theme on <html>. Without it the system's
+ * colour scheme decides, above. The accent stays the same in both.
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bt-ink: var(--bt-ink-light);
+  --bt-paper: var(--bt-paper-light);
+  --bt-muted: var(--bt-muted-light);
+  --bt-rule: var(--bt-rule-light);
+  --bt-tape-edge: var(--bt-tape-edge-light);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bt-ink: var(--bt-ink-dark);
+  --bt-paper: var(--bt-paper-dark);
+  --bt-muted: var(--bt-muted-dark);
+  --bt-rule: var(--bt-rule-dark);
+  --bt-tape-edge: var(--bt-tape-edge-dark);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --bt-duration: 0ms;

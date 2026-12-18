@@ -192,6 +192,35 @@ def test_real_package_manager_is_pinned(pins: ModuleType) -> None:
     assert pins.package_manager_pin(text) == []
 
 
+def test_package_manager_error_names_the_file(pins: ModuleType) -> None:
+    assert pins.package_manager_pin("{}", "e2e/package.json")[0].startswith("e2e/package.json:")
+
+
+def test_e2e_package_manager_matching_web_passes(pins: ModuleType) -> None:
+    manifest = f'{{"packageManager": "{PNPM}"}}'
+    assert pins.package_managers_agree(manifest, manifest) == []
+
+
+def test_e2e_package_manager_must_match_web(pins: ModuleType) -> None:
+    other = PNPM.replace(PNPM.split("+")[0], "pnpm@0.0.1")
+    errors = pins.package_managers_agree(
+        f'{{"packageManager": "{PNPM}"}}', f'{{"packageManager": "{other}"}}'
+    )
+    assert errors and "differs from web/package.json" in errors[0]
+
+
+@pytest.mark.parametrize("manifest", ['{"packageManager": "pnpm@12.26.0"}', "{}", "not json"])
+def test_e2e_package_manager_needs_a_sha512(pins: ModuleType, manifest: str) -> None:
+    errors = pins.package_managers_agree(f'{{"packageManager": "{PNPM}"}}', manifest)
+    assert errors == [errors[0]] and errors[0].startswith("e2e/package.json:")
+
+
+def test_real_e2e_package_manager_matches_web(pins: ModuleType) -> None:
+    web = (ROOT / "web" / "package.json").read_text(encoding="utf-8")
+    e2e = (ROOT / "e2e" / "package.json").read_text(encoding="utf-8")
+    assert pins.package_managers_agree(web, e2e) == []
+
+
 @pytest.mark.parametrize(
     ("pep440", "semver"),
     [

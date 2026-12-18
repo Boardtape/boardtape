@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { App } from "./App";
 import { url } from "./lib/prefix";
 import { SCREENS } from "./router/routes";
-import { mockServer, type MockOptions } from "./session/mock-server";
+import { mockServer, type MockOptions } from "./test/mock-server";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { byText, click, render, servePage, unmount, violations } from "./test/dom";
 

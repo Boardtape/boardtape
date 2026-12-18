@@ -3,7 +3,7 @@
 
 """Music Assistant: debounced ``music/sync`` over its WebSocket API.
 
-Phase 1: a stub, declared now so its entry point resolves. ``notify`` raises
+Phase 1: a stub, not registered as an entry point until it works. ``notify`` raises
 ``NotImplementedError``.
 """
 

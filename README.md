@@ -28,7 +28,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 ## How it's built
 
-Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's. The plugin registry quarantines a plugin that fails to load instead of taking the server down, but the server doesn't call the registry yet: no plugin is loaded when it starts, and quarantine takes effect once the registry is wired in, in Phase 1.
+Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. Nothing shows the plugin list yet.
 
 ```mermaid
 flowchart LR
@@ -47,7 +47,7 @@ flowchart LR
     classDef planned stroke-dasharray: 6 4
 ```
 
-Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but the first-party plugins are declared without their behaviour, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but only the 1001tracklists importer works and is registered, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 

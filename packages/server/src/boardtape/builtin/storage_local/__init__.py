@@ -4,8 +4,8 @@
 """Local filesystem storage, planned for Phase 1.
 
 Phase 1 will add layout templates and same-filesystem staging; until then every
-storage method raises ``NotImplementedError`` (the plugin is registered so its
-entry point resolves, and ``health()`` reports it as not implemented yet).
+storage method raises ``NotImplementedError``, ``health()`` reports it as not
+implemented yet, and it is not registered as an entry point.
 """
 
 from __future__ import annotations

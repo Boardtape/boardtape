@@ -60,20 +60,11 @@ Changelog = "https://github.com/Boardtape/boardtape/blob/main/CHANGELOG.md"
 [project.scripts]
 boardtape = "boardtape.cli:app"  # the only script; the README documents `alias bt=boardtape`
 
-[project.entry-points."boardtape.sources"]
-youtube = "boardtape.builtin.source_youtube:YouTubeSource"
-
+# Only the first-party plugins that work (CFG-4): the others are Phase1Plugin
+# stubs, each registered here by the work package that implements it
+# (boardtape.sources, boardtape.storage and boardtape.players included).
 [project.entry-points."boardtape.setlists"]
 1001tracklists = "boardtape.builtin.setlist_1001tl:TracklistImporter"
-youtube = "boardtape.builtin.setlist_youtube:YouTubeChapters"
-manual = "boardtape.builtin.setlist_manual:ManualImporter"
-
-[project.entry-points."boardtape.storage"]
-local = "boardtape.builtin.storage_local:LocalStorage"
-
-[project.entry-points."boardtape.players"]
-music_assistant = "boardtape.builtin.player_music_assistant:MusicAssistant"
-webhook = "boardtape.builtin.player_webhook:Webhook"
 
 [tool.uv.sources]
 boardtape-sdk = { workspace = true }

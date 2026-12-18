@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **Plugins:** the server discovers plugins when it starts and keeps the result, loaded or quarantined, for the plugin list to come (CFG-4). **Operators:** install a third-party plugin in `plugins` under the data directory, `/data/plugins` in the container, for example with `pip install --target /data/plugins`, and restart (ADR-0015). The directory is added to the end of `sys.path`, so it never shadows the standard library or Boardtape's own packages, and its `.pth` files are not run. A plugin whose import raises, or a distribution whose metadata cannot be read, is quarantined and the server still starts.
 - Database revision `0001`: every table of Phase 1, for accounts and sessions, libraries, plugin instances and their secrets, jobs and schedules, subscriptions, performances and their recordings, tracklists and publications, player notifications and the audit log. `docs/database.md` describes them. Nothing uses them yet. `boardtape migrate` now upgrades to `0001`; until `0.1.0b1` this revision may still change, so a database migrated by a build from `main` may need to be recreated.
 - `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output, and `LineReader`, which splits the raw stream into bounded lines on `\n`, `\r\n` or a lone `\r`.
 - `docs/development/home-assistant-dev-vm.md`: how to set up a disposable Home Assistant OS VM on KVM and libvirt, kept apart from any home instance, with snapshots, the Terminal & SSH and Music Assistant apps, and generated test media.
@@ -14,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Plugins:** only first-party plugins that work are registered as entry points, so a plugin that does nothing is never listed (CFG-4). Today that is the 1001tracklists importer; the YouTube source and setlists, the manual setlists, local storage and the Music Assistant and webhook players are registered by the work packages that implement them.
 - The web UI is built with relative URLs, and the server makes its references absolute when it serves `index.html`, under the request's path prefix, which it also gives the UI in `<meta name="boardtape-prefix">`. The UI builds every URL from that prefix. The server's redirects now carry a path (`/api/v1/system/health`) in `Location`, not an absolute URL, and the OpenAPI schema names the prefix in `servers` when there is one.
 - The SDK applies the accepted interface decisions (ADR-0007 to ADR-0009, ADR-0011 to ADR-0013). **Plugin authors:** every plugin needs changes.
   - Import from `boardtape_sdk` itself: it re-exports the public surface, and every other module except `boardtape_sdk.testing` is private.

@@ -70,8 +70,55 @@ def serve(
     check_writable_dir(settings.data_dir, "data directory")
     check_writable_dir(settings.work_dir, "work directory")
     check_sqlite_dir(settings)
-    _prepare_database(settings, display_url(settings.database_url))
-    run_server(application, server_options(settings, host, port))
+    where = display_url(settings.database_url)
+    _prepare_database(settings, where)
+    options = server_options(settings, host, port)
+    _offer_setup(settings, application, options, where)
+    run_server(application, options)
+
+
+def _offer_setup(settings: Settings, application: Any, options: dict[str, Any], where: str) -> None:
+    """Print the one-time setup token while no administrator exists (SETUP-2).
+
+    Two lines on stderr, once, before the server starts: the token on a line of
+    its own that starts with ``TOKEN_LINE_PREFIX``, then where the wizard is.
+    The token is kept only in the application's memory (``app.state.setup``).
+    With an administrator, setup is marked closed and nothing is printed. In app
+    mode there is no setup and no token (ADR-0023 decision 17).
+    """
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from ..auth.setup import TOKEN_LINE_PREFIX, admin_exists_at
+
+    if settings.home_assistant.enabled:
+        return
+    try:
+        set_up = admin_exists_at(settings)
+    except (SQLAlchemyError, OSError) as exc:
+        database_failure(where, exc)
+    if set_up:
+        application.state.setup.mark_complete()
+        return
+    token = application.state.setup.issue_token()
+    typer.echo(f"{TOKEN_LINE_PREFIX}{token}", err=True)
+    typer.echo(
+        f"No administrator yet: open {setup_address(settings, options)} on the computer "
+        "Boardtape runs on and enter the setup token above. It works once, until "
+        "Boardtape stops.",
+        err=True,
+    )
+
+
+def setup_address(settings: Settings, options: dict[str, Any]) -> str:
+    """The wizard's address: under ``server.base_url``, else on ``localhost`` (SETUP-3)."""
+    from ..auth.setup import SETUP_PAGE
+
+    if settings.server.base_url:
+        return settings.server.base_url.rstrip("/") + SETUP_PAGE
+    port = options["port"]
+    if not port:  # 0: any free port, which uvicorn reports when it binds
+        return f"http://localhost:<port>{SETUP_PAGE} (the port uvicorn reports below)"
+    return f"http://localhost:{port}{SETUP_PAGE}"
 
 
 def _prepare_database(settings: Settings, where: str) -> None:

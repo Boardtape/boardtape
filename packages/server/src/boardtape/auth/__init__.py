@@ -9,4 +9,6 @@
 - ``sessions``: server-side sessions in the ``sessions`` table, and the
   session cookie (AUTH-4, AUTH-5).
 - ``throttle``: slowing repeated failed sign-ins (AUTH-3).
+- ``setup``: first-run setup: the one-time setup token, whether an
+  administrator exists yet, and the host rule (SETUP-1 to SETUP-5).
 """

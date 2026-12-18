@@ -4,7 +4,7 @@ Thanks for helping. This guide covers what you need before your first pull reque
 
 ## Developer Certificate of Origin
 
-Boardtape uses the [Developer Certificate of Origin 1.1](https://developercertificate.org/) instead of a CLA. By signing off a commit, you certify that you wrote it or otherwise have the right to submit it under the project's licence (AGPL-3.0-or-later).
+Boardtape uses the [Developer Certificate of Origin 1.1](https://developercertificate.org/) instead of a CLA. By signing off a commit, you certify that you wrote it or otherwise have the right to submit it under the licence of the files you change: Apache-2.0 for the plugin SDK in `packages/sdk`, AGPL-3.0-or-later for everything else.
 
 To sign off, add a `Signed-off-by` trailer to **every** commit:
 
@@ -35,6 +35,8 @@ The check runs on pull requests only. Sign-offs reach `main` because the reposit
   # SPDX-FileCopyrightText: 2026 The Boardtape contributors
   # SPDX-License-Identifier: AGPL-3.0-or-later
   ```
+
+  Files in `packages/sdk`, the plugin SDK, use `Apache-2.0` as their licence identifier instead (ADR-0014); CI rejects an AGPL header there.
 
 - **Synthetic test data only.** Don't commit real artist names, set titles, YouTube IDs or media. CI never contacts YouTube or 1001tracklists, and tests must not either.
 - **Plugin compatibility.** Plugins are loaded into the Boardtape process, so third-party plugins must use an AGPL-compatible licence.

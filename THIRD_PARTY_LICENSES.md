@@ -5,7 +5,7 @@ Boardtape depends on, and the container image bundles, third-party software unde
 - Python packages: their `*.dist-info/` directories in `/opt/boardtape/venv/`;
 - Python itself: `/usr/local/lib/python3.12/LICENSE.txt`;
 - Debian packages (tini, libpq5 and the libraries it uses, and the base system): `/usr/share/doc/<package>/copyright`;
-- FFmpeg, Deno and the bgutil plugin (whose wheel carries no licence file): `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/` and `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
+- FFmpeg, Deno and the bgutil plugin (whose wheel carries no licence file): `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/` and `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. Boardtape is AGPL-3.0-or-later except its plugin SDK, `boardtape-sdk`, which is Apache-2.0; its `LICENSE` and `NOTICE` are in its own `*.dist-info/`. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
 
 ## Bundled in the container image
 

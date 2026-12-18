@@ -36,10 +36,11 @@ for a job that belongs to no library (``job_resource``), so that in Phase 2
 a library role can reach its library's jobs and never the instance's.
 
 **The backend.** The routes act through the app's ``JobBackend``
-(``job_backend``): ``app.state.job_backend`` when ``serve`` has made one
+(``job_backend``): ``app.state.job_backend`` when the lifespan has made one
 (work package 3.6), otherwise one made here on first use, which publishes
 its changes to the app's event bus. After a retry, the app's worker
-(``app.state.job_worker``), if there is one, is told to look for work.
+(``app.state.worker``), if there is one, is told to look for work. Once 3.6
+is on ``main``, ``boardtape.api.job_deps.JobBackendDep`` replaces both.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
@@ -149,7 +150,7 @@ def job_backend(request: Request) -> JobBackend:
 
 def notify_worker(request: Request) -> None:
     """Tell the app's worker, if it has one, that a job was just queued."""
-    worker = getattr(request.app.state, "job_worker", None)
+    worker = getattr(request.app.state, "worker", None)
     if worker is not None:
         worker.notify()
 

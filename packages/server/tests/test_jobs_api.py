@@ -144,7 +144,7 @@ def app(
     )
     app.state.engine = engine
     app.state.actor_sources = (source,)
-    app.state.job_worker = worker
+    app.state.worker = worker
     return app
 
 
@@ -567,7 +567,7 @@ def test_without_a_backend_one_is_made_once(app: FastAPI):
 async def test_a_retry_without_a_worker_still_queues(
     app: FastAPI, client: httpx.AsyncClient, engine: AsyncEngine
 ):
-    del app.state.job_worker
+    del app.state.worker
     job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
     r = await client.post(f"/api/v1/jobs/{job_id}/retry")
     assert r.json()["status"] == "queued"

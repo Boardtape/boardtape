@@ -128,7 +128,8 @@ SIGN_IN: Final = "account.sign_in"
 SIGN_IN_FAILED: Final = "account.sign_in_failed"
 #: A password reset from the command line (CLI-5, work package 2.5).
 PASSWORD_RESET: Final = "account.reset_password"
-#: An administrator was created, by the setup wizard or ``boardtape create-admin``.
+#: An administrator was created: by the setup wizard, ``boardtape create-admin``, or a Home
+#: Assistant administrator's first visit through Ingress (``details["via"]`` is ``home_assistant``).
 ADMIN_CREATE: Final = "users.create_admin"
 
 #: ``record`` refuses a ``details`` key that contains any of these (case-insensitive).

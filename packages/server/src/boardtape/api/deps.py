@@ -37,9 +37,9 @@ API key that does not exist, say) may raise ``NotSignedIn`` itself to stop
 the search. ``get_db`` leaves committing to the route, so a source that writes
 (a session's or a key's last use) commits its own change: it runs before the
 route has changed anything. The session source
-(``auth.sessions.session_actor``, work package 2.1) is the first, then the
-API key source (``auth.keys.api_key_actor``, 2.4); Home Assistant's (2.10)
-adds one line to ``actor_sources``.
+(``auth.sessions.session_actor``, work package 2.1) and the API key source
+(``auth.keys.api_key_actor``, 2.4) come after Home Assistant's
+(``auth.home_assistant.home_assistant_actor``, 2.10, app mode only).
 """
 
 # No ``from __future__ import annotations``: FastAPI reads the signature of the
@@ -54,6 +54,7 @@ from fastapi.dependencies.models import Dependant
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.authorize import INSTANCE, Action, Actor, InLibrary, Instance, Resource, authorize
+from ..auth.home_assistant import home_assistant_actor
 from ..auth.keys import api_key_actor
 from ..auth.sessions import session_actor
 from ..config import Settings
@@ -93,11 +94,17 @@ class ActorSource(Protocol):
 def actor_sources(settings: Settings) -> tuple[ActorSource, ...]:
     """The actor sources, in the order they are tried. ``create_app`` keeps them in app state.
 
-    The session cookie (2.1), then an API key (2.4). Home Assistant's (2.10)
-    is added here when it exists.
+    In app mode (``home_assistant.enabled``), Home Assistant's identity on an
+    Ingress request comes first (2.10). On an Ingress request it always
+    answers, with an actor or a refusal, so no source after it is asked: an
+    Ingress request is authenticated by its Home Assistant identity only
+    (ADR-0023 decision 13). On every other request it gives None. Then the
+    session cookie (2.1), then an API key (2.4).
     """
-    del settings  # 2.10 adds Home Assistant's source only when home_assistant.enabled
-    return (session_actor, api_key_actor)
+    home_assistant: tuple[ActorSource, ...] = (
+        (home_assistant_actor,) if settings.home_assistant.enabled else ()
+    )
+    return (*home_assistant, session_actor, api_key_actor)
 
 
 async def resolve_actor(request: Request, db: AsyncSession) -> Actor | None:

@@ -33,6 +33,7 @@ from .guards import (
     BodyLimit,
     CSRFGuard,
     HeadFallback,
+    HomeAssistantAdminGuard,
     HostGuard,
     allowed_host_names,
 )
@@ -127,7 +128,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #                              the prefix applied (see _App)
     #   SecurityHeadersMiddleware  every response, 500s included (see _App)
     #   ServerErrorMiddleware      Starlette's; answers via errors.internal_error
-    #   HostGuard                  unknown Host -> 400, before anything else runs
+    #   HostGuard                  unknown Host -> 400, before anything else runs;
+    #                              through Ingress, any single well-formed Host
+    #   HomeAssistantAdminGuard    Ingress from a non-administrator -> 403
+    #                              (app mode only; ADR-0023 decision 14)
     #   CORSMiddleware             outside the guards below, so the configured
     #                              web client can read their errors
     #   CSRFGuard                  cross-site writes -> 403, form body types -> 415
@@ -149,6 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
         )
+    if settings.home_assistant.enabled:
+        app.add_middleware(HomeAssistantAdminGuard)
     # Raises SettingsError for a base_url or allowed_hosts name IDNA refuses.
     app.add_middleware(HostGuard, names=allowed_host_names(server.base_url, server.allowed_hosts))
 

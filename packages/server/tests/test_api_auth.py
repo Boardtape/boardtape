@@ -607,6 +607,7 @@ INGRESS_HEADERS = {
     "X-Remote-User-Id": "0123456789abcdef0123456789abcdef",
     "X-Remote-User-Name": "synthetic-ha-admin",
     "X-Remote-User-Display-Name": "Synthetic Admin",
+    "X-Remote-User-Groups": "system-admin",
     "X-Hass-Source": "core.ingress",
 }
 
@@ -625,15 +626,16 @@ def test_signing_in_through_ingress_has_a_coded_answer(tmp_path: Path):
 
 
 def test_a_key_is_ignored_through_ingress(tmp_path: Path):
+    """Decision 13: an Ingress request is its Home Assistant user, whatever key it carries."""
     app = home_assistant_app(tmp_path)
     with TestClient(app, base_url="http://localhost") as c:
         r = c.post("/api/v1/auth/sign-in", json={"username": USERNAME, "password": PASSWORD})
         assert r.status_code == 204
         key = new_key(c)["key"]
     with TestClient(app, base_url="http://localhost", client=(SUPERVISOR_ADDRESS, 50000)) as c:
-        r = c.get("/api/v1/audit-log", headers={**INGRESS_HEADERS, **bearer(key)})
-    assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")
-    assert r.json()["message"] == "Sign in to do this."
+        r = c.get("/api/v1/auth/session", headers={**INGRESS_HEADERS, **bearer(key)})
+    assert r.status_code == 200, r.text
+    assert (r.json()["username"], r.json()["via"]) == (None, "home_assistant")
 
 
 @pytest.fixture

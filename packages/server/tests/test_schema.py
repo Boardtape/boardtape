@@ -3,8 +3,8 @@
 
 """Schema 0001: the tables, the scoping rules and the constraints, as migrated.
 
-Every test runs against a database that migration 0001 created (not
-``metadata.create_all``), on SQLite and, with ``BOARDTAPE_TEST_DATABASE_URL``,
+Every test runs against a database that the migrations created, up to head
+(not ``metadata.create_all``), on SQLite and, with ``BOARDTAPE_TEST_DATABASE_URL``,
 on PostgreSQL. All data is synthetic.
 """
 
@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -39,6 +40,8 @@ from boardtape.db.models import (
     User,
 )
 from boardtape.errors import BoardtapeError, error_fields
+
+HEAD = ScriptDirectory.from_config(migrate.alembic_config()).get_current_head()
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 
@@ -81,7 +84,7 @@ def _backends() -> list[Any]:
 
 @pytest.fixture(params=_backends())
 async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[AsyncEngine]:
-    """An app engine (foreign keys on) on a database that migration 0001 created."""
+    """An app engine (foreign keys on) on a database the migrations created, up to head."""
     if request.param == "sqlite":
         url = f"sqlite+aiosqlite:///{tmp_path / 'boardtape.db'}"
     else:
@@ -89,7 +92,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=url))
     if request.param == "postgres":
         await migrate.reset_async(url)
-    assert await migrate.upgrade_async(settings.database_url) == "0001"
+    assert await migrate.upgrade_async(settings.database_url) == HEAD
     eng = create_engine(settings.database_url)
     try:
         yield eng
@@ -199,11 +202,13 @@ def test_constraint_and_index_names_fit_postgres():
             assert item.name and len(str(item.name)) <= MAX_IDENTIFIER, item.name
 
 
-def test_the_migration_imports_nothing_from_boardtape():
+def test_the_migrations_import_nothing_from_boardtape():
     """Migrations must not import the application (docs/database.md)."""
-    (revision,) = Path(migrate.SCRIPT_LOCATION, "versions").glob("0001_*.py")
-    source = revision.read_text(encoding="utf-8")
-    assert "import boardtape" not in source and "from boardtape" not in source
+    revisions = sorted(Path(migrate.SCRIPT_LOCATION, "versions").glob("[0-9][0-9][0-9][0-9]_*.py"))
+    assert len(revisions) >= 2
+    for revision in revisions:
+        source = revision.read_text(encoding="utf-8")
+        assert "import boardtape" not in source and "from boardtape" not in source, revision
 
 
 def test_known_values_are_open_strings():

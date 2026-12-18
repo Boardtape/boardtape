@@ -133,7 +133,7 @@ Work ([ADR-0002](adr/0002-job-backend-and-sqlite.md)):
 
 | Table | One row is | Notes |
 |---|---|---|
-| `jobs` | a unit of background work | Kind, status, priority, attempts, `run_after`, `dedupe_key`, `depends_on_id`, progress, heartbeat, the lease (`lease_owner`, `lease_expires_at`) and `error`, which holds `code`, `message`, `hint` and `retryable`. `performance_id` and `subscription_id` say what it is about (ACT-1). |
+| `jobs` | a unit of background work | Kind, status, priority, attempts, `run_after`, `dedupe_key`, `depends_on_id`, progress, heartbeat, the lease (`lease_owner`, which holds the lease's token, and `lease_expires_at`) and `error`, which holds `code`, `message`, `hint` and `retryable`. `performance_id` and `subscription_id` say what it is about (ACT-1). `finished_at` is empty exactly while the job is queued, running or cancelling, and at most one such job has a given `dedupe_key` (revision `0002`); a finished job keeps its key. |
 | `job_logs` | a line of a job's log | Redacted before it is written; a warning has its code and hint (ACT-3). Deleted with its job. |
 | `schedules` | a recurring run | A cron expression and its zone, whether it is paused, and its next and last run: a subscription's discovery (SUB-1), or a library's check (REC-9). |
 

@@ -20,6 +20,7 @@ import typer
 from typer.core import TyperCommand
 
 from .. import __version__
+from ..private_files import make_private_dir
 
 if TYPE_CHECKING:
     import asyncio
@@ -110,7 +111,7 @@ def _check_writable_dir(path: Path, what: str) -> None:
     read-only bind mount, root squash, SELinux labels and ACLs all show up.
     """
     try:
-        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(path)
     except FileExistsError:
         _fail(f"{what} {path} is not a directory")
     except OSError as exc:
@@ -375,6 +376,7 @@ def serve(
     # Before the server starts: a server that runs but can't write is reported
     # healthy while every write fails.
     _check_writable_dir(settings.data_dir, "data directory")
+    _check_writable_dir(settings.work_dir, "work directory")
     _check_sqlite_dir(settings)
     _prepare_database(settings, display_url(settings.database_url))
     run_server(application, server_options(settings, host, port))

@@ -5,7 +5,7 @@
 # and scheduler join it in Phase 1) plus the optional bgutil PO-token sidecar
 # for YouTube.
 #
-#   cp .env.example .env                      # then edit (BOARDTAPE_VERSION, ...)
+#   cp .env.example .env                      # then edit (BT_VERSION, ...)
 #   mkdir -p data library                     # must exist before the first up,
 #   sudo chown 1000:1000 data library         # owned by PUID:PGID (see below)
 #   docker compose up -d                      # without YouTube
@@ -16,8 +16,8 @@
 # name).
 #
 # The port is published on 127.0.0.1 only. To reach Boardtape from other
-# machines, set BOARDTAPE_BIND=0.0.0.0 (or one interface's address) in .env
-# and tell the server the name it is reached by: BOARDTAPE_BASE_URL, or
+# machines, set BT_BIND=0.0.0.0 (or one interface's address) in .env
+# and tell the server the name it is reached by: BT_BASE_URL, or
 # server.allowed_hosts in the config file. It refuses requests for any other
 # Host (DNS rebinding); loopback names and IP literals always work.
 #
@@ -27,16 +27,20 @@
 #
 # /tmp, /data and /library are three separate mounts. Library writes are staged
 # inside /library itself, so nothing is ever renamed across them (ADR-0001).
+# Downloads will work in /data/work (work_dir), on disk: /tmp is a small tmpfs.
+#
+# The BT_* variables come from .env and are for Compose only; the server
+# never reads them (ADR-0019). Up to 0.1.0a1 they were called BOARDTAPE_*.
 
 name: boardtape
 
 services:
   boardtape:
     # :latest is the highest stable release and exists only after the first
-    # one; pin a version (BOARDTAPE_VERSION in .env, e.g. 0.1.0a1) to stay put.
+    # one; pin a version (BT_VERSION in .env, e.g. 0.1.0a1) to stay put.
     # No build: section here: a failed pull must not quietly build a local
     # image under the official name (compose.build.yaml does that on purpose).
-    image: ghcr.io/boardtape/boardtape:${BOARDTAPE_VERSION:-latest}
+    image: ghcr.io/boardtape/boardtape:${BT_VERSION:-latest}
     pull_policy: missing
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -44,14 +48,14 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     ports:
-      - "${BOARDTAPE_BIND:-127.0.0.1}:${BOARDTAPE_PORT:-8000}:8000"
+      - "${BT_BIND:-127.0.0.1}:${BT_PORT:-8000}:8000"
     environment:
       TZ: ${TZ:-UTC}
-      BOARDTAPE__SERVER__BASE_URL: ${BOARDTAPE_BASE_URL:-}
-      BOARDTAPE__SERVER__ALLOWED_HOSTS: ${BOARDTAPE_ALLOWED_HOSTS:-[]}
+      BOARDTAPE__SERVER__BASE_URL: ${BT_BASE_URL:-}
+      BOARDTAPE__SERVER__ALLOWED_HOSTS: ${BT_ALLOWED_HOSTS:-[]}
     volumes:
-      - ${BOARDTAPE_DATA:-./data}:/data
-      - ${BOARDTAPE_LIBRARY:-./library}:/library
+      - ${BT_DATA:-./data}:/data
+      - ${BT_LIBRARY:-./library}:/library
     # Scratch space only (chapter metadata files and the like), in memory.
     tmpfs:
       - /tmp:rw,size=256m,noexec,nosuid,nodev

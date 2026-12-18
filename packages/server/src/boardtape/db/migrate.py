@@ -56,7 +56,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import sqlite3
 import sys
@@ -77,6 +76,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from ..config import Settings, get_settings
 from ..errors import BoardtapeError
+from ..private_files import create_private_file
 from .engine import create_engine, ensure_sqlite_parent_dir, immediate
 
 INI = Path(__file__).with_name("alembic.ini")
@@ -402,14 +402,15 @@ def backup_sqlite(database: Path, *, keep: int = KEEP_BACKUPS) -> Path:
     ``VACUUM INTO`` writes a consistent single-file snapshot, the ``-wal`` file's
     changes included, in rollback-journal mode, so the backup is one file a
     person can put back in place. The file is created ``0600`` first, like the
-    database itself: it holds password hashes and secrets. A failed backup is
+    database itself (``boardtape.private_files``, SEC-9): it holds password
+    hashes and secrets. A failed backup is
     removed and raised (``sqlite3.Error`` or ``OSError``); older backups are
     pruned only after the new one is complete.
     """
     if keep < 1:
         raise ValueError("keep at least the new backup")
     backup = database.with_name(backup_name(database, datetime.now(UTC)))
-    os.close(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    create_private_file(backup)  # VACUUM INTO keeps the empty file's mode
     try:
         source = sqlite3.connect(database)
         try:

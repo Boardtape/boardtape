@@ -13,9 +13,12 @@
 
    Other ``BOARDTAPE_*`` names (one underscore) are errors at startup, apart
    from the few read directly (``KNOWN_ENV``): ``BOARDTAPE_SERVER__PORT`` or
-   ``BOARDTAPE_BASE_URL`` in a container would otherwise do nothing. The compose
-   file's ``BOARDTAPE_VERSION``/``PORT``/``BIND``/``BASE_URL``/``DATA``/``LIBRARY`` are
-   interpolation variables for compose itself and never reach the container.
+   ``BOARDTAPE_FFMPEG`` in a container would otherwise do nothing. A name that
+   was renamed (``RENAMED_ENV``) says what it is called now.
+
+   The compose file's interpolation variables (``BT_VERSION``, ``BT_PORT`` ...)
+   take ``COMPOSE_ENV_PREFIX``, which the server never reads (ADR-0019): they
+   are for compose itself, and passed into a container they are ignored.
 2. Docker secrets: one file per setting in ``/run/secrets`` (override the
    directory with ``BOARDTAPE_SECRETS_DIR``), named like the environment
    variable without its prefix: ``database__url`` sets ``database.url``.
@@ -30,9 +33,9 @@
    empty (or whitespace-only) secret is an error, unlike an empty environment
    variable: a secret file is deliberate, and an empty ``database__url`` or
    ``data_dir`` would silently mean the SQLite default or the working
-   directory. An empty ``data_dir`` is an error from every source
-   (``data_dir: ""`` in YAML, ``Settings(data_dir="")``); write ``.`` to mean
-   the working directory.
+   directory. An empty ``data_dir`` or ``work_dir`` is an error from every
+   source (``data_dir: ""`` in YAML, ``Settings(data_dir="")``); write ``.`` to
+   mean the working directory.
 3. ``config.yaml`` in the working directory, or the file named by
    ``BOARDTAPE_CONFIG``. The default file may be absent; a file named
    explicitly must exist. Either way, a path that exists but is not a regular
@@ -98,8 +101,6 @@ KNOWN_ENV = frozenset(
     {
         CONFIG_ENV,
         SECRETS_ENV,
-        "BOARDTAPE_FFMPEG",  # media.probe
-        "BOARDTAPE_FFPROBE",  # media.probe
         "BOARDTAPE_TEST_DATABASE_URL",  # the test suite's Postgres
         "BOARDTAPE_REQUIRE_WEB_DIST",  # the test suite: fail, not skip, without a UI build
     }
@@ -307,6 +308,20 @@ class HomeAssistantSettings(_Section):
     enabled: bool = False
 
 
+class ToolsSettings(_Section):
+    #: The programs Boardtape's media code runs: a name looked up on ``PATH``, or
+    #: a path to the program. The image has both in ``/usr/local/bin``.
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+
+    @field_validator("ffmpeg", "ffprobe")
+    @classmethod
+    def _non_empty_program(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must name a program on PATH or give its path")
+        return value
+
+
 def config_file() -> Path:
     """The YAML file to read.
 
@@ -439,25 +454,30 @@ class _SecretsSource(NestedSecretsSettingsSource):
         return secrets
 
 
-#: Interpolation variables of deploy/compose/compose.yaml: compose reads them
-#: from .env and they must never be passed into the container.
-COMPOSE_ENV = frozenset(
-    {
-        "BOARDTAPE_VERSION",
-        "BOARDTAPE_PORT",
-        "BOARDTAPE_BASE_URL",
-        "BOARDTAPE_DATA",
-        "BOARDTAPE_LIBRARY",
-        "BOARDTAPE_BIND",
-        "BOARDTAPE_ALLOWED_HOSTS",
-    }
-)
+#: The prefix of deploy/compose/compose.yaml's interpolation variables, which
+#: compose reads from .env. The server never reads a name with it (ADR-0019).
+COMPOSE_ENV_PREFIX = "BT_"
+#: Names that 0.1.0a1 read, and what they are called now (ADR-0019).
+RENAMED_ENV = {
+    "BOARDTAPE_FFMPEG": f"{ENV_PREFIX}TOOLS__FFMPEG",
+    "BOARDTAPE_FFPROBE": f"{ENV_PREFIX}TOOLS__FFPROBE",
+    **{
+        f"BOARDTAPE_{name}": f"{COMPOSE_ENV_PREFIX}{name}"
+        for name in ("VERSION", "BIND", "PORT", "BASE_URL", "ALLOWED_HOSTS", "DATA", "LIBRARY")
+    },
+}
 
 
 def _env_hint(name: str) -> str:
-    """What a mistyped ``BOARDTAPE_*`` name probably meant."""
-    if name.upper() in COMPOSE_ENV:
-        return "a docker compose variable: keep it in .env, out of the container environment"
+    """What a mistyped or renamed ``BOARDTAPE_*`` name probably meant."""
+    renamed = RENAMED_ENV.get(name.upper())
+    if renamed is not None and renamed.startswith(COMPOSE_ENV_PREFIX):
+        return (
+            f"renamed to {renamed}, a docker compose variable: "
+            "keep it in .env, out of the container environment"
+        )
+    if renamed is not None:
+        return f"renamed to {renamed}"
     rest = name[len("BOARDTAPE_") :].lstrip("_").lower()
     for setting in sorted(_setting_names()):
         if rest in (setting, setting.replace("__", "_"), setting.rsplit("__", 1)[-1]):
@@ -506,15 +526,21 @@ class Settings(BaseSettings):
     )
 
     data_dir: Path = Path("data")
+    #: Where jobs work: scratch space for downloads, on disk rather than in
+    #: memory, so a download needs free disk space, not free memory (ADR-0016,
+    #: PERF-5). Not the process's working directory. Defaults to ``work`` in
+    #: ``data_dir`` (filled in by ``_default_work_dir``); ``serve`` creates it ``0700``.
+    work_dir: Path = Path("data/work")
     database: DatabaseSettings = DatabaseSettings()
     server: ServerSettings = ServerSettings()
     cors: CorsSettings = CorsSettings()
     web: WebSettings = WebSettings()
     home_assistant: HomeAssistantSettings = HomeAssistantSettings()
+    tools: ToolsSettings = ToolsSettings()
 
-    @field_validator("data_dir", mode="before")
+    @field_validator("data_dir", "work_dir", mode="before")
     @classmethod
-    def _non_empty_data_dir(cls, value: object) -> object:
+    def _non_empty_dir(cls, value: object) -> object:
         # Path("") is ".": the database would land in whatever the working
         # directory is. Same rule as an empty secret; "." is still allowed.
         if isinstance(value, str) and not value.strip():
@@ -527,6 +553,14 @@ class Settings(BaseSettings):
             # Quoted: make_url() percent-decodes the path, and "?" or "#" would end it.
             path = quote((self.data_dir / "boardtape.db").as_posix(), safe="/")
             self.database = self.database.model_copy(update={"url": f"sqlite+aiosqlite:///{path}"})
+        return self
+
+    @model_validator(mode="after")
+    def _default_work_dir(self) -> Settings:
+        # Every source's values reach __init__, so a work_dir set anywhere is in
+        # model_fields_set; otherwise it follows data_dir.
+        if "work_dir" not in self.model_fields_set:
+            self.work_dir = self.data_dir / "work"
         return self
 
     @model_validator(mode="after")

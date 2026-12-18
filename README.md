@@ -121,7 +121,7 @@ Phase 0 images only serve the health check and the placeholder UI, but the deplo
 
 ```bash
 cd deploy/compose
-cp .env.example .env                    # pins BOARDTAPE_VERSION; set PUID/PGID
+cp .env.example .env                    # pins BT_VERSION; set PUID/PGID
 mkdir -p data library                   # create both bind mounts first ...
 sudo chown 1000:1000 data library       # ... owned by your PUID:PGID from .env
 docker compose up -d
@@ -130,15 +130,15 @@ docker compose exec boardtape boardtape migrate   # create the database
 
 Then open `http://127.0.0.1:8000/` on the same machine.
 
-- **Version.** `.env.example` pins `BOARDTAPE_VERSION=0.1.0a1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
+- **Version.** `.env.example` pins `BT_VERSION=0.1.0a1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
 - **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. If you run the image without Compose, mount both yourself (`-v`). The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete.
-- **Port.** Compose publishes the port on `127.0.0.1` only (`BOARDTAPE_BIND` in `.env`), so other machines can't reach it.
+- **Port.** Compose publishes the port on `127.0.0.1` only (`BT_BIND` in `.env`), so other machines can't reach it.
 - **Building locally.** `docker compose -f compose.yaml -f compose.build.yaml up -d --build` builds the image from this checkout and tags it `boardtape:dev`.
 
-**Reaching it from another machine.** Set `BOARDTAPE_BIND=0.0.0.0` in `.env`. Then tell Boardtape the name you use for it, because it refuses requests for any host name it doesn't know (see [Host names](#host-names)):
+**Reaching it from another machine.** Set `BT_BIND=0.0.0.0` in `.env`. Then tell Boardtape the name you use for it, because it refuses requests for any host name it doesn't know (see [Host names](#host-names)):
 
 - by IP address (`http://192.168.1.20:8000`): nothing else to do, IP addresses are always accepted;
-- by name (`http://nas.local:8000`): set `BOARDTAPE_BASE_URL=http://nas.local:8000` in `.env`, or list the names in `BOARDTAPE_ALLOWED_HOSTS=["nas.local"]`.
+- by name (`http://nas.local:8000`): set `BT_BASE_URL=http://nas.local:8000` in `.env`, or list the names in `BT_ALLOWED_HOSTS=["nas.local"]`.
 
 There are no accounts or logins yet: anyone who can reach the port can use the instance. Keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
 
@@ -159,9 +159,10 @@ Back up before every upgrade, and read [Upgrades and backups](docs/database.md) 
 Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. Day-to-day settings (subscriptions, plugins, templates) will live in the database and be edited in the UI.
 
 - **`config.yaml`** is read from the working directory: `/data/config.yaml` in the container. Point `BOARDTAPE_CONFIG` at another file; a file named that way must exist. It must be a regular UTF-8 file of at most 1 MiB. Unknown keys are errors, so a typo like `databse:` stops startup instead of being ignored.
-- **Environment variables** use `BOARDTAPE__SECTION__KEY`: `BOARDTAPE__DATABASE__URL` sets `database.url`, and `BOARDTAPE__DATA_DIR` sets `data_dir`. A list takes JSON: `BOARDTAPE__SERVER__ALLOWED_HOSTS='["nas.local"]'`. Empty values count as unset. The image sets `BOARDTAPE__DATA_DIR=/data`, `BOARDTAPE__SERVER__HOST=0.0.0.0` and `BOARDTAPE__SERVER__PORT=8000`, and these override `config.yaml`; publish a different host port rather than changing `server.port`. Besides `BOARDTAPE_CONFIG`, `BOARDTAPE_SECRETS_DIR` and the [FFmpeg overrides](#ffmpeg) below, two variables that only the test suite reads use a single underscore. Any other `BOARDTAPE_*` variable with a single underscore is a startup error, so a mistyped `BOARDTAPE_SERVER__PORT` isn't silently ignored. The Compose variables in `.env` (`BOARDTAPE_VERSION`, `BOARDTAPE_BIND`, `BOARDTAPE_PORT`, `BOARDTAPE_BASE_URL`, `BOARDTAPE_ALLOWED_HOSTS`, `BOARDTAPE_DATA`, `BOARDTAPE_LIBRARY`) are for Compose only: passed into the container, they're an error too, and the message says so.
+- **Environment variables** use `BOARDTAPE__SECTION__KEY`: `BOARDTAPE__DATABASE__URL` sets `database.url`, and `BOARDTAPE__DATA_DIR` sets `data_dir`. A list takes JSON: `BOARDTAPE__SERVER__ALLOWED_HOSTS='["nas.local"]'`. Empty values count as unset. The image sets `BOARDTAPE__DATA_DIR=/data`, `BOARDTAPE__SERVER__HOST=0.0.0.0` and `BOARDTAPE__SERVER__PORT=8000`, and these override `config.yaml`; publish a different host port rather than changing `server.port`. Besides `BOARDTAPE_CONFIG` and `BOARDTAPE_SECRETS_DIR`, two variables that only the test suite reads use a single underscore. Any other `BOARDTAPE_*` variable with a single underscore is a startup error, so a mistyped `BOARDTAPE_SERVER__PORT` isn't silently ignored; for a name that 0.1.0a1 read, the message gives its new name. The Compose variables in `.env` (`BT_VERSION`, `BT_BIND`, `BT_PORT`, `BT_BASE_URL`, `BT_ALLOWED_HOSTS`, `BT_DATA`, `BT_LIBRARY`) are for Compose only, and the server never reads a `BT_*` name. Up to 0.1.0a1 they were called `BOARDTAPE_VERSION`, `BOARDTAPE_BIND` and so on: Compose ignores the old names, so rename them in an older `.env`.
 - **Docker secrets** are files in `/run/secrets` named like the variable without its prefix, in any case: a secret named `database__url` sets `database.url`. Only files named after a setting are read, so the directory can be shared with other services' secrets. Such a file must be a readable regular file of at most 64 KiB, and must not be empty (or whitespace-only); anything else is a startup error. `BOARDTAPE_SECRETS_DIR` points at another directory, which must then exist.
-- **Data directory:** `data_dir` (`/data` in the container) must be writable. Boardtape creates it with mode `0700` if it's missing, and a new SQLite database with mode `0600`; it doesn't change the mode of directories that already exist. If the data or database directory can't be created or written, `serve` stops with a one-line error that names the `uid:gid` to `chown` it to.
+- **Data directory:** `data_dir` (`/data` in the container) must be writable. Boardtape creates it with mode `0700` if it's missing, and a new SQLite database with mode `0600`, readable by the Boardtape user only; SQLite gives the database's `-wal` and `-shm` files the same mode. It doesn't change the mode of files and directories that already exist. If the data or database directory can't be created or written, `serve` stops with a one-line error that names the `uid:gid` to `chown` it to.
+- **`work_dir`** is the jobs' work directory: scratch space for downloads, on disk, so a download needs free disk space rather than memory. It defaults to `work` in `data_dir` (`/data/work` in the container), and `serve` creates it with mode `0700` and checks that it can write there, as for `data_dir`. Nothing runs a job yet: downloads arrive in Phase 1. It is not the process's working directory, which is where `config.yaml` is read from.
 - **`server.base_url`** is the instance's public URL, an absolute `http(s)` URL. Its host is always accepted (see [Host names](#host-names)). Phase 1 will build bookmarklet links and webhook URLs from it.
 - **`server.allowed_hosts`** lists more host names to accept: plain names or IP addresses, without scheme or port (`["nas.local"]`). From an environment variable or a secret, a JSON list or a comma-separated list both work.
 - **`server.forwarded_allow_ips`** lists the reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers Boardtape believes: a comma-separated list of IP addresses and networks (`127.0.0.1,10.0.0.0/8`), or `*` for any sender. For a request from one of them, the client's address comes from `X-Forwarded-For` and the scheme from `X-Forwarded-Proto`. Unset, the default, both headers are ignored. List only your proxy: anyone on the list can claim to be any client.
@@ -173,7 +174,7 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 
 ### FFmpeg
 
-Boardtape's media code runs `ffmpeg` and `ffprobe`, found on `PATH`; the image has both in `/usr/local/bin`. To use other copies, set `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE` to their names or full paths. If one can't be found or started, the error names the variable to set. The server doesn't run either yet: they arrive with the renditions in Phase 1.
+Boardtape's media code runs `ffmpeg` and `ffprobe`, found on `PATH`; the image has both in `/usr/local/bin`. To use other copies, set `tools.ffmpeg` and `tools.ffprobe` to their names or full paths (`BOARDTAPE__TOOLS__FFMPEG` and `BOARDTAPE__TOOLS__FFPROBE` in the environment). Up to 0.1.0a1 these were `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`; the old names are now a startup error that gives the new ones. If a tool can't be found or started, the error names the setting. The server doesn't run either yet: they arrive with the renditions in Phase 1.
 
 ### Host names
 

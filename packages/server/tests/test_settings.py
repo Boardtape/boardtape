@@ -78,7 +78,7 @@ def test_explicit_database_url(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_empty_env_does_not_blank_yaml(config, monkeypatch: pytest.MonkeyPatch):
-    # compose: BOARDTAPE__SERVER__BASE_URL: ${BOARDTAPE_BASE_URL:-}
+    # compose: BOARDTAPE__SERVER__BASE_URL: ${BT_BASE_URL:-}
     config("server:\n  base_url: https://bt.example.invalid\n")
     monkeypatch.setenv("BOARDTAPE__SERVER__BASE_URL", "")
     assert Settings().server.base_url == "https://bt.example.invalid"
@@ -456,12 +456,16 @@ def test_secret_with_a_value_still_strips_the_newline(secrets: Path):
 @pytest.mark.parametrize(
     ("name", "hint"),
     [
-        ("BOARDTAPE_BASE_URL", "docker compose variable"),
-        ("BOARDTAPE_PORT", "docker compose variable"),
-        ("BOARDTAPE_BIND", "docker compose variable"),
-        ("BOARDTAPE_VERSION", "docker compose variable"),
-        ("BOARDTAPE_DATA", "docker compose variable"),
-        ("BOARDTAPE_LIBRARY", "docker compose variable"),
+        ("BOARDTAPE_BASE_URL", "renamed to BT_BASE_URL, a docker compose variable"),
+        ("BOARDTAPE_PORT", "renamed to BT_PORT, a docker compose variable"),
+        ("BOARDTAPE_BIND", "renamed to BT_BIND, a docker compose variable"),
+        ("BOARDTAPE_VERSION", "renamed to BT_VERSION, a docker compose variable"),
+        ("BOARDTAPE_DATA", "renamed to BT_DATA, a docker compose variable"),
+        ("BOARDTAPE_LIBRARY", "renamed to BT_LIBRARY, a docker compose variable"),
+        ("BOARDTAPE_ALLOWED_HOSTS", "renamed to BT_ALLOWED_HOSTS, a docker compose variable"),
+        ("BOARDTAPE_FFMPEG", "renamed to BOARDTAPE__TOOLS__FFMPEG"),
+        ("BOARDTAPE_FFPROBE", "renamed to BOARDTAPE__TOOLS__FFPROBE"),
+        ("BOARDTAPE_WORK_DIR", "did you mean BOARDTAPE__WORK_DIR"),
         ("BOARDTAPE_SERVER__BASE_URL", "did you mean BOARDTAPE__SERVER__BASE_URL"),
         ("BOARDTAPE_DATABASE_URL", "did you mean BOARDTAPE__DATABASE__URL"),
         ("BOARDTAPE_DATA_DIR", "did you mean BOARDTAPE__DATA_DIR"),
@@ -505,12 +509,12 @@ def test_known_env_matches_what_the_code_reads():
         for path in [*root.glob("*/src/**/*.py"), *root.glob("*/tests/**/*.py")]
         for name in pattern.findall(path.read_text(encoding="utf-8"))
     }
-    expected = {"BOARDTAPE_CONFIG", "BOARDTAPE_SECRETS_DIR", "BOARDTAPE_FFMPEG"}
+    expected = {"BOARDTAPE_CONFIG", "BOARDTAPE_SECRETS_DIR", "BOARDTAPE_TEST_DATABASE_URL"}
     assert expected <= found  # the scan sees real reads
-    assert {"BOARDTAPE_FFPROBE", "BOARDTAPE_TEST_DATABASE_URL"} <= found
     # Test-only names that exist to exercise the error itself are not reads.
-    # (compose's own variables, listed to give a hint, are not reads either.)
-    deliberate = settings_module.COMPOSE_ENV | {
+    # (Renamed names, listed to give a hint, are not reads either.)
+    deliberate = settings_module.RENAMED_ENV.keys() | {
+        "BOARDTAPE_WORK_DIR",
         "BOARDTAPE_SERVER__BASE_URL",
         "BOARDTAPE_DATABASE_URL",
         "BOARDTAPE_DATA_DIR",
@@ -521,15 +525,12 @@ def test_known_env_matches_what_the_code_reads():
 
 
 def test_compose_interpolation_vars_are_not_passed_to_the_container():
-    """compose.yaml may use BOARDTAPE_* only in ${...}, never as a container variable."""
-    compose = Path(__file__).resolve().parents[3] / "deploy" / "compose" / "compose.yaml"
-    if not compose.is_file():
-        pytest.skip("deploy/compose not in this checkout")
-    text = compose.read_text(encoding="utf-8")
+    """compose.yaml uses BT_* only in ${...}, never as a container variable."""
+    text = _deploy_file("compose.yaml")
     assert "env_file" not in text
-    used = set(re.findall(r"\$\{(BOARDTAPE_(?!_)[A-Z0-9_]+)", text))
-    assert used and used <= settings_module.COMPOSE_ENV
-    keys = re.findall(r"^\s+-?\s*(BOARDTAPE_(?!_)[A-Z0-9_]*)\s*[:=]", text, re.MULTILINE)
+    used = set(re.findall(r"\$\{(BT_[A-Z0-9_]+)", text))
+    assert used and used <= set(settings_module.RENAMED_ENV.values())
+    keys = re.findall(r"^\s+-?\s*((?:BOARDTAPE_(?!_)|BT_)[A-Z0-9_]*)\s*[:=]", text, re.MULTILINE)
     assert keys == []
 
 
@@ -772,3 +773,134 @@ def test_allowed_hosts_from_env_starting_with_an_ipv6_literal(monkeypatch: pytes
 def test_allowed_hosts_from_a_secret(secrets: Path):
     (secrets / "server__allowed_hosts").write_text("nas.local,nas\n")
     assert Settings().server.allowed_hosts == ["nas.local", "nas"]
+
+
+# ---- tool paths, the work directory and compose's own variables (ADR-0019) -----------
+
+
+def test_tools_default_to_the_names_on_path():
+    s = Settings()
+    assert (s.tools.ffmpeg, s.tools.ffprobe) == ("ffmpeg", "ffprobe")
+
+
+def test_tools_from_env_yaml_and_secrets(config, monkeypatch: pytest.MonkeyPatch, secrets: Path):
+    config("tools:\n  ffmpeg: /opt/ff/bin/ffmpeg\n  ffprobe: /opt/ff/bin/ffprobe\n")
+    assert Settings().tools.ffprobe == "/opt/ff/bin/ffprobe"
+    (secrets / "tools__ffprobe").write_text("/srv/ffprobe\n")
+    assert Settings().tools.ffprobe == "/srv/ffprobe"
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", "/usr/local/bin/ffmpeg")
+    assert Settings().tools.ffmpeg == "/usr/local/bin/ffmpeg"
+
+
+def test_media_code_runs_the_configured_tools(monkeypatch: pytest.MonkeyPatch):
+    from boardtape.media.probe import ffmpeg_bin, ffprobe_bin
+
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", "/opt/a/ffmpeg")
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", "/opt/a/ffprobe")
+    settings_module.get_settings.cache_clear()
+    assert (ffmpeg_bin(), ffprobe_bin()) == ("/opt/a/ffmpeg", "/opt/a/ffprobe")
+
+
+@pytest.mark.parametrize("text", ['tools: {ffmpeg: ""}', 'tools: {ffprobe: "  "}'])
+def test_empty_tool_is_an_error(config, text: str):
+    config(text)
+    with pytest.raises(ValidationError, match="must name a program"):
+        Settings()
+
+
+def test_unknown_tool_is_an_error(config):
+    config("tools: {yt_dlp: /usr/bin/yt-dlp}")
+    with pytest.raises(ValidationError, match=r"tools\.yt_dlp"):
+        Settings()
+
+
+def test_work_dir_defaults_to_work_in_the_data_dir(monkeypatch: pytest.MonkeyPatch):
+    assert Settings().work_dir == Path("data/work")
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", "/srv/bt")
+    assert Settings().work_dir == Path("/srv/bt/work")
+    assert Settings(data_dir=Path("/elsewhere")).work_dir == Path("/elsewhere/work")
+
+
+def test_work_dir_can_be_set(config, monkeypatch: pytest.MonkeyPatch, secrets: Path):
+    config("work_dir: /scratch/yaml\n")
+    assert Settings().work_dir == Path("/scratch/yaml")
+    (secrets / "work_dir").write_text("/scratch/secret\n")
+    assert Settings().work_dir == Path("/scratch/secret")
+    monkeypatch.setenv("BOARDTAPE__WORK_DIR", "/scratch/env")
+    s = Settings()
+    assert s.work_dir == Path("/scratch/env")
+    assert s.data_dir == Path("data")  # the database stays where it was
+
+
+def test_empty_work_dir_is_an_error(config):
+    config('work_dir: ""\n')
+    with pytest.raises(ValidationError, match="work_dir"):
+        Settings()
+
+
+def test_invalid_data_dir_is_reported_not_the_work_dir_default(config):
+    config("data_dir: [1, 2]\n")
+    with pytest.raises(ValidationError) as info:
+        Settings()
+    assert [e["loc"] for e in info.value.errors()] == [("data_dir",)]
+
+
+def test_compose_variables_are_never_read(monkeypatch: pytest.MonkeyPatch, caplog):
+    """BT_* names in the container change nothing and log nothing."""
+    for name in ("BT_VERSION", "BT_PORT", "BT_DATA", "BT_BASE_URL", "BT_SOMETHING_NEW"):
+        monkeypatch.setenv(name, "9999")
+    with caplog.at_level(logging.WARNING, logger=settings_module.__name__):
+        s = Settings()
+    assert s.server.port == 8000 and s.server.base_url is None
+    assert caplog.records == []
+
+
+DEPLOY = Path(__file__).resolve().parents[3] / "deploy" / "compose"
+#: Compose variables that are not Boardtape's own and keep their names.
+OTHER_COMPOSE_VARIABLES = {"PUID", "PGID", "TZ", "BGUTIL_IMAGE_TAG"}
+_INTERPOLATION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _deploy_file(name: str) -> str:
+    path = DEPLOY / name
+    if not path.is_file():
+        pytest.skip("deploy/compose not in this checkout")
+    return path.read_text(encoding="utf-8")
+
+
+def _env_example_names() -> set[str]:
+    lines = _deploy_file(".env.example").splitlines()
+    return {
+        line.split("=", 1)[0].strip()
+        for line in lines
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+
+
+def test_compose_variables_take_a_prefix_the_server_never_reads():
+    used: set[str] = set()
+    for name in ("compose.yaml", "compose.build.yaml"):
+        used |= set(_INTERPOLATION.findall(_deploy_file(name)))
+    defined = _env_example_names()
+    for names in (used, defined):
+        ours = names - OTHER_COMPOSE_VARIABLES
+        assert ours, "the scan finds the compose variables"
+        assert all(n.startswith(settings_module.COMPOSE_ENV_PREFIX) for n in ours), ours
+        assert not any(n.upper().startswith("BOARDTAPE") for n in names), names
+    # .env.example documents every variable compose.yaml reads.
+    assert used <= defined
+
+
+def test_every_renamed_compose_variable_exists():
+    renamed = {
+        new
+        for new in settings_module.RENAMED_ENV.values()
+        if new.startswith(settings_module.COMPOSE_ENV_PREFIX)
+    }
+    assert renamed == _env_example_names() - OTHER_COMPOSE_VARIABLES
+
+
+def test_the_compose_prefix_is_outside_the_servers():
+    prefix = settings_module.COMPOSE_ENV_PREFIX
+    assert not prefix.upper().startswith("BOARDTAPE")
+    assert not settings_module.ENV_PREFIX.startswith(prefix)

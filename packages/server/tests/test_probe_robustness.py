@@ -66,7 +66,7 @@ def test_a_timeout_kills_the_tools_grandchildren(tmp_path, monkeypatch):
     # A generous timeout and deadlines: under a loaded run the wrapper must get to
     # start its grandchild before it is killed, and the kill takes time to land.
     tool, pidfile = wrapper_with_a_grandchild(tmp_path)
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(tool))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(tool))
     with pytest.raises(ProbeError, match=r"^ffprobe timed out after 3s on 'x\.m4a'$"):
         probe(tmp_path / "x.m4a", timeout=3)
     assert_dies(wait_for_pid(pidfile))
@@ -74,7 +74,7 @@ def test_a_timeout_kills_the_tools_grandchildren(tmp_path, monkeypatch):
 
 def test_an_interrupt_while_waiting_kills_the_tools_grandchildren(tmp_path, monkeypatch):
     tool, pidfile = wrapper_with_a_grandchild(tmp_path)
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(tool))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(tool))
     real = subprocess.Popen.communicate
     interrupted: list[int] = []
 
@@ -94,8 +94,8 @@ def test_an_interrupt_while_waiting_kills_the_tools_grandchildren(tmp_path, monk
 
 
 def test_a_missing_ffprobe_names_the_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(tmp_path / "nonexistent"))
-    with pytest.raises(ProbeError, match="not found on PATH; set BOARDTAPE_FFPROBE") as err:
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(tmp_path / "nonexistent"))
+    with pytest.raises(ProbeError, match=r"not found on PATH; set tools\.ffprobe") as err:
         probe(tmp_path / "x.m4a")
     assert "\n" not in str(err.value)
 
@@ -103,26 +103,26 @@ def test_a_missing_ffprobe_names_the_override(tmp_path, monkeypatch):
 def test_a_non_executable_ffprobe_is_a_probe_error(tmp_path, monkeypatch):
     tool = fake_tool(tmp_path, "exit 0\n")
     tool.chmod(0o644)
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(tool))
-    with pytest.raises(ProbeError, match="is not executable; set BOARDTAPE_FFPROBE"):
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(tool))
+    with pytest.raises(ProbeError, match=r"is not executable; set tools\.ffprobe"):
         probe(tmp_path / "x.m4a")
 
 
 def test_a_directory_as_ffprobe_is_a_probe_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(tmp_path))
-    with pytest.raises(ProbeError, match="BOARDTAPE_FFPROBE"):
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(tmp_path))
+    with pytest.raises(ProbeError, match="BOARDTAPE__TOOLS__FFPROBE"):
         probe(tmp_path / "x.m4a")
 
 
 def test_a_silent_failure_still_says_how_it_failed(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(fake_tool(tmp_path, "exit 3\n")))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(fake_tool(tmp_path, "exit 3\n")))
     with pytest.raises(ProbeError) as err:
         probe(tmp_path / "x.m4a")
     assert str(err.value) == "ffprobe failed on 'x.m4a' (exit status 3)"
 
 
 def test_a_killed_ffprobe_names_the_signal(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(fake_tool(tmp_path, "kill -9 $$\n")))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(fake_tool(tmp_path, "kill -9 $$\n")))
     with pytest.raises(ProbeError) as err:
         probe(tmp_path / "x.m4a")
     assert str(err.value) == "ffprobe failed on 'x.m4a' (killed by signal 9 (SIGKILL))"
@@ -140,7 +140,7 @@ def test_describe_exit():
 def fake_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
     out = tmp_path / "out.json"
     out.write_text(text)
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(fake_tool(tmp_path, f"cat '{out}'\n")))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(fake_tool(tmp_path, f"cat '{out}'\n")))
 
 
 @pytest.mark.parametrize(
@@ -196,7 +196,7 @@ def test_a_relative_name_with_a_leading_dash_is_passed_as_a_file(tmp_path, monke
     argv = tmp_path / "argv"
     script = f"for a; do last=$a; done\nprintf '%s' \"$last\" > '{argv}'\n"
     script += """echo '{"format": {"duration": "6"}}'\n"""
-    monkeypatch.setenv("BOARDTAPE_FFPROBE", str(fake_tool(tmp_path, script)))
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(fake_tool(tmp_path, script)))
     monkeypatch.chdir(tmp_path)
     probe(Path("-x.m4a"))
     assert argv.read_text() == f"file:{Path.cwd() / '-x.m4a'}"

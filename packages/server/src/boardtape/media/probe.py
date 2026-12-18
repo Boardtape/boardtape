@@ -16,6 +16,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..config.settings import ENV_PREFIX, get_settings
+
 
 class ProbeError(RuntimeError):
     """ffprobe failed or returned unusable data."""
@@ -47,11 +49,13 @@ def printable(text: str) -> str:
 
 
 def ffprobe_bin() -> str:
-    return os.environ.get("BOARDTAPE_FFPROBE", "ffprobe")
+    """The ffprobe to run: the ``tools.ffprobe`` setting."""
+    return get_settings().tools.ffprobe
 
 
 def ffmpeg_bin() -> str:
-    return os.environ.get("BOARDTAPE_FFMPEG", "ffmpeg")
+    """The ffmpeg to run: the ``tools.ffmpeg`` setting."""
+    return get_settings().tools.ffmpeg
 
 
 class ToolError(RuntimeError):
@@ -93,7 +97,7 @@ def describe_exit(returncode: int) -> str:
 
 
 def run_tool(
-    cmd: Sequence[str], *, timeout: float, tool: str, env_var: str, context: str = ""
+    cmd: Sequence[str], *, timeout: float, tool: str, context: str = ""
 ) -> subprocess.CompletedProcess[str]:
     """Run an ffmpeg tool in its own process group; blocking, so call it from a thread.
 
@@ -102,11 +106,12 @@ def run_tool(
     decoded as UTF-8 with replacement (stderr quotes file names, which need not
     be UTF-8). Raises :class:`ToolError` if the tool can't be started or times
     out; a non-zero exit is left to the caller (see :func:`failure_detail`).
-    ``tool`` and ``env_var`` name the tool and its override in errors;
-    ``context`` (e.g. ``" on 'x.m4a'"``) ends the timeout message.
+    ``tool`` (``ffmpeg`` or ``ffprobe``) names the tool in errors, which say to
+    set ``tools.<tool>``; ``context`` (e.g. ``" on 'x.m4a'"``) ends the timeout
+    message.
     """
     shown = repr(cmd[0])
-    hint = f"; set {env_var} to the full path of {tool}"
+    hint = f"; set tools.{tool} ({ENV_PREFIX}TOOLS__{tool.upper()}) to the full path of {tool}"
     try:
         proc = subprocess.Popen(
             list(cmd),
@@ -158,7 +163,6 @@ def probe(path: Path, *, timeout: float = 60) -> ProbeResult:
             cmd,
             timeout=timeout,
             tool="ffprobe",
-            env_var="BOARDTAPE_FFPROBE",
             context=f" on {path.name!r}",
         )
     except ToolError as exc:

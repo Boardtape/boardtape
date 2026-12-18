@@ -5,7 +5,8 @@
 # Phase 0 container smoke test: start the image hardened as Compose runs it
 # (read-only root, no capabilities, no-new-privileges, a noexec /tmp), wait for
 # /api/v1/system/health, check that the bundled UI and its third-party licence
-# notices (/licenses.md, Vite's build.license) are served, that the image has
+# notices (/licenses.md, Vite's build.license) are served, that the database
+# files are private and old environment names refused, that the image has
 # no setuid/setgid files, nothing outside /data writable by the runtime user
 # and only /data as a volume, that bundled-versions.json records what it should,
 # that the bundled yt-dlp and bgutil plugin load without network access (the
@@ -63,6 +64,35 @@ ingest_status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/
 # The licence notices of the bundled JavaScript dependencies (React is MIT).
 notices="$(curl -fsS "http://127.0.0.1:$port/licenses.md")" || fail "GET /licenses.md failed"
 [[ "$notices" == *"## react "*"MIT"* ]] || fail "/licenses.md lacks React's licence notice"
+
+# Private files (SEC-9, ADR-0017): the database serve created, and SQLite's
+# -wal and -shm files beside it, are readable by the Boardtape user only; the
+# jobs' work directory (work_dir, ADR-0016) is created 0700.
+modes="$(docker exec "$name" sh -c 'stat -c "%a %n" /data/boardtape.db* /data/work')" \
+  || fail "cannot stat the database files and /data/work"
+echo "$modes"
+[[ "$modes" == *" /data/boardtape.db"$'\n'* ]] || fail "no /data/boardtape.db"
+while read -r mode path; do
+  want=600
+  [[ "$path" == /data/work ]] && want=700
+  [[ "$mode" == "$want" ]] || fail "$path has mode $mode, expected $want"
+done <<<"$modes"
+
+# Environment names (ADR-0019): a name 0.1.0a1 read is refused with its new
+# name, and Compose's BT_* names are never read. `migrate` loads the settings
+# as serve does, and exits.
+settings_check() {
+  docker run --rm --network none "${hardening[@]}" "$@" "$image" boardtape migrate
+}
+for pair in BOARDTAPE_FFMPEG=BOARDTAPE__TOOLS__FFMPEG BOARDTAPE_DATA=BT_DATA; do
+  old="${pair%%=*}" new="${pair#*=}"
+  status=0
+  out="$(settings_check -e "$old=/usr/local/bin/ffmpeg" 2>&1)" || status=$?
+  [[ "$status" != 0 ]] || fail "$old was accepted"
+  [[ "$out" == *"$old (renamed to $new"* ]] || fail "$old: no hint to rename it to $new: $out"
+done
+settings_check -e BT_PORT=9000 -e BT_DATA=/elsewhere >/dev/null \
+  || fail "BT_* variables in the container stopped the server"
 
 docker exec "$name" boardtape version || fail "boardtape version failed"
 bundled="$(docker exec "$name" cat /opt/boardtape/bundled-versions.json)" || fail "no bundled-versions.json"

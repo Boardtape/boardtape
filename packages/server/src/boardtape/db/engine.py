@@ -31,7 +31,8 @@ work there. PostgreSQL uses ``SELECT ... FOR UPDATE SKIP LOCKED`` instead and no
 of this applies to it.
 
 A new SQLite database file is created private (``0600``; SQLite gives its
-``-wal`` and ``-shm`` files the same mode) in a directory created ``0700``.
+``-wal`` and ``-shm`` files the same mode) in a directory created ``0700``, by
+``boardtape.private_files`` (PRD-0001 SEC-9).
 
 PostgreSQL connections through psycopg get libpq's ``connect_timeout=10`` and TCP
 keepalives (idle 30 s, then every 10 s, dead after 3 misses) unless the URL's
@@ -52,6 +53,8 @@ from typing import Any
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
+
+from ..private_files import create_private_file, make_private_dir
 
 BUSY_TIMEOUT_MS = 5000
 SQLITE_PRAGMAS = (
@@ -253,10 +256,10 @@ def ensure_sqlite_parent_dir(url: str) -> None:
     path = sqlite_file(url)
     if path is None:
         return
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_dir(path.parent)
     # Best effort: if it fails, SQLite's own open reports the problem.
     with suppress(OSError):
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        create_private_file(path)
 
 
 async def immediate(conn: AsyncConnection) -> AsyncConnection:

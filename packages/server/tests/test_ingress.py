@@ -28,6 +28,7 @@ from boardtape.api.ingress import SUPERVISOR_ADDRESS, is_stripped
 from boardtape.api.security import with_frame_ancestors
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
+from boardtape.db import migrate
 
 TOKEN = "Synthetic_Token-0123456789"
 PREFIX = f"/api/hassio_ingress/{TOKEN}"
@@ -272,9 +273,13 @@ def test_valid_headers_from_any_other_peer_get_the_standalone_treatment(
 
 def test_standalone_never_honours_ingress_headers(tmp_path: Path, caplog: pytest.LogCaptureFixture):
     """App mode off: even the Supervisor's address with valid headers is standalone."""
+    app = app_for(tmp_path, enabled=False)
+    # As serve leaves it, so that the scheduler's first tick has its tables and logs nothing.
+    (tmp_path / "data").mkdir()
+    migrate.upgrade("head", app.state.settings)
     with (
         caplog.at_level(logging.WARNING, logger="boardtape.api.ingress"),
-        client(app_for(tmp_path, enabled=False)) as c,
+        client(app) as c,
     ):
         assert_standalone(c.get("/api/v1/test-echo", headers=INGRESS_HEADERS))
     assert not caplog.records  # nothing to warn about outside Home Assistant

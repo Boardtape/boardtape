@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness: the process is up and serving requests.
+         * @description Whether the server, its database, its worker and its scheduler are working.
          */
         get: operations["system_health"];
         put?: never;
@@ -173,11 +173,26 @@ export interface components {
         Health: {
             /**
              * Status
-             * @description "ok" when the process is serving requests. More values (such as "degraded") may be added within v1; clients should treat unknown values as not ok.
+             * @description "ok" when the database answers and the worker and the scheduler run; "degraded" otherwise. More values may be added within v1; clients should treat unknown values as not ok.
              */
             status: string;
             /** Version */
             version: string;
+            /**
+             * Database
+             * @description "ok" when the database answered just now, "unreachable" when it did not.
+             */
+            database: string;
+            /**
+             * Worker
+             * @description "running", or "starting", "stopping" or "stopped". More values may be added within v1.
+             */
+            worker: string;
+            /**
+             * Scheduler
+             * @description "running"; "late" when it has not finished a tick for three of its intervals; or "stopped". More values may be added within v1.
+             */
+            scheduler: string;
         };
         /**
          * JobError

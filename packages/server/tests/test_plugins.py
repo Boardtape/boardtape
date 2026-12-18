@@ -23,9 +23,10 @@ from boardtape_sdk import (
     SetlistImporter,
     SetlistSearcher,
     SourcePlugin,
+    SourceResolver,
     StorageDriver,
 )
-from boardtape_sdk.testing import FakePluginContext
+from boardtape_sdk.testing import FakePluginContext, FakeSource
 
 #: The first-party plugins that work, so are registered (CFG-4). The rest are
 #: Phase1Plugin stubs, registered by the work package that implements each.
@@ -207,7 +208,7 @@ def _protocol_methods(*protocols: type) -> tuple[str, ...]:
 
 
 GROUP_PROTOCOLS: dict[str, tuple[type, ...]] = {
-    "boardtape.sources": (SourcePlugin,),
+    "boardtape.sources": (SourcePlugin, SourceResolver),
     "boardtape.setlists": (SetlistImporter, SetlistSearcher),
     "boardtape.storage": (StorageDriver,),
     "boardtape.players": (PlayerAdapter,),
@@ -217,6 +218,19 @@ REQUIRED = [
     for group, protocols in GROUP_PROTOCOLS.items()
     for method in _protocol_methods(*protocols)
 ]
+
+
+#: Every capability that adds methods, so that every protocol method is required.
+ALL_CAPABILITIES: dict[str, frozenset[str]] = {
+    "boardtape.sources": frozenset({"resolve"}),
+    "boardtape.setlists": frozenset({"import", "search"}),
+}
+
+
+def test_every_capability_with_methods_is_declared_in_the_test():
+    assert {
+        group: frozenset(methods) for group, methods in registry.CAPABILITY_METHODS.items()
+    } == ALL_CAPABILITIES
 
 
 def test_the_expected_methods_come_from_the_sdk_protocols():
@@ -234,7 +248,7 @@ def test_every_protocol_method_is_required(
     monkeypatch: pytest.MonkeyPatch, group: str, method: str
 ):
     methods = _protocol_methods(*GROUP_PROTOCOLS[group])
-    capabilities = frozenset({"import", "search"}) if group == "boardtape.setlists" else frozenset()
+    capabilities = ALL_CAPABILITIES.get(group, frozenset())
     complete = plugin_class("fake", methods=methods, capabilities=capabilities)
     lacking = plugin_class(
         "fake", methods=tuple(m for m in methods if m != method), capabilities=capabilities
@@ -301,6 +315,35 @@ def test_setlist_plugins_implement_their_capabilities(
         assert isinstance(result, LoadedPlugin)
     else:
         assert isinstance(result, QuarantinedPlugin) and error in result.error
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "resolve", "error"),
+    [
+        (frozenset({"resolve"}), None, "missing resolve"),
+        (frozenset({"resolve"}), _sync, "resolve: not async def"),
+        (frozenset({"resolve"}), _iterator, "resolve: not async def"),
+        (frozenset({"resolve"}), _async, None),
+        (frozenset({"item"}), None, None),  # no resolve capability, no resolve needed
+    ],
+)
+def test_sources_that_resolve_have_an_async_resolve(
+    monkeypatch: pytest.MonkeyPatch, capabilities, resolve, error
+):
+    attributes = {} if resolve is None else {"resolve": resolve}
+    cls = plugin_class("fake", capabilities=capabilities, attributes=attributes)
+    (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
+    if error is None:
+        assert isinstance(result, LoadedPlugin), result
+    else:
+        assert isinstance(result, QuarantinedPlugin) and error in result.error
+
+
+def test_the_sdk_fake_source_passes_the_resolve_check(monkeypatch: pytest.MonkeyPatch):
+    """The SDK's reference ``SourceResolver`` declares ``resolve`` and loads."""
+    assert "resolve" in FakeSource.capabilities
+    (result,) = run(monkeypatch, FakeEP("fake", returns(FakeSource)))
+    assert isinstance(result, LoadedPlugin), result
 
 
 def run(monkeypatch: pytest.MonkeyPatch, *eps: FakeEP):

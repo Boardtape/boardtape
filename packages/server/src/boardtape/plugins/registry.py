@@ -16,10 +16,12 @@ An entry point is quarantined (kept out of the app, reported with its error) whe
   the class's default ``rate_limit`` isn't a ``RateLimitPolicy`` (an instance
   may replace it with its own, ADR-0011): the core needs all of them to build
   and schedule an instance;
-- it lacks the lifecycle methods (``health``, ``aclose``) or its group's methods
-  (for ``boardtape.setlists``: ``accepts`` + ``import_`` when it declares the
-  ``import`` capability, ``search`` for ``search``, and at least one of the two),
-  or one of them is sync where the protocol says async (or the other way round);
+- it lacks the lifecycle methods (``health``, ``aclose``), its group's methods,
+  or the methods of a capability it declares (``CAPABILITY_METHODS``: for
+  ``boardtape.sources``, ``resolve`` when it declares the ``resolve``
+  capability; for ``boardtape.setlists``, ``accepts`` + ``import_`` for
+  ``import``, ``search`` for ``search``, and at least one of the two), or one
+  of them is sync where the protocol says async (or the other way round);
 - the entry point's name differs from the class's ``id``;
 - its ``requires_sdk`` is missing, not a valid version specifier, or does not
   include the installed ``boardtape-sdk`` (pre-releases count, so dev builds of
@@ -90,9 +92,17 @@ GROUP_METHODS: dict[str, tuple[str, ...]] = {
     ),
     "boardtape.players": ("wants", "notify"),
 }
+SOURCE_CAPABILITY_METHODS: dict[str, tuple[str, ...]] = {
+    "resolve": ("resolve",),
+}
 SETLIST_CAPABILITY_METHODS: dict[str, tuple[str, ...]] = {
     "import": ("accepts", "import_"),
     "search": ("search",),
+}
+#: The methods each capability adds to its group's, for a plugin that declares it.
+CAPABILITY_METHODS: dict[str, dict[str, tuple[str, ...]]] = {
+    "boardtape.sources": SOURCE_CAPABILITY_METHODS,
+    "boardtape.setlists": SETLIST_CAPABILITY_METHODS,
 }
 # How each method is called. Anything not listed here is a coroutine (async def).
 SYNC_METHODS = frozenset({"claims", "accepts", "local_path", "wants"})
@@ -130,15 +140,13 @@ def sdk_version() -> Version:
 
 def _required_methods(group: str, cls: type) -> tuple[str, ...]:
     required = LIFECYCLE + GROUP_METHODS.get(group, ())
-    if group == "boardtape.setlists":
-        capabilities = getattr(cls, "capabilities", frozenset())
-        kinds = [c for c in SETLIST_CAPABILITY_METHODS if c in capabilities]
-        if not kinds:
-            raise PluginRejected(
-                "a setlist plugin must declare the 'import' or 'search' capability"
-            )
-        for kind in kinds:
-            required += SETLIST_CAPABILITY_METHODS[kind]
+    by_capability = CAPABILITY_METHODS.get(group, {})
+    capabilities = getattr(cls, "capabilities", frozenset())
+    kinds = [c for c in by_capability if c in capabilities]
+    if group == "boardtape.setlists" and not kinds:
+        raise PluginRejected("a setlist plugin must declare the 'import' or 'search' capability")
+    for kind in kinds:
+        required += by_capability[kind]
     return required
 
 

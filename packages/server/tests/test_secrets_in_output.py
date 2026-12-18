@@ -47,12 +47,13 @@ import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -72,10 +73,19 @@ from boardtape.jobs import (
     write_job_log,
 )
 from boardtape.jobs.redact import REDACTOR
-from boardtape_sdk import PluginError
+from boardtape.plugins.instances import PluginInstances
+from boardtape.plugins.registry import LoadedPlugin
+from boardtape_sdk import HealthStatus, PluginContext, PluginError, PluginHealth
 
-#: Every table a secret must never reach.
-SCANNED_TABLES: tuple[str, ...] = ("audit_log", "jobs", "job_logs")
+#: Every table a secret must never reach. ``secrets`` holds plugin secrets
+#: encrypted: neither its rows nor any other may hold one in clear (CFG-6).
+SCANNED_TABLES: tuple[str, ...] = (
+    "audit_log",
+    "jobs",
+    "job_logs",
+    "plugin_instances",
+    "secrets",
+)
 
 USERNAME = "synthetic-sec7-admin"
 
@@ -238,6 +248,92 @@ def setting_up(run: Run) -> None:
     c.post("/api/v1/setup", json={**body, "token": wrong})
     c.post("/api/v1/setup", json={**body, "token": token, "password": "short"})
     c.post("/api/v1/setup", json={**body, "token": token})
+
+
+# ---- Plugin secrets (work package 4.2) ----------------------------------------------
+
+
+class Sec7PlayerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    retries: int = Field(default=1, ge=0, le=5)
+    token: SecretStr
+    webhook_secret: SecretStr | None = None
+
+    @field_validator("token")
+    @classmethod
+    def _no_bang(cls, value: SecretStr) -> SecretStr:
+        if "!" in value.get_secret_value():  # a careless plugin that names the value
+            raise ValueError(f"{value.get_secret_value()} is not a token")
+        return value
+
+
+class Sec7Player:
+    """A player whose health check and failures name its secret, as a careless plugin might."""
+
+    id: ClassVar[str] = "sec7"
+    version: ClassVar[str] = "1.0"
+    requires_sdk: ClassVar[str] = ">=0.1.0.dev0,<0.2"
+    capabilities: ClassVar[frozenset[str]] = frozenset()
+    config_model: ClassVar[type[BaseModel]] = Sec7PlayerConfig
+
+    def __init__(self, config: Sec7PlayerConfig, context: PluginContext) -> None:
+        self.context = context
+        self.config = config
+
+    async def health(self) -> PluginHealth:
+        token = self.context.secrets.get("token")
+        self.context.log.info("checking with token %s", token)
+        if self.config.retries == 0:
+            raise RuntimeError(f"refused {token} and {self.context.secrets.get('webhook_secret')}")
+        return PluginHealth(status=HealthStatus.OK, message=f"ok for {token}", hint=str(token))
+
+    async def aclose(self) -> None:
+        return None
+
+    def wants(self, *_: object) -> bool:
+        return False
+
+    async def notify(self, *_: object) -> None:
+        return None
+
+
+@case()
+def plugin_secrets(run: Run) -> None:
+    """A plugin instance's secrets: set, refused, listed, replaced, cleared, health-checked."""
+    token = run.secret("plugin token", synthetic("plugin-token"))
+    webhook = run.secret("webhook secret", synthetic("webhook"))
+    replaced = run.secret("replacing plugin token", synthetic("plugin-token-2"))
+    refused = run.secret("refused plugin token", synthetic("refused") + "!")
+    in_config = run.secret("plugin token sent as config", synthetic("in-config"))
+    c = run.signed_in()  # the lifespan has started: put the synthetic plugin in place
+    shared = run.app.state.plugin_instances
+    run.app.state.plugin_instances = PluginInstances(
+        [LoadedPlugin("boardtape.players", "sec7", Sec7Player, None)], shared.key, shared.http
+    )
+    url = "/api/v1/plugins/instances"
+    body = {"kind": "player", "plugin": "sec7", "name": "Synthetic SEC-7 player"}
+    try:
+        c.post(url, json={**body, "secrets": {"token": refused}})
+        c.post(url, json={**body, "config": {"token": in_config}})
+        created = c.post(url, json={**body, "secrets": {"token": token, "webhook_secret": webhook}})
+        assert created.status_code == 201, created.text
+        one = f"{url}/{created.json()['id']}"
+        c.get("/api/v1/plugins")
+        c.get(url)
+        c.get(one)
+        c.post(f"{one}/health")
+        c.patch(one, json={"config": {"retries": 9}, "secrets": {"token": replaced}})
+        c.patch(one, json={"secrets": {"token": refused}})
+        c.patch(one, json={"config": {"retries": 0}})
+        c.post(f"{one}/health")  # the plugin raises, naming both secrets
+        c.patch(one, json={"secrets": {"token": replaced, "webhook_secret": None}})
+        c.post(f"{one}/health")
+        c.get(one)
+        c.get("/api/v1/audit-log")
+    finally:
+        for value in (token, webhook, replaced):
+            REDACTOR.discard(value)
 
 
 # ---- Job logs (work package 3.5) ----------------------------------------------------

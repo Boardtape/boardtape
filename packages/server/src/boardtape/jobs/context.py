@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from boardtape.db.engine import immediate
 from boardtape.db.models import JobLog
-from boardtape.jobs.redact import REDACTOR
+from boardtape.jobs.redact import REDACTOR, RedactingFilter
 
 #: The parent of every job's logger, so a job's lines also reach the server log.
 JOB_LOGGER: Final = logging.getLogger("boardtape.jobs.job")
@@ -146,33 +146,6 @@ def _fraction(value: float | None) -> float | None:
     return min(1.0, max(0.0, float(value)))
 
 
-class _RedactingFilter(logging.Filter):
-    """Redacts a job's log record in place, before any handler sees it (SEC-7).
-
-    It sits on the job's own logger, so the record is clean both in the job
-    log and in the server log it propagates to. The message is formatted and
-    redacted once; an exception's traceback is formatted, redacted and kept as
-    text only.
-    """
-
-    _formatter = logging.Formatter()
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            message = record.getMessage()
-        except Exception:  # a bad format string in a plugin's log call
-            message = str(record.msg)
-        record.msg, record.args = REDACTOR(message), None
-        if record.exc_info:
-            record.exc_text = REDACTOR(self._formatter.formatException(record.exc_info))
-            record.exc_info = None
-        elif record.exc_text:
-            record.exc_text = REDACTOR(record.exc_text)
-        if record.stack_info:
-            record.stack_info = REDACTOR(record.stack_info)
-        return True
-
-
 class _ContextHandler(logging.Handler):
     """Hands each record of a job's logger to its context, as a job log entry."""
 
@@ -223,7 +196,7 @@ class WorkerJobContext:
         # one per attempt does not pile up; its parent passes records on.
         self._log = logging.Logger(f"{JOB_LOGGER.name}.{job_id}", level=logging.INFO)
         self._log.parent = JOB_LOGGER
-        self._log.addFilter(_RedactingFilter())
+        self._log.addFilter(RedactingFilter())
         self._log.addHandler(_ContextHandler(self))
 
     # ------------------------------------------------------------- JobContext

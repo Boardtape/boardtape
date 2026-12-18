@@ -10,6 +10,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -33,6 +34,8 @@ from ..jobs import (
 from ..jobs.events import EventBus
 from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
 from ..plugins import load_plugins
+from ..plugins.instances import PluginInstances
+from ..secrets import load_or_create_key
 from . import v1
 from .deps import actor_sources
 from .docs import OPENAPI_PATH, mount_api_docs
@@ -100,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with AsyncExitStack() as stack:
             engine = _open_database(app, settings, stack)
             _discover_plugins(app, settings)
+            await _open_plugin_instances(app, settings, stack)
             backend = _create_job_backend(app, engine)
             await _start_worker(app, settings, engine, backend, stack)
             await _start_scheduler(app, engine, backend, stack)
@@ -219,6 +223,24 @@ def _open_database(app: FastAPI, settings: Settings, stack: AsyncExitStack) -> A
 def _discover_plugins(app: FastAPI, settings: Settings) -> None:
     """Every installed plugin, loaded or quarantined, on ``app.state.plugins``."""
     app.state.plugins = load_plugins(settings.data_dir)
+
+
+async def _open_plugin_instances(
+    app: FastAPI, settings: Settings, stack: AsyncExitStack
+) -> PluginInstances:
+    """The plugin instances, on ``app.state.plugin_instances`` (work package 4.2).
+
+    Reads the secrets key from the data directory, creating it there the
+    first time (``boardtape.secrets``), and opens the HTTP client the plugins
+    share. Shutdown closes every live plugin object, then the client.
+    """
+    key = load_or_create_key(settings.data_dir)
+    http = httpx.AsyncClient()
+    stack.push_async_callback(http.aclose)
+    instances = PluginInstances(app.state.plugins, key, http)
+    stack.push_async_callback(instances.aclose)
+    app.state.plugin_instances = instances
+    return instances
 
 
 def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend:

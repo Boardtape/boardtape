@@ -51,6 +51,10 @@ __all__ = [
     "JOBS_READ",
     "JOBS_RETRY",
     "LIBRARY_OR_INSTANCE",
+    "PLUGINS_READ",
+    "PLUGIN_INSTANCES_CHECK_HEALTH",
+    "PLUGIN_INSTANCES_CREATE",
+    "PLUGIN_INSTANCES_UPDATE",
     "Action",
     "Actor",
     "InLibrary",
@@ -182,6 +186,17 @@ JOBS_READ = Action("jobs.read", LIBRARY_OR_INSTANCE)
 JOBS_RETRY = Action("jobs.retry", LIBRARY_OR_INSTANCE)
 #: Cancel a queued or running job, on the same resource as ``JOBS_READ``.
 JOBS_CANCEL = Action("jobs.cancel", LIBRARY_OR_INSTANCE)
+
+#: List the installed plugins and the plugin instances, with their settings but
+#: never a secret's value (``GET /api/v1/plugins``, ``/plugins/instances``, work
+#: package 4.2). Plugins are instance-wide (ADR-0003).
+PLUGINS_READ = Action("plugins.read", Instance)
+#: Create a plugin instance (CFG-3).
+PLUGIN_INSTANCES_CREATE = Action("plugin_instances.create", Instance)
+#: Change a plugin instance's name, settings, secrets or whether it is enabled (CFG-3, CFG-6).
+PLUGIN_INSTANCES_UPDATE = Action("plugin_instances.update", Instance)
+#: Run a plugin instance's health check now (CFG-5).
+PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance)
 
 #: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
 #: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).

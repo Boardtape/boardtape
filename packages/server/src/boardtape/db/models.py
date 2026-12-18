@@ -355,7 +355,8 @@ class Secret(_Timestamps, _CreatedBy, Base):
     """The value of one secret field of a plugin instance, encrypted (CFG-6).
 
     ``ciphertext`` is unreadable without the secrets key, which is not in the
-    database: a copy of the database alone reveals no secret.
+    database: a copy of the database alone reveals no secret. ``key_id`` names
+    the key that encrypted it (``boardtape.secrets``, revision ``0003``).
     """
 
     __tablename__ = "secrets"
@@ -366,6 +367,8 @@ class Secret(_Timestamps, _CreatedBy, Base):
     )
     field: Mapped[str] = mapped_column(Name)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    #: The id of the secrets key that encrypted ``ciphertext``: ``SecretsKey.key_id``.
+    key_id: Mapped[str] = mapped_column(Value)
 
 
 class PlayerTarget(_LibraryChild, _CreatedBy, Base):

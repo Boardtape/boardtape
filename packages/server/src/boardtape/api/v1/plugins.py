@@ -1,0 +1,554 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The plugin routes: installed plugins, and plugin instances (CFG-3, CFG-5, CFG-6).
+
+- ``GET /api/v1/plugins``: every loaded plugin of the four kinds, with the
+  JSON Schema of its settings, so the UI can render a form for a plugin it has
+  never seen (CFG-3). A secret field is ``writeOnly`` in the schema and named
+  in ``secret_fields``.
+- ``GET /api/v1/plugins/instances``: the plugin instances, paged, by id,
+  filtered by ``kind``.
+- ``POST /api/v1/plugins/instances``: create one. ``config`` holds the
+  settings, ``secrets`` the values of secret fields. The two are validated
+  together by the plugin's ``config_model`` before anything is saved; a
+  refusal is ``422 plugin_instance.config_invalid``, which names each field as
+  ``config.<field>`` or ``secrets.<field>``. ``409 plugin_instance.name_taken``
+  when another instance of the kind has the name.
+- ``GET /api/v1/plugins/instances/{instance_id}``: one instance.
+- ``PATCH /api/v1/plugins/instances/{instance_id}``: change its ``name``,
+  ``enabled``, ``config`` (which replaces all of its settings) or ``secrets``:
+  a value replaces a secret, ``null`` or ``""`` clears it, and a secret left
+  out is kept. The whole result is validated first, so a refused change saves
+  nothing (CFG-3). The instance's live plugin object is closed, and is built
+  again with the new settings when it is next used.
+- ``POST /api/v1/plugins/instances/{instance_id}/health``: run its health
+  check now and keep the result with the time it ran (CFG-5).
+
+**Secrets are write-only** (CFG-6). An instance in an answer lists its secret
+fields with whether each has a value, never the value; ``config`` never holds
+one. No error, log line or audit entry holds one either:
+``boardtape.plugins.instances`` scrubs them from validation messages and
+redacts what a plugin says, and the audit entries name fields only.
+
+**Authorization.** Plugins are instance-wide settings, which no library role
+reaches (ADR-0003): ``PLUGINS_READ`` for the reads, and an action for each
+change.
+"""
+
+# No ``from __future__ import annotations``: FastAPI reads these signatures.
+
+import datetime as dt
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ...auth import audit
+from ...auth.authorize import (
+    PLUGIN_INSTANCES_CHECK_HEALTH,
+    PLUGIN_INSTANCES_CREATE,
+    PLUGIN_INSTANCES_UPDATE,
+    PLUGINS_READ,
+    Actor,
+)
+from ...db.models import PluginInstance, utcnow
+from ...plugins.instances import (
+    ConfigInvalid,
+    ConfigProblem,
+    PluginInstances,
+    secret_fields,
+    stored_config,
+    validate_config,
+)
+from ...plugins.registry import LoadedPlugin
+from ...secrets import clear_secret, load_secrets, secret_fields_of, set_secret
+from ..deps import DbSession, require
+from ..errors import Conflict, FieldError, NotFound, ValidationFailed
+from ..paging import Page, PageQuery, Sort, fetch_page
+
+__all__ = [
+    "HealthResult",
+    "PluginInfo",
+    "PluginInstanceCreate",
+    "PluginInstanceOut",
+    "PluginInstanceUpdate",
+    "PluginList",
+    "SecretFieldState",
+    "SettingProblem",
+    "get_plugin_instances",
+    "router",
+]
+
+router = APIRouter(prefix="/plugins", tags=["plugins"])
+
+
+def get_plugin_instances(request: Request) -> PluginInstances:
+    """The app's plugin instances (``app.state.plugin_instances``), which the lifespan makes."""
+    value = getattr(request.app.state, "plugin_instances", None)
+    if value is None:
+        raise RuntimeError("app.state.plugin_instances is not set: the lifespan has not started")
+    return cast(PluginInstances, value)
+
+
+PluginInstancesDep = Annotated[PluginInstances, Depends(get_plugin_instances)]
+InstanceId = Annotated[int, Path(description="The plugin instance's id.")]
+InstanceName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
+    Field(description="A name for people, unique among the instances of its kind."),
+]
+
+
+# ------------------------------------------------------------------ the models
+
+
+class PluginInfo(BaseModel):
+    """An installed plugin that loaded, and what configuring an instance of it takes."""
+
+    kind: str = Field(description="source, setlist, storage or player. More may be added.")
+    id: str = Field(description="The plugin's id, which an instance's ``plugin`` names.")
+    version: str
+    capabilities: list[str]
+    first_party: bool = Field(description="Whether it ships with Boardtape.")
+    config_schema: dict[str, Any] | None = Field(
+        description="The JSON Schema of its settings, secret fields included (``writeOnly``); "
+        "null when the plugin's settings cannot be described."
+    )
+    secret_fields: list[str] = Field(
+        description="The settings that are secret: write-only, sent under ``secrets``."
+    )
+
+
+class PluginList(BaseModel):
+    items: list[PluginInfo]
+
+
+class SecretFieldState(BaseModel):
+    """A secret field of an instance: whether it has a value, never the value (CFG-6)."""
+
+    name: str
+    is_set: bool
+
+
+class SettingProblem(BaseModel):
+    """Why a saved setting is not valid now."""
+
+    field: str = Field(description='"config.<field>" or "secrets.<field>"; "config" for all.')
+    message: str
+    code: str
+
+
+class HealthResult(BaseModel):
+    """The result of a health check (CFG-5)."""
+
+    status: str = Field(description="ok, warn or fail. More values may be added.")
+    message: str | None
+    hint: str | None
+    checked_at: dt.datetime
+
+
+class PluginInstanceOut(BaseModel):
+    """A plugin instance: its settings, which of its secrets are set, its state and health."""
+
+    id: int
+    kind: str
+    plugin: str
+    name: str
+    enabled: bool
+    config: dict[str, Any] = Field(
+        description="The settings that were set, secret fields left out. Defaults are in the "
+        "plugin's ``config_schema``."
+    )
+    secrets: list[SecretFieldState]
+    state: str = Field(
+        description="ready, disabled, plugin_unavailable or invalid_configuration. More "
+        "values may be added."
+    )
+    message: str | None = Field(description="Why the instance is not ready; null when it is.")
+    hint: str | None
+    problems: list[SettingProblem] = Field(
+        description="For invalid_configuration: each saved setting that is not valid."
+    )
+    health: HealthResult | None = Field(description="The last health check; null before one.")
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+Secrets = Annotated[
+    dict[str, SecretStr | None],
+    Field(
+        description="Secret field to its new value. On an update, ``null`` or an empty string "
+        "clears the secret, and a secret left out keeps its value."
+    ),
+]
+
+
+class PluginInstanceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(description="source, setlist, storage or player.")
+    plugin: str = Field(description="The plugin's id, as ``GET /plugins`` lists it.")
+    name: InstanceName
+    enabled: bool = True
+    config: dict[str, Any] = Field(
+        default_factory=dict, description="The settings, secret fields left out."
+    )
+    secrets: Secrets = Field(default_factory=dict)
+
+
+class PluginInstanceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: InstanceName | None = None
+    enabled: bool | None = None
+    config: dict[str, Any] | None = Field(
+        default=None,
+        description="Every setting, secret fields left out: replaces the saved ones. Leave "
+        "it out to keep them.",
+    )
+    secrets: Secrets = Field(default_factory=dict)
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _config_schema(plugin: LoadedPlugin) -> dict[str, Any] | None:
+    try:
+        return plugin.cls.config_model.model_json_schema()
+    except Exception:  # a model pydantic cannot describe: the plugin's bug, not the list's
+        return None
+
+
+def _field_name(problem: ConfigProblem) -> str:
+    return f"{problem.location}.{problem.field}" if problem.field else problem.location
+
+
+def _refused(exc: ConfigInvalid) -> ValidationFailed:
+    return ValidationFailed(
+        exc.message,
+        hint=exc.hint,
+        code=exc.code,
+        fields=[
+            FieldError(location="body", field=_field_name(p), message=p.message, code=p.code)
+            for p in exc.problems
+        ],
+    )
+
+
+def _no_instance(instance_id: int) -> NotFound:
+    return NotFound(f"There is no plugin instance {instance_id}.")
+
+
+def _name_taken(kind: str, name: str) -> Conflict:
+    return Conflict(
+        f"There is already a {kind} instance named {name!r}.",
+        code="plugin_instance.name_taken",
+        hint="Choose another name.",
+    )
+
+
+async def _name_is_taken(
+    db: AsyncSession, kind: str, name: str, other_than: int | None = None
+) -> bool:
+    statement = select(PluginInstance.id).where(
+        PluginInstance.kind == kind, PluginInstance.name == name
+    )
+    if other_than is not None:
+        statement = statement.where(PluginInstance.id != other_than)
+    return await db.scalar(statement) is not None
+
+
+def _secret_values(secrets: dict[str, SecretStr | None]) -> dict[str, str | None]:
+    """The submitted secrets: a value, or None to clear (``null`` and ``""`` both)."""
+    return {
+        name: (value.get_secret_value() or None) if value is not None else None
+        for name, value in secrets.items()
+    }
+
+
+def _unknown_secrets(plugin: LoadedPlugin, names: list[str]) -> list[ConfigProblem]:
+    declared = set(secret_fields(plugin.cls.config_model))
+    return [
+        ConfigProblem("secrets", name, "The plugin has no secret field of this name.", "unknown")
+        for name in names
+        if name not in declared
+    ]
+
+
+async def _out(
+    db: AsyncSession, instances: PluginInstances, row: PluginInstance
+) -> PluginInstanceOut:
+    check = await instances.check(db, row)
+    plugin = instances.plugin(row.kind, row.plugin)
+    declared = secret_fields(plugin.cls.config_model) if plugin is not None else ()
+    stored = (
+        check.secrets.names
+        if plugin is not None
+        else (await secret_fields_of(db, [row.id]))[row.id]
+    )
+    names = [*declared, *sorted(stored - set(declared))]
+    health = None
+    if row.last_health is not None and row.health_checked_at is not None:
+        health = HealthResult(
+            status=str(row.last_health.get("status", "")),
+            message=row.last_health.get("message"),
+            hint=row.last_health.get("hint"),
+            checked_at=row.health_checked_at,
+        )
+    return PluginInstanceOut(
+        id=row.id,
+        kind=row.kind,
+        plugin=row.plugin,
+        name=row.name,
+        enabled=row.enabled,
+        config=row.config,
+        secrets=[SecretFieldState(name=name, is_set=name in stored) for name in names],
+        state=check.state,
+        message=check.message,
+        hint=check.hint,
+        problems=[
+            SettingProblem(field=_field_name(p), message=p.message, code=p.code)
+            for p in check.problems
+        ],
+        health=health,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _commit(db: AsyncSession, kind: str, name: str) -> None:
+    try:
+        await db.commit()
+    except IntegrityError:  # another request took the name since the check
+        await db.rollback()
+        raise _name_taken(kind, name) from None
+
+
+async def _instance(db: AsyncSession, instance_id: int) -> PluginInstance:
+    row = await db.get(PluginInstance, instance_id)
+    if row is None:
+        raise _no_instance(instance_id)
+    return row
+
+
+# ------------------------------------------------------------------ the routes
+
+
+@router.get("", operation_id="plugins_list", dependencies=[require(PLUGINS_READ)])
+async def list_plugins(instances: PluginInstancesDep) -> PluginList:
+    """The installed plugins that loaded, with what configuring one takes (CFG-3)."""
+    return PluginList(
+        items=[
+            PluginInfo(
+                kind=kind,
+                id=plugin.name,
+                version=str(getattr(plugin.cls, "version", "")),
+                capabilities=sorted(getattr(plugin.cls, "capabilities", frozenset())),
+                first_party=plugin.first_party,
+                config_schema=_config_schema(plugin),
+                secret_fields=list(secret_fields(plugin.cls.config_model)),
+            )
+            for kind, plugin in instances.plugins()
+        ]
+    )
+
+
+@router.get(
+    "/instances", operation_id="plugin_instances_list", dependencies=[require(PLUGINS_READ)]
+)
+async def list_instances(
+    db: DbSession,
+    instances: PluginInstancesDep,
+    page: PageQuery,
+    kind: Annotated[str | None, Query(description="Only instances of this kind.")] = None,
+) -> Page[PluginInstanceOut]:
+    """The plugin instances, by id."""
+    statement = select(PluginInstance)
+    if kind is not None:
+        statement = statement.where(PluginInstance.kind == kind)
+    rows, next_cursor = await fetch_page(db, statement, [Sort(PluginInstance.id)], page)
+    return Page(items=[await _out(db, instances, row) for row in rows], next_cursor=next_cursor)
+
+
+@router.post("/instances", status_code=201, operation_id="plugin_instances_create")
+async def create_instance(
+    body: PluginInstanceCreate,
+    actor: Annotated[Actor, require(PLUGIN_INSTANCES_CREATE)],
+    db: DbSession,
+    instances: PluginInstancesDep,
+) -> PluginInstanceOut:
+    """Create a plugin instance, once the plugin has accepted its settings (CFG-3, CFG-6)."""
+    plugin = instances.plugin(body.kind, body.plugin)
+    if plugin is None:
+        raise ValidationFailed(
+            f"There is no loaded {body.kind} plugin {body.plugin!r}.",
+            code="plugin_instance.plugin_unavailable",
+            hint="List the plugins to see which are installed.",
+            fields=[
+                FieldError(
+                    location="body",
+                    field="plugin",
+                    message="No loaded plugin of this kind has this id.",
+                    code="unknown",
+                )
+            ],
+        )
+    submitted = _secret_values(body.secrets)
+    secrets = {name: value for name, value in submitted.items() if value is not None}
+    try:
+        unknown = _unknown_secrets(plugin, list(submitted))
+        if unknown:
+            raise ConfigInvalid(unknown)
+        validated = validate_config(plugin.cls.config_model, body.config, secrets)
+        config = stored_config(validated)
+    except ConfigInvalid as exc:
+        raise _refused(exc) from None
+    if await _name_is_taken(db, body.kind, body.name):
+        raise _name_taken(body.kind, body.name)
+    row = PluginInstance(
+        kind=body.kind,
+        plugin=body.plugin,
+        name=body.name,
+        enabled=body.enabled,
+        config=config,
+        created_by=actor.user_id,
+    )
+    db.add(row)
+    await db.flush()
+    for name, value in secrets.items():
+        await set_secret(db, instances.key, row.id, name, value, created_by=actor.user_id)
+    await audit.record(
+        db,
+        actor,
+        PLUGIN_INSTANCES_CREATE,
+        audit.Target("plugin_instance", row.id),
+        details={
+            "kind": row.kind,
+            "plugin": row.plugin,
+            "name": row.name,
+            "enabled": row.enabled,
+            "fields": sorted(config),
+            "write_only_fields": sorted(secrets),
+        },
+    )
+    await _commit(db, body.kind, body.name)
+    return await _out(db, instances, row)
+
+
+@router.get(
+    "/instances/{instance_id}",
+    operation_id="plugin_instances_get",
+    dependencies=[require(PLUGINS_READ)],
+)
+async def get_instance(
+    instance_id: InstanceId, db: DbSession, instances: PluginInstancesDep
+) -> PluginInstanceOut:
+    """One plugin instance."""
+    return await _out(db, instances, await _instance(db, instance_id))
+
+
+@router.patch("/instances/{instance_id}", operation_id="plugin_instances_update")
+async def update_instance(
+    instance_id: InstanceId,
+    body: PluginInstanceUpdate,
+    actor: Annotated[Actor, require(PLUGIN_INSTANCES_UPDATE)],
+    db: DbSession,
+    instances: PluginInstancesDep,
+) -> PluginInstanceOut:
+    """Change a plugin instance. A change the plugin refuses saves nothing (CFG-3)."""
+    row = await _instance(db, instance_id)
+    submitted = _secret_values(body.secrets)
+    replaced = sorted(name for name, value in submitted.items() if value is not None)
+    cleared = sorted(name for name, value in submitted.items() if value is None)
+    changed_fields: list[str] = []
+    if body.config is not None or submitted:
+        plugin = instances.plugin(row.kind, row.plugin)
+        if plugin is None:
+            raise Conflict(
+                f"The {row.kind} plugin {row.plugin!r} is not loaded, so this instance's "
+                "settings cannot be checked.",
+                code="plugin_instance.plugin_unavailable",
+                hint="Install the plugin again and restart, then change the settings.",
+            )
+        current = await load_secrets(db, instances.key, row.id)
+        secrets = dict(current.values)
+        for name, value in submitted.items():
+            if value is None:
+                secrets.pop(name, None)
+            else:
+                secrets[name] = value
+        config = body.config if body.config is not None else row.config
+        try:
+            unknown = _unknown_secrets(plugin, list(submitted))
+            if unknown:
+                raise ConfigInvalid(unknown)
+            new_config = stored_config(validate_config(plugin.cls.config_model, config, secrets))
+        except ConfigInvalid as exc:
+            # A required secret that is missing because it cannot be read says so.
+            for i, problem in enumerate(exc.problems):
+                reason = current.unreadable.get(problem.field)
+                if problem.location == "secrets" and reason and problem.field not in submitted:
+                    exc.problems[i] = ConfigProblem(
+                        "secrets", problem.field, f"{reason} Set it again.", "unreadable"
+                    )
+            raise _refused(exc) from None
+        changed_fields = sorted(
+            key
+            for key in set(new_config) | set(row.config)
+            if new_config.get(key) != row.config.get(key)
+        )
+        row.config = new_config
+        for name in replaced:
+            await set_secret(
+                db, instances.key, row.id, name, secrets[name], created_by=actor.user_id
+            )
+        for name in cleared:
+            await clear_secret(db, row.id, name)
+    renamed = body.name is not None and body.name != row.name
+    if body.name is not None and renamed:
+        if await _name_is_taken(db, row.kind, body.name, other_than=row.id):
+            raise _name_taken(row.kind, body.name)
+        row.name = body.name
+    enabled_changed = body.enabled is not None and body.enabled != row.enabled
+    if body.enabled is not None:
+        row.enabled = body.enabled
+    if changed_fields or replaced or cleared or renamed or enabled_changed:
+        row.updated_at = utcnow()
+        await audit.record(
+            db,
+            actor,
+            PLUGIN_INSTANCES_UPDATE,
+            audit.Target("plugin_instance", row.id),
+            details={
+                "name": row.name,
+                "renamed": renamed,
+                "enabled": row.enabled,
+                "fields": changed_fields,
+                "write_only_fields_replaced": replaced,
+                "write_only_fields_cleared": cleared,
+            },
+        )
+    await _commit(db, row.kind, row.name)
+    await instances.forget(row.id)
+    return await _out(db, instances, row)
+
+
+@router.post(
+    "/instances/{instance_id}/health",
+    operation_id="plugin_instances_check_health",
+    dependencies=[require(PLUGIN_INSTANCES_CHECK_HEALTH)],
+)
+async def check_instance_health(
+    instance_id: InstanceId, db: DbSession, instances: PluginInstancesDep
+) -> PluginInstanceOut:
+    """Run the instance's health check now, and keep its result with the time it ran (CFG-5)."""
+    row = await _instance(db, instance_id)
+    health = await instances.check_health(db, row)
+    row.last_health = health.model_dump(mode="json")
+    row.health_checked_at = utcnow()
+    await db.commit()
+    return await _out(db, instances, row)

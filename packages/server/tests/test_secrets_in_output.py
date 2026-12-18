@@ -14,6 +14,11 @@ of them:
 - every row of the tables in ``SCANNED_TABLES``: the audit log, the jobs
   (with their stored errors) and the job log.
 
+Every case runs twice: once as in production, and once with ``database.echo``
+on, when SQLAlchemy logs every statement the server runs. The engine hides the
+statements' parameters (``hide_parameters``), so a password typed into the
+username field of the sign-in form reaches no log line then either.
+
 A secret is meant to appear in exactly one place, such as a new API key in
 the answer that creates it. A case marks that response with
 ``out.reveals(response, value)``: the response is left out of the search,
@@ -402,16 +407,20 @@ def writing_the_job_log_directly(run: Run) -> None:
 
 # ---- The test -----------------------------------------------------------------------
 
-#: Loggers held at WARNING, as in production. ``database.echo`` turns on
-#: SQLAlchemy's logging of every statement and its parameters, for debugging;
-#: it is off by default and outside this test.
+#: Loggers held at WARNING, as in production. ``database.echo`` logs SQLAlchemy's
+#: statements whatever their logger's level, as it does in production.
+#: aiosqlite's DEBUG lines show parameters, but nothing in Boardtape turns them on.
 QUIET_LOGGERS = ("sqlalchemy", "aiosqlite")
 
+#: What SQLAlchemy logs in place of a statement's parameters.
+PARAMETERS_HIDDEN = "[SQL parameters hidden due to hide_parameters=True]"
 
-def make_settings(tmp_path: Path) -> Settings:
+
+def make_settings(tmp_path: Path, *, echo: bool = False) -> Settings:
     db = tmp_path / "data" / "boardtape.db"
     return Settings(
-        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
+        data_dir=tmp_path / "data",
+        database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}", echo=echo),
     )
 
 
@@ -475,12 +484,17 @@ def outputs(
 
 
 @pytest.mark.usefixtures("not_set_up")
+@pytest.mark.parametrize("echo", [False, True], ids=["echo-off", "echo-on"])
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_no_secret_reaches_any_output(
-    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    name: str,
+    echo: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
     monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
-    settings = make_settings(tmp_path)
+    settings = make_settings(tmp_path, echo=echo)
     migrate.upgrade("head", settings)
     the_case = CASES[name]
     if the_case.administrator:
@@ -505,6 +519,8 @@ def test_no_secret_reaches_any_output(
         if value in output
     ]
     assert leaks == []
+    if echo:  # the case's statements were logged, with their parameters hidden
+        assert any(r.getMessage().endswith(PARAMETERS_HIDDEN) for r in caplog.records)
 
 
 def test_a_leak_is_found(tmp_path: Path):

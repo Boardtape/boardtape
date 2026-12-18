@@ -209,6 +209,9 @@ class DatabaseSettings(_Section):
     #: Defaults to SQLite in ``data_dir``. Postgres: ``postgresql+psycopg://...``.
     #: Kept out of repr(): Postgres URLs carry the password.
     url: str | None = Field(default=None, repr=False)
+    #: For debugging: log every SQL statement the server runs, at INFO. The
+    #: statements' parameter values are never logged (SEC-7), so the log shows
+    #: ``[SQL parameters hidden due to hide_parameters=True]`` in their place.
     echo: bool = False
 
     @field_validator("url")

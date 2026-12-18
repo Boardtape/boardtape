@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **Plugin authors:** contract suites for sources, setlist importers, setlist searchers and players, beside the storage suite in `boardtape_sdk.testing.contracts`, and a fake plugin of each kind in `boardtape_sdk.testing` that passes its own suite. The fake source, `FakeSource`, yields synthetic items and metadata and downloads a small silent `.m4a`, built in Python by `synthetic_m4a()`, with no network and no ffmpeg.
 - Database revision `0001`: every table of Phase 1, for accounts and sessions, libraries, plugin instances and their secrets, jobs and schedules, subscriptions, performances and their recordings, tracklists and publications, player notifications and the audit log. `docs/database.md` describes them. Nothing uses them yet. `boardtape migrate` now upgrades to `0001`; until `0.1.0b1` this revision may still change, so a database migrated by a build from `main` may need to be recreated.
 - `boardtape.builtin.source_youtube.progress`: a parser for a yt-dlp download job's stdout (progress, finished file, stage), tested against recorded yt-dlp output, and `LineReader`, which splits the raw stream into bounded lines on `\n`, `\r\n` or a lone `\r`.
 - `docs/development/home-assistant-dev-vm.md`: how to set up a disposable Home Assistant OS VM on KVM and libvirt, kept apart from any home instance, with snapshots, the Terminal & SSH and Music Assistant apps, and generated test media.

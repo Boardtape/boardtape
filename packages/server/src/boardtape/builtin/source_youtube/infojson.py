@@ -29,7 +29,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from boardtape_sdk.errors import PluginError
+from boardtape_sdk import PluginError
 
 #: Field yt-dlp fills with cookie values, at any depth.
 COOKIES_FIELD = "cookies"

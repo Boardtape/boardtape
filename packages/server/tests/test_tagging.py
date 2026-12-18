@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import datetime as dt
 import shutil
 
 import pytest
@@ -14,7 +15,7 @@ from boardtape.builtin.source_youtube.metadata import (
 )
 from boardtape.renditions import tags as tagging
 from boardtape.renditions.tags import apply_tags, normalize_artist, set_tags_from_setlist
-from boardtape_sdk.models import SourceMetadata
+from boardtape_sdk import SourceMetadata
 
 
 def mp4_tags(path) -> MP4Tags:
@@ -92,7 +93,7 @@ def test_tracklist_tags_win_and_baseline_respects_them(tiny_m4a, tmp_path):
         id="SyntheticE5",
         uploader="Synthetic Channel - Topic",
         title="Synthetic Upload Title",
-        upload_date="20250314",
+        upload_date=dt.date(2025, 3, 14),
     )
     assert baseline_normalize(audio, meta, youtube_id="SyntheticE5") is False  # genre already set
     tags = mp4_tags(audio)
@@ -174,9 +175,9 @@ def test_metadata_from_info_maps_chapters_and_thumbnails():
             "thumbnails": [{"url": "https://example.invalid/t.jpg", "width": 320}],
         }
     )
-    assert [(c.start, c.title) for c in meta.chapters] == [(0.0, "One")]
+    assert [(c.start_ms, c.end_ms, c.title) for c in meta.chapters] == [(0, 60_000, "One")]
     assert meta.thumbnails[0].width == 320
-    assert meta.duration == 120.0
+    assert meta.duration_ms == 120_000
     assert meta.uploader is None
 
 

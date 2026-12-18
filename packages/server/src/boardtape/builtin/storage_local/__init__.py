@@ -15,14 +15,16 @@ from datetime import timedelta
 from pathlib import Path
 from typing import ClassVar
 
-from boardtape_sdk.models import ObjectMeta, StoredObject
+from boardtape_sdk import ObjectMeta, StorageCapability, StoredObject
 
 from .._skeleton import Phase1Plugin
 
 
 class LocalStorage(Phase1Plugin):
     id: ClassVar[str] = "local"
-    capabilities: ClassVar[frozenset[str]] = frozenset({"local_path", "atomic_rename"})
+    capabilities: ClassVar[frozenset[str]] = frozenset(
+        {StorageCapability.LOCAL_PATH, StorageCapability.ATOMIC_RENAME}
+    )
 
     async def put(self, key: str, src: Path, meta: ObjectMeta) -> StoredObject:
         self._todo()
@@ -37,6 +39,15 @@ class LocalStorage(Phase1Plugin):
         self._todo()
 
     async def delete(self, key: str) -> None:
+        self._todo()
+
+    async def trash(self, key: str) -> str:
+        self._todo()
+
+    async def restore(self, trash_id: str, key: str) -> StoredObject:
+        self._todo()
+
+    async def purge(self, trash_id: str) -> None:
         self._todo()
 
     async def iter_objects(self, prefix: str) -> AsyncIterator[StoredObject]:

@@ -24,7 +24,7 @@ from boardtape.builtin.source_youtube.argv import (
     prepare_download,
     split_match_filters,
 )
-from boardtape_sdk.errors import PluginError
+from boardtape_sdk import PluginError
 
 MARKERS = StdoutMarkers.new()
 

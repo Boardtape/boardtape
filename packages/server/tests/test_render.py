@@ -50,8 +50,8 @@ def _render(fixture, duration, max_tracks, generator=GOLDEN_GENERATOR):
     audio = f"Synthetic_Set [{c.recording.id}].m4a"
     header = CueHeader(
         performer=c.performer or "Synthetic Uploader",
-        title=c.title,
-        source_url=c.source_url,
+        title=c.title or "",
+        source_url=c.source_url or "",
         remarks=(("YOUTUBE_ID", c.recording.id),),
         generator=generator,
     )

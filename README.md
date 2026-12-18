@@ -53,7 +53,7 @@ Hexagons are plugins. Solid shapes exist today, tested and ported from the proto
 
 | Path | Contents |
 |---|---|
-| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (timecodes, text) |
+| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (text cleaning, storage keys) |
 | `packages/server` | `boardtape`: API, jobs, renditions, storage, CLI and the first-party plugins |
 | `web/` | React + TypeScript + Vite UI |
 | `clients/bookmarklet` | the 1001tracklists exporter and its hand-off to the UI |

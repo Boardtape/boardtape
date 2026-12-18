@@ -16,8 +16,7 @@ from typing import ClassVar, NoReturn
 
 from pydantic import BaseModel, ConfigDict
 
-from boardtape_sdk.context import PluginContext
-from boardtape_sdk.models import PluginHealth
+from boardtape_sdk import HealthStatus, PluginContext, PluginHealth
 
 SDK_RANGE = ">=0.1.0.dev0,<0.2"
 
@@ -38,7 +37,7 @@ class BuiltinPlugin:
         self.context = context
 
     async def health(self) -> PluginHealth:
-        return PluginHealth(status="ok")
+        return PluginHealth(status=HealthStatus.OK)
 
     async def aclose(self) -> None:
         return None
@@ -48,7 +47,9 @@ class Phase1Plugin(BuiltinPlugin):
     """Registered so entry points resolve; the behaviour lands in Phase 1."""
 
     async def health(self) -> PluginHealth:
-        return PluginHealth(status="warn", message=f"{self.id}: not implemented yet (Phase 1)")
+        return PluginHealth(
+            status=HealthStatus.WARN, message=f"{self.id}: not implemented yet (Phase 1)"
+        )
 
     def _todo(self) -> NoReturn:
         raise NotImplementedError(f"plugin {self.id!r} is planned for Phase 1")

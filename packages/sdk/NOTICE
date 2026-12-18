@@ -6,9 +6,9 @@ Licensed under the Apache License, Version 2.0. See LICENSE.
 Derived code
 ------------
 
-Portions of boardtape_sdk.timecode and boardtape_sdk.text, and their tests, are
-derived from superset (private prototype, commit fa49c5b), contributed and
-licensed under Apache-2.0 by its copyright holder.
+Portions of boardtape_sdk.text, and its tests, are derived from superset
+(private prototype, commit fa49c5b), contributed and licensed under Apache-2.0
+by its copyright holder.
 
 The rest of Boardtape
 ---------------------

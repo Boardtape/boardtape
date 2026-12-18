@@ -11,15 +11,16 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from boardtape_sdk.context import JobContext
-from boardtape_sdk.models import ImportPayload, SetlistCandidate
+from boardtape_sdk import ImportPayload, JobContext, SetlistCandidate, SetlistCapability
 
 from .._skeleton import Phase1Plugin
 
 
 class YouTubeChapters(Phase1Plugin):
     id: ClassVar[str] = "youtube"
-    capabilities: ClassVar[frozenset[str]] = frozenset({"import", "timed"})
+    capabilities: ClassVar[frozenset[str]] = frozenset(
+        {SetlistCapability.IMPORT, SetlistCapability.TIMED}
+    )
 
     def accepts(self, payload: ImportPayload) -> bool:
         return False

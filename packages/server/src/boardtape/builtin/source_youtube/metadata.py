@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 import re
 from collections.abc import Mapping
@@ -14,8 +15,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from boardtape_sdk.models import SourceChapter, SourceMetadata, Thumbnail
-from boardtape_sdk.text import clean_text
+from boardtape_sdk import MAX_DURATION_MS, SourceChapter, SourceMetadata, Thumbnail, clean_text
 
 from ...renditions.tags import (
     ALBUM,
@@ -55,6 +55,25 @@ def _finite(value: object) -> float | None:
     return number if math.isfinite(number) and number >= 0 else None
 
 
+def _milliseconds(value: object) -> int | None:
+    """Seconds as yt-dlp reports them -> int milliseconds, or None if out of range."""
+    seconds = _finite(value)
+    if seconds is None:
+        return None
+    ms = seconds * 1000
+    return round(ms) if ms <= MAX_DURATION_MS else None
+
+
+def _date(value: object) -> dt.date | None:
+    """yt-dlp's ``YYYYMMDD`` -> a date; None when absent or malformed."""
+    if not isinstance(value, str) or not UPLOAD_DATE_RE.fullmatch(value):
+        return None
+    try:
+        return dt.date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    except ValueError:  # 20251301, 00000000
+        return None
+
+
 def _dimension(value: object) -> int | None:
     """A thumbnail width/height: None when absent, ValueError when malformed."""
     if value is None:
@@ -68,12 +87,12 @@ def _dimension(value: object) -> int | None:
 def _chapter(raw: object) -> SourceChapter | None:
     if not isinstance(raw, Mapping):
         return None
-    start = _finite(raw.get("start_time"))
-    if start is None:
+    start_ms = _milliseconds(raw.get("start_time"))
+    if start_ms is None:
         return None
-    end = _finite(raw.get("end_time")) if raw.get("end_time") is not None else None
+    end_ms = _milliseconds(raw.get("end_time")) if raw.get("end_time") is not None else None
     try:
-        return SourceChapter(start=start, end=end, title=str(raw.get("title") or ""))
+        return SourceChapter(start_ms=start_ms, end_ms=end_ms, title=str(raw.get("title") or ""))
     except ValidationError:
         return None
 
@@ -112,9 +131,9 @@ def metadata_from_info(info: Mapping[str, Any]) -> SourceMetadata:
         title=str(info.get("title") or ""),
         uploader=opt("uploader"),
         channel=opt("channel"),
-        upload_date=opt("upload_date"),
+        upload_date=_date(info.get("upload_date")),
         description=opt("description"),
-        duration=_finite(info.get("duration")),
+        duration_ms=_milliseconds(info.get("duration")),
         webpage_url=opt("webpage_url"),
         chapters=chapters,
         thumbnails=thumbnails,
@@ -149,8 +168,8 @@ def baseline_normalize(
         read_text_tag(path, ARTIST) or ""
     )
     album = clean_text((meta and meta.title) or "") or clean_text(read_text_tag(path, TITLE) or "")
-    upload_date = str((meta and meta.upload_date) or "")
-    year = upload_date[:4] if UPLOAD_DATE_RE.fullmatch(upload_date) else None
+    upload_date = meta.upload_date if meta is not None else None
+    year = f"{upload_date.year:04d}" if upload_date is not None else None
     return apply_tags(
         path,
         {

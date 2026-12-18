@@ -8,7 +8,7 @@ import pickle
 
 from boardtape.db.migrate import MigrationError, UnknownRevisionError
 from boardtape.errors import BoardtapeError, CodedError, error_fields
-from boardtape_sdk.errors import PluginConfigError, PluginError
+from boardtape_sdk import PluginConfigError, PluginError
 
 
 class SyntheticBusy(BoardtapeError):

@@ -380,6 +380,9 @@ class PlayerTarget(_LibraryChild, _CreatedBy, Base):
 
 # ---------------------------------------------------------------- jobs (ADR-0002)
 
+#: The rows ``uq_jobs_active_dedupe_key`` covers: active jobs with a dedupe key.
+ACTIVE_DEDUPE_KEY = "dedupe_key IS NOT NULL AND finished_at IS NULL"
+
 
 class Job(_CreatedBy, Base):
     """A durable unit of background work (ADR-0002).
@@ -387,14 +390,29 @@ class Job(_CreatedBy, Base):
     ``created_at`` is when it was queued. ``progress`` is the latest progress
     report (fraction, stage, message, done, total); ``error`` is
     ``boardtape.errors.ErrorFields``. Leasing and every write for a running job
-    are fenced on ``lease_owner``, ``status`` and ``lease_expires_at``.
-    ``library_id`` is NULL for a job about no library.
+    are fenced on ``lease_owner``, ``status`` and ``lease_expires_at``
+    (``boardtape.jobs.db_backend``). ``library_id`` is NULL for a job about no
+    library.
+
+    A job is *active* until it finishes: ``finished_at`` is NULL exactly while
+    its status is queued, running or cancelling. At most one active job has a
+    given ``dedupe_key`` (``uq_jobs_active_dedupe_key``), so enqueueing the same
+    work twice returns the job already queued (PIPE-3). The predicate names
+    ``finished_at``, not the statuses, so a status a later release adds needs no
+    change to the index.
     """
 
     __tablename__ = "jobs"
     __table_args__ = _table_args(
         Index("ix_jobs_lease", "status", "run_after", "priority"),
         Index("ix_jobs_performance_kind", "performance_id", "kind", "created_at"),
+        Index(
+            "uq_jobs_active_dedupe_key",
+            "dedupe_key",
+            unique=True,
+            sqlite_where=text(ACTIVE_DEDUPE_KEY),
+            postgresql_where=text(ACTIVE_DEDUPE_KEY),
+        ),
     )
 
     library_id: Mapped[int | None] = mapped_column(
@@ -406,7 +424,7 @@ class Job(_CreatedBy, Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=5)
     run_after: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
-    dedupe_key: Mapped[str | None] = mapped_column(Name, index=True)
+    dedupe_key: Mapped[str | None] = mapped_column(Name)
     #: ADR-0002's ``depends_on``: the job this one waits for.
     depends_on_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True

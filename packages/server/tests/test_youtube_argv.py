@@ -50,7 +50,11 @@ def test_required_flags():
         "--no-quiet",
     ):
         assert flag in argv
-    assert _value_after(argv, "-f") == "141/bestaudio[ext=m4a]/bestaudio" == FORMAT_CHAIN
+    assert (
+        _value_after(argv, "-f")
+        == "141/bestaudio[ext=m4a][acodec^=mp4a][audio_channels<=?2]/bestaudio[ext=m4a]/bestaudio"
+        == FORMAT_CHAIN
+    )
     assert _value_after(argv, "--audio-format") == "m4a"
     assert _value_after(argv, "--audio-quality") == "256K"
     assert _value_after(argv, "--convert-thumbnails") == "jpg"

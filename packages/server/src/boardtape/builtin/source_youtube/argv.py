@@ -92,10 +92,15 @@ from urllib.parse import urlsplit
 
 from boardtape_sdk import PluginError
 
-#: 141 (256k AAC) needs Premium cookies; without them yt-dlp picks the best
-#: remaining m4a stream, else Opus (transcoded to m4a). The best m4a can be
-#: AAC 5.1 (258) rather than stereo 140: see ADR-0006, "Audio format".
-FORMAT_CHAIN = "141/bestaudio[ext=m4a]/bestaudio"
+#: Stereo AAC first (SRC-6, ADR-0016 "Audio format"). 141 (256k AAC) needs
+#: Premium cookies. Without them the best stereo AAC stream (140) comes next:
+#: plain ``bestaudio[ext=m4a]`` picked AAC 5.1 (258), three times the size, in
+#: the progress spike, and AC-3 and E-AC-3 formats are ``m4a`` too. ``<=?2``
+#: also admits a format whose channel count YouTube doesn't report. The last
+#: two choices are the fallbacks: any m4a, else Opus (transcoded to m4a).
+FORMAT_CHAIN = (
+    "141/bestaudio[ext=m4a][acodec^=mp4a][audio_channels<=?2]/bestaudio[ext=m4a]/bestaudio"
+)
 MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 #: Right for a bare-metal install with the bgutil server on the same host. In a
 #: container 127.0.0.1 is the container itself: the compose stack's sidecar is
@@ -140,12 +145,33 @@ class StdoutMarkers:
         return f"[boardtape:file:{self.token}] "
 
     @property
+    def entry(self) -> str:
+        """Before each ``--print`` line of a listing (one playlist entry as JSON)."""
+        return f"[boardtape:entry:{self.token}] "
+
+    @property
     def progress_template(self) -> str:
         return "download:" + self.progress + "%(progress)j"
 
     @property
     def file_template(self) -> str:
         return "after_move:" + self.file + "%(filepath)s"
+
+    @property
+    def entry_template(self) -> str:
+        return "video:" + self.entry + "%(.{" + ",".join(ENTRY_FIELDS) + "})j"
+
+
+#: The fields of a flat playlist entry that ``discover`` prints, as one JSON object.
+ENTRY_FIELDS = (
+    "id",
+    "title",
+    "timestamp",
+    "release_timestamp",
+    "upload_date",
+    "live_status",
+    "duration",
+)
 
 
 #: The job's private cookie copy, inside the workdir (yt-dlp rewrites it on exit).
@@ -650,14 +676,7 @@ def download_argv(
     options = options or DownloadOptions()
     extra, user_filters = split_match_filters(validate_extra_args(options.extra_args))
     args = [
-        "--ignore-config",
-        # the parser reads UTF-8, whatever the host's locale
-        "--encoding",
-        "utf-8",
-        "--extractor-args",
-        pot_extractor_arg(options.pot_base_url),
-        "--extractor-args",
-        script_pot_disabled_arg(),
+        *_common_head(options),
         "-f",
         FORMAT_CHAIN,
         # No-op for AAC sources; only the opus/webm fallback is transcoded, so
@@ -712,6 +731,103 @@ def download_argv(
     args += extra
     args += ["--", url]
     return args
+
+
+def _common_head(options: DownloadOptions) -> list[str]:
+    """What every run starts with: no config, UTF-8 output, PO tokens from the sidecar only."""
+    return [
+        "--ignore-config",
+        # the parser reads UTF-8, whatever the host's locale
+        "--encoding",
+        "utf-8",
+        "--extractor-args",
+        pot_extractor_arg(options.pot_base_url),
+        "--extractor-args",
+        script_pot_disabled_arg(),
+    ]
+
+
+def _common_tail(
+    url: str, workdir: Path, options: DownloadOptions, cookie_file: Path | None
+) -> list[str]:
+    """Pacing, cookies, the debug switch, ``extra_args`` (no filters) and the URL."""
+    extra, _filters = split_match_filters(validate_extra_args(options.extra_args))
+    args = [
+        "--sleep-requests",
+        _num(options.sleep_requests),
+        "--no-quiet",  # --print implies --quiet; keep yt-dlp's normal log for the job log
+    ]
+    args += _cookie_args(workdir, options, cookie_file)
+    if options.verbose:
+        args.append("--verbose")
+    args += extra
+    args += ["--", url]
+    return args
+
+
+def discover_argv(
+    url: str,
+    workdir: Path,
+    options: DownloadOptions | None = None,
+    *,
+    markers: StdoutMarkers,
+    cookie_file: Path | None = None,
+) -> list[str]:
+    """Arguments to list the items of a playlist or channel, one JSON line each.
+
+    yt-dlp resolves the listing without visiting each video (``--flat-playlist``)
+    and lazily (``--lazy-playlist``), so a caller that stops early stops the
+    run. Each entry is printed behind ``markers.entry`` with the fields in
+    ``ENTRY_FIELDS``; nothing is downloaded and nothing is written but the
+    subprocess's own ``HOME`` under ``workdir``. ``extra_args`` apply, except
+    their match filters, which are for downloads.
+    """
+    _check_workdir(workdir)
+    options = options or DownloadOptions()
+    return [
+        *_common_head(options),
+        "--flat-playlist",
+        "--lazy-playlist",
+        "--yes-playlist",
+        "--skip-download",
+        "--no-write-info-json",
+        "--no-write-thumbnail",
+        "--newline",
+        "--print",
+        markers.entry_template,
+        *_common_tail(url, workdir, options, cookie_file),
+    ]
+
+
+def metadata_argv(
+    url: str,
+    workdir: Path,
+    options: DownloadOptions | None = None,
+    *,
+    cookie_file: Path | None = None,
+) -> list[str]:
+    """Arguments to write one item's ``<id>.info.json`` into ``workdir``, and nothing else.
+
+    The job must scrub the file (``infojson.scrub_info_json``) before reading it.
+    The live/upcoming filter is not applied: describing a stream is harmless.
+    """
+    _check_workdir(workdir)
+    options = options or DownloadOptions()
+    return [
+        *_common_head(options),
+        "--skip-download",
+        "--no-playlist",
+        "-P",
+        f"home:{workdir}",
+        "-P",
+        f"temp:{workdir / '.partial'}",
+        "-o",
+        "infojson:%(id)s",
+        "--write-info-json",
+        "--no-write-playlist-metafiles",
+        "--no-write-thumbnail",
+        *_common_tail(url, workdir, options, cookie_file),
+    ]
 
 
 def prepare_download(

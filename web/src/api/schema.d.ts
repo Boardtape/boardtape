@@ -24,10 +24,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup Status
+         * @description Whether setup is open to this request, and what the form must say.
+         */
+        get: operations["setup_status"];
+        put?: never;
+        /**
+         * Setup Create Admin
+         * @description Create the first administrator and sign them in. Closes setup for good.
+         */
+        post: operations["setup_create_admin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Events
+         * @description Live job events, as server-sent events: ``ready``, then ``job`` events, then ``reconnect``.
+         *
+         *     ``ready`` comes first: fetch the job list after it. Each ``job`` event is a
+         *     job's new state. The server ends every stream within 4 minutes with a
+         *     ``reconnect`` event; open a new stream then, and fetch the list again.
+         *     Events have no ids and are not replayed.
+         */
+        get: operations["events_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * Administrator
+         * @description The administrator setup created, now signed in.
+         */
+        Administrator: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /** Role */
+            role: string;
+        };
+        /**
+         * CreateAdmin
+         * @description The setup form.
+         */
+        CreateAdmin: {
+            /**
+             * Token
+             * @description The setup token from the log of `boardtape serve`. Missing, wrong and used tokens are refused alike.
+             * @default
+             */
+            token: string;
+            /**
+             * Username
+             * @description Leading and trailing spaces are removed.
+             */
+            username: string;
+            /**
+             * Password
+             * @description Checked against the password rule; the form confirms it before sending.
+             */
+            password: string;
+        };
         /**
          * ErrorResponse
          * @description The body of every error the API answers with.
@@ -59,6 +142,7 @@ export interface components {
              */
             fields: components["schemas"]["FieldError"][];
         };
+        EventData: components["schemas"]["StreamReady"] | components["schemas"]["JobSummary"] | components["schemas"]["StreamReconnect"];
         /**
          * FieldError
          * @description One field a validation error is about.
@@ -95,6 +179,118 @@ export interface components {
             /** Version */
             version: string;
         };
+        /**
+         * JobError
+         * @description Why a job failed, or why its last attempt did: the job's stored error.
+         */
+        JobError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Hint */
+            hint: string | null;
+            /** Retryable */
+            retryable: boolean;
+        };
+        /**
+         * JobSummary
+         * @description A job's state, as the Activity screen shows it. The ``job`` event's data.
+         */
+        JobSummary: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Status
+             * @description queued, running, cancelling, succeeded, failed or cancelled. More values may be added within v1; clients should show an unknown one as it is.
+             */
+            status: string;
+            /** Library Id */
+            library_id: number | null;
+            /** Performance Id */
+            performance_id: number | null;
+            /** Subscription Id */
+            subscription_id: number | null;
+            /** Depends On Id */
+            depends_on_id: number | null;
+            /** Priority */
+            priority: number;
+            /** Attempts */
+            attempts: number;
+            /** Max Attempts */
+            max_attempts: number;
+            /**
+             * Progress
+             * @description What the job last reported, as its plugin wrote it; null before any report.
+             */
+            progress: {
+                [key: string]: unknown;
+            } | null;
+            error: components["schemas"]["JobError"] | null;
+            /**
+             * Worker
+             * @description The worker that holds the job's lease while it runs; null otherwise.
+             */
+            worker: string | null;
+            /**
+             * Run After
+             * Format: date-time
+             */
+            run_after: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * SetupStatus
+         * @description Setup is open to this request: show the form.
+         */
+        SetupStatus: {
+            /**
+             * Password Rule
+             * @description The password rule, for the form to show (AUTH-2).
+             */
+            password_rule: string;
+            /** Min Password Length */
+            min_password_length: number;
+            /** Max Password Length */
+            max_password_length: number;
+        };
+        /**
+         * StreamReady
+         * @description The ``ready`` event's data: the stream is subscribed; fetch the snapshot now.
+         */
+        StreamReady: {
+            /**
+             * Ends Within
+             * @description Seconds until the server ends this stream.
+             */
+            ends_within: number;
+        };
+        /**
+         * StreamReconnect
+         * @description The ``reconnect`` event's data: the stream ends here; open a new one.
+         */
+        StreamReconnect: {
+            /**
+             * Reason
+             * @description expired, signed_out, lagged or closed. More values may be added within v1; a client reconnects whatever the reason.
+             */
+            reason: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -102,9 +298,17 @@ export interface components {
     headers: never;
     pathItems: never;
 }
+export type Administrator = components['schemas']['Administrator'];
+export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
+export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
+export type JobError = components['schemas']['JobError'];
+export type JobSummary = components['schemas']['JobSummary'];
+export type SetupStatus = components['schemas']['SetupStatus'];
+export type StreamReady = components['schemas']['StreamReady'];
+export type StreamReconnect = components['schemas']['StreamReconnect'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -123,6 +327,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setup_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setup_create_admin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdmin"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Administrator"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    events_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
                 };
             };
             /** @description Error */

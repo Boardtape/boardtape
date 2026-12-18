@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from boardtape.auth import setup as setup_module
 from boardtape.config import settings as settings_module
 from boardtape.media import probe as probe_module
 from boardtape.media.probe import ProbeResult
@@ -49,6 +50,34 @@ def isolated_settings(
     settings_module.get_settings.cache_clear()
     yield
     settings_module.get_settings.cache_clear()
+
+
+#: The real check, which ``not_set_up`` puts back.
+REAL_ADMIN_EXISTS = setup_module.admin_exists
+
+
+@pytest.fixture(autouse=True)
+def instance_is_set_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test's instance has an administrator already, unless it asks for ``not_set_up``.
+
+    Until one exists, every route but health, static assets and setup answers
+    a redirect or a ``503`` (SETUP-1), and ``serve`` prints a setup token
+    (SETUP-2). Tests of anything else would otherwise each need an
+    administrator in their database first.
+    """
+
+    async def yes(engine: object) -> bool:
+        del engine
+        return True
+
+    monkeypatch.setattr(setup_module, "admin_exists", yes)
+
+
+@pytest.fixture
+def not_set_up(instance_is_set_up: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The instance is set up only when its database has an administrator (the real check)."""
+    del instance_is_set_up
+    monkeypatch.setattr(setup_module, "admin_exists", REAL_ADMIN_EXISTS)
 
 
 #: Read by typer (at import) or rich, they turn on ANSI styling even when output

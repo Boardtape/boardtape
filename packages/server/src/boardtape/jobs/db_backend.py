@@ -28,11 +28,23 @@ The dedupe key relies on ``uq_jobs_active_dedupe_key`` (revision 0002). On
 SQLite the write lock already serialises two enqueues; on PostgreSQL the second
 of two concurrent inserts fails on the index, and ``enqueue`` returns the job
 that won.
+
+**Change hook.** ``on_change``, when given, is called with a job's new state
+after each transaction that changed it has committed, once per job, in the
+order the jobs were written; ``boardtape.jobs.events.EventBus.job_changed`` is
+the hook the event stream uses (work package 3.3). A lease, a progress report,
+an ending, a cancel (with each queued job it cancelled behind it), a retry
+and an enqueue that created a job each call it; a heartbeat, an enqueue that
+found its dedupe key taken, and a write that changed nothing do not. A write
+that raises, ``LeaseLostError`` included, rolled back and calls nothing. The
+hook runs on the caller's event loop, so it must not block; an exception from
+it is logged and does not undo the write.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import secrets
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 from contextlib import asynccontextmanager
@@ -60,6 +72,8 @@ from .backend import (
     LeaseExpiredError,
     LeaseLostError,
 )
+
+_log = logging.getLogger(__name__)
 
 #: ``Job.__table__`` is typed as any ``FromClause``; it is this ``Table``.
 _table = cast(Table, Job.__table__)
@@ -111,6 +125,7 @@ class DatabaseJobBackend:
 
     ``clock`` returns the current time, aware; tests pass a fake one. ``lease_for``
     is the lease length when ``lease`` or ``heartbeat`` is not given one.
+    ``on_change`` is the change hook the module docstring describes.
     """
 
     def __init__(
@@ -119,12 +134,14 @@ class DatabaseJobBackend:
         *,
         clock: Callable[[], dt.datetime] = _utcnow,
         lease_for: dt.timedelta = DEFAULT_LEASE,
+        on_change: Callable[[JobRecord], object] | None = None,
     ) -> None:
         if lease_for <= dt.timedelta(0):
             raise ValueError("lease_for must be positive")
         self._engine = engine
         self._clock = clock
         self._lease_for = lease_for
+        self._on_change = on_change
 
     # ------------------------------------------------------------- transactions
 
@@ -137,19 +154,36 @@ class DatabaseJobBackend:
     @asynccontextmanager
     async def _write(
         self, lock_job: int | None = None
-    ) -> AsyncIterator[tuple[AsyncConnection, dt.datetime]]:
-        """One write transaction, holding its lock, and the time read once it was held.
+    ) -> AsyncIterator[tuple[AsyncConnection, dt.datetime, list[Row[Any]]]]:
+        """One write transaction, holding its lock, the time read once it was held,
+        and the list the transaction appends each job row it changed to.
 
         On SQLite the lock is the database's write lock, taken by ``BEGIN
         IMMEDIATE``. On PostgreSQL it is the row lock on ``lock_job``, when one
-        is named; a lease takes its row lock itself, with ``SKIP LOCKED``.
+        is named; a lease takes its row lock itself, with ``SKIP LOCKED``. Once
+        the transaction has committed, the change hook gets the changed jobs.
         """
+        changed: list[Row[Any]] = []
         async with self._engine.connect() as conn:
             await immediate(conn)
             async with conn.begin():
                 if lock_job is not None:
                     await conn.execute(select(jobs.id).where(jobs.id == lock_job).with_for_update())
-                yield conn, self._now()
+                yield conn, self._now(), changed
+        self._notify(changed)
+
+    def _notify(self, rows: Iterable[Row[Any]]) -> None:
+        """Call the change hook with each job's last state, in the order first written."""
+        if self._on_change is None:
+            return
+        latest: dict[int, Row[Any]] = {}
+        for row in rows:
+            latest[row.id] = row
+        for row in latest.values():
+            try:
+                self._on_change(_record(row))
+            except Exception:
+                _log.exception("the job change hook failed for job %s", row.id)
 
     async def _fenced(self, conn: AsyncConnection, lease: Lease, now: dt.datetime) -> Row[Any]:
         """The job's row, if ``lease`` still holds it at ``now``; otherwise ``LeaseLostError``."""
@@ -176,7 +210,7 @@ class DatabaseJobBackend:
 
     @staticmethod
     async def _cancel_waiting(
-        conn: AsyncConnection, job_ids: Iterable[int], now: dt.datetime
+        conn: AsyncConnection, job_ids: Iterable[int], now: dt.datetime, changed: list[Row[Any]]
     ) -> None:
         """Cancel every queued job that waits on one of ``job_ids``, and on those, and so on.
 
@@ -188,11 +222,15 @@ class DatabaseJobBackend:
                 update(_table)
                 .where(jobs.depends_on_id.in_(frontier), jobs.status == JobStatus.QUEUED)
                 .values(**_finished(JobStatus.CANCELLED, now))
-                .returning(jobs.id)
+                .returning(*_table.c)
             )
-            frontier = list(result.scalars())
+            rows = list(result.all())
+            changed.extend(rows)
+            frontier = [row.id for row in rows]
 
-    async def _settle_expired(self, conn: AsyncConnection, now: dt.datetime) -> None:
+    async def _settle_expired(
+        self, conn: AsyncConnection, now: dt.datetime, changed: list[Row[Any]]
+    ) -> None:
         """End the expired leases that must not be leased again.
 
         A cancelling job whose worker went away is cancelled. A running job on
@@ -211,24 +249,23 @@ class DatabaseJobBackend:
         cancelled: list[int] = []
         for job_id, status in (await conn.execute(stmt)).all():
             if status == JobStatus.CANCELLING:
-                await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now))
+                changed.append(await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now)))
                 cancelled.append(job_id)
             else:
                 error = LeaseExpiredError(
                     "The job's worker stopped responding during its last allowed attempt.",
                     hint="Retry the job. If it stops again, check the server's log for a crash.",
                 )
-                await self._set(
-                    conn, job_id, _finished(JobStatus.FAILED, now, error=error_fields(error))
-                )
-        await self._cancel_waiting(conn, cancelled, now)
+                failed = _finished(JobStatus.FAILED, now, error=error_fields(error))
+                changed.append(await self._set(conn, job_id, failed))
+        await self._cancel_waiting(conn, cancelled, now, changed)
 
     # ------------------------------------------------------------- queueing
 
     async def enqueue(self, spec: JobSpec) -> Enqueued:
         if spec.max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
-        async with self._write() as (conn, now):
+        async with self._write() as (conn, now, changed):
             if spec.depends_on is not None and await self._get(conn, spec.depends_on) is None:
                 raise JobNotFoundError(f"job {spec.depends_on} does not exist")
             values = {
@@ -264,6 +301,7 @@ class DatabaseJobBackend:
                     if spec.dedupe_key is None or not tries_left:
                         raise
                     continue
+                changed.append(row)
                 return Enqueued(_record(row), created=True)
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -284,8 +322,8 @@ class DatabaseJobBackend:
         if kinds is not None and not kinds:
             return None
         lease_for = lease_for or self._lease_for
-        async with self._write() as (conn, now):
-            await self._settle_expired(conn, now)
+        async with self._write() as (conn, now, changed):
+            await self._settle_expired(conn, now, changed)
             dependency = _table.alias("dependency")
             dependency_done = exists().where(
                 dependency.c.id == jobs.depends_on_id,
@@ -325,6 +363,7 @@ class DatabaseJobBackend:
                     "updated_at": now,
                 },
             )
+            changed.append(row)
         job = _record(row)
         assert job.lease_expires_at is not None
         lease = Lease(
@@ -334,7 +373,8 @@ class DatabaseJobBackend:
 
     async def heartbeat(self, lease: Lease, *, lease_for: dt.timedelta | None = None) -> Lease:
         lease_for = lease_for or self._lease_for
-        async with self._write(lock_job=lease.job_id) as (conn, now):
+        # Not a change anyone watches: the hook is not called.
+        async with self._write(lock_job=lease.job_id) as (conn, now, _):
             result = await conn.execute(
                 update(_table)
                 .where(_fence(lease, now))
@@ -351,20 +391,21 @@ class DatabaseJobBackend:
         )
 
     async def progress(self, lease: Lease, progress: Mapping[str, Any]) -> Lease:
-        async with self._write(lock_job=lease.job_id) as (conn, now):
+        async with self._write(lock_job=lease.job_id) as (conn, now, changed):
             result = await conn.execute(
                 update(_table)
                 .where(_fence(lease, now))
                 .values(progress=dict(progress), updated_at=now)
-                .returning(jobs.status)
+                .returning(*_table.c)
             )
-            status = result.scalar()
-        if status is None:
-            raise _lost(lease)
-        return replace(lease, cancel_requested=status == JobStatus.CANCELLING)
+            row = result.first()
+            if row is None:
+                raise _lost(lease)
+            changed.append(row)
+        return replace(lease, cancel_requested=row.status == JobStatus.CANCELLING)
 
     async def complete(self, lease: Lease, result: Mapping[str, Any] | None = None) -> str:
-        async with self._write(lock_job=lease.job_id) as (conn, now):
+        async with self._write(lock_job=lease.job_id) as (conn, now, changed):
             await self._fenced(conn, lease, now)
             values = _finished(
                 JobStatus.SUCCEEDED,
@@ -373,13 +414,14 @@ class DatabaseJobBackend:
                 error=None,
             )
             row = await self._set(conn, lease.job_id, values)
+            changed.append(row)
         return row.status
 
     async def fail(
         self, lease: Lease, error: CodedError, *, retry_at: dt.datetime | None = None
     ) -> str:
         fields: ErrorFields = error_fields(error)
-        async with self._write(lock_job=lease.job_id) as (conn, now):
+        async with self._write(lock_job=lease.job_id) as (conn, now, changed):
             job = await self._fenced(conn, lease, now)
             if job.status == JobStatus.CANCELLING:
                 values = _finished(JobStatus.CANCELLED, now, error=fields)
@@ -395,16 +437,18 @@ class DatabaseJobBackend:
             else:
                 values = _finished(JobStatus.FAILED, now, error=fields)
             row = await self._set(conn, lease.job_id, values)
+            changed.append(row)
             if row.status == JobStatus.CANCELLED:
-                await self._cancel_waiting(conn, [lease.job_id], now)
+                await self._cancel_waiting(conn, [lease.job_id], now, changed)
         return row.status
 
     async def release(self, lease: Lease) -> str:
-        async with self._write(lock_job=lease.job_id) as (conn, now):
+        async with self._write(lock_job=lease.job_id) as (conn, now, changed):
             job = await self._fenced(conn, lease, now)
             if job.status == JobStatus.CANCELLING:
                 row = await self._set(conn, lease.job_id, _finished(JobStatus.CANCELLED, now))
-                await self._cancel_waiting(conn, [lease.job_id], now)
+                changed.append(row)
+                await self._cancel_waiting(conn, [lease.job_id], now, changed)
             else:
                 values = {
                     "status": JobStatus.QUEUED,
@@ -415,26 +459,29 @@ class DatabaseJobBackend:
                     "updated_at": now,
                 }
                 row = await self._set(conn, lease.job_id, values)
+                changed.append(row)
         return row.status
 
     # ------------------------------------------------------------- operator actions
 
     async def cancel(self, job_id: int) -> JobRecord | None:
-        async with self._write(lock_job=job_id) as (conn, now):
+        async with self._write(lock_job=job_id) as (conn, now, changed):
             row = await self._get(conn, job_id)
             if row is None:
                 return None
             if row.status == JobStatus.QUEUED:
                 row = await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now))
-                await self._cancel_waiting(conn, [job_id], now)
+                changed.append(row)
+                await self._cancel_waiting(conn, [job_id], now, changed)
             elif row.status == JobStatus.RUNNING:
                 row = await self._set(
                     conn, job_id, {"status": JobStatus.CANCELLING, "updated_at": now}
                 )
+                changed.append(row)
         return _record(row)
 
     async def retry(self, job_id: int) -> JobRecord | None:
-        async with self._write(lock_job=job_id) as (conn, now):
+        async with self._write(lock_job=job_id) as (conn, now, changed):
             row = await self._get(conn, job_id)
             if row is None:
                 return None
@@ -464,6 +511,7 @@ class DatabaseJobBackend:
                     if row.dedupe_key is None or not tries_left:
                         raise
                     continue
+                changed.append(retried)
                 return _record(retried)
         raise AssertionError("unreachable")  # pragma: no cover
 

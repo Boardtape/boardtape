@@ -63,6 +63,10 @@ PUBLIC_ROUTES: dict[tuple[str, str], Public] = {
     # router's default handler, not a route, and serves only files.
     ("GET", "/"): Public.STATIC_ASSET,
     ("GET", "/ingest"): Public.STATIC_ASSET,
+    # First-run setup, open only until an administrator exists and never in app
+    # mode (SETUP-1 to SETUP-5, ADR-0023 decision 17); the setup token is its check.
+    ("GET", "/api/v1/setup"): Public.SETUP,
+    ("POST", "/api/v1/setup"): Public.SETUP,
 }
 
 
@@ -299,9 +303,11 @@ def test_a_public_route_that_gains_a_check_must_leave_the_list(app: FastAPI):
 
 
 def test_the_refusal_check_reaches_added_routes(app: FastAPI):
+    already = {route.path for _, route in checked_routes([app])}
+
     @app.post("/api/v1/libraries/{library_id}/things", dependencies=[require(READ)])
     async def add(library_id: int, body: dict[str, int]) -> None: ...
 
-    checked = list(checked_routes([app]))
-    assert [route.path for _, route in checked] == ["/api/v1/libraries/{library_id}/things"]
+    added = [route.path for _, route in checked_routes([app]) if route.path not in already]
+    assert added == ["/api/v1/libraries/{library_id}/things"]
     test_every_checked_route_refuses_a_request_without_an_actor([app])

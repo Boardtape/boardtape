@@ -22,24 +22,24 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0004](adr/0004-bookmarklet-handoff.md) | Bookmarklet hand-off to the UI |
   | [0005](adr/0005-ytdlp-lifecycle.md) | yt-dlp lifecycle and the PO-token sidecar |
   | [0006](adr/0006-open-interface-decisions.md) | Open interface decisions for Phase 1 (superseded by 0007 to 0022; now their index) |
-  | [0007](adr/0007-stored-values.md) | Stored values are open strings (proposed) |
-  | [0008](adr/0008-units-and-absent-values.md) | Units and absent values in SDK models (proposed) |
-  | [0009](adr/0009-storage-driver-contract.md) | The StorageDriver contract (proposed) |
-  | [0010](adr/0010-source-neutral-tracklists-and-tags.md) | Source-neutral tracklists and tags (proposed) |
-  | [0011](adr/0011-job-context.md) | The job context (proposed) |
-  | [0012](adr/0012-source-plugin-interface.md) | The SourcePlugin interface and its neighbours (proposed) |
-  | [0013](adr/0013-sdk-public-surface.md) | The SDK public surface (proposed) |
-  | [0014](adr/0014-sdk-licence.md) | The SDK licence (proposed) |
-  | [0015](adr/0015-plugin-install-directory.md) | Where third-party plugins are installed (proposed) |
-  | [0016](adr/0016-download-job-environment.md) | The download job: proxy, audio format, caches, workdir and retries (proposed) |
-  | [0017](adr/0017-database-lifecycle.md) | Database lifecycle: migration at startup, resets, file modes, time zones and errors (proposed) |
-  | [0018](adr/0018-first-run-setup-and-write-routes.md) | First-run setup and write routes (proposed) |
-  | [0019](adr/0019-environment-variable-namespaces.md) | Environment variable namespaces (proposed) |
-  | [0020](adr/0020-library-safety.md) | Library safety (proposed) |
-  | [0021](adr/0021-performance.md) | Performance of renditions, sweeps, streams and connections (proposed) |
-  | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild (proposed) |
+  | [0007](adr/0007-stored-values.md) | Stored values are open strings |
+  | [0008](adr/0008-units-and-absent-values.md) | Units and absent values in SDK models |
+  | [0009](adr/0009-storage-driver-contract.md) | The StorageDriver contract |
+  | [0010](adr/0010-source-neutral-tracklists-and-tags.md) | Source-neutral tracklists and tags |
+  | [0011](adr/0011-job-context.md) | The job context |
+  | [0012](adr/0012-source-plugin-interface.md) | The SourcePlugin interface and its neighbours |
+  | [0013](adr/0013-sdk-public-surface.md) | The SDK public surface |
+  | [0014](adr/0014-sdk-licence.md) | The SDK licence |
+  | [0015](adr/0015-plugin-install-directory.md) | Where third-party plugins are installed |
+  | [0016](adr/0016-download-job-environment.md) | The download job: proxy, audio format, caches, workdir and retries |
+  | [0017](adr/0017-database-lifecycle.md) | Database lifecycle: migration at startup, resets, file modes, time zones and errors |
+  | [0018](adr/0018-first-run-setup-and-write-routes.md) | First-run setup and write routes |
+  | [0019](adr/0019-environment-variable-namespaces.md) | Environment variable namespaces |
+  | [0020](adr/0020-library-safety.md) | Library safety |
+  | [0021](adr/0021-performance.md) | Performance of renditions, sweeps, streams and connections |
+  | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild |
   | [0023](adr/0023-serving-inside-home-assistant.md) | Serving Boardtape inside Home Assistant |
-  | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory (proposed) |
+  | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory |
 
 ## Phase 0 spikes
 

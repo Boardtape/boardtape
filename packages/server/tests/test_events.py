@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import logging
 import os
+import secrets
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
@@ -40,11 +41,12 @@ from boardtape.api.v1.events import (
     event_bus,
 )
 from boardtape.auth.authorize import EVENTS_READ, Actor, Via
+from boardtape.auth.sessions import SESSION_COOKIE, create_session, end_session, session_actor
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Job, JobLog, JobStatus, Role
+from boardtape.db.models import Job, JobLog, JobStatus, Role, User
 from boardtape.errors import BoardtapeError
 from boardtape.jobs import DatabaseJobBackend, JobRecord, JobSpec, LeaseLostError
 from boardtape.jobs.events import EventBus, JobChanged
@@ -115,9 +117,10 @@ class Source:
 class Exchange:
     """One HTTP request to the app over ASGI, its body read as it arrives."""
 
-    def __init__(self, app: FastAPI, path: str) -> None:
+    def __init__(self, app: FastAPI, path: str, *, cookie: str | None = None) -> None:
         self.app = app
         self.path = path
+        self.cookie = cookie
         self.status: int | None = None
         self.headers: dict[str, str] = {}
         self._started = asyncio.Event()
@@ -138,7 +141,8 @@ class Exchange:
             "raw_path": self.path.encode(),
             "query_string": b"",
             "root_path": "",
-            "headers": [(b"host", b"localhost"), (b"accept", b"text/event-stream")],
+            "headers": [(b"host", b"localhost"), (b"accept", b"text/event-stream")]
+            + ([(b"cookie", self.cookie.encode())] if self.cookie else []),
             "client": ("127.0.0.1", 50000),
             "server": ("localhost", 80),
         }
@@ -608,6 +612,42 @@ async def test_a_stream_ends_when_its_actor_is_refused(
     clock.advance(RECHECK_EVERY)
     assert await exchange.event() == ("reconnect", {"reason": "signed_out"})
     await exchange.ended()
+
+
+async def test_a_real_session_that_ends_ends_its_stream(
+    app: FastAPI, engine: AsyncEngine, clock: StreamClock
+):
+    """With the session cookie's own source (2.1): signing out ends the stream (AUTH-9)."""
+    app.state.actor_sources = (session_actor,)
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        user = User(
+            username=f"events-admin-{secrets.token_hex(4)}",
+            password_hash="$argon2id$synthetic",
+            role=Role.ADMIN,
+        )
+        db.add(user)
+        await db.flush()
+        token, session = await create_session(db, user.id)
+        await db.commit()
+
+    exchange = await Exchange(app, "/api/v1/events", cookie=f"{SESSION_COOKIE}={token}").open()
+    assert exchange.status == 200
+    assert (await exchange.event())[0] == "ready"
+    await clock.sleeping()
+    clock.advance(RECHECK_EVERY)
+    await clock.sleeping()
+    await exchange.nothing_yet()  # still signed in
+    assert pool(engine).checkedout() == 0
+
+    async with AsyncSession(engine) as db:
+        assert await end_session(db, session.id)
+        await db.commit()
+    clock.advance(RECHECK_EVERY)
+    assert await exchange.event() == ("reconnect", {"reason": "signed_out"})
+    await exchange.ended()
+    assert pool(engine).checkedout() == 0
+    no_cookie = await Exchange(app, "/api/v1/events", cookie=f"{SESSION_COOKIE}={token}").open()
+    assert no_cookie.status == 401  # the reconnection is refused
 
 
 async def test_a_lagging_stream_is_told_to_reconnect(app: FastAPI):

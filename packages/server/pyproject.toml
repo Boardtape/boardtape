@@ -63,7 +63,10 @@ boardtape = "boardtape.cli:app"  # the only script; the README documents `alias 
 
 # Only the first-party plugins that work (CFG-4): the others are Phase1Plugin
 # stubs, each registered here by the work package that implements it
-# (boardtape.sources, boardtape.storage and boardtape.players included).
+# (boardtape.players included).
+[project.entry-points."boardtape.sources"]
+youtube = "boardtape.builtin.source_youtube:YouTubeSource"
+
 [project.entry-points."boardtape.setlists"]
 1001tracklists = "boardtape.builtin.setlist_1001tl:TracklistImporter"
 

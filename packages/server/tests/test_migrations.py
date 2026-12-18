@@ -173,7 +173,7 @@ def scripts_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_up_down_up_and_no_drift(settings: Settings):
     assert migrate.upgrade("head", settings) == HEAD
     assert _version(settings) == HEAD
-    assert migrate.downgrade("base", settings) == "base"
+    assert migrate.reset(settings) == "base"
     assert _version(settings) is None
     tables = "SELECT group_concat(name) FROM sqlite_master WHERE type = 'table'"
     assert _scalar(settings, tables + " AND name NOT LIKE 'sqlite_%'") == "alembic_version"
@@ -233,7 +233,7 @@ async def test_upgrade_async_inside_a_running_loop(settings: Settings, scripts_w
     scripts_with(CASCADE_MIGRATION)
     assert await migrate.upgrade_async(settings.database_url) == "0001"
     assert _scalar(settings, "SELECT count(*) FROM child") == 3
-    assert await migrate.downgrade_async(settings.database_url, "0000") == "0000"
+    assert await migrate.reset_async(settings.database_url) == "base"
 
 
 async def test_upgrade_async_with_the_apps_engine(settings: Settings, scripts_with):
@@ -325,6 +325,123 @@ def test_a_newer_database_is_an_unknown_revision_error(settings: Settings):
     assert _version(settings) == "9999"  # refused before anything changed
 
 
+# ---------------------------------------------------------------- full resets (CLI-3)
+
+
+@pytest.mark.parametrize("target", ["base", "0000", "-1", "-2"])
+def test_downgrade_refuses_a_full_reset(settings: Settings, target: str):
+    assert migrate.upgrade("head", settings) == HEAD
+    with pytest.raises(migrate.ResetRefusedError, match="would drop every table") as caught:
+        migrate.downgrade(target, settings)
+    assert isinstance(caught.value, BoardtapeError)
+    assert not isinstance(caught.value, migrate.MigrationError)  # refused, not failed
+    assert caught.value.code == "db.reset_refused"
+    assert _version(settings) == HEAD
+    assert _scalar(settings, "SELECT count(*) FROM sqlite_master WHERE name = 'users'") == 1
+
+
+def test_a_named_reset_target_is_refused_before_connecting(tmp_path: Path):
+    db = tmp_path / "never" / "bt.db"
+    settings = Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
+    )
+    for target in ("base", "0000"):
+        with pytest.raises(migrate.ResetRefusedError):
+            migrate.downgrade(target, settings)
+    assert not db.parent.exists()
+
+
+def test_the_schema_revision_is_the_first_with_tables():
+    """SCHEMA_REVISION is the real scripts' 0001, and only 0000 lies below it."""
+    script = ScriptDirectory.from_config(migrate.alembic_config())
+    assert script.get_revision(migrate.SCHEMA_REVISION) is not None
+    assert migrate._below_schema(script) == {"0000"}
+
+
+def test_without_a_schema_revision_every_downgrade_is_a_reset(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _baseline_scripts(tmp_path, monkeypatch)
+    assert migrate.upgrade("head", settings) == "0000"
+    with pytest.raises(migrate.ResetRefusedError):
+        migrate.downgrade("-1", settings)
+    assert _version(settings) == "0000"
+    assert migrate.reset(settings) == "base"
+
+
+# ---------------------------------------------------------------- startup backups (CLI-2)
+
+
+def _sqlite_file(settings: Settings) -> Path:
+    return Path(settings.database_url.split(":///", 1)[1])
+
+
+def test_backup_is_a_private_single_file_snapshot_with_the_wal(settings: Settings):
+    """Changes still in the -wal file are in the backup, which needs no -wal of its own."""
+    import sqlite3
+
+    assert migrate.upgrade("0000", settings) == "0000"
+    database = _sqlite_file(settings)
+    writer = sqlite3.connect(database)
+    try:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        writer.execute("CREATE TABLE synthetic (name TEXT)")
+        writer.execute("INSERT INTO synthetic VALUES ('Synthetic Set')")
+        writer.commit()  # held open: not checkpointed into the main file
+        backup = migrate.backup_sqlite(database)
+    finally:
+        writer.close()
+    assert backup.parent == database.parent
+    assert re.fullmatch(r"boardtape\.db\.backup-\d{8}T\d{6}\.\d{6}Z", backup.name)
+    assert not backup.with_name(backup.name + "-wal").exists()
+    if os.name == "posix":
+        assert backup.stat().st_mode & 0o777 == 0o600
+    reader = sqlite3.connect(backup)
+    try:
+        assert reader.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert reader.execute("SELECT name FROM synthetic").fetchall() == [("Synthetic Set",)]
+        assert reader.execute("SELECT version_num FROM alembic_version").fetchone() == ("0000",)
+    finally:
+        reader.close()
+
+
+def test_backups_keep_the_newest(settings: Settings, monkeypatch: pytest.MonkeyPatch):
+    from datetime import UTC, datetime, timedelta
+
+    assert migrate.upgrade("0000", settings) == "0000"
+    database = _sqlite_file(settings)
+    clock = [datetime(2026, 1, 1, tzinfo=UTC)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(migrate, "datetime", Clock)
+    taken = []
+    for _ in range(5):
+        taken.append(migrate.backup_sqlite(database))
+        clock[0] += timedelta(days=1)
+        assert migrate.backups(database) == taken[-migrate.KEEP_BACKUPS :]
+    assert [p.name for p in migrate.backups(database)] == [
+        f"boardtape.db.backup-2026010{d}T000000.000000Z" for d in (3, 4, 5)
+    ]
+    with pytest.raises(ValueError, match="keep"):
+        migrate.backup_sqlite(database, keep=0)
+
+
+def test_a_failed_backup_leaves_nothing_and_prunes_nothing(settings: Settings, tmp_path: Path):
+    import sqlite3
+
+    database = tmp_path / "a-directory.db"
+    database.mkdir()  # SQLite can't open a directory
+    old = tmp_path / "a-directory.db.backup-20260101T000000.000000Z"
+    old.write_bytes(b"synthetic")
+    with pytest.raises(sqlite3.Error):
+        migrate.backup_sqlite(database, keep=1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a-directory.db", old.name]
+
+
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 
 
@@ -332,7 +449,7 @@ PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 def test_postgres_up_down_up_and_no_drift(tmp_path: Path):
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
     assert migrate.upgrade("head", settings) == HEAD
-    assert migrate.downgrade("base", settings) == "base"
+    assert migrate.reset(settings) == "base"
     migrate.upgrade("head", settings)
     migrate.check(settings)
 
@@ -340,12 +457,12 @@ def test_postgres_up_down_up_and_no_drift(tmp_path: Path):
 @pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
 def test_postgres_concurrent_upgrades_wait_instead_of_failing(tmp_path: Path, scripts_with):
     settings = Settings(data_dir=tmp_path, database=DatabaseSettings(url=PG_URL))
-    migrate.downgrade("base", settings)  # with the real scripts, which know its revision
+    migrate.reset(settings)  # with the real scripts, which know its revision
     scripts = scripts_with(SLOW_MIGRATION)
     try:
         assert _concurrent_upgrades(PG_URL, scripts, tmp_path) == ["0001", "0001"]
     finally:
-        assert migrate.downgrade("base", settings) == "base"
+        assert migrate.reset(settings) == "base"
 
 
 @pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")

@@ -52,9 +52,9 @@ def test_migrate_down_needs_a_revision(db: Path):
     result = run("migrate", "--down")
     assert result.exit_code == 2
     assert "explicit" in result.output
-    down = run("migrate", "--down", "-1")  # relative revisions pass through
-    assert down.exit_code == 0, down.output
-    assert "Downgraded" in down.output and "revision 0000" in down.output
+    down = run("migrate", "--down", "-1")  # relative revisions pass through ...
+    assert down.exit_code == 2, down.output  # ... to the full-reset refusal (CLI-3)
+    assert down.output.startswith("error: refusing to downgrade to '-1' (revision 0000): ")
 
 
 @pytest.mark.parametrize(
@@ -67,12 +67,12 @@ def test_migrate_check_takes_no_revision_or_down(db: Path, args: tuple[str, ...]
     assert not db.exists()
 
 
-@pytest.mark.parametrize("args", [("--check",), ("--down", "base"), ()])
+@pytest.mark.parametrize("args", [("--check",), ("--down", "-1"), ()])
 def test_migrate_creates_parent_of_explicit_sqlite_url(db: Path, args: tuple[str, ...]):
     result = run("migrate", *args)
     assert db.parent.is_dir()
     assert "Traceback" not in result.output
-    if args == ("--check",):  # an empty database is behind head: one-line error
+    if args:  # an empty database is behind head, and has nothing to go down from
         assert result.exit_code == 1
         assert result.output.startswith("error: ") and len(result.output.splitlines()) == 1
     else:
@@ -83,7 +83,7 @@ def test_database_errors_are_one_line(tmp_path: Path, monkeypatch: pytest.Monkey
     (tmp_path / "a-directory.db").mkdir()  # SQLite can't open a directory
     url = f"sqlite+aiosqlite:///{tmp_path / 'a-directory.db'}"
     monkeypatch.setenv("BOARDTAPE__DATABASE__URL", url)
-    for args in (["migrate"], ["migrate", "--check"], ["migrate", "--down", "base"]):
+    for args in (["migrate"], ["migrate", "--check"], ["migrate", "--down", "-1"]):
         result = run(*args)
         assert result.exit_code == 1, result.output
         assert result.output.startswith("error: database ")
@@ -225,15 +225,106 @@ def test_migrate_unknown_options_are_usage_errors(db: Path, tmp_path: Path, args
     assert not db.parent.exists() and not (tmp_path / "data").exists()
 
 
-def test_migrate_relative_revisions_in_any_position(db: Path):
-    assert run("migrate", "+1").exit_code == 0
+def test_migrate_relative_revisions_in_any_position(db: Path, scripts_with_0002: Path):
+    up = run("migrate", "+1")
+    assert up.exit_code == 0 and "revision 0000" in up.output, up.output
+    assert run("migrate", "head").exit_code == 0
     down = run("migrate", "-1", "--down")  # before the option, too
     assert down.exit_code == 0, down.output
-    assert "base" in down.output
+    assert "Downgraded" in down.output and "revision 0001" in down.output
     assert run("migrate", "head").exit_code == 0
     explicit = run("migrate", "--down", "--", "-1")  # an explicit -- still works
     assert explicit.exit_code == 0, explicit.output
-    assert "revision 0000" in explicit.output
+    assert "revision 0001" in explicit.output
+
+
+# ---- migrate --down refuses a full reset (CLI-3) -------------------------------------
+
+#: A revision on top of the real head, so that a downgrade can stop above 0001.
+REVISION_0002 = """
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0002"
+down_revision = "0001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table("synthetic_extra", sa.Column("id", sa.Integer, primary_key=True))
+
+
+def downgrade():
+    op.drop_table("synthetic_extra")
+"""
+
+
+@pytest.fixture
+def scripts_with_0002(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the real migrations plus a throwaway ``0002``."""
+    import shutil
+
+    from boardtape.db import migrate as m
+
+    scripts = tmp_path / "alembic"
+    shutil.copytree(m.SCRIPT_LOCATION, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    (scripts / "versions" / "0002_synthetic.py").write_text(REVISION_0002, encoding="utf-8")
+    monkeypatch.setattr(m, "SCRIPT_LOCATION", scripts)
+    return scripts
+
+
+def _sqlite_state(db: Path) -> tuple[str | None, list[str]]:
+    """The revision of the SQLite database at ``db``, and its tables."""
+    import sqlite3
+
+    with sqlite3.connect(db) as conn:
+        tables = sorted(
+            name
+            for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            if not name.startswith("sqlite_")
+        )
+        revision = (
+            conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            if "alembic_version" in tables
+            else None
+        )
+    conn.close()
+    return revision, tables
+
+
+@pytest.mark.parametrize("target", ["base", "0000", "-1", "-2"])
+@pytest.mark.parametrize("start", ["0001", "0002"])
+def test_migrate_down_refuses_a_full_reset(db: Path, scripts_with_0002: Path, target, start):
+    """base, the empty baseline, and any relative step that reaches it: exit 2, nothing changed."""
+    assert run("migrate", start).exit_code == 0
+    before = _sqlite_state(db)
+    assert before[0] == start and "users" in before[1]
+    result = run("migrate", "--down", target)
+    if (start, target) == ("0002", "-1"):  # to 0001: allowed
+        assert result.exit_code == 0, result.output
+        assert _sqlite_state(db)[0] == "0001"
+        return
+    assert result.exit_code == 2, result.output
+    assert result.output.startswith(f"error: refusing to downgrade to '{target}'")
+    assert "drop every table" in result.output and "`boardtape migrate`" in result.output
+    assert len(result.output.splitlines()) == 1
+    assert _sqlite_state(db) == before  # a relative step was rolled back
+
+
+def test_migrate_down_refuses_base_without_opening_the_database(db: Path):
+    """A target named outright is refused before anything runs, even on no database."""
+    result = run("migrate", "--down", "base")
+    assert result.exit_code == 2, result.output
+    assert not db.exists()
+
+
+def test_migrate_down_from_the_baseline_is_refused(db: Path):
+    assert run("migrate", "0000").exit_code == 0
+    result = run("migrate", "--down", "-1")  # to base: there is nothing below
+    assert result.exit_code == 2, result.output
+    assert "(revision base)" in result.output
+    assert _sqlite_state(db)[0] == "0000"
 
 
 @pytest.fixture
@@ -546,7 +637,7 @@ NEWER = (
 
 
 @pytest.mark.parametrize(
-    "args", [("migrate",), ("migrate", "--check"), ("migrate", "--down", "base"), ("serve",)]
+    "args", [("migrate",), ("migrate", "--check"), ("migrate", "--down", "-1"), ("serve",)]
 )
 def test_database_newer_than_this_version_is_explained(
     db: Path, uvicorn_calls: list[dict], args: tuple[str, ...]
@@ -564,16 +655,181 @@ def test_database_newer_than_this_version_is_explained(
     assert uvicorn_calls == []
 
 
-def test_serve_warns_about_a_database_behind_head(
+# ---- serve migrates SQLite at startup, after a backup (CLI-2) -----------------------
+
+
+def _backups(db: Path) -> list[Path]:
+    return sorted(db.parent.glob(f"{db.name}.backup-*"))
+
+
+def test_serve_migrates_a_new_sqlite_database_without_a_backup(db: Path, uvicorn_calls: list[dict]):
+    result = run("serve")  # never migrated: nothing to back up
+    assert result.exit_code == 0, result.output
+    assert result.output == f"Upgraded sqlite+aiosqlite:///{db} from revision base to 0001.\n"
+    assert _sqlite_state(db)[0] == "0001"
+    assert _backups(db) == []
+    assert len(uvicorn_calls) == 1
+    again = run("serve")  # up to date: silent
+    assert again.exit_code == 0 and again.output == ""
+    assert _backups(db) == [] and len(uvicorn_calls) == 2
+
+
+def test_serve_backs_up_a_sqlite_database_behind_head_then_migrates(
+    db: Path, uvicorn_calls: list[dict]
+):
+    import sqlite3
+
+    assert run("migrate", "0000").exit_code == 0
+    with sqlite3.connect(db) as conn:  # something to keep: a synthetic table and row
+        conn.execute("CREATE TABLE synthetic_keep (name TEXT)")
+        conn.execute("INSERT INTO synthetic_keep VALUES ('Synthetic Artist')")
+    conn.close()
+    result = run("serve")
+    assert result.exit_code == 0, result.output
+    (backup,) = _backups(db)
+    assert result.output == (
+        f"Backed up {db} to {backup}.\n"
+        f"Upgraded sqlite+aiosqlite:///{db} from revision 0000 to 0001.\n"
+    )
+    assert _sqlite_state(db)[0] == "0001"
+    revision, tables = _sqlite_state(backup)  # the database as it was before
+    assert revision == "0000" and tables == ["alembic_version", "synthetic_keep"]
+    with sqlite3.connect(backup) as conn:
+        assert conn.execute("SELECT name FROM synthetic_keep").fetchall() == [("Synthetic Artist",)]
+    conn.close()
+    if os.name == "posix":
+        assert backup.stat().st_mode & 0o777 == 0o600
+    assert len(uvicorn_calls) == 1
+
+
+def test_serve_keeps_the_three_newest_backups(db: Path, uvicorn_calls: list[dict]):
+    assert run("migrate", "0000").exit_code == 0
+    old = [db.with_name(f"{db.name}.backup-2026010{n}T000000.000000Z") for n in range(1, 5)]
+    for path in old:
+        path.write_bytes(b"synthetic")
+    unrelated = [
+        db.with_name(f"{db.name}.backup-notes.txt"),  # not one of ours: never pruned
+        db.with_name("other.db.backup-20260101T000000.000000Z"),
+    ]
+    for path in unrelated:
+        path.write_bytes(b"keep")
+    assert run("serve").exit_code == 0
+    kept = sorted(db.parent.glob(f"{db.name}.backup-*T*Z"))
+    assert kept[:2] == old[2:] and len(kept) == 3
+    assert all(path.exists() for path in unrelated)
+
+
+def test_serve_refuses_to_migrate_when_the_backup_fails(
     db: Path, uvicorn_calls: list[dict], monkeypatch: pytest.MonkeyPatch
 ):
-    result = run("serve")  # never migrated
-    assert result.exit_code == 0, result.output
-    assert "warning: the database is at revision base, behind " in result.output
+    from boardtape.db import migrate as m
+
+    def full_disk(_database: Path) -> Path:
+        raise OSError(28, "No space left on device")
+
+    assert run("migrate", "0000").exit_code == 0
+    monkeypatch.setattr(m, "backup_sqlite", full_disk)
+    result = run("serve")
+    assert result.exit_code == 1, result.output
+    assert result.output == (
+        "error: cannot back up the database before migrating it: "
+        "[Errno 28] No space left on device; nothing was changed\n"
+    )
+    assert _sqlite_state(db)[0] == "0000"
+    assert uvicorn_calls == []
+
+
+# ---- serve refuses PostgreSQL behind head (CLI-2) -----------------------------------
+
+
+@pytest.fixture
+def postgres_status(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """serve against a PostgreSQL URL, with ``status`` stubbed; ``upgrade`` must not run."""
+    from boardtape.db import migrate as m
+
+    status: list[tuple[str, str]] = []
+
+    def no_upgrade(*_a, **_k) -> str:
+        raise AssertionError("serve migrated PostgreSQL")
+
+    monkeypatch.setattr(m, "status", lambda _settings=None: status[-1])
+    monkeypatch.setattr(m, "upgrade", no_upgrade)
+    monkeypatch.setattr(m, "backup_sqlite", no_upgrade)
+    monkeypatch.setenv("BOARDTAPE__DATABASE__URL", PG_WITH_PASSWORD)
+    return status
+
+
+@pytest.mark.parametrize("current", ["base", "0000"])
+def test_serve_refuses_postgres_behind_head(
+    postgres_status, uvicorn_calls: list[dict], tmp_path: Path, monkeypatch, current: str
+):
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    postgres_status.append((current, "0001"))
+    result = run("serve")
+    assert result.exit_code == 1, result.output
+    assert result.output == (
+        f"error: the database is at revision {current}, behind 0001; run `boardtape migrate` "
+        "to bring it up to date, then start Boardtape again\n"
+    )
+    assert PASSWORD not in result.output
+    assert uvicorn_calls == []
+
+
+def test_serve_starts_on_postgres_at_head(
+    postgres_status, uvicorn_calls: list[dict], tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    postgres_status.append(("0001", "0001"))
+    result = run("serve")
+    assert result.exit_code == 0 and result.output == "", result.output
     assert len(uvicorn_calls) == 1
+
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+needs_postgres = pytest.mark.skipif(
+    not PG_URL.startswith("postgresql"), reason="no Postgres test database"
+)
+
+
+@needs_postgres
+def test_postgres_serve_refuses_then_starts_after_migrate(
+    uvicorn_calls: list[dict], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from boardtape.db import migrate as m
+
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BOARDTAPE__DATABASE__URL", PG_URL)
+    m.reset(get_settings())
+    try:
+        for revision in (None, "0000"):
+            if revision is not None:
+                assert run("migrate", revision).exit_code == 0
+            refused = run("serve")
+            assert refused.exit_code == 1, refused.output
+            assert "run `boardtape migrate`" in refused.output
+            assert uvicorn_calls == []
+        assert run("migrate").exit_code == 0
+        started = run("serve")
+        assert started.exit_code == 0 and started.output == "", started.output
+        assert len(uvicorn_calls) == 1
+    finally:
+        m.upgrade("head", get_settings())
+
+
+@needs_postgres
+@pytest.mark.parametrize("target", ["base", "0000", "-1"])
+def test_postgres_migrate_down_refuses_a_full_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+):
+    from boardtape.db import migrate as m
+
+    monkeypatch.setenv("BOARDTAPE__DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BOARDTAPE__DATABASE__URL", PG_URL)
     assert run("migrate").exit_code == 0
-    again = run("serve")
-    assert again.exit_code == 0 and again.output == ""
+    result = run("migrate", "--down", target)
+    assert result.exit_code == 2, result.output
+    assert "drop every table" in result.output
+    assert m.status(get_settings()) == ("0001", "0001")  # rolled back, tables and all
 
 
 @pytest.mark.parametrize(

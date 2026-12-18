@@ -27,6 +27,7 @@ from boardtape.auth.authorize import (
     authorize,
     is_permitted,
 )
+from boardtape.auth.sessions import session_actor
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db.models import Role, User
@@ -130,8 +131,8 @@ def client(app: FastAPI, *sources: Source) -> TestClient:
     return TestClient(app, base_url="http://localhost")
 
 
-def test_no_source_wired_means_no_actor(app: FastAPI):
-    assert app.state.actor_sources == ()
+def test_a_request_without_a_credential_has_no_actor(app: FastAPI):
+    assert app.state.actor_sources == (session_actor,)
     with TestClient(app, base_url="http://localhost") as c:
         r = c.get("/api/v1/configure")
     assert r.status_code == 401

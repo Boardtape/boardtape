@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from http import HTTPStatus
+from types import MappingProxyType
 from typing import Any, ClassVar, Self
 
 from fastapi import FastAPI, Request
@@ -126,6 +127,8 @@ class ApiError(BoardtapeError):
     code = "http.bad_request"
     default_message: ClassVar[str] = "Bad Request"
     default_hint: ClassVar[str | None] = None
+    #: Headers every instance sends; ``headers`` adds to them and overrides them.
+    default_headers: ClassVar[Mapping[str, str]] = MappingProxyType({})
 
     def __init__(
         self,
@@ -147,7 +150,7 @@ class ApiError(BoardtapeError):
             self.code = code
         if status_code is not None:
             self.status_code = status_code
-        self.headers = dict(headers or {})
+        self.headers = {**self.default_headers, **(headers or {})}
         self.fields = list(fields)
 
     @classmethod
@@ -185,6 +188,8 @@ class NotSignedIn(ApiError):
     code = "auth.unauthenticated"
     default_message = "Sign in to do this."
     default_hint = "Sign in, or send a valid API key."
+    #: RFC 9110 asks a 401 to name the scheme: API keys are ``Bearer`` (AUTH-7).
+    default_headers = MappingProxyType({"WWW-Authenticate": 'Bearer realm="Boardtape"'})
 
 
 class Forbidden(ApiError):
@@ -193,6 +198,44 @@ class Forbidden(ApiError):
     status_code = 403
     code = "auth.forbidden"
     default_message = "You are not allowed to do this."
+
+
+class SignInRefused(NotSignedIn):
+    """A wrong username or password: one answer for both, so it never says which (AUTH-1)."""
+
+    code = "auth.sign_in_refused"
+    default_message = "The username or password is not correct."
+    default_hint = "Check both and try again."
+
+
+class SessionRequired(ApiError):
+    """A route of the browser session itself, asked with an API key (AUTH-7).
+
+    Signing out, changing the password, ending sessions and managing API keys
+    need a person signed in, not a key: a key that leaked cannot lock its
+    owner out or make itself new keys.
+    """
+
+    status_code = 403
+    code = "auth.session_required"
+    default_message = "An API key cannot do this."
+    default_hint = "Sign in to Boardtape in a browser to do this."
+
+
+class ThroughHomeAssistant(ApiError):
+    """Boardtape's own sign-in, asked through Home Assistant (ADR-0023 decisions 16 and 17).
+
+    Inside Home Assistant a person is signed in by Home Assistant: there is no
+    Boardtape session to start or end, and no Boardtape password to change.
+    """
+
+    status_code = 409
+    code = "auth.through_home_assistant"
+    default_message = "Inside Home Assistant, you are signed in through Home Assistant."
+    default_hint = (
+        "Sign in and out in Home Assistant. To use a Boardtape password, open "
+        "Boardtape at its own address."
+    )
 
 
 class SetupRequired(ApiError):
@@ -245,6 +288,14 @@ class ValidationFailed(ApiError):
     code = "request.invalid"
     default_message = "The request is not valid."
     default_hint = "Correct the fields listed and send it again."
+
+
+class CurrentPasswordIncorrect(ValidationFailed):
+    """Changing a password needs the current one, and this is not it (AUTH-5)."""
+
+    code = "auth.current_password_incorrect"
+    default_message = "The current password is not correct."
+    default_hint = "Enter the password you sign in with now."
 
 
 class HostNotAllowed(ApiError):

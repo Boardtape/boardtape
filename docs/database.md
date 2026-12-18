@@ -119,7 +119,7 @@ Accounts and access ([ADR-0003](adr/0003-users-libraries-authz.md)):
 | `libraries` | a library | Its name, its storage instance (one library per instance, whose marker file names it), its path layout and its genre (LIB-1, LIB-2, PUB-6). |
 | `library_members` | a user's role in a library | Phase 2; empty in v0.1. |
 | `invitations` | a one-time link to join a library | Phase 2; empty in v0.1. Stores the token's hash. |
-| `audit_log` | an audited action | The actor (a user, through an API key or not, the CLI, or the system), the action, the target and the time (AUTH-8). `details` never holds a secret. |
+| `audit_log` | an audited action | The actor (a user, through an API key or not, the CLI, the setup wizard, the system, or nobody signed in, for a failed sign-in), the action, the target and the time (AUTH-8). `details` never holds a secret. |
 
 Plugins:
 

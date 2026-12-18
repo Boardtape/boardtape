@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The UI's pages and their addresses (UI-5: one URL per screen). A page's path
+// is written here without its leading slash ("ingest"), and becomes a URL only
+// through href(), which puts it under the page's prefix with url() (ADR-0023
+// decision 8). Nothing else in the UI writes a path of its own.
+
+import { url } from "../lib/prefix";
+
+// The four screens, in the shell's order (PD-2).
+export const SCREENS = [
+  { id: "ingest", title: "Ingest" },
+  { id: "activity", title: "Activity" },
+  { id: "archive", title: "Archive" },
+  { id: "settings", title: "Settings" },
+] as const;
+
+export type ScreenId = (typeof SCREENS)[number]["id"];
+
+// Every page the UI can show. "home" is the root, which opens HOME.
+export type Page = ScreenId | "sign-in" | "setup" | "not-found" | "home";
+
+// Where the root goes once signed in: the Archive (S1).
+export const HOME: ScreenId = "archive";
+
+const SCREEN_IDS = new Set<string>(SCREENS.map((s) => s.id));
+
+export function isScreen(page: string): page is ScreenId {
+  return SCREEN_IDS.has(page);
+}
+
+// A path below the app's root, with no slash at either end (ingest, or empty
+// for the root), from an address's path below the prefix, or from Home
+// Assistant's route.path, which has the same shape.
+export function pathOf(address: string): string {
+  return address.replace(/^\/+|\/+$/g, "");
+}
+
+// The page a path names. A screen has one path and nothing below it yet; the
+// screens that gain addresses of their own (an Archive entry, the Ingest
+// bookmarklet hand-off) add them here.
+export function pageOf(path: string): Page {
+  if (path === "") return "home";
+  if (path === "sign-in" || path === "setup") return path;
+  if (isScreen(path)) return path;
+  return "not-found";
+}
+
+// The URL of a path, under the page's prefix.
+export function href(path: string, base?: string): string {
+  return url(`/${path}`, base);
+}
+
+// The path of this page's own address, below the prefix.
+export function currentPath(pathname: string, base: string): string {
+  return pathOf(pathname.startsWith(base) ? pathname.slice(base.length) : pathname);
+}
+
+export function titleOf(page: ScreenId): string {
+  return SCREENS.find((s) => s.id === page)?.title ?? page;
+}

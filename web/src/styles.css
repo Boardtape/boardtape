@@ -1,6 +1,13 @@
 /* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
+/*
+ * The shell's styles, on the tokens in theme/tokens.css (UI-1). Every pointer
+ * target is at least 44px square (UI-3), every layout works from 360px wide
+ * (UI-2), and nothing here is inline: the Content Security Policy allows no
+ * inline style (ADR-0023 decision 11).
+ */
+
 *, *::before, *::after { box-sizing: border-box; }
 
 body {
@@ -18,45 +25,286 @@ body {
   box-shadow: 0 0 0 5px var(--bt-tape);
 }
 
+/* Headings and <main> take focus from script only (a change of page, the skip
+   link), so the screen reader starts there; they are not controls, and a ring
+   on them would only distract. */
+[tabindex="-1"]:focus { outline: none; box-shadow: none; }
+
 a { color: inherit; text-underline-offset: 0.2em; }
 
 .tc { font-family: var(--bt-font-mono); font-variant-numeric: tabular-nums; }
 
-.shell {
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- Controls ------------------------------------------------------------ */
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+  min-height: 2.75rem;
+}
+
+button {
+  min-width: 2.75rem;
+  padding: 0 var(--bt-space-3);
+  border: 2px solid var(--bt-ink);
+  border-radius: 0;
+  background: var(--bt-paper);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { background: var(--bt-rule); }
+button:disabled { cursor: not-allowed; opacity: 0.6; }
+button.primary { background: var(--bt-ink); color: var(--bt-paper); }
+button.primary:hover:not(:disabled) { background: var(--bt-muted); }
+/* Destructive: inverted, and its words say what it does (UI-6). */
+button.danger { background: var(--bt-ink); color: var(--bt-paper); text-decoration: underline; text-underline-offset: 0.2em; }
+
+select,
+input {
+  border: 1px solid var(--bt-ink);
+  border-radius: 0;
+  background: var(--bt-paper);
+  padding: 0 var(--bt-space-2);
+}
+
+/* --- Layout -------------------------------------------------------------- */
+
+.app {
   max-width: 72rem;
   margin-inline: auto;
-  padding: var(--bt-space-5) var(--bt-space-4);
+  padding: var(--bt-space-4) var(--bt-space-3) var(--bt-space-5);
   display: grid;
-  gap: var(--bt-space-5);
+  gap: var(--bt-space-4);
 }
 
-.masthead { display: grid; gap: var(--bt-space-2); border-bottom: 2px solid var(--bt-ink); padding-bottom: var(--bt-space-4); }
-.wordmark { font-size: var(--bt-step-4); font-weight: 700; letter-spacing: -0.04em; line-height: 0.95; margin: 0; }
-.tagline { color: var(--bt-muted); margin: 0; max-width: 40ch; }
-
-.tape {
-  display: inline-block;
+.skip-link {
+  position: absolute;
+  inset-inline-start: var(--bt-space-3);
+  inset-block-start: var(--bt-space-2);
+  translate: 0 -200%;
+  padding: var(--bt-space-2) var(--bt-space-3);
   background: var(--bt-tape);
   color: var(--bt-on-tape);
-  padding: 0.05em 0.5em;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-size: 0.8rem;
-  transform: rotate(-1.5deg);
+  z-index: 1;
+}
+.skip-link:focus { translate: 0 0; }
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bt-space-3) var(--bt-space-4);
+  border-bottom: 2px solid var(--bt-ink);
+  padding-bottom: var(--bt-space-3);
 }
 
-.screens ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); border-top: 1px solid var(--bt-rule); }
-.screens li { padding: var(--bt-space-3) 0; border-bottom: 1px solid var(--bt-rule); display: grid; gap: var(--bt-space-1); }
-.screens .num { color: var(--bt-muted); }
-.screens .name { font-weight: 700; font-size: var(--bt-step-1); }
-.screens .soon { color: var(--bt-muted); font-size: 0.85rem; }
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: var(--bt-step-1);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  text-decoration: none;
+}
 
-.ruler { position: relative; height: 4rem; border-top: 2px solid var(--bt-ink); }
-.ruler .tick { position: absolute; top: 0; translate: -50% 0; display: grid; justify-items: center; gap: var(--bt-space-1); transition: translate var(--bt-duration) ease-out; }
-/* The ink edge carries the marker's contrast on light paper (see --bt-tape-edge). */
-.ruler .tick::before { content: ""; width: 0.6rem; height: 1rem; background: var(--bt-tape); outline: 1px solid var(--bt-tape-edge); outline-offset: -1px; }
-.ruler .tick span { font-size: 0.75rem; }
+/* The screens: four words, one row from 360px up. */
+.screen-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: var(--bt-space-1);
+}
 
-.status { display: flex; gap: var(--bt-space-3); align-items: baseline; flex-wrap: wrap; color: var(--bt-muted); }
-.status strong { color: var(--bt-ink); }
+.screen-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 var(--bt-space-2);
+  text-decoration: none;
+  border-bottom: 4px solid transparent;
+}
+
+.screen-nav a:hover { border-bottom-color: var(--bt-rule); }
+
+/* The open screen: bold and a tape bar, not the colour alone (UI-3). The bar's
+   ink edge keeps it visible on light paper (see --bt-tape-edge). */
+.screen-nav a[aria-current="page"] {
+  font-weight: 700;
+  border-bottom-color: var(--bt-tape);
+  box-shadow: 0 1px 0 var(--bt-tape-edge);
+}
+
+.account {
+  margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bt-space-2) var(--bt-space-3);
+}
+
+.account-user,
+.account-note { margin: 0; color: var(--bt-muted); }
+.account-user strong { color: var(--bt-ink); }
+
+.theme-select { display: inline-flex; align-items: center; gap: var(--bt-space-2); }
+
+/* Inside Home Assistant: a compact switcher, under Home Assistant's own toolbar
+   (HA-7). */
+.app-home-assistant { padding-block-start: var(--bt-space-2); gap: var(--bt-space-3); }
+
+.switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bt-space-2) var(--bt-space-3);
+  border-bottom: 1px solid var(--bt-rule);
+}
+
+@media (max-width: 30rem) {
+  .screen-nav { width: 100%; }
+  .screen-nav ul { grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .screen-nav a { padding: 0; font-size: 0.9375rem; }
+  .account { margin-inline-start: 0; }
+}
+
+main { display: block; }
+
+.page { display: grid; gap: var(--bt-space-3); align-content: start; }
+.page-title { margin: 0; font-size: var(--bt-step-4); font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
+.page p { margin: 0; max-width: 60ch; }
+.empty { color: var(--bt-muted); }
+
+/* --- Sign-in, setup and the states before them --------------------------- */
+
+.gate { max-width: 32rem; gap: var(--bt-space-5); padding-block-start: var(--bt-space-5); }
+.gate-header { border-bottom: 2px solid var(--bt-ink); padding-bottom: var(--bt-space-2); }
+.gate-wordmark { margin: 0; font-size: var(--bt-step-1); font-weight: 700; letter-spacing: -0.04em; }
+.gate .page-title { font-size: clamp(2rem, 8vw, 3rem); }
+.gate-loading { color: var(--bt-muted); }
+
+.notice {
+  border-inline-start: 4px solid var(--bt-tape);
+  box-shadow: -1px 0 0 var(--bt-tape-edge);
+  padding: var(--bt-space-2) var(--bt-space-3);
+}
+
+/* --- Forms --------------------------------------------------------------- */
+
+.form { display: grid; gap: var(--bt-space-4); justify-items: start; }
+
+.field { display: grid; gap: var(--bt-space-1); width: 100%; }
+.field label { font-weight: 700; }
+.field input { width: 100%; }
+.field-hint { margin: 0; color: var(--bt-muted); font-size: 0.9375rem; }
+
+/* An error: a thick rule and words, not the colour alone (UI-3). */
+.field[data-invalid] { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-3); }
+.field[data-invalid] input { border-width: 2px; }
+.field-error { margin: 0; font-weight: 700; }
+
+.error-summary {
+  border: 2px solid var(--bt-ink);
+  border-inline-start-width: 8px;
+  padding: var(--bt-space-3);
+  display: grid;
+  gap: var(--bt-space-1);
+}
+.error-summary-title { font-weight: 700; }
+
+/* --- The confirm dialog -------------------------------------------------- */
+
+.confirm-dialog {
+  max-width: min(32rem, calc(100vw - 2 * var(--bt-space-3)));
+  border: 2px solid var(--bt-ink);
+  border-radius: 0;
+  padding: var(--bt-space-4);
+  background: var(--bt-paper);
+  color: var(--bt-ink);
+}
+
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.confirm-dialog h2 { margin: 0 0 var(--bt-space-3); font-size: var(--bt-step-1); }
+.confirm-dialog-body { display: grid; gap: var(--bt-space-2); }
+.confirm-dialog-files { margin: 0; }
+.confirm-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--bt-space-2); margin-top: var(--bt-space-4); }
+
+/* --- The status badge ---------------------------------------------------- */
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.1em 0.5em;
+  border: 1px solid var(--bt-ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* The mark's shape tells the tones apart without colour (UI-3): a ring,
+   a tape-filled circle, a filled circle, a diamond, a filled square. */
+.status-badge-mark { width: 0.7em; height: 0.7em; border: 2px solid currentColor; border-radius: 50%; }
+.status-badge[data-tone="active"] .status-badge-mark { background: var(--bt-tape); border-color: var(--bt-ink); }
+.status-badge[data-tone="success"] .status-badge-mark { background: currentColor; }
+.status-badge[data-tone="warning"] .status-badge-mark { border-radius: 0; rotate: 45deg; }
+.status-badge[data-tone="failure"] { background: var(--bt-ink); color: var(--bt-paper); }
+.status-badge[data-tone="failure"] .status-badge-mark { border-radius: 0; background: currentColor; }
+
+/* --- The table that stacks (UI-2) ---------------------------------------- */
+
+.data-table { container-type: inline-size; }
+.data-table table { width: 100%; border-collapse: collapse; }
+.data-table caption { text-align: start; font-weight: 700; padding-bottom: var(--bt-space-2); }
+.data-table th,
+.data-table td { text-align: start; padding: var(--bt-space-2); border-bottom: 1px solid var(--bt-rule); vertical-align: top; }
+.data-table th { border-bottom: 2px solid var(--bt-ink); }
+.data-table .numeric { text-align: end; }
+.data-table-label { display: none; }
+.data-table-empty { color: var(--bt-muted); }
+
+@container (max-width: 40rem) {
+  .data-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .data-table table,
+  .data-table tbody,
+  .data-table tr,
+  .data-table td { display: block; width: 100%; }
+  .data-table tr { border-bottom: 2px solid var(--bt-ink); padding-block: var(--bt-space-2); }
+  .data-table td {
+    display: grid;
+    grid-template-columns: minmax(6rem, 35%) 1fr;
+    gap: var(--bt-space-2);
+    border: 0;
+    padding: var(--bt-space-1) 0;
+    text-align: start;
+  }
+  .data-table td.numeric { text-align: start; }
+  .data-table-label { display: block; color: var(--bt-muted); font-family: var(--bt-font-sans); }
+  .data-table-value { overflow-wrap: anywhere; }
+  .data-table-empty { display: block; }
+}

@@ -1,85 +1,92 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useState } from "react";
 
-import { url } from "./lib/prefix";
-import { formatTimecode, markerOffset } from "./lib/timecode";
+// The UI: the theme, the router and the session around the page the address
+// names. Until someone is signed in it shows the setup page (no administrator
+// yet) or the sign-in page, and remembers the screen asked for; then the shell
+// and the screen. Inside Home Assistant, Home Assistant's sign-in is the only
+// one: there is no setup or sign-in page, and those addresses are not found.
 
-type Health = { status: "ok"; version: string };
+import type { ComponentType } from "react";
 
-function isHealth(value: unknown): value is Health {
-  if (typeof value !== "object" || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return v.status === "ok" && typeof v.version === "string";
+import { insideHomeAssistant } from "./lib/home-assistant";
+import { ActivityScreen } from "./routes/activity/ActivityScreen";
+import { ArchiveScreen } from "./routes/archive/ArchiveScreen";
+import { IngestScreen } from "./routes/ingest/IngestScreen";
+import { SettingsScreen } from "./routes/settings/SettingsScreen";
+import { SetupPage } from "./routes/setup/SetupPage";
+import { SignInPage } from "./routes/sign-in/SignInPage";
+import { useRouter } from "./router/context";
+import { Redirect, RouterProvider } from "./router/router";
+import { HOME, isScreen, type ScreenId } from "./router/routes";
+import { FetchContext, type Fetch } from "./session/http";
+import { useSession } from "./session/context";
+import { SessionProvider } from "./session/session";
+import { ErrorBoundary } from "./shell/ErrorBoundary";
+import { HomeAssistantSignedOut, Loading, Unavailable } from "./shell/Gate";
+import { NotFound } from "./shell/NotFound";
+import { Shell } from "./shell/Shell";
+import { ThemeProvider } from "./theme/theme";
+
+// Each screen's component. A new screen goes in router/routes.ts's SCREENS and
+// here, in its own folder under routes/.
+const SCREEN_COMPONENTS: Record<ScreenId, ComponentType> = {
+  ingest: IngestScreen,
+  activity: ActivityScreen,
+  archive: ArchiveScreen,
+  settings: SettingsScreen,
+};
+
+function Pages() {
+  const { page, path, note, changes } = useRouter();
+  const session = useSession();
+  const { state } = session;
+  const homeAssistant = insideHomeAssistant();
+  // On the first page, a redirect the user did not ask for moves no focus.
+  const quiet = changes === 0;
+  const from = isScreen(page) ? path : undefined;
+
+  if (state.kind === "loading") return <Loading />;
+  if (state.kind === "failed") return <Unavailable error={state.error} onRetry={() => void session.refresh()} />;
+
+  if (!homeAssistant && state.kind === "setup") {
+    if (page !== "setup") return <Redirect to="setup" quiet={quiet} note={{ from: from ?? note.from }} />;
+    return <SetupPage />;
+  }
+
+  if (state.kind !== "signed-in") {
+    if (homeAssistant) return <HomeAssistantSignedOut />;
+    if (page === "setup") return <Redirect to="sign-in" quiet={quiet} note={{ from: note.from, setUp: true }} />;
+    if (page !== "sign-in") return <Redirect to="sign-in" quiet={quiet} note={{ from: from ?? note.from }} />;
+    return <SignInPage />;
+  }
+
+  if (page === "home") return <Redirect to={HOME} quiet />;
+  if (!homeAssistant && (page === "sign-in" || page === "setup")) return <Redirect to={note.from ?? HOME} />;
+
+  const Screen = isScreen(page) ? SCREEN_COMPONENTS[page] : NotFound;
+  return (
+    <Shell>
+      <ErrorBoundary key={path}>
+        <Screen />
+      </ErrorBoundary>
+    </Shell>
+  );
 }
 
-const SCREENS = [
-  { name: "Ingest", note: "URLs, tracklists, drag and drop" },
-  { name: "Activity", note: "Live jobs, logs, retries" },
-  { name: "Archive", note: "Performances and chapter editor" },
-  { name: "Settings", note: "Plugins, schedules, layouts" },
-];
-
-// Synthetic demo markers for the placeholder ruler.
-const DURATION = 2 * 3600;
-const MARKERS = [0, 1110, 2460, 3753, 5022, 6300];
-
-export function App() {
-  const [health, setHealth] = useState<Health | "down" | null>(null);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    fetch(url("/api/v1/system/health"), { signal: ctrl.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(r.statusText))))
-      .then((body) => setHealth(isHealth(body) ? body : "down"))
-      .catch((e: unknown) => {
-        if (!(e instanceof DOMException && e.name === "AbortError")) setHealth("down");
-      });
-    return () => ctrl.abort();
-  }, []);
-
+export function App({ fetch }: { fetch?: Fetch }) {
+  const pages = (
+    <ThemeProvider>
+      <RouterProvider>
+        <SessionProvider>
+          <Pages />
+        </SessionProvider>
+      </RouterProvider>
+    </ThemeProvider>
+  );
   return (
-    <main className="shell">
-      <header className="masthead">
-        <span className="tape">Phase 0</span>
-        <h1 className="wordmark">Boardtape</h1>
-        <p className="tagline">An open-source archive for DJ sets, concerts, festival streams and radio sessions.</p>
-      </header>
-
-      <section aria-label="Timeline preview">
-        <div className="ruler" role="img" aria-label="Chapter markers on a two-hour timeline">
-          {MARKERS.map((t) => (
-            <div className="tick" key={t} style={{ left: `${markerOffset(t, DURATION)}%` }}>
-              <span className="tc">{formatTimecode(t)}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="screens" aria-label="Screens coming in Phase 1">
-        {/* list-style: none drops list semantics in WebKit/VoiceOver; role restores them. */}
-        <ol role="list">
-          {SCREENS.map((s, i) => (
-            <li key={s.name}>
-              <span className="num tc">{String(i + 1).padStart(2, "0")}</span>
-              <span className="name">{s.name}</span>
-              <span className="soon">{s.note} · Phase 1</span>
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <footer className="status" aria-live="polite">
-        <span>API</span>
-        {health === null && <strong>checking…</strong>}
-        {health === "down" && <strong>unreachable</strong>}
-        {health && health !== "down" && (
-          <>
-            <strong>{health.status}</strong>
-            <span className="tc">v{health.version}</span>
-          </>
-        )}
-      </footer>
-    </main>
+    <ErrorBoundary landmark>
+      {fetch ? <FetchContext.Provider value={fetch}>{pages}</FetchContext.Provider> : pages}
+    </ErrorBoundary>
   );
 }

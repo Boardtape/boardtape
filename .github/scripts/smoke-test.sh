@@ -4,7 +4,8 @@
 #
 # Phase 0 container smoke test: start the image hardened as Compose runs it
 # (read-only root, no capabilities, no-new-privileges, a noexec /tmp), wait for
-# /api/v1/system/health, check that the bundled UI and its third-party licence
+# /api/v1/system/health, check that a fresh instance sends everything to setup
+# and that the setup token in the log creates the administrator, check that the bundled UI and its third-party licence
 # notices (/licenses.md, Vite's build.license) are served, that the database
 # files are private and old environment names refused, that the image has
 # no setuid/setgid files, nothing outside /data writable by the runtime user
@@ -53,6 +54,30 @@ done
 echo "health: ${body:-<none>}"
 [[ "$body" == *'"status":"ok"'* ]] || fail "health check failed"
 
+# First-run setup (SETUP-1, SETUP-2): a fresh image has no administrator, so
+# pages redirect to the setup page, which the UI serves, the API answers 503,
+# and serve has printed the one-time setup token to its log.
+base="http://127.0.0.1:$port"
+for page in / /ingest; do
+  answer="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$base$page")"
+  [[ "$answer" == "307 $base/setup" ]] || fail "before setup, GET $page answered '$answer', not a redirect to /setup"
+done
+setup_page="$(curl -fsS "$base/setup")" || fail "GET /setup failed"
+[[ "$setup_page" == *"<title>Boardtape</title>"* ]] || fail "UI not served at /setup"
+[[ "$setup_page" == *'<script src="/cut-opener.js">'* ]] || fail "/setup does not load /cut-opener.js"
+pending="$(curl -sS -w ' %{http_code}' "$base/api/v1/libraries")"
+[[ "$pending" == *'"code":"setup.required"'*' 503' ]] || fail "before setup, the API answered $pending"
+curl -fsS "$base/api/v1/setup" >/dev/null || fail "GET /api/v1/setup failed"
+token="$(docker logs "$name" 2>&1 | sed -n 's/^Boardtape setup token: \([A-Za-z0-9_-]*\)$/\1/p')"
+[[ "$token" =~ ^[A-Za-z0-9_-]+$ ]] || fail "serve did not print one setup token"
+created="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"token\": \"$token\", \"username\": \"smoke-admin\", \"password\": \"smoke-test-password\"}" \
+  "$base/api/v1/setup")"
+[[ "$created" == *'"role":"admin"'*' 201' ]] || fail "setup with the logged token answered $created"
+gone="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/setup")"
+[[ "$gone" == 404 ]] || fail "after setup, GET /api/v1/setup answered $gone, not 404"
+
+# Set up: the UI itself, at /.
 home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"
 [[ "$home" == *"<title>Boardtape</title>"* ]] || fail "UI not served at /"
 # The first script cuts the bookmarklet's opener link (ADR-0004).

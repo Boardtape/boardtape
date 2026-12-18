@@ -34,12 +34,10 @@ def test_entry_time_confidence_bounds():
 
 def test_entry_time_start_bounds():
     from boardtape_sdk.models import MAX_START_MS
-    from boardtape_sdk.timecode import parse_timestamp
 
-    # The longest timestamp the parser accepts fits, and nothing past it does.
-    seconds = parse_timestamp("1000:00:00")
-    assert seconds is not None
-    assert EntryTime(position=0, start_ms=round(seconds * 1000)).start_ms == MAX_START_MS
+    # 1000 hours fits, and nothing past it does.
+    assert MAX_START_MS == 1000 * 3600 * 1000
+    assert EntryTime(position=0, start_ms=MAX_START_MS).start_ms == MAX_START_MS
     for start_ms in (MAX_START_MS + 1, 10**400):
         with pytest.raises(ValidationError):
             EntryTime(position=0, start_ms=start_ms)
@@ -63,8 +61,9 @@ def test_models_reject_nan_and_out_of_range_values():
     from boardtape_sdk.models import DeliveryConventions, EntryTime, RateLimitPolicy, SourceChapter
 
     for build in (
-        lambda: SourceChapter(start=math.nan, title="x"),
-        lambda: SourceChapter(start=-1, title="x"),
+        lambda: SourceChapter(start_ms=math.nan, title="x"),  # type: ignore[arg-type]
+        lambda: SourceChapter(start_ms=-1, title="x"),
+        lambda: SourceChapter(start_ms=1.5, title="x"),  # type: ignore[arg-type]
         lambda: RateLimitPolicy(requests_per_minute=0),
         lambda: RateLimitPolicy(max_concurrent_downloads=0),
         lambda: EntryTime(position=0, start_ms=-1),
@@ -88,13 +87,19 @@ def test_import_payload_bytes_survive_json():
 def test_plugin_error_pickles_with_all_fields():
     import pickle
 
-    from boardtape_sdk.errors import Cancelled, PluginConfigError, PluginError
+    from boardtape_sdk.errors import PluginConfigError, PluginError, RateLimitedError
 
     err = pickle.loads(pickle.dumps(PluginError("c", "m", hint="h", retryable=True)))
     assert (err.code, err.message, err.hint, err.retryable) == ("c", "m", "h", True)
     cfg = pickle.loads(pickle.dumps(PluginConfigError("bad", hint="fix")))
     assert type(cfg) is PluginConfigError and cfg.code == "plugin.config_invalid"
-    assert not issubclass(Cancelled, Exception)  # `except Exception` can't swallow it
+    limited = pickle.loads(pickle.dumps(RateLimitedError("slow", retry_after_ms=5000)))
+    assert type(limited) is RateLimitedError
+    assert (limited.code, limited.retryable, limited.retry_after_ms) == (
+        "plugin.rate_limited",
+        True,
+        5000,
+    )
 
 
 def test_fake_job_context_has_no_network(tmp_path):
@@ -234,23 +239,24 @@ def test_quantities_are_range_checked():
 
     for make in (
         lambda: StoredObject(key="k", size=-1),
-        lambda: SourceMetadata(id="x", duration=-1),
+        lambda: SourceMetadata(id="x", duration_ms=-1),
         lambda: Thumbnail(url=THUMB_URL, width=0),
-        lambda: SourceChapter(start=5, end=1, title="t"),
+        lambda: SourceChapter(start_ms=5, end_ms=1, title="t"),
         lambda: DeliveryConventions(cover_sidecar="cov\x00er.jpg"),
         lambda: DeliveryConventions(cover_sidecar="cover\u202e.jpg"),
     ):
         with pytest.raises(ValidationError):
             make()
-    assert SourceChapter(start=1, end=1, title="t").end == 1
+    assert SourceChapter(start_ms=1, end_ms=1, title="t").end_ms == 1
 
 
-def test_load_stored_does_not_tolerate_unknown_values():
-    """Documented limit: new enum/Literal values need a restore to downgrade past."""
-    from boardtape_sdk.models import SetlistEntry, load_stored
+def test_load_stored_keeps_values_from_newer_versions():
+    """Stored values are open strings (ADR-0007): an unknown one loads as it is."""
+    from boardtape_sdk.models import EntryKind, SetlistEntry, load_stored
 
-    with pytest.raises(ValidationError):
-        load_stored(SetlistEntry, {"position": 0, "kind": "remix"})
+    entry = load_stored(SetlistEntry, {"position": 0, "kind": "remix"})
+    assert entry.kind == "remix" and entry.kind not in EntryKind
+    assert load_stored(SetlistEntry, entry.model_dump_json()) == entry
 
 
 def test_source_ref_identity_ignores_the_url():
@@ -261,8 +267,8 @@ def test_source_ref_identity_ignores_the_url():
     assert claimed == named and hash(claimed) == hash(named)
     assert claimed.key == named.key == ("youtube", "item", "SyntheticA1")
     assert len({claimed, named}) == 1
+    # A SourceItem holds provider_data, a dict, so it is not hashable: it compares by value.
     assert SourceItem(ref=claimed) == SourceItem(ref=named)
-    assert hash(SourceItem(ref=claimed)) == hash(SourceItem(ref=named))
     for other in (
         SourceRef(source="youtube", id="SyntheticA1", kind="playlist"),
         SourceRef(source="other", id="SyntheticA1"),
@@ -341,7 +347,7 @@ def test_performance_query_date_is_a_date():
 
 def _infinite_or_invalid_values():
     import math
-    from datetime import datetime, timedelta
+    from datetime import datetime
 
     from boardtape_sdk.models import (
         DeliveryConventions,
@@ -356,12 +362,12 @@ def _infinite_or_invalid_values():
 
     entry = SetlistEntry(position=0)
     return {
-        "chapter start inf": lambda: SourceChapter(start=math.inf, title="x"),
-        "chapter end inf": lambda: SourceChapter(start=0, end=math.inf, title="x"),
-        "duration inf": lambda: SourceMetadata(id="x", duration=math.inf),
+        "chapter start inf": lambda: SourceChapter(start_ms=math.inf, title="x"),  # type: ignore[arg-type]
+        "chapter end inf": lambda: SourceChapter(start_ms=0, end_ms=math.inf, title="x"),  # type: ignore[arg-type]
+        "duration inf": lambda: SourceMetadata(id="x", duration_ms=math.inf),  # type: ignore[arg-type]
         "bitrate inf": lambda: DownloadedMedia(path=Path("a"), bitrate_kbps=math.inf),
         "requests_per_minute inf": lambda: RateLimitPolicy(requests_per_minute=math.inf),
-        "negative min_interval": lambda: RateLimitPolicy(min_interval=timedelta(seconds=-1)),
+        "negative min_interval": lambda: RateLimitPolicy(min_interval_ms=-1),
         "negative parent_position": lambda: SetlistEntry(position=1, parent_position=-1),
         "backslash cover_sidecar": lambda: DeliveryConventions(cover_sidecar="art\\cover.jpg"),
         "zero thumbnail height": lambda: Thumbnail(url=THUMB_URL, height=0),

@@ -116,7 +116,7 @@ def wheel(path: Path, files: dict[str, str]) -> Path:
 def test_server_wheel_must_ship_the_ui_licence_notices(
     check_dist: ModuleType, tmp_path: Path
 ) -> None:
-    index = {"boardtape/web/index.html": '<html><script src="/cut-opener.js"></script></html>'}
+    index = {"boardtape/web/index.html": '<html><script src="./cut-opener.js"></script></html>'}
     notices = {"boardtape/web/licenses.md": "# Licenses\n\n## react - 19.3.1 (MIT)\n\nMIT\n"}
     cut = {"boardtape/web/cut-opener.js": "window.opener = null;\n"}
     for files, expected in [
@@ -130,7 +130,7 @@ def test_server_wheel_must_ship_the_ui_licence_notices(
         ),
         (
             {**notices, **cut, "boardtape/web/index.html": "<html></html>"},
-            "doesn't load /cut-opener.js",
+            "doesn't load ./cut-opener.js",
         ),
         ({**index, **notices, **cut}, None),
     ]:

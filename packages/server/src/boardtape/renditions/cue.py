@@ -16,10 +16,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from boardtape_sdk.timecode import format_cue_time, format_hms, to_frames
-
 from .. import __version__
 from ..chapters.planner import ChapterPlan, CueTrack
+from ..chapters.timecode import format_cue_time, format_hms, to_frames
 
 DEFAULT_GENRE = "DJ Set"
 _REM_KEY_RE = re.compile(r"[A-Z0-9_]+")

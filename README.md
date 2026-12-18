@@ -53,7 +53,7 @@ Hexagons are plugins. Solid shapes exist today, tested and ported from the proto
 
 | Path | Contents |
 |---|---|
-| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (timecodes, text) |
+| `packages/sdk` | `boardtape-sdk`: plugin protocols, models and pure helpers (text cleaning, storage keys) |
 | `packages/server` | `boardtape`: API, jobs, renditions, storage, CLI and the first-party plugins |
 | `web/` | React + TypeScript + Vite UI |
 | `clients/bookmarklet` | the 1001tracklists exporter and its hand-off to the UI |
@@ -165,6 +165,7 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 - **`server.base_url`** is the instance's public URL, an absolute `http(s)` URL. Its host is always accepted (see [Host names](#host-names)). Phase 1 will build bookmarklet links and webhook URLs from it.
 - **`server.allowed_hosts`** lists more host names to accept: plain names or IP addresses, without scheme or port (`["nas.local"]`). From an environment variable or a secret, a JSON list or a comma-separated list both work.
 - **`server.forwarded_allow_ips`** lists the reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers Boardtape believes: a comma-separated list of IP addresses and networks (`127.0.0.1,10.0.0.0/8`), or `*` for any sender. For a request from one of them, the client's address comes from `X-Forwarded-For` and the scheme from `X-Forwarded-Proto`. Unset, the default, both headers are ignored. List only your proxy: anyone on the list can claim to be any client.
+- **`home_assistant.enabled`** turns on app mode, for the Home Assistant app; it is off by default, and a standalone install leaves it off. In app mode, a request that comes through Home Assistant's Ingress is served under its Ingress path, and Home Assistant's page may frame it. A request counts as one only when it comes from the Supervisor's address, `172.30.32.2`, with Home Assistant's headers; any other request has those headers removed. `server.forwarded_allow_ips` must be unset in app mode, and setting both stops startup with a configuration error.
 - **`web.dist`** serves the web UI from a directory instead of the copy built into the package, such as `web/dist` after `pnpm --dir web build`. A relative path is relative to the working directory. The directory must hold an `index.html`; if it doesn't, Boardtape logs an error and serves its placeholder page, and the API keeps working.
 - **API docs:** the interactive docs at `/api/docs` are off by default, because the page loads Swagger UI from a CDN. Turn them on with `server.api_docs: true`; the page then loads a pinned Swagger UI (5.36.0) with Subresource Integrity checks. The OpenAPI schema at `/api/v1/openapi.json` is always served.
 - **Database:** SQLite at `<data_dir>/boardtape.db` by default. For PostgreSQL, install `boardtape[postgres]` and set `database.url` to `postgresql+psycopg://user:password@host/dbname`. Unless the URL sets its own, Boardtape connects to PostgreSQL with a 10-second connect timeout and TCP keepalives, so an unreachable or silently dropped server fails instead of hanging.

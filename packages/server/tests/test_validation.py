@@ -15,7 +15,7 @@ from boardtape.chapters.planner import (
     group_entries,
     plan_chapters,
 )
-from boardtape_sdk.models import EntryTime, SetlistEntry, TimingSource, TrackRef
+from boardtape_sdk import EntryTime, SetlistEntry, TimingSource, TrackRef
 
 HERE = Path(__file__).parent
 TRACKLISTS = HERE / "fixtures" / "tracklists"

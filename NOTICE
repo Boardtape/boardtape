@@ -16,8 +16,9 @@ Derived code
 Portions of boardtape.chapters, boardtape.renditions, boardtape.media,
 boardtape.storage.atomic and the bookmarklet extractor are derived from superset
 (private prototype, commit fa49c5b), contributed and relicensed under
-AGPL-3.0-or-later by its copyright holder. Portions of boardtape_sdk.timecode
-and boardtape_sdk.text, and their tests, are derived from the same prototype and
+AGPL-3.0-or-later by its copyright holder; boardtape.chapters includes the
+timecode module, boardtape.chapters.timecode, and its tests. Portions of
+boardtape_sdk.text, and its tests, are derived from the same prototype and
 licensed under Apache-2.0 by its copyright holder (see packages/sdk/NOTICE).
 
 The synthetic test fixtures and golden CUE files under packages/server/tests/

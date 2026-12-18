@@ -1,9 +1,25 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Structured errors that plugins raise and the core reports to users."""
+"""Structured errors that plugins raise and the core reports to users.
+
+Every error carries a stable machine-readable ``code``, a human ``message``, an
+optional ``hint`` (what the user can do about it) and ``retryable`` (whether a
+retry with backoff may succeed without anyone acting first).
+
+The subclasses below have fixed codes, so the core can rely on them; raise one
+whenever it fits. For a failure none of them describes, raise :class:`PluginError`
+with a code of your own, prefixed with your plugin id (``youtube.cookies_invalid``).
+The prefixes ``plugin.``, ``storage.``, ``source.``, ``setlist.`` and ``player.``
+belong to the SDK's codes.
+
+Cancellation is not an error: the core cancels the task running the plugin call,
+which raises :class:`asyncio.CancelledError` inside it (ADR-0011).
+"""
 
 from __future__ import annotations
+
+from typing import ClassVar
 
 
 class PluginError(Exception):
@@ -44,16 +60,121 @@ def _rebuild(
     return err
 
 
-class PluginConfigError(PluginError):
-    """The plugin instance's configuration is invalid; never retryable."""
+class _FixedCodeError(PluginError):
+    """A :class:`PluginError` whose ``code`` and ``retryable`` are set by its class."""
+
+    #: The code every instance of the class carries.
+    CODE: ClassVar[str]
+    #: Whether a retry may succeed, unless the instance says otherwise.
+    RETRYABLE: ClassVar[bool] = False
 
     def __init__(self, message: str, *, hint: str | None = None) -> None:
-        super().__init__("plugin.config_invalid", message, hint=hint, retryable=False)
+        super().__init__(self.CODE, message, hint=hint, retryable=self.RETRYABLE)
 
 
-class Cancelled(BaseException):
-    """Raised inside a plugin call when the job was cancelled (a signal, not an error).
+# --------------------------------------------------------------------------- plugins
 
-    A BaseException, like ``asyncio.CancelledError``, so a plugin's broad
-    ``except Exception`` can't swallow it.
+
+class PluginConfigError(_FixedCodeError):
+    """The plugin instance's configuration is invalid; never retryable."""
+
+    CODE = "plugin.config_invalid"
+
+
+class ServiceUnavailableError(_FixedCodeError):
+    """The remote service could not be reached or answered with a server error.
+
+    Retryable: a network blip or an outage usually passes. For a refusal that
+    will not pass by waiting (a removed video, a wrong password), raise another error.
     """
+
+    CODE = "plugin.service_unavailable"
+    RETRYABLE = True
+
+
+class AuthenticationError(_FixedCodeError):
+    """The remote service refused the plugin's credentials; the user must fix them."""
+
+    CODE = "plugin.auth_failed"
+
+
+class RateLimitedError(_FixedCodeError):
+    """The remote service asked the plugin to slow down (an HTTP 429, say).
+
+    ``retry_after_ms`` is how long it asked to wait, when it said (a 429's
+    ``Retry-After``), in milliseconds.
+    """
+
+    CODE = "plugin.rate_limited"
+    RETRYABLE = True
+
+    def __init__(
+        self, message: str, *, hint: str | None = None, retry_after_ms: int | None = None
+    ) -> None:
+        super().__init__(message, hint=hint)
+        if retry_after_ms is not None and retry_after_ms < 0:
+            raise ValueError("retry_after_ms must not be negative")
+        self.retry_after_ms = retry_after_ms
+
+
+# --------------------------------------------------------------------------- storage
+
+
+class InvalidKeyError(_FixedCodeError):
+    """A storage key or prefix breaks the rules that ``check_key`` and ``check_prefix`` apply."""
+
+    CODE = "storage.invalid_key"
+
+
+class ObjectNotFoundError(_FixedCodeError):
+    """No object is stored at the key (or in the trash under the trash id)."""
+
+    CODE = "storage.not_found"
+
+
+class ObjectExistsError(_FixedCodeError):
+    """A ``move`` or ``restore`` would replace an object that is already there."""
+
+    CODE = "storage.exists"
+
+
+class KeyConflictError(_FixedCodeError):
+    """A key would also be a folder of other keys (``a`` and ``a/b``).
+
+    Drivers *may* raise it (a filesystem must); the core never asks for such a pair.
+    """
+
+    CODE = "storage.conflict"
+
+
+class HashMismatchError(_FixedCodeError):
+    """``put`` was given a ``content_hash`` that the source file does not have."""
+
+    CODE = "storage.hash_mismatch"
+
+
+# --------------------------------------------------------------------------- sources
+
+
+class MediaUnavailableError(_FixedCodeError):
+    """The item exists no more, or not for this user: removed, private, blocked.
+
+    Not retryable: waiting does not bring it back.
+    """
+
+    CODE = "source.unavailable"
+
+
+# --------------------------------------------------------------------------- setlists
+
+
+class InvalidSetlistError(_FixedCodeError):
+    """What the user handed in is not a setlist this plugin can read."""
+
+    CODE = "setlist.invalid"
+
+
+class EmptyImportError(_FixedCodeError):
+    """The import carried nothing to read: no content, data or URL."""
+
+    CODE = "setlist.empty_payload"

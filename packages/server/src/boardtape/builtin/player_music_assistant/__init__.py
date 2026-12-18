@@ -12,8 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import ClassVar
 
-from boardtape_sdk.context import JobContext
-from boardtape_sdk.models import DeliveryConventions, NotifyResult, PublishedChange
+from boardtape_sdk import DeliveryConventions, JobContext, NotifyResult, PublishedChange
 
 from .._skeleton import Phase1Plugin
 

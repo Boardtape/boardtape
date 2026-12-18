@@ -41,7 +41,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .errors import PluginError
+from .errors import InvalidKeyError
 from .text import KEPT_FORMAT_CHARACTERS, clean_text, strip_stray_tags
 
 MAX_KEY_BYTES = 1024
@@ -61,13 +61,13 @@ _ZWJ = "‍"
 
 
 def check_key(key: str) -> str:
-    """Return ``key`` unchanged, or raise ``PluginError("storage.invalid_key")``."""
+    """Return ``key`` unchanged, or raise ``InvalidKeyError`` (``storage.invalid_key``)."""
     _raise(key, _problem(key))
     return key
 
 
 def check_prefix(prefix: str) -> str:
-    """Return an ``iter_objects`` prefix unchanged, or raise ``PluginError("storage.invalid_key")``.
+    """Return an ``iter_objects`` prefix unchanged, or raise ``InvalidKeyError``.
 
     A prefix is a plain string prefix, like S3's: ``""`` lists everything,
     ``"Artist/"`` lists one folder, and ``"Artist/20"`` lists keys that start with it.
@@ -154,8 +154,7 @@ def _escape_reserved(segment: str) -> str:
 
 def _raise(key: object, problem: str | None) -> None:
     if problem:
-        raise PluginError(
-            "storage.invalid_key",
+        raise InvalidKeyError(
             f"invalid storage key {key!r}: {problem}",
             hint="Keys are relative paths like 'Artist/Set.m4a'.",
         )

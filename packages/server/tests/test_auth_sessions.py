@@ -1,0 +1,392 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Server-side sessions and the session cookie (AUTH-4, AUTH-5).
+
+The session tests run on a SQLite database that migration 0001 made, so they
+use the real ``sessions`` table. Usernames are synthetic.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+from collections.abc import AsyncIterator
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI, Request, Response
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.requests import Request as StarletteRequest
+from starlette.responses import Response as StarletteResponse
+
+from boardtape.api import ui
+from boardtape.api.app import create_app
+from boardtape.api.ingress import SCOPE_KEY, Ingress
+from boardtape.auth.sessions import (
+    LAST_USE_RESOLUTION,
+    SESSION_COOKIE,
+    SESSION_IDLE_TIMEOUT,
+    SESSION_LIFETIME,
+    clear_session_cookie,
+    cookie_path,
+    create_session,
+    end_session,
+    end_sessions,
+    hash_token,
+    purge_ended_sessions,
+    resolve_session,
+    session_token,
+    set_session_cookie,
+)
+from boardtape.config import Settings
+from boardtape.config.settings import DatabaseSettings, ServerSettings
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import Session, User
+
+T0 = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
+DAY = dt.timedelta(days=1)
+
+
+@pytest.fixture
+async def db(tmp_path: Path) -> AsyncIterator[AsyncSession]:
+    url = f"sqlite+aiosqlite:///{tmp_path / 'boardtape.db'}"
+    await migrate.upgrade_async(url)
+    engine = create_engine(url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            yield session
+    finally:
+        await engine.dispose()
+
+
+async def add_user(db: AsyncSession, username: str) -> User:
+    user = User(username=username, password_hash="$argon2id$synthetic")
+    db.add(user)
+    await db.flush()
+    return user
+
+
+@pytest.fixture
+async def user(db: AsyncSession) -> User:
+    return await add_user(db, "admin-one")
+
+
+async def count_sessions(db: AsyncSession) -> int:
+    return (await db.execute(select(func.count()).select_from(Session))).scalar_one()
+
+
+# ---- Rows ------------------------------------------------------------------------
+
+
+async def test_a_session_stores_only_the_tokens_hash(db: AsyncSession, user: User):
+    token, session = await create_session(db, user.id, now=T0)
+    await db.commit()
+    assert len(token) == 43 and token.replace("-", "").replace("_", "").isalnum()
+    assert session.id is not None
+    assert session.token_hash == hashlib.sha256(token.encode()).hexdigest() == hash_token(token)
+    assert token not in session.token_hash
+    stored = (await db.execute(select(Session))).scalar_one()
+    assert (stored.created_at, stored.last_used_at) == (T0, T0)
+    assert stored.expires_at == T0 + SESSION_LIFETIME == T0 + 30 * DAY
+
+
+async def test_tokens_are_unique(db: AsyncSession, user: User):
+    tokens = {(await create_session(db, user.id))[0] for _ in range(20)}
+    assert len(tokens) == 20
+
+
+async def test_a_token_finds_its_session_and_user(db: AsyncSession, user: User):
+    token, session = await create_session(db, user.id, now=T0)
+    found = await resolve_session(db, token, now=T0 + dt.timedelta(seconds=5))
+    assert found is not None
+    assert found.session.id == session.id
+    assert found.user.id == user.id and found.user.username == "admin-one"
+
+
+@pytest.mark.parametrize(
+    "token", [None, "", "short", "a" * 129, "not a token at all, with spaces!!", "ä" * 43]
+)
+async def test_a_missing_or_malformed_token_finds_nothing(
+    db: AsyncSession, user: User, token: str | None
+):
+    await create_session(db, user.id, now=T0)
+    assert await resolve_session(db, token, now=T0) is None
+
+
+async def test_an_unknown_token_finds_nothing(db: AsyncSession, user: User):
+    token, _ = await create_session(db, user.id, now=T0)
+    other = ("A" if token[0] != "A" else "B") + token[1:]
+    assert await resolve_session(db, other, now=T0) is None
+
+
+async def test_naive_times_are_refused(db: AsyncSession, user: User):
+    with pytest.raises(ValueError, match="aware"):
+        await create_session(db, user.id, now=dt.datetime(2026, 3, 1))
+
+
+# ---- AUTH-4: 30 days, or 7 days without use --------------------------------------
+
+
+async def test_a_session_ends_seven_days_after_its_last_use(db: AsyncSession, user: User):
+    token, _ = await create_session(db, user.id, now=T0)
+    almost = T0 + SESSION_IDLE_TIMEOUT - dt.timedelta(seconds=1)
+    assert await resolve_session(db, token, now=almost) is not None
+
+    token, _ = await create_session(db, user.id, now=T0)
+    assert await resolve_session(db, token, now=T0 + 7 * DAY) is None
+    assert await count_sessions(db) == 1, "the ended session's row is deleted"
+
+
+async def test_idleness_is_measured_from_the_last_use(db: AsyncSession, user: User):
+    token, _ = await create_session(db, user.id, now=T0)
+    assert await resolve_session(db, token, now=T0 + 6 * DAY) is not None
+    assert await resolve_session(db, token, now=T0 + 12 * DAY) is not None
+    assert await resolve_session(db, token, now=T0 + 19 * DAY + dt.timedelta(seconds=1)) is None
+
+
+async def test_a_session_ends_thirty_days_after_it_began_however_much_it_is_used(
+    db: AsyncSession, user: User
+):
+    token, _ = await create_session(db, user.id, now=T0)
+    for day in range(1, 30):
+        assert await resolve_session(db, token, now=T0 + day * DAY) is not None, day
+    last = T0 + SESSION_LIFETIME - dt.timedelta(seconds=1)
+    assert await resolve_session(db, token, now=last) is not None
+    assert await resolve_session(db, token, now=T0 + SESSION_LIFETIME) is None
+    assert await count_sessions(db) == 0
+
+
+async def test_the_last_use_is_recorded_at_most_once_a_minute(db: AsyncSession, user: User):
+    token, session = await create_session(db, user.id, now=T0)
+    soon = T0 + LAST_USE_RESOLUTION
+    await resolve_session(db, token, now=soon)
+    assert session.last_used_at == T0
+    later = T0 + LAST_USE_RESOLUTION + dt.timedelta(seconds=1)
+    await resolve_session(db, token, now=later)
+    await db.commit()
+    stored = (await db.execute(select(Session.last_used_at))).scalar_one()
+    assert stored == later
+    assert session.expires_at == T0 + SESSION_LIFETIME, "use never extends the absolute end"
+
+
+async def test_ended_sessions_are_purged(db: AsyncSession, user: User):
+    await create_session(db, user.id, now=T0 - 31 * DAY)  # past its absolute end
+    idle, _ = await create_session(db, user.id, now=T0 - 8 * DAY)  # idle for 8 days
+    live, _ = await create_session(db, user.id, now=T0 - DAY)
+    assert await purge_ended_sessions(db, now=T0) == 2
+    assert await count_sessions(db) == 1
+    assert await resolve_session(db, live, now=T0) is not None
+    assert await resolve_session(db, idle, now=T0) is None
+
+
+# ---- AUTH-5: signing out, and ending the other sessions --------------------------
+
+
+async def test_signing_out_ends_that_session_only(db: AsyncSession, user: User):
+    mine, session = await create_session(db, user.id, now=T0)
+    other, _ = await create_session(db, user.id, now=T0)
+    assert await end_session(db, session.id)
+    assert not await end_session(db, session.id)
+    assert await resolve_session(db, mine, now=T0) is None
+    assert await resolve_session(db, other, now=T0) is not None
+
+
+async def test_ending_the_other_sessions_keeps_the_current_one(db: AsyncSession, user: User):
+    someone_else = await add_user(db, "admin-two")
+    current, session = await create_session(db, user.id, now=T0)
+    others = [(await create_session(db, user.id, now=T0))[0] for _ in range(3)]
+    theirs, _ = await create_session(db, someone_else.id, now=T0)
+
+    assert await end_sessions(db, user.id, except_id=session.id) == 3
+    await db.commit()
+    assert await resolve_session(db, current, now=T0) is not None
+    for token in others:
+        assert await resolve_session(db, token, now=T0) is None
+    assert await resolve_session(db, theirs, now=T0) is not None
+
+
+async def test_a_reset_with_no_current_session_ends_them_all(db: AsyncSession, user: User):
+    tokens = [(await create_session(db, user.id, now=T0))[0] for _ in range(2)]
+    assert await end_sessions(db, user.id) == 2
+    for token in tokens:
+        assert await resolve_session(db, token, now=T0) is None
+
+
+# ---- The cookie ------------------------------------------------------------------
+
+TOKEN = "synthetic-session-token-0123456789abcdefghij"
+
+
+def request_for(
+    scheme: str = "http",
+    host: str = "localhost",
+    root_path: str = "",
+    cookie: str | None = None,
+    settings: Settings | None = None,
+) -> StarletteRequest:
+    """A bare request, without an app unless ``settings`` is given."""
+    headers = [(b"host", host.encode())]
+    if cookie is not None:
+        headers.append((b"cookie", cookie.encode()))
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "scheme": scheme,
+        "server": (host, 443 if scheme == "https" else 80),
+        "path": f"{root_path}/api/v1/auth",
+        "root_path": root_path,
+        "query_string": b"",
+        "headers": headers,
+    }
+    if settings is not None:
+        app = FastAPI()
+        app.state.settings = settings
+        scope["app"] = app
+    return StarletteRequest(scope)
+
+
+def cookie_of(response: StarletteResponse) -> tuple[str, dict[str, str | bool]]:
+    """The one Set-Cookie on ``response``: its value and its attributes, names lower case."""
+    headers = response.headers.getlist("set-cookie")
+    assert len(headers) == 1, headers
+    jar = SimpleCookie()
+    jar.load(headers[0])
+    morsel = jar[SESSION_COOKIE]
+    attributes = {k: v for k, v in morsel.items() if v}
+    raw = headers[0].lower()
+    attributes["secure"] = "; secure" in raw
+    attributes["httponly"] = "; httponly" in raw
+    return morsel.value, attributes
+
+
+def set_on(request: StarletteRequest) -> tuple[str, dict[str, str | bool]]:
+    response = StarletteResponse()
+    set_session_cookie(response, request, TOKEN, T0 + SESSION_LIFETIME, now=T0)
+    return cookie_of(response)
+
+
+def test_over_http_the_cookie_is_http_only_lax_and_not_secure():
+    value, attrs = set_on(request_for("http"))
+    assert value == TOKEN
+    assert attrs["httponly"] is True
+    assert attrs["samesite"] == "lax"
+    assert attrs["secure"] is False
+    assert attrs["path"] == "/"
+    assert attrs["max-age"] == str(30 * 24 * 3600)
+    assert "domain" not in attrs
+
+
+def test_over_https_the_cookie_is_also_secure():
+    value, attrs = set_on(request_for("https"))
+    assert value == TOKEN
+    assert attrs["secure"] is True
+    assert attrs["httponly"] is True
+    assert attrs["samesite"] == "lax"
+    assert attrs["path"] == "/"
+
+
+def test_an_https_base_url_makes_the_cookie_secure_for_its_host():
+    """A TLS proxy whose X-Forwarded-Proto is not trusted still gets a Secure cookie."""
+    settings = Settings(server=ServerSettings(base_url="https://boardtape.example"))
+    _, attrs = set_on(request_for("http", host="boardtape.example", settings=settings))
+    assert attrs["secure"] is True
+    _, attrs = set_on(request_for("http", host="BOARDTAPE.example:8443", settings=settings))
+    assert attrs["secure"] is True
+    # The same instance reached over plain HTTP on another name is not HTTPS.
+    _, attrs = set_on(request_for("http", host="localhost", settings=settings))
+    assert attrs["secure"] is False
+
+
+def test_an_http_base_url_does_not_make_the_cookie_secure():
+    settings = Settings(server=ServerSettings(base_url="http://boardtape.example"))
+    _, attrs = set_on(request_for("http", host="boardtape.example", settings=settings))
+    assert attrs["secure"] is False
+
+
+def test_the_cookie_is_scoped_to_the_path_prefix():
+    request = request_for("https", root_path="/boardtape")
+    assert cookie_path(request) == "/boardtape/"
+    _, attrs = set_on(request)
+    assert attrs["path"] == "/boardtape/"
+
+
+def test_the_cookie_lasts_until_the_session_ends():
+    response = StarletteResponse()
+    expires = T0 + SESSION_LIFETIME
+    set_session_cookie(response, request_for(), TOKEN, expires, now=expires - DAY)
+    assert cookie_of(response)[1]["max-age"] == str(24 * 3600)
+
+
+def test_signing_out_clears_the_cookie_with_the_same_scope():
+    response = StarletteResponse()
+    clear_session_cookie(response, request_for("https", root_path="/boardtape"))
+    value, attrs = cookie_of(response)
+    assert value == ""
+    assert attrs["max-age"] == "0"
+    assert attrs["path"] == "/boardtape/"
+    assert attrs["secure"] is True and attrs["httponly"] is True
+    assert attrs["samesite"] == "lax"
+
+
+def test_the_token_is_read_from_the_cookie():
+    assert session_token(request_for(cookie=f"{SESSION_COOKIE}={TOKEN}; other=1")) == TOKEN
+    assert session_token(request_for(cookie=f"{SESSION_COOKIE}=")) is None
+    assert session_token(request_for(cookie="other=1")) is None
+    assert session_token(request_for()) is None
+
+
+def ingress_request(cookie: str | None = None) -> StarletteRequest:
+    request = request_for(root_path="/api/hassio_ingress/synthetic", cookie=cookie)
+    request.scope[SCOPE_KEY] = Ingress(prefix="/api/hassio_ingress/synthetic")
+    return request
+
+
+def test_no_boardtape_session_through_ingress():
+    """ADR-0023 decisions 13 and 16: no cookie is set, and one sent is ignored."""
+    request = ingress_request(cookie=f"{SESSION_COOKIE}={TOKEN}")
+    assert session_token(request) is None
+    response = StarletteResponse()
+    with pytest.raises(RuntimeError, match="Ingress"):
+        set_session_cookie(response, request, TOKEN, T0 + SESSION_LIFETIME, now=T0)
+    clear_session_cookie(response, request)
+    assert "set-cookie" not in response.headers
+
+
+# ---- Through the application -----------------------------------------------------
+
+
+@pytest.fixture
+def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    db = tmp_path / "data" / "boardtape.db"
+    settings = Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
+    )
+    app = create_app(settings)
+
+    @app.get("/api/v1/test-sign-in")
+    async def sign_in(request: Request, response: Response) -> dict[str, str]:
+        set_session_cookie(response, request, TOKEN, dt.datetime.now(dt.UTC) + SESSION_LIFETIME)
+        return {}
+
+    @app.get("/api/v1/test-token")
+    async def token(request: Request) -> dict[str, str | None]:
+        return {"token": session_token(request)}
+
+    return app
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_the_app_sets_the_cookie_and_reads_it_back(app: FastAPI, scheme: str):
+    with TestClient(app, base_url=f"{scheme}://localhost") as client:
+        r = client.get("/api/v1/test-sign-in")
+        assert r.status_code == 200, r.text
+        header = r.headers["set-cookie"].lower()
+        assert "httponly" in header and "samesite=lax" in header and "path=/" in header
+        assert ("secure" in header) is (scheme == "https")
+        assert client.get("/api/v1/test-token").json() == {"token": TOKEN}

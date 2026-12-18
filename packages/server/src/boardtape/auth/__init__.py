@@ -3,5 +3,8 @@
 
 """Authentication and the authorize() seam (ADR-0003).
 
-Phase 1: nothing is implemented here yet.
+- ``passwords``: the password rules of AUTH-2, and Argon2id hashing (AUTH-1).
+- ``sessions``: server-side sessions in the ``sessions`` table, and the
+  session cookie (AUTH-4, AUTH-5).
+- ``throttle``: slowing repeated failed sign-ins (AUTH-3).
 """

@@ -13,7 +13,8 @@ one wheel and one sdist, and:
     the licence notices of its bundled JavaScript dependencies
     (boardtape/web/licenses.md, from Vite's build.license; React is MIT), and
     the script that cuts the bookmarklet's opener link, loaded first by
-    index.html (boardtape/web/cut-opener.js; ADR-0004);
+    index.html (boardtape/web/cut-opener.js; ADR-0004) by the relative URL the
+    server puts under the request's path prefix (ADR-0023);
   - the server wheel requires exactly the SDK version built alongside it.
 """
 
@@ -55,8 +56,8 @@ def web_ui_errors(wheel_name: str, names: list[str], wheel: zipfile.ZipFile) -> 
         return [f"{wheel_name}: no boardtape/web/cut-opener.js (web/public/; ADR-0004)"]
     if "window.opener = null;" not in wheel.read("boardtape/web/cut-opener.js").decode():
         return [f"{wheel_name}: boardtape/web/cut-opener.js doesn't cut window.opener"]
-    if '<script src="/cut-opener.js">' not in wheel.read("boardtape/web/index.html").decode():
-        return [f"{wheel_name}: boardtape/web/index.html doesn't load /cut-opener.js"]
+    if '<script src="./cut-opener.js">' not in wheel.read("boardtape/web/index.html").decode():
+        return [f"{wheel_name}: boardtape/web/index.html doesn't load ./cut-opener.js"]
     return []
 
 

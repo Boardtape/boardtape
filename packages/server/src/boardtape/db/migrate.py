@@ -3,10 +3,18 @@
 
 """Programmatic Alembic entry points used by the CLI and the tests.
 
-The app doesn't migrate at startup yet. ADR-0017 decided that ``serve`` will
-(on SQLite, after a backup) or will refuse to start (on PostgreSQL) while the
-database is behind; that arrives with the startup migration, built on
-``upgrade_async``.
+``serve`` migrates SQLite at startup, after ``backup_sqlite`` has copied the
+database beside it, and refuses to start on PostgreSQL while the database is
+behind (ADR-0017, PRD-0001 CLI-2); the CLI does that before the app starts.
+
+``downgrade`` refuses a full reset (``ResetRefusedError``, PRD-0001 CLI-3): a
+target that would leave the database below ``SCHEMA_REVISION``, the revision
+that creates every table, so ``base``, ``0000`` and ``-1`` from ``0001`` alike.
+A target named outright is refused before anything runs; a relative one (``-1``)
+is resolved by Alembic as it runs, so the check follows the downgrade inside its
+transaction, and a refused one is rolled back. ``reset`` is the unguarded
+downgrade to ``base``, for the test suite and CI only; the CLI has no way to
+call it.
 
 Every command runs on one connection inside one transaction (Alembic's
 connection-sharing recipe), so env.py never creates its own engine here. The
@@ -48,9 +56,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
+import sqlite3
 import sys
 from argparse import Namespace
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +91,11 @@ Target = str | AsyncEngine
 MIGRATION_LOCK_ID = 0x626F_6172_6474_6170
 #: How often a waiting migration retries the PostgreSQL advisory lock.
 LOCK_POLL_SECONDS = 0.5
+#: The revision that creates the schema. Below it (``0000``, the empty baseline,
+#: or ``base``) the database has no tables, so ``downgrade`` refuses to go there.
+SCHEMA_REVISION = "0001"
+#: How many startup backups ``backup_sqlite`` keeps beside the database (CLI-2).
+KEEP_BACKUPS = 3
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +110,12 @@ class UnknownRevisionError(MigrationError):
     """The database is at a revision this version doesn't know: a newer Boardtape wrote it."""
 
     code = "db.unknown_revision"
+
+
+class ResetRefusedError(BoardtapeError):
+    """A downgrade would drop every table; only ``reset`` (tests and CI) may do that."""
+
+    code = "db.reset_refused"
 
 
 def alembic_config() -> Config:
@@ -235,16 +258,70 @@ def _current(sync_conn: Connection) -> tuple[str, ...]:
     return tuple(MigrationContext.configure(sync_conn).get_current_heads())
 
 
-def _alembic(action: Callable[[Config], None]) -> Callable[[Connection], str]:
+def _alembic(
+    action: Callable[[Config], None],
+    after: Callable[[tuple[str, ...], ScriptDirectory], None] | None = None,
+) -> Callable[[Connection], str]:
+    """Migration work running ``action``; ``after`` sees the new heads before the commit."""
+
     def work(sync_conn: Connection) -> str:
         cfg = alembic_config()
         cfg.attributes["connection"] = sync_conn
-        _refuse_unknown_revisions(_current(sync_conn), ScriptDirectory.from_config(cfg))
+        script = ScriptDirectory.from_config(cfg)
+        _refuse_unknown_revisions(_current(sync_conn), script)
         action(cfg)
-        heads = MigrationContext.configure(sync_conn).get_current_heads()
+        heads = _current(sync_conn)
+        if after is not None:
+            after(heads, script)  # raising rolls the whole migration back
         return ", ".join(heads) if heads else "base"
 
     return work
+
+
+def _below_schema(script: ScriptDirectory) -> set[str]:
+    """The revisions below ``SCHEMA_REVISION``: a database at one of them has no tables.
+
+    Every revision, if these scripts have no ``SCHEMA_REVISION`` (then no
+    revision creates a table).
+    """
+    try:
+        script.get_revision(SCHEMA_REVISION)
+    except CommandError:
+        return {rev.revision for rev in script.walk_revisions()}
+    # SCHEMA_REVISION and everything below it, down to the root.
+    with_floor = {rev.revision for rev in script.iterate_revisions(SCHEMA_REVISION, "base")}
+    return with_floor - {SCHEMA_REVISION}
+
+
+def _reset_refused(revision: str, landed: str | None = None) -> ResetRefusedError:
+    where = f"{revision!r}" + (f" (revision {landed})" if landed else "")
+    return ResetRefusedError(
+        f"refusing to downgrade to {where}: that would drop every table and all their "
+        "data. To start again with an empty database, delete it (SQLite) or drop and "
+        "create it (PostgreSQL), then run `boardtape migrate`"
+    )
+
+
+def _refuse_reset_target(revision: str) -> None:
+    """Refuse, before connecting, a downgrade target named outright below the schema."""
+    if revision == "base":
+        raise _reset_refused(revision)
+    script = ScriptDirectory.from_config(alembic_config())
+    try:
+        named = script.get_revision(revision)
+    except CommandError:
+        return  # relative (-1), or unknown: Alembic resolves or rejects it as it runs
+    if named is not None and named.revision in _below_schema(script):
+        raise _reset_refused(revision)
+
+
+def _refuse_reset_result(revision: str) -> Callable[[tuple[str, ...], ScriptDirectory], None]:
+    def after(heads: tuple[str, ...], script: ScriptDirectory) -> None:
+        below = _below_schema(script)
+        if all(head in below for head in heads):  # no heads at all: base
+            raise _reset_refused(revision, ", ".join(heads) or "base")
+
+    return after
 
 
 # ---------------------------------------------------------------- public API
@@ -256,8 +333,21 @@ async def upgrade_async(target: Target, revision: str = "head") -> str:
 
 
 async def downgrade_async(target: Target, revision: str) -> str:
-    """Downgrade to ``revision``; returns the revision the database is now at."""
-    return await run_migration_work(target, _alembic(lambda cfg: command.downgrade(cfg, revision)))
+    """Downgrade to ``revision``; returns the revision the database is now at.
+
+    Raises ``ResetRefusedError``, changing nothing, if that would drop every
+    table (see the module docstring); ``reset_async`` does that.
+    """
+    _refuse_reset_target(revision)
+    return await run_migration_work(
+        target,
+        _alembic(lambda cfg: command.downgrade(cfg, revision), _refuse_reset_result(revision)),
+    )
+
+
+async def reset_async(target: Target) -> str:
+    """Downgrade to ``base``, dropping every table. For the test suite and CI only."""
+    return await run_migration_work(target, _alembic(lambda cfg: command.downgrade(cfg, "base")))
 
 
 async def check_async(target: Target) -> None:
@@ -284,6 +374,59 @@ async def status_async(url: str) -> tuple[str, str]:
     return ", ".join(current) or "base", script.get_current_head() or "base"
 
 
+# ---------------------------------------------------------------- startup backups
+
+
+def backup_name(database: Path, at: datetime) -> str:
+    """The name of a backup of ``database`` taken ``at``: ``boardtape.db.backup-<UTC time>``.
+
+    Fixed width, so the names sort in the order the backups were taken.
+    """
+    return f"{database.name}.backup-{at.astimezone(UTC):%Y%m%dT%H%M%S.%fZ}"
+
+
+def _backup_pattern(database: Path) -> re.Pattern[str]:
+    return re.compile(re.escape(database.name) + r"\.backup-\d{8}T\d{6}\.\d{6}Z")
+
+
+def backups(database: Path) -> list[Path]:
+    """The startup backups of ``database`` beside it, oldest first."""
+    pattern = _backup_pattern(database)
+    found = [p for p in database.parent.iterdir() if pattern.fullmatch(p.name) and p.is_file()]
+    return sorted(found, key=lambda p: p.name)
+
+
+def backup_sqlite(database: Path, *, keep: int = KEEP_BACKUPS) -> Path:
+    """Copy the SQLite ``database`` to a new backup beside it; keep the newest ``keep``.
+
+    ``VACUUM INTO`` writes a consistent single-file snapshot, the ``-wal`` file's
+    changes included, in rollback-journal mode, so the backup is one file a
+    person can put back in place. The file is created ``0600`` first, like the
+    database itself: it holds password hashes and secrets. A failed backup is
+    removed and raised (``sqlite3.Error`` or ``OSError``); older backups are
+    pruned only after the new one is complete.
+    """
+    if keep < 1:
+        raise ValueError("keep at least the new backup")
+    backup = database.with_name(backup_name(database, datetime.now(UTC)))
+    os.close(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    try:
+        source = sqlite3.connect(database)
+        try:
+            source.execute("VACUUM INTO ?", (str(backup),))
+        finally:
+            source.close()
+    except BaseException:
+        backup.unlink(missing_ok=True)
+        raise
+    for old in backups(database)[:-keep]:
+        old.unlink(missing_ok=True)
+    return backup
+
+
+# ---------------------------------------------------------------- sync wrappers
+
+
 def _url(settings: Settings | None) -> str:
     return (settings or get_settings()).database_url
 
@@ -294,6 +437,11 @@ def upgrade(revision: str = "head", settings: Settings | None = None) -> str:
 
 def downgrade(revision: str, settings: Settings | None = None) -> str:
     return asyncio.run(downgrade_async(_url(settings), revision))
+
+
+def reset(settings: Settings | None = None) -> str:
+    """Drop every table (``reset_async``). For the test suite and CI only."""
+    return asyncio.run(reset_async(_url(settings)))
 
 
 def check(settings: Settings | None = None) -> None:

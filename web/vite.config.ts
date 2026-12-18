@@ -6,6 +6,10 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  // Relative URLs in the build: the server rewrites index.html's references to
+  // the request's path prefix as it serves it, and the UI builds every other
+  // URL from that prefix (src/lib/prefix.ts). ADR-0023 decision 7.
+  base: "./",
   server: {
     // `uv run boardtape serve` in another terminal
     proxy: { "/api": "http://127.0.0.1:8000" },

@@ -8,11 +8,20 @@ import sys
 from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
 from typer.testing import CliRunner
 
 from boardtape import __version__, cli
 from boardtape.cli import app
 from boardtape.config import get_settings
+from boardtape.db import migrate as _migrate
+
+_SCRIPTS = ScriptDirectory.from_config(_migrate.alembic_config())
+#: The real scripts' head, and the steps from it down to the empty baseline 0000.
+HEAD = _SCRIPTS.get_current_head() or "none"
+HEAD_DEPTH = len(list(_SCRIPTS.walk_revisions())) - 1
+#: A throwaway revision on top of the real head (``scripts_with_extra``).
+EXTRA = f"{int(HEAD) + 1:04d}"
 
 
 @pytest.fixture
@@ -41,7 +50,7 @@ def test_migrate_creates_sqlite_db_and_reports(tmp_path: Path, monkeypatch: pyte
     assert result.exit_code == 0, result.output
     assert (tmp_path / "data" / "boardtape.db").is_file()
     lines = result.output.strip().splitlines()
-    assert len(lines) == 1 and "Upgraded" in lines[0] and "revision 0001" in lines[0]
+    assert len(lines) == 1 and "Upgraded" in lines[0] and f"revision {HEAD}" in lines[0]
     check = run("migrate", "--check")
     assert check.exit_code == 0, check.output
     assert "match" in check.output
@@ -52,9 +61,12 @@ def test_migrate_down_needs_a_revision(db: Path):
     result = run("migrate", "--down")
     assert result.exit_code == 2
     assert "explicit" in result.output
-    down = run("migrate", "--down", "-1")  # relative revisions pass through ...
+    to_baseline = f"-{HEAD_DEPTH}"
+    down = run("migrate", "--down", to_baseline)  # relative revisions pass through ...
     assert down.exit_code == 2, down.output  # ... to the full-reset refusal (CLI-3)
-    assert down.output.startswith("error: refusing to downgrade to '-1' (revision 0000): ")
+    assert down.output.startswith(
+        f"error: refusing to downgrade to '{to_baseline}' (revision 0000): "
+    )
 
 
 @pytest.mark.parametrize(
@@ -225,28 +237,28 @@ def test_migrate_unknown_options_are_usage_errors(db: Path, tmp_path: Path, args
     assert not db.parent.exists() and not (tmp_path / "data").exists()
 
 
-def test_migrate_relative_revisions_in_any_position(db: Path, scripts_with_0002: Path):
+def test_migrate_relative_revisions_in_any_position(db: Path, scripts_with_extra: Path):
     up = run("migrate", "+1")
     assert up.exit_code == 0 and "revision 0000" in up.output, up.output
     assert run("migrate", "head").exit_code == 0
     down = run("migrate", "-1", "--down")  # before the option, too
     assert down.exit_code == 0, down.output
-    assert "Downgraded" in down.output and "revision 0001" in down.output
+    assert "Downgraded" in down.output and f"revision {HEAD}" in down.output
     assert run("migrate", "head").exit_code == 0
     explicit = run("migrate", "--down", "--", "-1")  # an explicit -- still works
     assert explicit.exit_code == 0, explicit.output
-    assert "revision 0001" in explicit.output
+    assert f"revision {HEAD}" in explicit.output
 
 
 # ---- migrate --down refuses a full reset (CLI-3) -------------------------------------
 
-#: A revision on top of the real head, so that a downgrade can stop above 0001.
-REVISION_0002 = """
+#: A revision on top of the real head, so that a downgrade can stop above it.
+REVISION_EXTRA = f"""
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0002"
-down_revision = "0001"
+revision = "{EXTRA}"
+down_revision = "{HEAD}"
 branch_labels = None
 depends_on = None
 
@@ -261,15 +273,15 @@ def downgrade():
 
 
 @pytest.fixture
-def scripts_with_0002(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A copy of the real migrations plus a throwaway ``0002``."""
+def scripts_with_extra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the real migrations plus a throwaway revision, ``EXTRA``, on top."""
     import shutil
 
     from boardtape.db import migrate as m
 
     scripts = tmp_path / "alembic"
     shutil.copytree(m.SCRIPT_LOCATION, scripts, ignore=shutil.ignore_patterns("__pycache__"))
-    (scripts / "versions" / "0002_synthetic.py").write_text(REVISION_0002, encoding="utf-8")
+    (scripts / "versions" / f"{EXTRA}_synthetic.py").write_text(REVISION_EXTRA, encoding="utf-8")
     monkeypatch.setattr(m, "SCRIPT_LOCATION", scripts)
     return scripts
 
@@ -293,17 +305,30 @@ def _sqlite_state(db: Path) -> tuple[str | None, list[str]]:
     return revision, tables
 
 
-@pytest.mark.parametrize("target", ["base", "0000", "-1", "-2"])
-@pytest.mark.parametrize("start", ["0001", "0002"])
-def test_migrate_down_refuses_a_full_reset(db: Path, scripts_with_0002: Path, target, start):
-    """base, the empty baseline, and any relative step that reaches it: exit 2, nothing changed."""
+#: Where a downgrade starts: the first revision with tables, or the throwaway
+#: one above the real head; and the steps from it down to the baseline 0000.
+DOWN_STARTS = {"schema": (_migrate.SCHEMA_REVISION, 1), "extra": (EXTRA, HEAD_DEPTH + 1)}
+
+
+@pytest.mark.parametrize("target", ["base", "0000", "to-0000", "past-0000", "-1"])
+@pytest.mark.parametrize("where", DOWN_STARTS)
+def test_migrate_down_refuses_a_full_reset(
+    db: Path, scripts_with_extra: Path, target: str, where: str
+):
+    """base, the empty baseline, and any relative step that reaches it: exit 2, nothing changed.
+
+    ``to-0000`` and ``past-0000`` are the relative steps from the start that
+    reach the baseline and go below it.
+    """
+    start, depth = DOWN_STARTS[where]
+    target = {"to-0000": f"-{depth}", "past-0000": f"-{depth + 1}"}.get(target, target)
     assert run("migrate", start).exit_code == 0
     before = _sqlite_state(db)
     assert before[0] == start and "users" in before[1]
     result = run("migrate", "--down", target)
-    if (start, target) == ("0002", "-1"):  # to 0001: allowed
+    if target == "-1" and depth > 1:  # one step, still above the baseline: allowed
         assert result.exit_code == 0, result.output
-        assert _sqlite_state(db)[0] == "0001"
+        assert _sqlite_state(db)[0] == f"{int(start) - 1:04d}"
         return
     assert result.exit_code == 2, result.output
     assert result.output.startswith(f"error: refusing to downgrade to '{target}'")
@@ -699,8 +724,8 @@ def _backups(db: Path) -> list[Path]:
 def test_serve_migrates_a_new_sqlite_database_without_a_backup(db: Path, uvicorn_calls: list[dict]):
     result = run("serve")  # never migrated: nothing to back up
     assert result.exit_code == 0, result.output
-    assert result.output == f"Upgraded sqlite+aiosqlite:///{db} from revision base to 0001.\n"
-    assert _sqlite_state(db)[0] == "0001"
+    assert result.output == f"Upgraded sqlite+aiosqlite:///{db} from revision base to {HEAD}.\n"
+    assert _sqlite_state(db)[0] == HEAD
     assert _backups(db) == []
     assert len(uvicorn_calls) == 1
     again = run("serve")  # up to date: silent
@@ -723,9 +748,9 @@ def test_serve_backs_up_a_sqlite_database_behind_head_then_migrates(
     (backup,) = _backups(db)
     assert result.output == (
         f"Backed up {db} to {backup}.\n"
-        f"Upgraded sqlite+aiosqlite:///{db} from revision 0000 to 0001.\n"
+        f"Upgraded sqlite+aiosqlite:///{db} from revision 0000 to {HEAD}.\n"
     )
-    assert _sqlite_state(db)[0] == "0001"
+    assert _sqlite_state(db)[0] == HEAD
     revision, tables = _sqlite_state(backup)  # the database as it was before
     assert revision == "0000" and tables == ["alembic_version", "synthetic_keep"]
     with sqlite3.connect(backup) as conn:
@@ -851,7 +876,7 @@ def test_postgres_serve_refuses_then_starts_after_migrate(
 
 
 @needs_postgres
-@pytest.mark.parametrize("target", ["base", "0000", "-1"])
+@pytest.mark.parametrize("target", ["base", "0000", f"-{HEAD_DEPTH}"])
 def test_postgres_migrate_down_refuses_a_full_reset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
 ):
@@ -863,7 +888,7 @@ def test_postgres_migrate_down_refuses_a_full_reset(
     result = run("migrate", "--down", target)
     assert result.exit_code == 2, result.output
     assert "drop every table" in result.output
-    assert m.status(get_settings()) == ("0001", "0001")  # rolled back, tables and all
+    assert m.status(get_settings()) == (HEAD, HEAD)  # rolled back, tables and all
 
 
 @pytest.mark.parametrize(

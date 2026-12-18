@@ -7,8 +7,10 @@
 # checks, and a container smoke test (build + health + UI + hardening) on amd64
 # and arm64. The suite against the newest and the lowest allowed dependency
 # versions runs in deps.yml.
-# Deferred to Phase 1: the OpenAPI diff, the Playwright E2E of the four screens
-# and the fake-source ingest -> publish -> webhook Compose smoke test.
+# Phase 1 adds the generated API client's freshness check (api-client) and the
+# OpenAPI diff against the base branch (openapi-diff, which warns and does not
+# fail until work package 8.5). Still deferred: the Playwright E2E of the four
+# screens and the fake-source ingest -> publish -> webhook Compose smoke test.
 # CI never contacts YouTube or 1001tracklists.
 
 name: CI
@@ -165,7 +167,12 @@ jobs:
           uv run boardtape migrate head
       - name: migrate --down refuses a full reset (exit code 2)
         run: |
-          for target in base 0000 -1; do
+          # The relative step from head that reaches the empty baseline 0000. Revision
+          # ids are sequential from 0000 (test_migrations.py), so it is one less than
+          # the number of revisions.
+          revisions=(packages/server/src/boardtape/db/alembic/versions/[0-9][0-9][0-9][0-9]_*.py)
+          to_baseline="-$(( ${#revisions[@]} - 1 ))"
+          for target in base 0000 "$to_baseline"; do
             status=0
             uv run boardtape migrate --down "$target" || status=$?
             test "$status" -eq 2
@@ -202,6 +209,86 @@ jobs:
           path: web/dist/
           if-no-files-found: error
           retention-days: 1
+
+  # The UI's API client is generated from the schema app.openapi() builds
+  # (scripts/openapi_schema.py, then openapi-typescript). A route or model
+  # change without `pnpm --dir web generate:api` and the regenerated
+  # web/src/api/schema.d.ts fails here.
+  api-client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json  # version from "packageManager"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web generate:api
+      - name: The generated client matches the server's schema
+        run: |
+          if [ -n "$(git status --porcelain -- web/src/api)" ]; then
+            git status --short -- web/src/api
+            git diff -- web/src/api
+            echo "::error file=web/src/api/schema.d.ts::The generated API client is out of date. Run 'pnpm --dir web generate:api' and commit web/src/api/schema.d.ts."
+            exit 1
+          fi
+
+  # API-2: what this pull request changes in the API, against its base branch,
+  # in the job summary. A breaking change is a warning, and must be listed in
+  # CHANGELOG.md until v0.1.0; work package 8.5 makes it fail the job. Both
+  # schemas come from this branch's scripts/openapi_schema.py, run once in
+  # each checkout.
+  openapi-diff:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OASDIFF_IMAGE: tufin/oasdiff:v1.46.0@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          working-directory: head
+      - name: This branch's schema
+        working-directory: head
+        run: uv run python scripts/openapi_schema.py "$RUNNER_TEMP/openapi/head.json"
+      - name: The base branch's schema
+        working-directory: base
+        run: uv run python ../head/scripts/openapi_schema.py "$RUNNER_TEMP/openapi/base.json"
+      - name: Compare
+        run: |
+          oasdiff() {
+            docker run --rm --network none -v "$RUNNER_TEMP/openapi:/specs:ro" "$OASDIFF_IMAGE" "$@"
+          }
+          {
+            echo "## API changes against the base branch"
+            echo
+            oasdiff changelog /specs/base.json /specs/head.json --format markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          oasdiff breaking /specs/base.json /specs/head.json --fail-on ERR || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::warning title=Breaking API change::This pull request changes /api/v1 in a way that can break an existing client (see the job summary). List it in CHANGELOG.md (PRD-0001 API-2)."
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
 
   # The server tests that read the built UI (the CSP check of web/dist's
   # index.html, and serving it under a path prefix), which skip elsewhere;

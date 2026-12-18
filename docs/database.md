@@ -2,7 +2,7 @@
 
 Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (`/data/boardtape.db` in the container) by default, or PostgreSQL. Alembic migrations create and change its schema.
 
-`0.1.0a1` has only the empty baseline revision, `0000`. The first real schema, `0001` (users, libraries, jobs, publications), arrives in Phase 1. The rules below apply from now on, so that schema `0001` is the one users keep.
+`0.1.0a1` has only the empty baseline revision, `0000`. Revision `0001` adds every table of Phase 1, described in [The schema](#the-schema) below; no released version has it yet. Until `0.1.0b1`, later revisions may still be added and are then squashed into `0001`, so that `0001` is the schema users keep ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy). Alphas say in their release notes that their databases are not upgradable.
 
 ## Upgrading
 
@@ -82,3 +82,62 @@ These are for contributors. [CONTRIBUTING.md](../CONTRIBUTING.md#database-migrat
 - **Both databases.** A revision must work on SQLite, where Alembic runs in batch mode (`render_as_batch`), and on PostgreSQL. Migrations on SQLite run with foreign keys off and check them before committing ([ADR-0002](adr/0002-job-backend-and-sqlite.md)).
 - **No application imports.** A data migration must not import Boardtape's models, which will change after it's written. Declare the columns it needs inside the revision (`sa.table()`, `sa.column()`).
 - **Timestamps are UTC.** Every timestamp column in the models is `UTCDateTime` (`boardtape.db.types`), which stores UTC and always reads back an aware datetime in UTC, on SQLite too ([ADR-0017](adr/0017-database-lifecycle.md)). Writing a naive datetime fails. In a revision the same column is `sa.DateTime(timezone=True)`, and autogenerate writes it that way.
+
+## The schema
+
+`boardtape.db.models` defines it and revision `0001` creates it; `boardtape migrate --check` fails when the two disagree. Nothing in the application uses these tables yet: each arrives with the work package that needs it, in the [implementation plan](plans/phase1-implementation-plan.md).
+
+### Conventions
+
+- **Ids** are integers: `BIGINT` on PostgreSQL, and `INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite, so an id is never given to a new row after its row is deleted. A link to a purged performance or a job past retention can never name a different one.
+- **Timestamps** are UTC (above). Every row has `created_at`; rows that change have `updated_at`.
+- **Stored values are open strings.** A state, a status, a kind, a role or an action is text of at most 64 characters, with no database check on its value, as [ADR-0007](adr/0007-stored-values.md) decides for the SDK. A release can add a value and still be rolled back without a restore. The known values are constants in `boardtape.db.models`.
+- **Durations are milliseconds** (`*_ms`), calendar dates are dates, and an absent value is `NULL`, never an empty string ([ADR-0008](adr/0008-units-and-absent-values.md)).
+- **`library_id`** is on every row that belongs to a library ([ADR-0003](adr/0003-users-libraries-authz.md)), so a route can authorize a row without a join. It is `NULL` only on a job, its log lines, a schedule or an audit entry that is about no library. A library cannot be deleted while any row that belongs to it remains, except its members, invitations, player targets and schedules, which go with it. An audit entry outlives its library.
+- **`created_by`** is on every row that a person's action creates (ADR-0003), and is `NULL` when no person did: the CLI, the scheduler, a subscription run. Deleting a user keeps their rows and clears it. A session or an API key belongs to its `user_id`, and an audit entry names its actor, so they have no `created_by`.
+- **JSON documents** (`JSONB` on PostgreSQL) hold what the SDK defines and the core stores without querying inside it: plugin configuration, source metadata, a tracklist, a job's payload, progress, result and error, a published change.
+- **Secrets are never stored in clear.** Passwords, session tokens, API keys and invitation tokens are stored as hashes; secret plugin fields as ciphertext, whose key is not in the database ([PRD-0001](prd/0001-phase1-v0.1.md) CFG-6).
+
+### Tables
+
+Accounts and access ([ADR-0003](adr/0003-users-libraries-authz.md)):
+
+| Table | One row is | Notes |
+|---|---|---|
+| `users` | a person | `username` and `password_hash` (Argon2id) for Boardtape's own sign-in. `home_assistant_user_id` is unique and `NULL` for every user Home Assistant's sign-in did not create; such a user has no username or password, and its `display_name` comes from Home Assistant ([ADR-0023](adr/0023-serving-inside-home-assistant.md) decision 15). Every user has a username or a Home Assistant id. `role` is `admin` in v0.1. |
+| `sessions` | a Boardtape sign-in | The token's hash, the absolute expiry and the last use, for AUTH-4's 30 days and 7 idle days. Never created inside Home Assistant. |
+| `api_keys` | an API key | Its name, its hash, created, last used, revoked (AUTH-7). Acts as `user_id`. |
+| `libraries` | a library | Its name, its storage instance (one library per instance, whose marker file names it), its path layout and its genre (LIB-1, LIB-2, PUB-6). |
+| `library_members` | a user's role in a library | Phase 2; empty in v0.1. |
+| `invitations` | a one-time link to join a library | Phase 2; empty in v0.1. Stores the token's hash. |
+| `audit_log` | an audited action | The actor (a user, through an API key or not, the CLI, or the system), the action, the target and the time (AUTH-8). `details` never holds a secret. |
+
+Plugins:
+
+| Table | One row is | Notes |
+|---|---|---|
+| `plugin_instances` | a configured use of a plugin | Its kind (source, setlist, storage or player), its plugin, its name, its non-secret configuration, and its last health result with the time it ran (CFG-3 to CFG-5). Instance-wide, never library-scoped. |
+| `secrets` | one secret field of a plugin instance | The encrypted value (CFG-6). |
+| `player_targets` | a player instance a library notifies | LIB-1's "zero or more player targets"; a player instance can serve several libraries. |
+
+Work ([ADR-0002](adr/0002-job-backend-and-sqlite.md)):
+
+| Table | One row is | Notes |
+|---|---|---|
+| `jobs` | a unit of background work | Kind, status, priority, attempts, `run_after`, `dedupe_key`, `depends_on_id`, progress, heartbeat, the lease (`lease_owner`, `lease_expires_at`) and `error`, which holds `code`, `message`, `hint` and `retryable`. `performance_id` and `subscription_id` say what it is about (ACT-1). |
+| `job_logs` | a line of a job's log | Redacted before it is written; a warning has its code and hint (ACT-3). Deleted with its job. |
+| `schedules` | a recurring run | A cron expression and its zone, whether it is paused, and its next and last run: a subscription's discovery (SUB-1), or a library's check (REC-9). |
+
+The archive:
+
+| Table | One row is | Notes |
+|---|---|---|
+| `subscriptions` | a playlist or channel | Its source reference, the backfill choice (SUB-2), and the cursor discovery keeps between runs. Deleting one keeps its performances (SUB-4). |
+| `performances` | a recorded event | PIPE-1's state, the title, performer and date that tags and paths use (PUB-5), whether the operator chose the active tracklist (SET-2), and when it was deleted (REC-7). |
+| `recordings` | the audio of a performance | The source item it came from and the source's metadata as fetched (SET-3). A source item is in a library at most once (PIPE-3). |
+| `tracklists` | one provider's tracklist | The validated tracklist, its provider, its origin (import, edit, source chapters, description), its row count and whether it is timed (SET-1). At most one per performance is active; an edit is a new row that names its original (SET-7). |
+| `publications` | a performance's published renditions | One per performance, with when it was published and last checked (ARC-3). |
+| `publication_files` | one published file | Its storage key, its content hash and size, and what the last check found (REC-1). Two files in a library never share a key, letter case ignored (PUB-7, PUB-9). A trashed file keeps its key until it is purged, so a restore cannot collide (REC-8). |
+| `deliveries` | one player target's notification of one change | The change, the result, and whether a retry may help (PLY-2). It stays when its publication is purged. |
+
+Purging a performance removes its recordings, tracklists, publication and files; its jobs and deliveries stay, no longer linked to it.

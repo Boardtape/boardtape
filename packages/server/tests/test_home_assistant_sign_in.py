@@ -32,7 +32,7 @@ from boardtape.api.app import create_app
 from boardtape.api.deps import actor_sources, require, resolve_actor
 from boardtape.api.errors import HomeAssistantAdminRequired
 from boardtape.api.ingress import SCOPE_KEY, SUPERVISOR_ADDRESS, Ingress
-from boardtape.auth import home_assistant
+from boardtape.auth import audit, home_assistant
 from boardtape.auth.authorize import Action, Actor, Instance, Via
 from boardtape.auth.home_assistant import (
     DISPLAY_NAME_LENGTH,
@@ -43,12 +43,13 @@ from boardtape.auth.home_assistant import (
     home_assistant_actor,
     identity_of,
 )
+from boardtape.auth.keys import api_key_actor, create_key
 from boardtape.auth.sessions import SESSION_COOKIE, create_session, session_actor
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Role, Session, User
+from boardtape.db.models import AuditEntry, Role, Session, User
 
 TOKEN = "Synthetic_Token-0123456789"
 PREFIX = f"/api/hassio_ingress/{TOKEN}"
@@ -177,7 +178,7 @@ def assert_error(r, status: int, code: str) -> None:
 
 def test_app_mode_puts_home_assistant_first(tmp_path: Path):
     on = Settings(data_dir=tmp_path, home_assistant=HomeAssistantSettings(enabled=True))
-    assert actor_sources(on) == (home_assistant_actor, session_actor)
+    assert actor_sources(on) == (home_assistant_actor, session_actor, api_key_actor)
 
 
 def test_a_standalone_install_has_no_home_assistant_source(tmp_path: Path):
@@ -203,6 +204,37 @@ def test_a_first_visit_creates_the_boardtape_user(app: FastAPI):
     assert user.display_name == "Synthetic Admin"
     assert user.role == Role.ADMIN
     assert user.username is None and user.password_hash is None
+
+
+def audit_entries(app: FastAPI) -> list[AuditEntry]:
+    async def work(db: AsyncSession) -> list[AuditEntry]:
+        return list((await db.scalars(select(AuditEntry).order_by(AuditEntry.id))).all())
+
+    return in_db(app, work)
+
+
+def test_creating_the_user_is_audited_once(app: FastAPI):
+    """Decision 15, AUTH-8: one entry, with the new user as the actor; later visits add none."""
+    with client(app) as c:
+        c.get("/api/v1/test-whoami", headers=INGRESS_HEADERS)
+        c.get("/api/v1/test-whoami", headers=INGRESS_HEADERS)
+        c.get("/api/v1/test-whoami", headers=headers(X_Remote_User_Display_Name="Renamed Admin"))
+    [user] = users(app)
+    [entry] = audit_entries(app)
+    assert (entry.actor_kind, entry.actor_user_id, entry.actor_api_key_id) == (
+        "user",
+        user.id,
+        None,
+    )
+    assert entry.action == audit.ADMIN_CREATE
+    assert (entry.target_type, entry.target_id) == ("user", str(user.id))
+    assert entry.details == {"via": "home_assistant"}
+
+
+def test_a_refused_visit_is_not_audited_as_a_creation(app: FastAPI):
+    with client(app) as c:
+        c.get("/api/v1/test-whoami", headers=NON_ADMIN)
+    assert [e.action for e in audit_entries(app)] == []
 
 
 def test_a_later_visit_finds_the_same_user(app: FastAPI):
@@ -333,6 +365,13 @@ async def test_concurrent_first_visits_on_each_database(engine: AsyncEngine):
             select(func.count()).select_from(User).where(User.home_assistant_user_id == USER_ID)
         )
     assert count == 1
+    async with AsyncSession(engine) as db:
+        entries = await db.scalar(
+            select(func.count())
+            .select_from(AuditEntry)
+            .where(AuditEntry.action == audit.ADMIN_CREATE, AuditEntry.target_id == str(ids[0]))
+        )
+    assert entries == 1, "only the request that won the insert writes the entry"
 
 
 # ---- Administrators only (decision 14, PD-12) ----------------------------------------
@@ -459,6 +498,22 @@ def test_outside_home_assistant_a_session_still_signs_in(app: FastAPI):
 # ---- No Boardtape session or setup inside Home Assistant (decisions 13, 16, 17) ------
 
 
+def test_the_session_route_answers_through_home_assistant(app: FastAPI):
+    """What the UI reads inside Home Assistant (work package 2.4's route): via home_assistant."""
+    with client(app) as c:
+        r = c.get("/api/v1/auth/session", headers=INGRESS_HEADERS)
+        signed_out = c.post("/api/v1/auth/sign-out", headers=INGRESS_HEADERS)
+    assert r.status_code == 200, r.text
+    [user] = users(app)
+    assert r.json() == {
+        "user_id": user.id,
+        "username": None,
+        "display_name": "Synthetic Admin",
+        "via": "home_assistant",
+    }
+    assert_error(signed_out, 409, "auth.through_home_assistant")
+
+
 def test_an_ingress_request_ignores_a_session_cookie(app: FastAPI):
     token, password_user = password_user_with_session(app)
     with client(app) as c:
@@ -470,6 +525,30 @@ def test_an_ingress_request_ignores_a_session_cookie(app: FastAPI):
     assert r.json()["user_id"] != password_user
     # A refused Home Assistant user is not let in by the cookie either.
     assert_error(refused, 403, "auth.home_assistant_admin_required")
+
+
+def test_an_ingress_request_ignores_an_api_key(app: FastAPI):
+    """Decision 13: a live key, or one that is not, changes nothing through Ingress."""
+
+    async def work(db: AsyncSession) -> tuple[str, int]:
+        user = User(username="admin-one", password_hash="$argon2id$synthetic")
+        db.add(user)
+        await db.flush()
+        key, _ = await create_key(db, user.id, "synthetic key")
+        return key, user.id
+
+    key, key_user = in_db(app, work)
+    with client(app) as c:
+        live = c.get(
+            "/api/v1/test-whoami", headers={**INGRESS_HEADERS, "Authorization": f"Bearer {key}"}
+        )
+        bogus = c.get(
+            "/api/v1/test-whoami", headers={**INGRESS_HEADERS, "Authorization": "Bearer bt_nope"}
+        )
+    for r in (live, bogus):
+        assert r.status_code == 200, r.text
+        assert r.json()["via"] == Via.HOME_ASSISTANT
+        assert r.json()["user_id"] != key_user
 
 
 def test_an_ingress_response_sets_no_cookie(app: FastAPI):

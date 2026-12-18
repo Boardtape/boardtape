@@ -37,9 +37,9 @@ API key that does not exist, say) may raise ``NotSignedIn`` itself to stop
 the search. ``get_db`` leaves committing to the route, so a source that writes
 (a session's or a key's last use) commits its own change: it runs before the
 route has changed anything. The session source
-(``auth.sessions.session_actor``, work package 2.1) comes after Home
-Assistant's (``auth.home_assistant.home_assistant_actor``, 2.10, app mode
-only); the API key source (2.4) adds one line to ``actor_sources``.
+(``auth.sessions.session_actor``, work package 2.1) and the API key source
+(``auth.keys.api_key_actor``, 2.4) come after Home Assistant's
+(``auth.home_assistant.home_assistant_actor``, 2.10, app mode only).
 """
 
 # No ``from __future__ import annotations``: FastAPI reads the signature of the
@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.authorize import INSTANCE, Action, Actor, InLibrary, Instance, Resource, authorize
 from ..auth.home_assistant import home_assistant_actor
+from ..auth.keys import api_key_actor
 from ..auth.sessions import session_actor
 from ..config import Settings
 from .errors import NotSignedIn
@@ -98,12 +99,12 @@ def actor_sources(settings: Settings) -> tuple[ActorSource, ...]:
     answers, with an actor or a refusal, so no source after it is asked: an
     Ingress request is authenticated by its Home Assistant identity only
     (ADR-0023 decision 13). On every other request it gives None. Then the
-    session cookie (2.1). The API key source (2.4) is added when it exists.
+    session cookie (2.1), then an API key (2.4).
     """
     home_assistant: tuple[ActorSource, ...] = (
         (home_assistant_actor,) if settings.home_assistant.enabled else ()
     )
-    return (*home_assistant, session_actor)
+    return (*home_assistant, session_actor, api_key_actor)
 
 
 async def resolve_actor(request: Request, db: AsyncSession) -> Actor | None:

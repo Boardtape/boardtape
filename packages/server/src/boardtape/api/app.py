@@ -5,18 +5,24 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
 from .. import __version__
 from ..auth.setup import SetupState
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
+from ..db.models import JobStatus
+from ..jobs import DatabaseJobBackend, JobRecord, Scheduler, Worker, job_log_writer
+from ..jobs.events import EventBus
 from ..plugins import load_plugins
 from . import v1
 from .deps import actor_sources
@@ -35,8 +41,17 @@ from .ingress import IngressGate
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
 from .setup_gate import add_setup_gate
 from .ui import mount_ui, url_prefix
+from .v1.events import event_bus
 
-__all__ = ["MAX_BODY_BYTES", "SECURITY_HEADERS", "create_app"]
+__all__ = [
+    "MAX_BODY_BYTES",
+    "SCHEDULER_GRACE",
+    "SECURITY_HEADERS",
+    "WORKER_CANCEL_WAIT",
+    "WORKER_GRACE",
+    "begin_shutdown",
+    "create_app",
+]
 
 
 class _App(FastAPI):
@@ -51,19 +66,33 @@ class _App(FastAPI):
         )
 
 
+#: How long running jobs get to finish when the server stops, then how long a
+#: cancelled one gets to end, and how long a scheduler tick in progress gets.
+#: Together they stay within ``cli.serve.GRACEFUL_SHUTDOWN_TIMEOUT`` (10 s),
+#: which also bounds the app's shutdown on a second Ctrl-C, and within the 10 s
+#: Docker waits after SIGTERM by default. A job cut short is released, not
+#: failed, and runs again on the next start without losing an attempt (REL-3).
+WORKER_GRACE = dt.timedelta(seconds=5)
+WORKER_CANCEL_WAIT = dt.timedelta(seconds=2)
+SCHEDULER_GRACE = dt.timedelta(seconds=2)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        ensure_sqlite_parent_dir(settings.database_url)
-        engine = create_engine(settings.database_url, echo=settings.database.echo)
-        app.state.engine = engine
-        try:
-            app.state.plugins = load_plugins(settings.data_dir)
+        # Startup steps in order (plan rule 10); each registers its own stop,
+        # so shutdown runs them in reverse, and a step that fails stops those
+        # that had started. The engine is disposed last.
+        async with AsyncExitStack() as stack:
+            engine = _open_database(app, settings, stack)
+            _discover_plugins(app, settings)
+            backend = _create_job_backend(app, engine)
+            await _start_worker(app, settings, engine, backend, stack)
+            await _start_scheduler(app, engine, backend, stack)
+            stack.callback(_end_event_streams, app)
             yield
-        finally:
-            await engine.dispose()
 
     app = _App(
         title="Boardtape",
@@ -87,6 +116,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     add_error_handlers(app)
     #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
     app.state.plugins = []
+    #: The job kinds the worker runs, and what runs each. None yet: the plugins'
+    #: handlers come with work package 4.5. A test adds its own before startup.
+    app.state.job_handlers = {}
     server = settings.server
 
     # Middleware, outermost first (add_middleware() puts each new layer outside
@@ -140,3 +172,100 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mount_api_docs(app)
     app.state.ui = mount_ui(app, settings.web.dist)
     return app
+
+
+# ---------------------------------------------------------------- startup steps
+
+
+def _open_database(app: FastAPI, settings: Settings, stack: AsyncExitStack) -> AsyncEngine:
+    """The engine, on ``app.state.engine``; disposed last on shutdown."""
+    ensure_sqlite_parent_dir(settings.database_url)
+    engine = create_engine(settings.database_url, echo=settings.database.echo)
+    app.state.engine = engine
+    stack.push_async_callback(engine.dispose)
+    return engine
+
+
+def _discover_plugins(app: FastAPI, settings: Settings) -> None:
+    """Every installed plugin, loaded or quarantined, on ``app.state.plugins``."""
+    app.state.plugins = load_plugins(settings.data_dir)
+
+
+def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend:
+    """The one job backend, on ``app.state.job_backend``, shared by everything that queues.
+
+    Each change it commits goes to the event bus, for the live streams, and a
+    job that becomes queued wakes the worker, so a job queued through this
+    backend (by a route or by the scheduler) starts without waiting for the
+    worker's next poll.
+
+    The event bus is new with each startup: the last shutdown closed the old one.
+    """
+    bus = app.state.event_bus = EventBus()
+
+    def job_changed(job: JobRecord) -> None:
+        bus.job_changed(job)
+        worker: Worker | None = getattr(app.state, "worker", None)
+        if worker is not None and job.status == JobStatus.QUEUED:
+            worker.notify()
+
+    backend = DatabaseJobBackend(engine, on_change=job_changed)
+    app.state.job_backend = backend
+    return backend
+
+
+async def _start_worker(
+    app: FastAPI,
+    settings: Settings,
+    engine: AsyncEngine,
+    backend: DatabaseJobBackend,
+    stack: AsyncExitStack,
+) -> Worker:
+    """The worker, on ``app.state.worker``, running the kinds in ``app.state.job_handlers``.
+
+    Stopped after the scheduler: running jobs get ``WORKER_GRACE`` to finish,
+    then are cancelled and released.
+    """
+    worker = Worker(
+        backend,
+        app.state.job_handlers,
+        work_dir=settings.work_dir,
+        write_log=job_log_writer(engine),
+    )
+    app.state.worker = worker
+    await worker.start()
+    stack.push_async_callback(worker.stop, WORKER_GRACE, cancel_wait=WORKER_CANCEL_WAIT)
+    return worker
+
+
+async def _start_scheduler(
+    app: FastAPI, engine: AsyncEngine, backend: DatabaseJobBackend, stack: AsyncExitStack
+) -> Scheduler:
+    """The scheduler, on ``app.state.scheduler``; its first tick is the catch-up run.
+
+    Stopped before the worker, so that nothing new is queued while running
+    jobs finish.
+    """
+    scheduler = Scheduler(engine, backend)
+    app.state.scheduler = scheduler
+    app.state.scheduler_started_at = dt.datetime.now(dt.UTC)
+    await scheduler.start()
+    stack.push_async_callback(scheduler.stop, SCHEDULER_GRACE)
+    return scheduler
+
+
+def _end_event_streams(app: Starlette) -> None:
+    """End every open event stream with ``reconnect closed``, and any opened later."""
+    event_bus(app).close()
+
+
+def begin_shutdown(app: object) -> None:
+    """What the server does as soon as it starts to shut down, before the lifespan's turn.
+
+    The server waits for open connections to finish before it runs the
+    lifespan's shutdown, so the event streams, which would stay open for up
+    to 4 minutes, are ended here. ``cli.serve``'s server calls it; anything
+    that is not a Boardtape app is left alone.
+    """
+    if isinstance(app, Starlette):
+        _end_event_streams(app)

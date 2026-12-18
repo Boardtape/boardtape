@@ -4,7 +4,8 @@
 #
 # Phase 0 container smoke test: start the image hardened as Compose runs it
 # (read-only root, no capabilities, no-new-privileges, a noexec /tmp), wait for
-# /api/v1/system/health, check that a fresh instance sends everything to setup
+# /api/v1/system/health and check that it reports the database, the worker and
+# the scheduler working, check that a fresh instance sends everything to setup
 # and that the setup token in the log creates the administrator, check that the bundled UI and its third-party licence
 # notices (/licenses.md, Vite's build.license) are served, that the database
 # files are private and old environment names refused, that the image has
@@ -53,6 +54,10 @@ for _ in $(seq 1 60); do
 done
 echo "health: ${body:-<none>}"
 [[ "$body" == *'"status":"ok"'* ]] || fail "health check failed"
+# OPS-3: the database answers, and serve runs the worker and the scheduler.
+for part in '"database":"ok"' '"worker":"running"' '"scheduler":"running"'; do
+  [[ "$body" == *"$part"* ]] || fail "health lacks $part"
+done
 
 # First-run setup (SETUP-1, SETUP-2): a fresh image has no administrator, so
 # pages redirect to the setup page, which the UI serves, the API answers 503,
@@ -76,6 +81,8 @@ created="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' \
 [[ "$created" == *'"role":"admin"'*' 201' ]] || fail "setup with the logged token answered $created"
 gone="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/setup")"
 [[ "$gone" == 404 ]] || fail "after setup, GET /api/v1/setup answered $gone, not 404"
+after="$(curl -fsS "$base/api/v1/system/health")" || fail "health failed after setup"
+[[ "$after" == *'"status":"ok"'* ]] || fail "after setup, health answered $after"
 
 # Set up: the UI itself, at /.
 home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"

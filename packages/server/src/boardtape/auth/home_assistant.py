@@ -17,7 +17,8 @@ HA-9). This module reads the identity that stays on an Ingress request:
   that ``home_assistant_user_id``, the administrator role, no username and no
   password. Its ``display_name`` is ``X-Remote-User-Display-Name``, treated as
   untrusted text of at most 255 characters, and kept up to date. Nothing else
-  is stored.
+  is stored. Creating it writes an audit entry, ``users.create_admin`` with
+  ``{"via": "home_assistant"}``, with the new user as the actor.
 - **Authenticated by that identity only** (decisions 13 and 16).
   ``home_assistant_actor`` is the first actor source in app mode. Every Ingress
   request carries a well-formed user id (``IngressGate`` checks it), so on an
@@ -31,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Final
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
@@ -40,6 +41,7 @@ from starlette.types import Scope
 from ..api.errors import HomeAssistantAdminRequired, NotSignedIn
 from ..api.ingress import ingress_of
 from ..db.models import Role, User
+from . import audit
 from .authorize import Actor, Via
 
 __all__ = [
@@ -142,18 +144,26 @@ async def find_or_create_user(db: AsyncSession, identity: HomeAssistantIdentity)
     await db.rollback()  # end the read before writing
     if user_id is None:
         try:
-            await db.execute(
-                insert(User).values(
-                    home_assistant_user_id=identity.user_id,
-                    display_name=identity.display_name,
-                    role=Role.ADMIN,
-                )
+            created = User(
+                home_assistant_user_id=identity.user_id,
+                display_name=identity.display_name,
+                role=Role.ADMIN,
+            )
+            db.add(created)
+            await db.flush()
+            # In the insert's own transaction, so only the request that wins
+            # the race writes it; the new user is the actor (decision 15, AUTH-8).
+            by = audit.AuditActor(audit.ActorKind.USER, created.id)
+            await audit.record(
+                db,
+                by,
+                audit.ADMIN_CREATE,
+                audit.Target.user(created.id),
+                details={"via": str(Via.HOME_ASSISTANT)},
             )
             await db.commit()
         except IntegrityError:  # another request created it first
             await db.rollback()
-        # Decision 15 also asks for an audit entry when the user is created
-        # (AUTH-8): work package 2.4 adds the audit log, and wires it in here.
     else:
         await db.execute(
             update(User).where(User.id == user_id).values(display_name=identity.display_name)

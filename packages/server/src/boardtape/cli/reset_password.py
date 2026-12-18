@@ -48,6 +48,7 @@ def reset_password(
     from sqlalchemy import select
     from sqlalchemy.exc import SQLAlchemyError
 
+    from ..auth import audit
     from ..auth.passwords import PasswordRejected, hash_password
     from ..auth.sessions import end_sessions
     from ..db.engine import display_url
@@ -78,8 +79,13 @@ def reset_password(
             return None
         user.password_hash = password_hash
         ended = await end_sessions(db, user.id)
-        # CLI-5 and AUTH-8 also want an audit entry here (actor_kind "cli"): it
-        # comes with the audit writer of work package 2.4, in this transaction.
+        await audit.record(
+            db,
+            audit.CLI,
+            audit.PASSWORD_RESET,
+            audit.Target.user(user.id),
+            details={"sessions_ended": ended},
+        )  # CLI-5, AUTH-8: in the same transaction as the reset
         await db.commit()
         return ended
 

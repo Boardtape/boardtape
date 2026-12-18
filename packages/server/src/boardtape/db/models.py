@@ -303,7 +303,9 @@ class AuditEntry(Base):
 
     ``actor_kind`` says who acted: ``user`` (``actor_user_id``, with
     ``actor_api_key_id`` when through a key), ``cli`` (access to the data
-    directory, CLI-5) or ``system``. ``details`` never holds a secret (SEC-7).
+    directory, CLI-5), ``setup`` (the setup wizard), ``system``, or
+    ``anonymous`` (nobody signed in: a failed sign-in). ``boardtape.auth.audit``
+    writes them. ``details`` never holds a secret (SEC-7).
     ``library_id`` is set when the target is in a library, and cleared if it is deleted.
     """
 

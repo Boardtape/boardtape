@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """The request guards in front of every route: Host, cross-site writes, body size,
-HEAD, and the JSON error bodies they (and the 500 handler) answer with.
+HEAD, and the JSON error bodies they (and the 500 handler) answer with
+(``test_api_errors.py`` covers the body itself).
 
 There are no write routes yet, so the tests add throwaway ones.
 """
@@ -21,6 +22,14 @@ from starlette.websockets import WebSocketDisconnect
 
 from boardtape.api import guards, ui
 from boardtape.api.app import MAX_BODY_BYTES, create_app
+from boardtape.api.errors import (
+    CrossSiteRefused,
+    ErrorResponse,
+    HostNotAllowed,
+    InternalError,
+    RequestTooLarge,
+    UnsupportedContentType,
+)
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 
@@ -84,14 +93,17 @@ def client(tmp_path: Path, host: str = "localhost", **kw) -> TestClient:
     return TestClient(app, base_url=f"http://{host}", raise_server_exceptions=False)
 
 
-def assert_json_error(r, status: int, detail: str | None = None) -> None:
+def assert_json_error(r, status: int, code: str | None = None) -> None:
     assert r.status_code == status, r.text
     assert r.headers["content-type"] == "application/json"
-    body = r.json()
-    assert list(body) == ["detail"] and isinstance(body["detail"], str)
-    if detail is not None:
-        assert body["detail"] == detail
+    body = ErrorResponse.model_validate_json(r.content, strict=True)
+    if code is not None:
+        assert body.code == code
     assert SECURITY.items() <= r.headers.items()
+
+
+def body_of(error) -> dict:
+    return error.body().model_dump(mode="json")
 
 
 async def call(
@@ -186,7 +198,7 @@ def test_names_are_refused_without_configuration(tmp_path: Path, host: str):
     with client(tmp_path) as c:
         for path in ("/", "/ingest", "/api/v1/system/health", "/api/v1/nope"):
             r = c.get(path, headers={"host": host})
-            assert_json_error(r, 400, guards.HOST_REFUSED)
+            assert_json_error(r, 400, HostNotAllowed.code)
             assert "attacker" not in r.text
 
 
@@ -244,7 +256,7 @@ async def test_multiple_host_headers_are_refused(tmp_path: Path):
     app = create_app(make_settings(tmp_path))
     headers = [(b"host", b"localhost"), (b"host", b"attacker.example")]
     status, body = await call(app, method="GET", path="/api/v1/system/health", headers=headers)
-    assert (status, body) == (400, {"detail": guards.HOST_REFUSED})
+    assert (status, body) == (400, body_of(HostNotAllowed()))
 
 
 def test_websockets_follow_the_host_policy(tmp_path: Path):
@@ -348,7 +360,7 @@ def test_base_url_origin_passes_when_a_proxy_rewrites_host(tmp_path: Path):
 def test_cross_site_writes_are_refused(tmp_path: Path, method: str, headers: dict[str, str]):
     with client(tmp_path) as c:
         r = c.request(method, "/api/v1/test-echo", json=ITEM, headers=headers)
-    assert_json_error(r, 403, guards.CROSS_SITE_REFUSED)
+    assert_json_error(r, 403, CrossSiteRefused.code)
 
 
 def test_cross_site_reads_are_not_refused(tmp_path: Path):
@@ -387,7 +399,7 @@ def test_form_body_types_are_refused(tmp_path: Path, method: str, content_type: 
             content=b'{"name": "x"}',
             headers={"content-type": content_type},
         )
-    assert_json_error(r, 415, guards.CONTENT_TYPE_REFUSED)
+    assert_json_error(r, 415, UnsupportedContentType.code)
 
 
 def test_multipart_is_left_to_the_route(tmp_path: Path):
@@ -434,7 +446,7 @@ def test_declared_oversize_bodies_are_refused_up_front(tmp_path: Path, path: str
             content=b"x" * (MAX_BODY_BYTES + 1),
             headers={"content-type": "application/json"},
         )
-    assert_json_error(r, 413, guards.BODY_TOO_LARGE)
+    assert_json_error(r, 413, RequestTooLarge.code)
 
 
 @pytest.mark.parametrize("path", ["/api/v1/test-size", "/api/v1/test-echo"])
@@ -448,7 +460,7 @@ def test_streamed_oversize_bodies_are_refused(tmp_path: Path, path: str):
     with client(tmp_path) as c:
         r = c.post(path, content=chunks(), headers={"content-type": "application/json"})
     assert "content-length" not in r.request.headers
-    assert_json_error(r, 413, guards.BODY_TOO_LARGE)
+    assert_json_error(r, 413, RequestTooLarge.code)
 
 
 async def test_a_lying_content_length_does_not_help(tmp_path: Path):
@@ -461,7 +473,7 @@ async def test_a_lying_content_length_does_not_help(tmp_path: Path):
     status, body = await call(
         limited, path="/x", headers=[(b"content-length", b"5")], chunks=(b"12345", b"678901")
     )
-    assert (status, body) == (413, {"detail": guards.BODY_TOO_LARGE})
+    assert (status, body) == (413, body_of(RequestTooLarge()))
     status, body = await call(limited, path="/x", headers=[], chunks=(b"12345", b"67890"))
     assert (status, body) == (200, {"read": True})
 
@@ -523,7 +535,7 @@ def test_head_keeps_its_own_handler_and_other_refusals(tmp_path: Path):
 def test_unhandled_errors_are_a_json_500_without_details(tmp_path: Path):
     with client(tmp_path) as c:
         r = c.get("/api/v1/test-boom", headers={"accept": "text/html"})
-    assert_json_error(r, 500, "Internal Server Error")
+    assert_json_error(r, 500, InternalError.code)
     assert "internal detail" not in r.text and "Traceback" not in r.text
 
 
@@ -544,7 +556,7 @@ def test_an_unreadable_ui_directory_is_a_500_not_401(tmp_path: Path):
             r = c.get("/locked/page.html")
     finally:
         (dist / "locked").chmod(0o755)
-    assert_json_error(r, 500, "Internal Server Error")
+    assert_json_error(r, 500, InternalError.code)
 
 
 @needs_permissions
@@ -559,7 +571,7 @@ def test_an_unreadable_ui_file_is_a_json_500(tmp_path: Path):
             r = c.get("/locked.js")
     finally:
         (dist / "locked.js").chmod(0o644)
-    assert_json_error(r, 500, "Internal Server Error")
+    assert_json_error(r, 500, InternalError.code)
 
 
 def test_every_guard_error_is_json(tmp_path: Path):

@@ -197,7 +197,7 @@ Any other name gets a `400`, and so does a request with more than one `Host` hea
 - **Body size.** A request body over 1 MiB gets a `413`.
 - **Headers and connections.** The server is uvicorn with the h11 HTTP parser, and WebSockets off. Request headers over 64 KiB get a `400`. A client gets 15 seconds to send a request's headers, counted from connecting or from the first byte of each keep-alive request. Idle keep-alive connections close after 5 seconds. Beyond 200 concurrent connections, requests get a `503`. On shutdown, running requests get 10 seconds to finish.
 - `HEAD` works on every `GET` route.
-- Every error has a JSON body, `{"detail": "..."}`, and a `500` never includes a traceback.
+- Every error has the same JSON body: a stable `code` (such as `request.host_not_allowed`), a `message`, a `hint` where there is something to do, `retryable`, and the `fields` a validation error is about. A `500` never includes a traceback.
 
 These limits protect a LAN instance from a stray client. They aren't meant to face the internet on their own: put a reverse proxy with TLS in front for that.
 

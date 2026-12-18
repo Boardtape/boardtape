@@ -35,6 +35,14 @@ from ..api.errors import Forbidden
 from ..db.models import Role, User
 
 __all__ = [
+    "ACCOUNT_CHANGE_PASSWORD",
+    "ACCOUNT_END_OTHER_SESSIONS",
+    "ACCOUNT_READ",
+    "ACCOUNT_SIGN_OUT",
+    "API_KEYS_CREATE",
+    "API_KEYS_READ",
+    "API_KEYS_REVOKE",
+    "AUDIT_READ",
     "EVENTS_READ",
     "INSTANCE",
     "JOBS_CANCEL",
@@ -134,6 +142,28 @@ class Action:
 #
 #   LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
 #   SETTINGS_UPDATE = Action("settings.update", Instance)
+
+# Your own account and its credentials (work package 2.4). Instance-wide here,
+# where every user is an administrator; Phase 2, whose users are not all
+# administrators, needs a resource for "the actor's own account" for these,
+# since a library role cannot grant an instance-wide action.
+
+#: Read who the request is signed in as (``GET /api/v1/auth/session``).
+ACCOUNT_READ = Action("account.read", Instance)
+#: Sign out: end the current session (AUTH-5).
+ACCOUNT_SIGN_OUT = Action("account.sign_out", Instance)
+#: Change your own password, giving the current one (AUTH-5).
+ACCOUNT_CHANGE_PASSWORD = Action("account.change_password", Instance)
+#: End every session of yours but the current one (AUTH-5).
+ACCOUNT_END_OTHER_SESSIONS = Action("account.end_other_sessions", Instance)
+#: List your API keys (AUTH-7).
+API_KEYS_READ = Action("api_keys.read", Instance)
+#: Create an API key (AUTH-7).
+API_KEYS_CREATE = Action("api_keys.create", Instance)
+#: Revoke an API key (AUTH-7).
+API_KEYS_REVOKE = Action("api_keys.revoke", Instance)
+#: Read the audit log (AUTH-9).
+AUDIT_READ = Action("audit.read", Instance)
 
 #: Watch the live event stream of every library's jobs (``GET /api/v1/events``,
 #: work package 3.3). Instance-wide in Phase 1, where the stream carries every

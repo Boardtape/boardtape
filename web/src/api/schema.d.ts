@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness: the process is up and serving requests.
+         * @description Whether the server, its database, its worker and its scheduler are working.
          */
         get: operations["system_health"];
         put?: never;
@@ -65,6 +65,173 @@ export interface paths {
          *     Events have no ids and are not replayed.
          */
         get: operations["events_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign In
+         * @description Sign in with a username and password, and start a session (AUTH-1, AUTH-3, AUTH-4).
+         */
+        post: operations["auth_sign_in"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session
+         * @description Who the request is signed in as: ``401`` when it is not signed in.
+         */
+        get: operations["auth_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign Out
+         * @description End the current session, and drop its cookie.
+         */
+        post: operations["auth_sign_out"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Password
+         * @description Change your password, giving the current one. Ends every other session (AUTH-5).
+         *
+         *     Wrong current passwords count towards the sign-in throttle (AUTH-3), as
+         *     sign-in failures for the same username.
+         */
+        post: operations["auth_change_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/end-other-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Other Sessions
+         * @description End every session of yours but this one: other browsers are signed out (AUTH-5).
+         */
+        post: operations["auth_end_other_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Keys
+         * @description Your API keys that are not revoked, newest first. Never the keys themselves.
+         */
+        get: operations["auth_list_keys"];
+        put?: never;
+        /**
+         * Create Api Key
+         * @description Create an API key that acts as you. The answer holds the key, once (AUTH-7).
+         */
+        post: operations["auth_create_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Api Key
+         * @description Revoke one of your API keys: it stops working at once. ``404`` if you have no such key.
+         */
+        delete: operations["auth_revoke_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Log
+         * @description The audit log, newest first.
+         */
+        get: operations["audit_log_list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -196,6 +363,92 @@ export interface components {
             role: string;
         };
         /**
+         * ApiKeyInfo
+         * @description An API key, without the key.
+         */
+        ApiKeyInfo: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Last Used At
+             * @description When it last authenticated a request, to the minute; null if never.
+             */
+            last_used_at: string | null;
+        };
+        /**
+         * AuditEntryInfo
+         * @description One audited action.
+         */
+        AuditEntryInfo: {
+            /** Id */
+            id: number;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Action
+             * @description `<area>.<verb>`, such as `account.sign_in`. Open: new actions are added.
+             */
+            action: string;
+            /**
+             * Actor Kind
+             * @description Who acted: `user`, `cli` (a command run on the data directory), `setup` (the setup wizard), `system` or `anonymous` (nobody signed in, such as a failed sign-in). Open: new kinds may be added.
+             */
+            actor_kind: string;
+            /** Actor User Id */
+            actor_user_id: number | null;
+            /**
+             * Actor Username
+             * @description The acting user's username or, for a Home Assistant user, display name; null when there is no user, or it was deleted.
+             */
+            actor_username: string | null;
+            /**
+             * Actor Api Key Id
+             * @description The API key the user acted with, if any.
+             */
+            actor_api_key_id: number | null;
+            /** Actor Api Key Name */
+            actor_api_key_name: string | null;
+            /**
+             * Target Type
+             * @description What the action was done to: `user`, `api_key`, and more as other actions are audited.
+             */
+            target_type: string | null;
+            /** Target Id */
+            target_id: string | null;
+            /** Library Id */
+            library_id: number | null;
+            /**
+             * Details
+             * @description What else a reader needs; never a secret.
+             */
+            details: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * ChangePassword
+         * @description The change-password form.
+         */
+        ChangePassword: {
+            /** Current Password */
+            current_password: string;
+            /**
+             * New Password
+             * @description Checked against the password rule; the form confirms it before sending.
+             */
+            new_password: string;
+        };
+        /**
          * CreateAdmin
          * @description The setup form.
          */
@@ -216,6 +469,39 @@ export interface components {
              * @description Checked against the password rule; the form confirms it before sending.
              */
             password: string;
+        };
+        /**
+         * CreatedApiKey
+         * @description A new API key, with the key itself: the only time it is shown.
+         */
+        CreatedApiKey: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Last Used At
+             * @description When it last authenticated a request, to the minute; null if never.
+             */
+            last_used_at: string | null;
+            /**
+             * Key
+             * @description Send it as `Authorization: Bearer <key>`. Shown only here, once: Boardtape keeps only its hash.
+             */
+            key: string;
+        };
+        /**
+         * EndedSessions
+         * @description How many sessions ended.
+         */
+        EndedSessions: {
+            /** Ended */
+            ended: number;
         };
         /**
          * ErrorResponse
@@ -279,11 +565,26 @@ export interface components {
         Health: {
             /**
              * Status
-             * @description "ok" when the process is serving requests. More values (such as "degraded") may be added within v1; clients should treat unknown values as not ok.
+             * @description "ok" when the database answers and the worker and the scheduler run; "degraded" otherwise. More values may be added within v1; clients should treat unknown values as not ok.
              */
             status: string;
             /** Version */
             version: string;
+            /**
+             * Database
+             * @description "ok" when the database answered just now, "unreachable" when it did not.
+             */
+            database: string;
+            /**
+             * Worker
+             * @description "running", or "starting", "stopping" or "stopped". More values may be added within v1.
+             */
+            worker: string;
+            /**
+             * Scheduler
+             * @description "running"; "late" when it has not finished a tick for three of its intervals; or "stopped". More values may be added within v1.
+             */
+            scheduler: string;
         };
         /**
          * JobAction
@@ -493,6 +794,37 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * NewApiKey
+         * @description What to call a new key.
+         */
+        NewApiKey: {
+            /**
+             * Name
+             * @description What the key is for. Leading and trailing spaces are removed.
+             */
+            name: string;
+        };
+        /** Page[ApiKeyInfo] */
+        Page_ApiKeyInfo_: {
+            /** Items */
+            items: components["schemas"]["ApiKeyInfo"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
+        /** Page[AuditEntryInfo] */
+        Page_AuditEntryInfo_: {
+            /** Items */
+            items: components["schemas"]["AuditEntryInfo"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
         /** Page[JobLogLine] */
         Page_JobLogLine_: {
             /** Items */
@@ -514,6 +846,29 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * SessionInfo
+         * @description Who the request is signed in as.
+         */
+        SessionInfo: {
+            /** User Id */
+            user_id: number;
+            /**
+             * Username
+             * @description The username; null for a user Home Assistant's sign-in created.
+             */
+            username: string | null;
+            /**
+             * Display Name
+             * @description The name Home Assistant gave the user; null for any other user.
+             */
+            display_name: string | null;
+            /**
+             * Via
+             * @description How the request is signed in: `session` (Boardtape's own sign-in) or `home_assistant`. New values may be added.
+             */
+            via: string;
+        };
+        /**
          * SetupStatus
          * @description Setup is open to this request: show the form.
          */
@@ -527,6 +882,19 @@ export interface components {
             min_password_length: number;
             /** Max Password Length */
             max_password_length: number;
+        };
+        /**
+         * SignIn
+         * @description The sign-in form.
+         */
+        SignIn: {
+            /**
+             * Username
+             * @description Leading and trailing spaces are removed.
+             */
+            username: string;
+            /** Password */
+            password: string;
         };
         /**
          * StreamReady
@@ -558,7 +926,12 @@ export interface components {
     pathItems: never;
 }
 export type Administrator = components['schemas']['Administrator'];
+export type ApiKeyInfo = components['schemas']['ApiKeyInfo'];
+export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
+export type ChangePassword = components['schemas']['ChangePassword'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
+export type CreatedApiKey = components['schemas']['CreatedApiKey'];
+export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
@@ -570,9 +943,14 @@ export type JobLogLine = components['schemas']['JobLogLine'];
 export type JobStatus = components['schemas']['JobStatus'];
 export type JobSummary = components['schemas']['JobSummary'];
 export type JobWaitsOn = components['schemas']['JobWaitsOn'];
+export type NewApiKey = components['schemas']['NewApiKey'];
+export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
+export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
 export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
 export type PageJobSummary = components['schemas']['Page_JobSummary_'];
+export type SessionInfo = components['schemas']['SessionInfo'];
 export type SetupStatus = components['schemas']['SetupStatus'];
+export type SignIn = components['schemas']['SignIn'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
 export type $defs = Record<string, never>;
@@ -684,6 +1062,283 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": unknown;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_sign_in: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_sign_out: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_end_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndedSessions"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_list_keys: {
+        parameters: {
+            query?: {
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ApiKeyInfo_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_create_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApiKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_revoke_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    audit_log_list: {
+        parameters: {
+            query?: {
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditEntryInfo_"];
                 };
             };
             /** @description Error */

@@ -35,12 +35,10 @@ the event stream is. A single job's routes check ``JOBS_READ``,
 for a job that belongs to no library (``job_resource``), so that in Phase 2
 a library role can reach its library's jobs and never the instance's.
 
-**The backend.** The routes act through the app's ``JobBackend``
-(``job_backend``): ``app.state.job_backend`` when the lifespan has made one
-(work package 3.6), otherwise one made here on first use, which publishes
-its changes to the app's event bus. After a retry, the app's worker
-(``app.state.worker``), if there is one, is told to look for work. Once 3.6
-is on ``main``, ``boardtape.api.job_deps.JobBackendDep`` replaces both.
+**The backend.** Retry and cancel go through the app's one job backend
+(``api.job_deps.JobBackendDep``), which the lifespan starts (work package
+3.6): each change reaches the event stream, and a job queued again wakes the
+worker.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
@@ -48,7 +46,7 @@ is on ``main``, ``boardtape.api.job_deps.JobBackendDep`` replaces both.
 import datetime as dt
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,12 +61,12 @@ from ...auth.authorize import (
     Resource,
 )
 from ...db.models import Job, JobLog, JobStatus
-from ...jobs.backend import JobBackend, JobRecord
-from ...jobs.db_backend import DatabaseJobBackend
+from ...jobs.backend import JobRecord
 from ..deps import DbSession, require
 from ..errors import JobNotCancellable, JobNotRetryable, NotFound
+from ..job_deps import JobBackendDep
 from ..paging import Page, PageQuery, Sort, fetch_page
-from .events import JobError, JobSummary, event_bus
+from .events import JobError, JobSummary
 
 __all__ = [
     "JobAction",
@@ -77,7 +75,6 @@ __all__ = [
     "JobLogLine",
     "JobSummary",
     "JobWaitsOn",
-    "job_backend",
     "job_resource",
     "record_of",
     "router",
@@ -133,29 +130,6 @@ class JobLogLine(BaseModel):
 # ------------------------------------------------------------------ dependencies
 
 
-def job_backend(request: Request) -> JobBackend:
-    """The app's job backend: ``app.state.job_backend``, made here if ``serve`` has not.
-
-    One made here publishes each change to the app's event bus, as the one
-    ``serve`` makes does, so open streams see what a route did.
-    """
-    backend: JobBackend | None = getattr(request.app.state, "job_backend", None)
-    if backend is None:
-        backend = DatabaseJobBackend(
-            request.app.state.engine, on_change=event_bus(request.app).job_changed
-        )
-        request.app.state.job_backend = backend
-    return backend
-
-
-def notify_worker(request: Request) -> None:
-    """Tell the app's worker, if it has one, that a job was just queued."""
-    worker = getattr(request.app.state, "worker", None)
-    if worker is not None:
-        worker.notify()
-
-
-Backend = Annotated[JobBackend, Depends(job_backend)]
 JobId = Annotated[int, Path(description="The job's id.")]
 
 
@@ -340,7 +314,7 @@ async def get_job_log(
     operation_id="jobs_retry",
     dependencies=[require(JOBS_RETRY, job_resource)],
 )
-async def retry_job(job_id: JobId, request: Request, db: DbSession, backend: Backend) -> JobDetail:
+async def retry_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> JobDetail:
     """Queue a failed or cancelled job again (ACT-6). Idempotent.
 
     The answer is the job queued, which is another job when one with the same
@@ -352,8 +326,6 @@ async def retry_job(job_id: JobId, request: Request, db: DbSession, backend: Bac
         raise _no_job(job_id)
     if job.id == job_id and job.status == JobStatus.SUCCEEDED:
         raise JobNotRetryable()
-    if job.status == JobStatus.QUEUED:
-        notify_worker(request)
     return await _detail(db, job)
 
 
@@ -362,7 +334,7 @@ async def retry_job(job_id: JobId, request: Request, db: DbSession, backend: Bac
     operation_id="jobs_cancel",
     dependencies=[require(JOBS_CANCEL, job_resource)],
 )
-async def cancel_job(job_id: JobId, db: DbSession, backend: Backend) -> JobDetail:
+async def cancel_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> JobDetail:
     """Cancel a queued or running job (ACT-6). Idempotent.
 
     A running job is ``cancelling`` until its worker has stopped it, then

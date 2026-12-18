@@ -84,7 +84,13 @@ def test_health(settings: Settings):
     with local_client(create_app(settings)) as client:
         r = client.get("/api/v1/system/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "version": __version__}
+    assert r.json() == {
+        "status": "ok",
+        "version": __version__,
+        "database": "ok",
+        "worker": "running",
+        "scheduler": "running",
+    }
 
 
 def test_health_status_is_an_open_string_in_openapi(settings: Settings):
@@ -301,7 +307,8 @@ def test_lifespan_creates_parent_of_explicit_sqlite_url(tmp_path: Path):
     )
     with local_client(app):
         assert db.parent.is_dir()
-    assert not os.path.exists(tmp_path / "data")
+    # data_dir itself now exists, as the worker's work_dir is inside it; the database is not.
+    assert not os.path.exists(tmp_path / "data" / "boardtape.db")
 
 
 def csp(response) -> dict[str, str]:

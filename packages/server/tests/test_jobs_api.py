@@ -4,9 +4,10 @@
 """The job routes: list, detail, log, retry and cancel (work package 3.5; ACT-1 to ACT-3, ACT-6).
 
 The app is driven over ASGI with ``httpx``, with a fake actor source in
-place of a session. Jobs are written straight into the table in the state a
-test needs, keeping the backend's rule that ``finished_at`` is set exactly
-when a job is no longer active. Tests run on SQLite, and on PostgreSQL when
+place of a session, and the shared job backend that the lifespan would make.
+Jobs are written straight into the table in the state a test needs, keeping
+the backend's rule that ``finished_at`` is set exactly when a job is no
+longer active. Tests run on SQLite, and on PostgreSQL when
 ``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
 """
 
@@ -27,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.api.v1.events import event_bus
-from boardtape.api.v1.jobs import job_backend, job_resource
+from boardtape.api.v1.jobs import job_resource
 from boardtape.auth.authorize import (
     INSTANCE,
     JOBS_CANCEL,
@@ -77,14 +78,6 @@ class Source:
         return self.actor
 
 
-class FakeWorker:
-    def __init__(self) -> None:
-        self.notified = 0
-
-    def notify(self) -> None:
-        self.notified += 1
-
-
 # ---------------------------------------------------------------- fixtures
 
 
@@ -123,17 +116,11 @@ def source() -> Source:
 
 
 @pytest.fixture
-def worker() -> FakeWorker:
-    return FakeWorker()
-
-
-@pytest.fixture
 def app(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     engine: AsyncEngine,
     source: Source,
-    worker: FakeWorker,
 ) -> FastAPI:
     monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
     app = create_app(
@@ -144,7 +131,8 @@ def app(
     )
     app.state.engine = engine
     app.state.actor_sources = (source,)
-    app.state.worker = worker
+    # What the lifespan would have made: the shared backend, publishing to the bus.
+    app.state.job_backend = DatabaseJobBackend(engine, on_change=event_bus(app).job_changed)
     return app
 
 
@@ -426,9 +414,7 @@ async def test_the_log_filters(client: httpx.AsyncClient, engine: AsyncEngine):
 # ---------------------------------------------------------------- retry
 
 
-async def test_retry_queues_a_failed_job_again(
-    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
-):
+async def test_retry_queues_a_failed_job_again(client: httpx.AsyncClient, engine: AsyncEngine):
     job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE, attempts=5)
     r = await client.post(f"/api/v1/jobs/{job_id}/retry")
     assert r.status_code == 200, r.text
@@ -438,12 +424,9 @@ async def test_retry_queues_a_failed_job_again(
     assert detail["finished_at"] is None
     assert detail["cancel"]["available"]
     assert await status_of(engine, job_id) == "queued"
-    assert worker.notified == 1
 
 
-async def test_retry_is_idempotent(
-    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
-):
+async def test_retry_is_idempotent(client: httpx.AsyncClient, engine: AsyncEngine):
     job_id = await add_job(engine, status=JobStatus.CANCELLED)
     first = await client.post(f"/api/v1/jobs/{job_id}/retry")
     second = await client.post(f"/api/v1/jobs/{job_id}/retry")
@@ -452,14 +435,11 @@ async def test_retry_is_idempotent(
     assert first.json()["updated_at"] == second.json()["updated_at"]
 
 
-async def test_retry_leaves_an_active_job_as_it_is(
-    client: httpx.AsyncClient, engine: AsyncEngine, worker: FakeWorker
-):
+async def test_retry_leaves_an_active_job_as_it_is(client: httpx.AsyncClient, engine: AsyncEngine):
     job_id = await add_job(engine, status=JobStatus.RUNNING)
     r = await client.post(f"/api/v1/jobs/{job_id}/retry")
     assert r.status_code == 200
     assert r.json()["status"] == "running"
-    assert worker.notified == 0
 
 
 async def test_a_job_that_succeeded_cannot_be_retried(
@@ -554,23 +534,6 @@ async def test_the_routes_use_the_apps_backend_when_it_has_one(
     job_id = await add_job(engine)
     await client.post(f"/api/v1/jobs/{job_id}/cancel")
     assert [(job.id, job.status) for job in changed] == [(job_id, "cancelled")]
-
-
-def test_without_a_backend_one_is_made_once(app: FastAPI):
-    request = Request({"type": "http", "app": app})
-    first = job_backend(request)
-    assert isinstance(first, DatabaseJobBackend)
-    assert job_backend(request) is first
-    assert app.state.job_backend is first
-
-
-async def test_a_retry_without_a_worker_still_queues(
-    app: FastAPI, client: httpx.AsyncClient, engine: AsyncEngine
-):
-    del app.state.worker
-    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
-    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
-    assert r.json()["status"] == "queued"
 
 
 # ---------------------------------------------------------------- authorization

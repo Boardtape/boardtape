@@ -242,17 +242,25 @@ def server_class() -> type[uvicorn.Server]:
 
     On a second Ctrl-C during shutdown ("force quit") uvicorn skips the app's
     lifespan shutdown: the database pool was never closed, and the lifespan task
-    was cancelled mid-wait, printing a CancelledError traceback. Ours only
-    closes the pool, so it runs anyway, bounded by the graceful-shutdown timeout.
+    was cancelled mid-wait, printing a CancelledError traceback. Ours stops the
+    scheduler and the worker, releasing their jobs, and closes the pool, so it
+    runs anyway, bounded by the graceful-shutdown timeout.
     (Requests still running are cancelled, as before, and uvicorn logs each.)
+
+    Before uvicorn waits for open connections to finish, the app's event
+    streams are ended (``api.app.begin_shutdown``): they would otherwise keep
+    shutdown waiting for the whole graceful-shutdown timeout.
     """
     import asyncio
     from contextlib import suppress
 
     import uvicorn
 
+    from ..api.app import begin_shutdown
+
     class Server(uvicorn.Server):
         async def shutdown(self, sockets: Any = None) -> None:
+            begin_shutdown(self.config.app)
             await super().shutdown(sockets)
             done = getattr(self.lifespan, "shutdown_event", None)  # LifespanOn only
             if isinstance(done, asyncio.Event) and not done.is_set():

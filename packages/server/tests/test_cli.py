@@ -1394,6 +1394,30 @@ def test_reset_password_ends_only_that_users_sessions(admin: Path):
     assert _sessions(admin) == 1
 
 
+def _audit(db: Path) -> list[tuple[str, str, int | None, str | None, str]]:
+    """``(action, actor_kind, actor_user_id, target_id, details)`` of every audit entry."""
+    import sqlite3
+
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute(
+            "SELECT action, actor_kind, actor_user_id, target_id, details "
+            "FROM audit_log ORDER BY id"
+        ).fetchall()
+
+
+def test_the_admin_commands_are_audited_and_hold_no_password(admin: Path):
+    """AUTH-8, CLI-5: as the command line, with no actor user; never the password (SEC-7)."""
+    _add_sessions("ada", 2)
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_ADMIN_PASSWORD}\n")
+    assert result.exit_code == 0, result.output
+    created, reset = _audit(admin)
+    assert created[:4] == ("users.create_admin", "cli", None, "1")
+    assert reset[:4] == ("account.reset_password", "cli", None, "1")
+    assert '"sessions_ended": 2' in reset[4]
+    for entry in (created, reset):
+        assert ADMIN_PASSWORD not in repr(entry) and NEW_ADMIN_PASSWORD not in repr(entry)
+
+
 def test_reset_password_for_an_unknown_user_exits_1(admin: Path):
     """CLI-5: before asking for the password."""
     result = _invoke(

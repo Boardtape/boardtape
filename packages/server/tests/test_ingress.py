@@ -531,7 +531,8 @@ def test_built_ui_is_served_under_the_prefix_and_at_the_root(
             assert_under_prefix(urls, prefix)
             assert f'<meta name="boardtape-prefix" content="{prefix}">' in r.text
             # The first script still cuts the opener, before the bundle (ADR-0004).
-            scripts = re.findall(r"<script\b[^>]*>", r.text)
+            # Case-insensitive, so a <SCRIPT> tag can't slip in ahead of it unseen.
+            scripts = re.findall(r"<script\b[^>]*>", r.text, re.IGNORECASE)
             assert scripts[0] == f'<script src="{prefix}/cut-opener.js">'
         for url in urls:
             assert c.get(url.removeprefix(prefix), headers=INGRESS_HEADERS).status_code == 200

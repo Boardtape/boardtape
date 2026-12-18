@@ -73,6 +73,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `extra_args` can no longer turn off the filter that skips live streams and premieres. `--no-match-filters` and `--encoding` are refused, and each `--match-filters` is combined with the builder's own filter instead of being added beside it, where yt-dlp would have downloaded a live stream that passed the user's filter. `--match-filters -` (an interactive prompt) and an empty `--match-filters` are refused. New helpers: `split_match_filters` and `match_filter_args`.
 - `extra_args` refuses `--verbose` (its debug log holds media URLs with the PO token), `--download-sections` and `--hls-prefer-ffmpeg` (ffmpeg's log names the media URL), abbreviated long options (another yt-dlp version may resolve them to another option), a `--match-filters` or `--break-match-filters` that is empty, yt-dlp's prompt (`-`) or not valid syntax, and `--extractor-args youtube:getpot_bgutil_baseurl` (the bgutil plugin's deprecated sidecar URL). `pot_base_url` must be a plain http(s) URL with a host and no query or fragment, since it is pasted into an `--extractor-args` value.
 
+### Internal
+
+- `CHANGELOG.md` is the source of the public changelog at `boardtape.org/changelog/`. `CLAUDE.md` describes the convention: each release section opens with a short summary and a `### Highlights` list, which the site shows, and internal work goes under `### Internal`, which it leaves out. A new workflow, `notify-changelog.yml`, sends a `repository_dispatch` to `Boardtape/boardtape.org` when `CHANGELOG.md` changes on `main` or a release is published, using the `BOARDTAPE_ORG_DISPATCH_TOKEN` secret; without the secret it does nothing.
+
 ## [0.1.0a1] - 2026-12-05
 
 The first pre-release: a Phase 0 bootstrap that claims the package names on PyPI and the image name on GHCR. It is not usable yet.

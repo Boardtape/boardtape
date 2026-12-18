@@ -7,10 +7,11 @@
 # checks, and a container smoke test (build + health + UI + hardening) on amd64
 # and arm64. The suite against the newest and the lowest allowed dependency
 # versions runs in deps.yml.
-# Phase 1 adds the generated API client's freshness check (api-client) and the
+# Phase 1 adds the generated API client's freshness check (api-client), the
 # OpenAPI diff against the base branch (openapi-diff, which warns and does not
-# fail until work package 8.5). Still deferred: the Playwright E2E of the four
-# screens and the fake-source ingest -> publish -> webhook Compose smoke test.
+# fail until work package 8.5) and the browser end-to-end tests (e2e, Playwright,
+# from work package 2.8). Still deferred: the fake-source ingest -> publish ->
+# webhook Compose smoke test.
 # CI never contacts YouTube or 1001tracklists.
 
 name: CI
@@ -310,6 +311,59 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync
       - run: uv run pytest packages/server/tests/test_api.py packages/server/tests/test_ingress.py -k built_ui
+
+  # The browser end-to-end tests (e2e/README.md): headless Chromium, through
+  # the UI the web job built, against `boardtape serve` with a temporary data
+  # directory for each test. The browser can reach only that server. The
+  # browser build is the one the locked @playwright/test names: downloaded by
+  # Playwright once per version and cached under that version.
+  e2e:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: e2e/package.json  # version from "packageManager"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
+      - run: pnpm --dir e2e install --frozen-lockfile
+      - run: pnpm --dir e2e typecheck
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --dir e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the browser
+        id: browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+      - name: Download the browser
+        if: steps.browser.outputs.cache-hit != 'true'
+        run: pnpm --dir e2e install-browser
+      - run: pnpm --dir e2e test
+      - name: Keep the report and traces of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The wheels and sdists, built as release.yml builds them (web UI included)
   # and checked the same way, so a packaging mistake shows up before a tag.

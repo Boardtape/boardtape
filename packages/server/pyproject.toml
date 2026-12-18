@@ -37,6 +37,7 @@ dependencies = [
   "packaging>=24",                 # plugin requires_sdk specifiers
   "idna>=3.7",                     # Host checks (UTS 46); 3.7 fixed a quadratic-time encode (CVE-2024-3651)
   "cronsim>=2.6",                  # cron expression parser for the scheduler
+  "httpx>=0.28",                   # the job context's HTTP client (JobContext.http); the SDK's floor
   "typer>=0.29",
   "python-multipart>=0.0.20",      # FastAPI UploadFile: /uploads, /imports, /performances/{id}/artwork
   "cryptography>=44",              # encrypt UI-managed secrets at rest

@@ -5,7 +5,8 @@
 
 ``backend`` defines the protocol and its data; ``db_backend`` implements it over
 the ``jobs`` table. ``scheduler`` queues the runs of the ``schedules`` table.
-The worker comes in a later work package.
+``worker`` runs leased jobs, and ``context`` is the job context it hands them,
+with the job log it fills (ADR-0011).
 """
 
 from .backend import (
@@ -22,6 +23,7 @@ from .backend import (
     LeaseExpiredError,
     LeaseLostError,
 )
+from .context import JobLogEntry, JobLogWriter, WorkerJobContext, job_log_writer, write_job_log
 from .db_backend import DatabaseJobBackend
 from .scheduler import (
     DEFAULT_TICK,
@@ -31,15 +33,21 @@ from .scheduler import (
     next_run_after,
     upcoming_runs,
 )
+from .worker import Backoff, Clock, JobHandler, SystemClock, Worker, WorkerState
 
 __all__ = [
     "ACTIVE_STATUSES",
     "DEFAULT_LEASE",
     "DEFAULT_TICK",
     "LEASED_STATUSES",
+    "Backoff",
+    "Clock",
     "DatabaseJobBackend",
     "Enqueued",
     "JobBackend",
+    "JobHandler",
+    "JobLogEntry",
+    "JobLogWriter",
     "JobNotFoundError",
     "JobRecord",
     "JobSpec",
@@ -50,6 +58,12 @@ __all__ = [
     "ScheduleInvalidError",
     "ScheduledRun",
     "Scheduler",
+    "SystemClock",
+    "Worker",
+    "WorkerJobContext",
+    "WorkerState",
+    "job_log_writer",
     "next_run_after",
     "upcoming_runs",
+    "write_job_log",
 ]

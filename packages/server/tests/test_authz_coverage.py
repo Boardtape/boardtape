@@ -67,6 +67,8 @@ PUBLIC_ROUTES: dict[tuple[str, str], Public] = {
     # mode (SETUP-1 to SETUP-5, ADR-0023 decision 17); the setup token is its check.
     ("GET", "/api/v1/setup"): Public.SETUP,
     ("POST", "/api/v1/setup"): Public.SETUP,
+    # Signing in with a username and password (AUTH-1); throttled (AUTH-3).
+    ("POST", "/api/v1/auth/sign-in"): Public.SIGN_IN,
 }
 
 

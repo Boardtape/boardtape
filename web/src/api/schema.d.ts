@@ -240,6 +240,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Jobs
+         * @description Jobs, newest first (ACT-1, ACT-2).
+         */
+        get: operations["jobs_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job
+         * @description One job, with what its detail view needs (ACT-3, ACT-6).
+         */
+        get: operations["jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job Log
+         * @description A job's log, oldest first (ACT-3). Its text was redacted before it was stored (SEC-7).
+         */
+        get: operations["jobs_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Job
+         * @description Queue a failed or cancelled job again (ACT-6). Idempotent.
+         *
+         *     The answer is the job queued, which is another job when one with the same
+         *     work was already active.
+         */
+        post: operations["jobs_retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Job
+         * @description Cancel a queued or running job (ACT-6). Idempotent.
+         *
+         *     A running job is ``cancelling`` until its worker has stopped it, then
+         *     ``cancelled``; the event stream reports both.
+         */
+        post: operations["jobs_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -481,6 +587,89 @@ export interface components {
             scheduler: string;
         };
         /**
+         * JobAction
+         * @description Whether an action on a job is available now, and why not when it is not (ACT-6).
+         */
+        JobAction: {
+            /** Available */
+            available: boolean;
+            /**
+             * Reason
+             * @description Why the action is not available; null when it is.
+             */
+            reason: string | null;
+        };
+        /**
+         * JobDetail
+         * @description A job, as its detail view shows it (ACT-3, ACT-6).
+         */
+        JobDetail: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Status
+             * @description queued, running, cancelling, succeeded, failed or cancelled. More values may be added within v1; clients should show an unknown one as it is.
+             */
+            status: string;
+            /** Library Id */
+            library_id: number | null;
+            /** Performance Id */
+            performance_id: number | null;
+            /** Subscription Id */
+            subscription_id: number | null;
+            /** Depends On Id */
+            depends_on_id: number | null;
+            /** Priority */
+            priority: number;
+            /** Attempts */
+            attempts: number;
+            /** Max Attempts */
+            max_attempts: number;
+            /**
+             * Progress
+             * @description What the job last reported, as its plugin wrote it; null before any report.
+             */
+            progress: {
+                [key: string]: unknown;
+            } | null;
+            error: components["schemas"]["JobError"] | null;
+            /**
+             * Worker
+             * @description The worker that holds the job's lease while it runs; null otherwise.
+             */
+            worker: string | null;
+            /**
+             * Run After
+             * Format: date-time
+             */
+            run_after: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** @description The job this one waits for (``depends_on_id``), while it still exists. */
+            waits_on: components["schemas"]["JobWaitsOn"] | null;
+            /**
+             * Warnings
+             * @description How many warnings the job's log holds, over all attempts.
+             */
+            warnings: number;
+            retry: components["schemas"]["JobAction"];
+            cancel: components["schemas"]["JobAction"];
+        };
+        /**
          * JobError
          * @description Why a job failed, or why its last attempt did: the job's stored error.
          */
@@ -494,6 +683,44 @@ export interface components {
             /** Retryable */
             retryable: boolean;
         };
+        /**
+         * JobLogLine
+         * @description One line of a job's log, redacted before it was stored (SEC-7).
+         */
+        JobLogLine: {
+            /** Id */
+            id: number;
+            /**
+             * Attempt
+             * @description Which attempt wrote it, from 1.
+             */
+            attempt: number;
+            /**
+             * Logged At
+             * Format: date-time
+             */
+            logged_at: string;
+            /**
+             * Level
+             * @description debug, info, warning or error.
+             */
+            level: string;
+            /** Message */
+            message: string;
+            /**
+             * Code
+             * @description A warning's or a failure's code.
+             */
+            code: string | null;
+            /** Hint */
+            hint: string | null;
+        };
+        /**
+         * JobStatus
+         * @description ``jobs.status`` (ADR-0002). A job waiting on ``depends_on_id`` is still queued.
+         * @enum {string}
+         */
+        JobStatus: "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
         /**
          * JobSummary
          * @description A job's state, as the Activity screen shows it. The ``job`` event's data.
@@ -556,6 +783,18 @@ export interface components {
             updated_at: string;
         };
         /**
+         * JobWaitsOn
+         * @description The job a queued job waits for, to name it and link to it (ACT-3).
+         */
+        JobWaitsOn: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /**
          * NewApiKey
          * @description What to call a new key.
          */
@@ -580,6 +819,26 @@ export interface components {
         Page_AuditEntryInfo_: {
             /** Items */
             items: components["schemas"]["AuditEntryInfo"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
+        /** Page[JobLogLine] */
+        Page_JobLogLine_: {
+            /** Items */
+            items: components["schemas"]["JobLogLine"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
+        /** Page[JobSummary] */
+        Page_JobSummary_: {
+            /** Items */
+            items: components["schemas"]["JobSummary"][];
             /**
              * Next Cursor
              * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
@@ -677,11 +936,18 @@ export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
+export type JobAction = components['schemas']['JobAction'];
+export type JobDetail = components['schemas']['JobDetail'];
 export type JobError = components['schemas']['JobError'];
+export type JobLogLine = components['schemas']['JobLogLine'];
+export type JobStatus = components['schemas']['JobStatus'];
 export type JobSummary = components['schemas']['JobSummary'];
+export type JobWaitsOn = components['schemas']['JobWaitsOn'];
 export type NewApiKey = components['schemas']['NewApiKey'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
 export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
+export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
+export type PageJobSummary = components['schemas']['Page_JobSummary_'];
 export type SessionInfo = components['schemas']['SessionInfo'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
@@ -1073,6 +1339,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_AuditEntryInfo_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    jobs_list: {
+        parameters: {
+            query?: {
+                /** @description Only jobs in these statuses. Repeat it for more than one. */
+                status?: components["schemas"]["JobStatus"][] | null;
+                /** @description Only this library's jobs. */
+                library_id?: number | null;
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_JobSummary_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    jobs_log: {
+        parameters: {
+            query?: {
+                /** @description Only this attempt's lines. */
+                attempt?: number | null;
+                /** @description Only lines at these levels: debug, info, warning, error. */
+                level?: string[] | null;
+                /** @description Only lines after this one: to fetch what is new. */
+                after_id?: number | null;
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_JobLogLine_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    jobs_retry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    jobs_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
                 };
             };
             /** @description Error */

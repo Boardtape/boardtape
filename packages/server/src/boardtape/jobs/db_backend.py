@@ -72,6 +72,7 @@ from .backend import (
     LeaseExpiredError,
     LeaseLostError,
 )
+from .redact import REDACTOR
 
 _log = logging.getLogger(__name__)
 
@@ -421,6 +422,11 @@ class DatabaseJobBackend:
         self, lease: Lease, error: CodedError, *, retry_at: dt.datetime | None = None
     ) -> str:
         fields: ErrorFields = error_fields(error)
+        # A plugin's message may quote a URL or a command line: redact it as the
+        # job log is, since the API and the event stream show it (SEC-7).
+        fields["message"] = REDACTOR(fields["message"])
+        if fields["hint"] is not None:
+            fields["hint"] = REDACTOR(fields["hint"])
         async with self._write(lock_job=lease.job_id) as (conn, now, changed):
             job = await self._fenced(conn, lease, now)
             if job.status == JobStatus.CANCELLING:

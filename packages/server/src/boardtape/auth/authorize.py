@@ -45,6 +45,11 @@ __all__ = [
     "AUDIT_READ",
     "EVENTS_READ",
     "INSTANCE",
+    "JOBS_CANCEL",
+    "JOBS_LIST",
+    "JOBS_READ",
+    "JOBS_RETRY",
+    "LIBRARY_OR_INSTANCE",
     "Action",
     "Actor",
     "InLibrary",
@@ -107,19 +112,26 @@ class InLibrary:
 
 type Resource = Instance | InLibrary
 
+#: The scope of an action on something that belongs to a library or, when it
+#: belongs to none, to the instance: a job, whose ``library_id`` may be NULL.
+#: Phase 2 lets a library role grant such an action on an ``InLibrary``
+#: resource only; on the instance it stays with administrators, as every
+#: instance-wide action does.
+LIBRARY_OR_INSTANCE = (InLibrary, Instance)
+
 
 @dataclass(frozen=True, slots=True)
 class Action:
     """Something an actor may do, and the kind of resource it is done to.
 
     ``name`` is ``<area>.<verb>`` (``jobs.read``, ``libraries.update``), unique
-    and stable: the audit log records it (AUTH-8). ``scope`` is ``Instance``
-    or ``InLibrary``; ``authorize()`` refuses a resource of the other kind, as
-    a bug in the route.
+    and stable: the audit log records it (AUTH-8). ``scope`` is ``Instance``,
+    ``InLibrary`` or ``LIBRARY_OR_INSTANCE``; ``authorize()`` refuses a
+    resource of another kind, as a bug in the route.
     """
 
     name: str
-    scope: type[Instance] | type[InLibrary]
+    scope: type[Instance] | type[InLibrary] | tuple[type[InLibrary], type[Instance]]
 
     def __str__(self) -> str:
         return self.name
@@ -128,7 +140,7 @@ class Action:
 # The actions. Each work package that adds a route adds the actions it checks
 # here, for example:
 #
-#   JOBS_READ = Action("jobs.read", InLibrary)
+#   LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
 #   SETTINGS_UPDATE = Action("settings.update", Instance)
 
 # Your own account and its credentials (work package 2.4). Instance-wide here,
@@ -158,13 +170,25 @@ AUDIT_READ = Action("audit.read", Instance)
 #: library; Phase 2 filters it by membership.
 EVENTS_READ = Action("events.read", Instance)
 
+#: List the jobs of every library, and the instance's own (``GET /api/v1/jobs``,
+#: work package 3.5). Instance-wide in Phase 1, like the event stream; Phase 2
+#: filters the list by membership.
+JOBS_LIST = Action("jobs.list", Instance)
+#: Read one job and its log. The resource is the job's library, or the instance
+#: for a job that belongs to no library (``api.v1.jobs.job_resource``).
+JOBS_READ = Action("jobs.read", LIBRARY_OR_INSTANCE)
+#: Retry a failed or cancelled job, on the same resource as ``JOBS_READ``.
+JOBS_RETRY = Action("jobs.retry", LIBRARY_OR_INSTANCE)
+#: Cancel a queued or running job, on the same resource as ``JOBS_READ``.
+JOBS_CANCEL = Action("jobs.cancel", LIBRARY_OR_INSTANCE)
+
 
 def is_permitted(actor: Actor, action: Action, resource: Resource) -> bool:
     """Whether ``actor`` may perform ``action`` on ``resource``."""
     if not isinstance(resource, action.scope):
-        raise TypeError(
-            f"{action} applies to {action.scope.__name__}, not {type(resource).__name__}"
-        )
+        scopes = action.scope if isinstance(action.scope, tuple) else (action.scope,)
+        names = " or ".join(scope.__name__ for scope in scopes)
+        raise TypeError(f"{action} applies to {names}, not {type(resource).__name__}")
     # Phase 1 (ADR-0003): an instance administrator passes every check. Phase 2
     # looks up the actor's library_members role here for an InLibrary resource.
     return actor.is_admin

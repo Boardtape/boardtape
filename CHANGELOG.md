@@ -12,6 +12,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The SDK applies the accepted interface decisions (ADR-0007 to ADR-0009, ADR-0011 to ADR-0013). **Plugin authors:** every plugin needs changes.
+  - Import from `boardtape_sdk` itself: it re-exports the public surface, and every other module except `boardtape_sdk.testing` is private.
+  - Stored values are open strings with known constants (`SourceKind`, `LiveStatus`, `EntryKind`, `TimingSource`, `Rendition`, `TagSchema`, `PublishedEvent`, `HealthStatus`): a value an older release doesn't know loads as it is, so adding one no longer blocks a rollback.
+  - Durations and offsets are int milliseconds: `SourceChapter.start_ms` and `end_ms`, `SourceMetadata.duration_ms`, `RateLimitPolicy.min_interval_ms`, `NotifyResult.retry_after_ms`. `SourceMetadata.upload_date` is a `datetime.date`. Optional text is `None` when absent, never `""`.
+  - `StorageDriver` has `trash`, `restore` and `purge`, and its docstring states what `put`, `get` and `move` guarantee. `put` checks a given `content_hash`. Refusing a key that is also a folder of other keys is optional, except on a filesystem. The name `open_range` and the `range_read` capability are reserved for Phase 2.
+  - `JobContext.progress` is sync and takes `done` and `total`. `emit_warning` takes a message. Cancellation is only task cancellation plus the read-only `cancelled` flag, and secrets are only in `PluginContext.secrets`.
+  - `SetlistSearcher.search` takes only the query. A source's `rate_limit` belongs to each instance. `discover` takes `since` and `cursor` and yields the newest items first. The optional `SourceResolver.resolve` follows short links.
+  - `DownloadedMedia` carries the item's `metadata`, `ImportPayload` can carry it too, and source models have `provider_data`. `PublishedChange` names a storage instance and storage keys, and `NotifyResult` says whether a retry may help.
+  - Errors with fixed codes, such as `ObjectNotFoundError` and `RateLimitedError`, subclass `PluginError`. Capabilities have constants: `SourceCapability`, `SetlistCapability`, `StorageCapability` and `PlayerCapability`.
 - ADR-0023, accepted: how Boardtape is served inside Home Assistant through Ingress. It covers the path prefix, framing by Home Assistant only, trusting Home Assistant's sign-in from the Supervisor's address alone, live update streams that end within 4 minutes and reconnect, and a bookmarklet that opens Home Assistant's panel address. It supersedes parts of ADR-0004 and the framing rule in `SECURITY.md`. PRD-0001's SEC-1 now says that a request through Home Assistant is answered under any name by which the browser reached Home Assistant. Nothing is built yet.
 - Planning is documented in `docs/process.md`, with templates for a brief, a PRD and an ADR, and `AGENTS.md` tells automated agents which documents they may write. The roadmap moved from ADR-0001 to `docs/roadmap.md`, unchanged. ADR-0006 is split into ADR-0007 to ADR-0022, each still proposed, and is now their index; no item was decided. PRD-0001 is rewritten as revision 2 (a draft): it covers all of Phase 1, including a Home Assistant app and Music Assistant support for launch, and the roadmap adds both to Phase 1. Pull requests now name the requirements and ADRs they serve, and a new issue form proposes a change to a requirement.
 - `docs/process.md` describes how the backlog and the dated roadmap are kept in the Boardtape Planning project on GitHub, and how its issue types and fields link to PRDs, ADRs and the plan. Issue forms set an issue type, and ideas and questions are sent to GitHub Discussions.
@@ -22,13 +31,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - `scripts/check_pins.py` requires the sidecar pin to be an exact `-deno` release.
 - `download_argv` and `prepare_download` refuse a relative workdir.
 - The yt-dlp argument builder passes `--encoding utf-8`, so the progress parser reads UTF-8 whatever the host's locale.
-- `EntryTime.start_ms` in the SDK is at most `boardtape_sdk.models.MAX_START_MS`, 1000 hours in milliseconds: the same bound the timestamp parser already applies. A plugin that returns a later start now fails validation instead of reaching the chapter planner.
+- `EntryTime.start_ms` in the SDK is at most `boardtape_sdk.MAX_START_MS`, 1000 hours in milliseconds: the same bound the timestamp parser already applies. A plugin that returns a later start now fails validation instead of reaching the chapter planner.
 - `main` carries the development version `0.1.0a2.dev0` between releases, as `docs/releasing.md` describes, so `boardtape version` on a build from `main` no longer reports the released `0.1.0a1`. `docs/releasing.md` now lists that bump as a step after each release.
 - Every CI and release job has a `timeout-minutes` limit, several times its longest run, instead of GitHub's default of six hours. The steps that install FFmpeg with apt give up on a stalled mirror connection after 30 s and retry, and stop after 5 minutes, so a stall fails quickly and can be re-run.
 - The README documents `server.forwarded_allow_ips`, `web.dist`, `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`, and says that plugin quarantine takes effect once the server calls the plugin registry, in Phase 1. ADR-0001's release table lists the `ffmpeg-source` job.
 
 ### Removed
 
+- From the SDK: `Cancelled`, `JobContext.raise_if_cancelled`, `JobContext.secrets` and `DownloadedMedia.info_path`. The CUE timecode module, `boardtape_sdk.timecode`, moved to the server as `boardtape.chapters.timecode` (ADR-0013).
 - `PROGRESS_PREFIX`, `PROGRESS_TEMPLATE` and `AFTER_MOVE_PREFIX` in `boardtape.builtin.source_youtube.argv`: the marker prefixes now come from each job's `StdoutMarkers`.
 
 ### Fixed

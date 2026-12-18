@@ -5,13 +5,170 @@
 
 The SDK is 0.x and unstable until Boardtape 1.0. Plugins should pin a compatible
 range and declare it through their requires_sdk attribute.
+
+**The public surface is what this module exports** (ADR-0013), plus the test
+helpers in :mod:`boardtape_sdk.testing` (the ``testing`` extra). Import from
+here: ``from boardtape_sdk import SourcePlugin, SourceRef``. Every other module
+(``boardtape_sdk.models``, ``boardtape_sdk.keys`` and the rest) is private and may
+change without notice.
 """
 
 from importlib.metadata import PackageNotFoundError, version
+
+from .capabilities import (
+    PlayerCapability,
+    SetlistCapability,
+    SourceCapability,
+    StorageCapability,
+)
+from .context import (
+    JobContext,
+    PluginContext,
+    SecretStore,
+)
+from .errors import (
+    AuthenticationError,
+    EmptyImportError,
+    HashMismatchError,
+    InvalidKeyError,
+    InvalidSetlistError,
+    KeyConflictError,
+    MediaUnavailableError,
+    ObjectExistsError,
+    ObjectNotFoundError,
+    PluginConfigError,
+    PluginError,
+    RateLimitedError,
+    ServiceUnavailableError,
+)
+from .keys import (
+    MAX_KEY_BYTES,
+    MAX_SEGMENT_BYTES,
+    PLACEHOLDER_SEGMENT,
+    check_key,
+    check_prefix,
+    sanitize_segment,
+)
+from .models import (
+    CONTENT_HASH_PATTERN,
+    MAX_DURATION_MS,
+    MAX_START_MS,
+    STORED_VALUE_PATTERN,
+    DeliveryConventions,
+    DownloadedMedia,
+    EntryKind,
+    EntryTime,
+    HealthStatus,
+    ImportPayload,
+    LiveStatus,
+    NotifyResult,
+    ObjectMeta,
+    PerformanceQuery,
+    PluginHealth,
+    PublishedChange,
+    PublishedEvent,
+    RateLimitPolicy,
+    Rendition,
+    SetlistCandidate,
+    SetlistEntry,
+    SourceChapter,
+    SourceItem,
+    SourceKind,
+    SourceMetadata,
+    SourceRef,
+    StoredObject,
+    TagSchema,
+    Thumbnail,
+    TimingSource,
+    TrackRef,
+    load_stored,
+)
+from .protocols import (
+    PlayerAdapter,
+    PluginBase,
+    SetlistImporter,
+    SetlistProvider,
+    SetlistSearcher,
+    SourcePlugin,
+    SourceResolver,
+    StorageDriver,
+)
+from .text import (
+    clean_text,
+)
 
 try:
     __version__ = version("boardtape-sdk")
 except PackageNotFoundError:  # pragma: no cover - running from a source tree
     __version__ = "0.0.0"
 
-__all__ = ["__version__"]
+__all__ = [
+    "CONTENT_HASH_PATTERN",
+    "MAX_DURATION_MS",
+    "MAX_KEY_BYTES",
+    "MAX_SEGMENT_BYTES",
+    "MAX_START_MS",
+    "PLACEHOLDER_SEGMENT",
+    "STORED_VALUE_PATTERN",
+    "AuthenticationError",
+    "DeliveryConventions",
+    "DownloadedMedia",
+    "EmptyImportError",
+    "EntryKind",
+    "EntryTime",
+    "HashMismatchError",
+    "HealthStatus",
+    "ImportPayload",
+    "InvalidKeyError",
+    "InvalidSetlistError",
+    "JobContext",
+    "KeyConflictError",
+    "LiveStatus",
+    "MediaUnavailableError",
+    "NotifyResult",
+    "ObjectExistsError",
+    "ObjectMeta",
+    "ObjectNotFoundError",
+    "PerformanceQuery",
+    "PlayerAdapter",
+    "PlayerCapability",
+    "PluginBase",
+    "PluginConfigError",
+    "PluginContext",
+    "PluginError",
+    "PluginHealth",
+    "PublishedChange",
+    "PublishedEvent",
+    "RateLimitPolicy",
+    "RateLimitedError",
+    "Rendition",
+    "SecretStore",
+    "ServiceUnavailableError",
+    "SetlistCandidate",
+    "SetlistCapability",
+    "SetlistEntry",
+    "SetlistImporter",
+    "SetlistProvider",
+    "SetlistSearcher",
+    "SourceCapability",
+    "SourceChapter",
+    "SourceItem",
+    "SourceKind",
+    "SourceMetadata",
+    "SourcePlugin",
+    "SourceRef",
+    "SourceResolver",
+    "StorageCapability",
+    "StorageDriver",
+    "StoredObject",
+    "TagSchema",
+    "Thumbnail",
+    "TimingSource",
+    "TrackRef",
+    "__version__",
+    "check_key",
+    "check_prefix",
+    "clean_text",
+    "load_stored",
+    "sanitize_segment",
+]

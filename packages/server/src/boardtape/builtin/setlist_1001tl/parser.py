@@ -31,9 +31,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from boardtape_sdk.models import EntryTime, SetlistCandidate, SetlistEntry, SourceRef, TrackRef
-from boardtape_sdk.text import clean_text
-from boardtape_sdk.timecode import TimecodeError, parse_timestamp, to_frames
+from boardtape_sdk import EntryTime, SetlistCandidate, SetlistEntry, SourceRef, TrackRef, clean_text
+
+from ...chapters.timecode import TimecodeError, parse_timestamp, to_frames
 
 PROVIDER = "1001tracklists"
 SCHEMA_ID = "superset.tracklist/1"
@@ -235,8 +235,8 @@ def parse_tracklist(data: object) -> SetlistCandidate:
             raise TracklistError(f"tracks[{index}] must be an object")
         try:
             number = _opt_str(item.get("number"), "number")
-            artist = _opt_str(item.get("artist"), "artist") or ""
-            title = _opt_str(item.get("title"), "title") or ""
+            artist = _opt_str(item.get("artist"), "artist")
+            title = _opt_str(item.get("title"), "title")
             label = _opt_str(item.get("label"), "label")
             timestamp = _opt_str(item.get("timestamp"), "timestamp")
             is_with = _opt_bool(item.get("is_with")) or (number or "").lower() == "w/"
@@ -278,12 +278,12 @@ def parse_tracklist(data: object) -> SetlistCandidate:
             times.append(time)
 
     try:
-        source_url = _http_url(_opt_str(data.get("source_url"), "source_url")) or ""
+        source_url = _http_url(_opt_str(data.get("source_url"), "source_url"))
         return SetlistCandidate(
             provider=PROVIDER,
-            provider_ref=source_url or None,
-            title=_opt_str(data.get("set_title"), "set_title") or "",
-            performer=_opt_str(data.get("dj"), "dj") or "",
+            provider_ref=source_url,
+            title=_opt_str(data.get("set_title"), "set_title"),
+            performer=_opt_str(data.get("dj"), "dj"),
             source_url=source_url,
             recording=SourceRef(source="youtube", id=youtube_id),
             extracted_at=_extracted_at(data.get("extracted_at")),

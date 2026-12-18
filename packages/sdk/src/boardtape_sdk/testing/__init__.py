@@ -8,6 +8,8 @@ from .fakes import (
     FakePluginContext,
     FakeSecrets,
     InMemoryStorage,
+    ProgressEvent,
+    WarningEvent,
     offline_client,
 )
 
@@ -16,5 +18,7 @@ __all__ = [
     "FakePluginContext",
     "FakeSecrets",
     "InMemoryStorage",
+    "ProgressEvent",
+    "WarningEvent",
     "offline_client",
 ]

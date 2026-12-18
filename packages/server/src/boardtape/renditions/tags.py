@@ -29,7 +29,7 @@ from pathlib import Path
 
 from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm, MP4Tags
 
-from boardtape_sdk.text import clean_text
+from boardtape_sdk import clean_text
 
 from ..media.probe import printable
 from ..storage.atomic import make_tmp_sibling

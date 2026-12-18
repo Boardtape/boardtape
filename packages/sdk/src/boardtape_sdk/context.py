@@ -22,7 +22,13 @@ class PluginContext(Protocol):
     """Instance-wide services, handed to the plugin's constructor.
 
     Lives as long as the plugin instance, so it serves calls made outside a job
-    too (a storage ``stat`` for streaming, a player's health check).
+    too (a storage ``stat`` for streaming, a player's health check, a setlist search).
+
+    **Secrets** have one home, :attr:`secrets` (ADR-0011). A plugin declares each
+    secret it needs as a :class:`pydantic.SecretStr` field of its ``config_model``,
+    so the UI can render it as write-only and redact it. The core keeps the value
+    in its secret store, not with the rest of the configuration, and the plugin
+    reads it with ``context.secrets.get(field_name)``.
     """
 
     # Read-only properties, not attributes: a protocol attribute is invariant, so
@@ -39,7 +45,17 @@ class PluginContext(Protocol):
 
 @runtime_checkable
 class JobContext(Protocol):
-    """Per-job services. Plugins never touch the database or storage layout directly."""
+    """Per-job services. Plugins never touch the database or storage layout directly.
+
+    Secrets are not here: use the :class:`PluginContext` from the constructor.
+
+    **Cancellation** is task cancellation only (ADR-0011): the core cancels the
+    task running the plugin call, which raises :class:`asyncio.CancelledError` at
+    the next ``await``. Let it propagate; clean up in ``finally``. Code that runs
+    for a long time between awaits (a CPU-bound loop, a blocking call in a
+    thread) checks the read-only :attr:`cancelled` flag between its steps and
+    returns early.
+    """
 
     @property
     def job_id(self) -> str: ...
@@ -52,16 +68,35 @@ class JobContext(Protocol):
     def log(self) -> logging.Logger: ...
     @property
     def http(self) -> httpx.AsyncClient: ...
+
+    def progress(
+        self,
+        fraction: float | None = None,
+        *,
+        stage: str | None = None,
+        message: str | None = None,
+        done: int | None = None,
+        total: int | None = None,
+    ) -> None:
+        """Report progress; returns at once and never blocks (ADR-0011).
+
+        ``fraction`` is how much of the job is done, from 0 to 1, or None when
+        unknown. ``stage`` names the step (``download``, ``remux``), ``message`` is
+        for people, and ``done`` of ``total`` counts what the step works through
+        (bytes, items). Call it as often as is convenient: the core keeps the
+        latest values and writes them at its own pace.
+        """
+        ...
+
+    def emit_warning(self, code: str, message: str, *, hint: str | None = None) -> None:
+        """Record a problem that did not stop the job; the job's detail shows it.
+
+        ``code`` is stable and machine-readable, like a :class:`~boardtape_sdk.PluginError`'s;
+        ``message`` says what happened, and ``hint`` what the user can do about it.
+        """
+        ...
+
     @property
-    def secrets(self) -> SecretStore: ...
-
-    async def progress(
-        self, fraction: float | None = None, *, message: str = "", stage: str | None = None
-    ) -> None: ...
-
-    def emit_warning(self, code: str, hint: str) -> None: ...
-
-    @property
-    def cancelled(self) -> bool: ...
-
-    def raise_if_cancelled(self) -> None: ...
+    def cancelled(self) -> bool:
+        """True once the core has asked the job to stop."""
+        ...

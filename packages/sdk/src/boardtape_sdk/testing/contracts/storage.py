@@ -14,6 +14,8 @@ close the driver yourself, and don't override the ``driver`` fixture.
 Drivers must report each object's SHA-256 ``content_hash`` and ``modified_at``. A
 backend that truly can't sets ``reports_content_hash`` or ``reports_modified_at``
 to False on its subclass, and then must report None rather than something else.
+A driver that doesn't refuse a key that is also a folder of other keys (an object
+store, which ADR-0009 allows) sets ``refuses_key_prefix_conflicts`` to False.
 """
 
 from __future__ import annotations
@@ -83,6 +85,9 @@ class StorageDriverContract:
     reports_content_hash: ClassVar[bool] = True
     #: Set to False only if the backend can't report modification times.
     reports_modified_at: ClassVar[bool] = True
+    #: Set to False only if the backend may hold both ``a`` and ``a/b`` (an object
+    #: store): refusing such a pair is a MAY, and a MUST only for filesystems.
+    refuses_key_prefix_conflicts: ClassVar[bool] = True
     #: How far a backend's clock may be from the test machine's.
     clock_skew: ClassVar[timedelta] = timedelta(minutes=5)
 
@@ -130,7 +135,8 @@ class StorageDriverContract:
 
     async def test_conforms_to_protocol(self, driver: StorageDriver) -> None:
         assert isinstance(driver, StorageDriver)  # only checks that the names exist...
-        for name in ("health", "aclose", "put", "get", "stat", "move", "delete", "presign_get"):
+        names = ("health", "aclose", "put", "get", "stat", "move", "delete", "presign_get")
+        for name in (*names, "trash", "restore", "purge"):
             assert inspect.iscoroutinefunction(getattr(driver, name)), f"{name} must be async"
         listing = driver.iter_objects("")
         assert hasattr(listing, "__aiter__"), "iter_objects() must return an async iterator"
@@ -138,6 +144,7 @@ class StorageDriverContract:
         if aclose is not None:
             await aclose()
         assert not inspect.iscoroutinefunction(driver.local_path), "local_path must be sync"
+        assert not hasattr(driver, "open_range"), "open_range is reserved for Phase 2 (ADR-0009)"
 
     @pytest.mark.parametrize("key", BAD_KEYS)
     async def test_invalid_keys_are_refused(
@@ -278,6 +285,8 @@ class StorageDriverContract:
     async def test_key_and_prefix_conflict(
         self, driver: StorageDriver, payload: Path, tmp_path: Path
     ):
+        if not self.refuses_key_prefix_conflicts:
+            pytest.skip("the driver may hold a key that is also a folder (ADR-0009)")
         await driver.put("a/b", payload, ObjectMeta())
         with pytest.raises(PluginError) as info:
             await driver.put("a", payload, ObjectMeta())
@@ -312,3 +321,124 @@ class StorageDriverContract:
         assert [o.key async for o in driver.iter_objects("A/..")] == ["A/..x"]
         assert [o.key async for o in driver.iter_objects("A/CON")] == ["A/CONCERT.m4a"]
         assert [o.key async for o in driver.iter_objects("A/x ")] == ["A/x y"]
+
+    async def test_put_leaves_src(self, driver: StorageDriver, payload: Path):
+        before = payload.read_bytes()
+        await driver.put("kept", payload, ObjectMeta())
+        assert payload.read_bytes() == before, "put() moved or changed its src"
+
+    async def test_put_checks_a_given_content_hash(
+        self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
+    ):
+        right = sha256(payload.read_bytes())
+        stored = await driver.put("checked", payload, ObjectMeta(content_hash=right))
+        assert stored.size == payload.stat().st_size
+        wrong = sha256(b"something else")
+        with pytest.raises(PluginError) as info:
+            await driver.put("refused", payload, ObjectMeta(content_hash=wrong))
+        assert info.value.code == "storage.hash_mismatch"
+        assert await driver.stat("refused") is None
+        with pytest.raises(PluginError) as info:  # an overwrite is refused the same way
+            await driver.put("checked", other, ObjectMeta(content_hash=wrong))
+        assert info.value.code == "storage.hash_mismatch"
+        assert await self.read(driver, "checked", tmp_path) == payload.read_bytes()
+
+    async def test_get_is_atomic_at_dest(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        folder = tmp_path / "dest"
+        folder.mkdir()
+        dest = folder / "out.bin"
+        dest.write_bytes(b"earlier")
+        with pytest.raises(PluginError):
+            await driver.get("does/not/exist", dest)
+        assert dest.read_bytes() == b"earlier", "a failed get() touched dest"
+        await driver.put("whole", payload, ObjectMeta())
+        await driver.get("whole", dest)
+        assert dest.read_bytes() == payload.read_bytes()
+        assert [p.name for p in folder.iterdir()] == ["out.bin"], "get() left a temporary file"
+
+    async def test_trash_and_restore(self, driver: StorageDriver, payload: Path, tmp_path: Path):
+        await driver.put("A/Set.m4a", payload, ObjectMeta())
+        trash_id = await driver.trash("A/Set.m4a")
+        assert isinstance(trash_id, str) and trash_id
+        assert await driver.stat("A/Set.m4a") is None
+        assert [o.key async for o in driver.iter_objects("")] == []
+        with pytest.raises(PluginError) as info:
+            await driver.get("A/Set.m4a", tmp_path / "out")
+        assert info.value.code == "storage.not_found"
+        restored = await driver.restore(trash_id, "A/Set.m4a")
+        assert restored.key == "A/Set.m4a" and restored.size == payload.stat().st_size
+        assert await self.read(driver, "A/Set.m4a", tmp_path) == payload.read_bytes()
+        with pytest.raises(PluginError) as info:  # a trash id is spent once restored
+            await driver.restore(trash_id, "B/Set.m4a")
+        assert info.value.code == "storage.not_found"
+
+    async def test_restore_to_another_key(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        await driver.put("old", payload, ObjectMeta())
+        trash_id = await driver.trash("old")
+        await driver.restore(trash_id, "new/place")
+        assert await driver.stat("old") is None
+        assert await self.read(driver, "new/place", tmp_path) == payload.read_bytes()
+
+    async def test_the_same_key_can_be_trashed_twice(
+        self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
+    ):
+        await driver.put("k", payload, ObjectMeta())
+        first = await driver.trash("k")
+        await driver.put("k", other, ObjectMeta())
+        second = await driver.trash("k")
+        assert first != second
+        await driver.restore(first, "k")
+        await driver.restore(second, "k2")
+        assert await self.read(driver, "k", tmp_path) == payload.read_bytes()
+        assert await self.read(driver, "k2", tmp_path) == other.read_bytes()
+
+    async def test_restore_refuses_to_clobber(
+        self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
+    ):
+        await driver.put("x", payload, ObjectMeta())
+        trash_id = await driver.trash("x")
+        await driver.put("x", other, ObjectMeta())
+        with pytest.raises(PluginError) as info:
+            await driver.restore(trash_id, "x")
+        assert info.value.code == "storage.exists"
+        assert await self.read(driver, "x", tmp_path) == other.read_bytes()
+        await driver.restore(trash_id, "y")  # still in the trash
+        assert await self.read(driver, "y", tmp_path) == payload.read_bytes()
+
+    async def test_trash_missing_is_not_found(self, driver: StorageDriver):
+        with pytest.raises(PluginError) as info:
+            await driver.trash("does/not/exist")
+        assert info.value.code == "storage.not_found"
+
+    async def test_restore_unknown_trash_id_is_not_found(self, driver: StorageDriver):
+        with pytest.raises(PluginError) as info:
+            await driver.restore("no-such-trash-id", "k")
+        assert info.value.code == "storage.not_found"
+        assert await driver.stat("k") is None
+
+    async def test_purge(self, driver: StorageDriver, payload: Path):
+        await driver.put("p", payload, ObjectMeta())
+        trash_id = await driver.trash("p")
+        await driver.purge(trash_id)
+        await driver.purge(trash_id)  # idempotent, like delete
+        await driver.purge("no-such-trash-id")
+        with pytest.raises(PluginError) as info:
+            await driver.restore(trash_id, "p")
+        assert info.value.code == "storage.not_found"
+
+    @pytest.mark.parametrize("key", BAD_KEYS[:6])
+    async def test_trash_and_restore_check_keys(
+        self, driver: StorageDriver, payload: Path, key: str
+    ):
+        with pytest.raises(PluginError) as info:
+            await driver.trash(key)
+        assert info.value.code == "storage.invalid_key"
+        await driver.put("t", payload, ObjectMeta())
+        trash_id = await driver.trash("t")
+        with pytest.raises(PluginError) as info:
+            await driver.restore(trash_id, key)
+        assert info.value.code == "storage.invalid_key"

@@ -1,21 +1,46 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Data models exchanged between plugins and the core (SDK 0.x, unstable)."""
+"""Data models exchanged between plugins and the core (SDK 0.x, unstable).
+
+Conventions every model follows:
+
+- **Stored values are open strings** (ADR-0007). A field such as
+  :attr:`SourceRef.kind` or :attr:`SetlistEntry.kind` is a ``str``, and its known
+  values are the members of a :class:`~enum.StrEnum` (:class:`SourceKind`,
+  :class:`EntryKind`). Write the constants. Read any value: one this version does
+  not know (``value not in EntryKind``) came from a newer Boardtape or plugin, and
+  is kept as it is and treated as "other", so a release that adds a value can be
+  rolled back. Every such value matches :data:`STORED_VALUE_PATTERN`.
+- **Durations and offsets are int milliseconds** with an ``_ms`` suffix; calendar
+  dates are :class:`datetime.date` and instants timezone-aware datetimes (ADR-0008).
+- **Absent is None, never ""** (ADR-0008). An optional text field given ``""``
+  holds ``None``.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import unicodedata
-from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Self
 from urllib.parse import urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
-from .timecode import MAX_TIMESTAMP_SECONDS
+from .errors import PluginError
+from .keys import check_key
 
 
 class _Model(BaseModel):
@@ -23,7 +48,10 @@ class _Model(BaseModel):
     # can, and models holding a dict or Any aren't hashable); forbid: typos in a
     # plugin's output fail loudly; no NaN/inf: every float here is a real quantity.
     # Every datetime is timezone-aware, so comparing two never raises.
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    # validate_default: a StrEnum default is stored as the plain string it is.
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", allow_inf_nan=False, validate_default=True
+    )
 
 
 def load_stored[M: BaseModel](model: type[M], data: object) -> M:
@@ -33,33 +61,88 @@ def load_stored[M: BaseModel](model: type[M], data: object) -> M:
     written by a newer Boardtape may carry fields this version doesn't know
     (after a rollback, say); those are ignored here instead of failing the load.
 
-    Only *fields* are tolerated: a value this version doesn't know (a new
-    ``EntryKind`` member, a new ``SourceRef.kind``) still fails. A release that
-    adds one must say that downgrading past it needs a database restore.
+    Unknown *values* need no such help: stored values are open strings (see the
+    module docstring), so a value this version doesn't know loads as it is.
     """
     if isinstance(data, str | bytes | bytearray):
         return model.model_validate_json(data, extra="ignore")
     return model.model_validate(data, extra="ignore")
 
 
+#: What every stored value looks like, known or not: a lowercase ASCII letter,
+#: then up to 63 lowercase letters, digits, ``_`` and ``.``.
+STORED_VALUE_PATTERN = r"^[a-z][a-z0-9_.]{0,63}$"
+
+#: An open string with a known set of constants (ADR-0007).
+type StoredValue = Annotated[str, StringConstraints(pattern=STORED_VALUE_PATTERN)]
+
+
+def _absent_if_empty(value: object) -> object:
+    return None if value == "" else value
+
+
+#: Optional text: ``""`` is held as ``None`` (ADR-0008).
+type OptionalText = Annotated[str | None, BeforeValidator(_absent_if_empty)]
+
+#: The longest offset or duration any model accepts, in milliseconds: 1000 hours.
+#: No recording is that long, and the bound keeps a plugin from handing the core
+#: an unbounded integer.
+MAX_DURATION_MS = 1000 * 3600 * 1000
+#: The latest start an :class:`EntryTime` accepts: :data:`MAX_DURATION_MS`.
+MAX_START_MS = MAX_DURATION_MS
+
+type Milliseconds = Annotated[int, Field(ge=0, le=MAX_DURATION_MS)]
+
+
 # --------------------------------------------------------------------------- plugins
 
 
+class HealthStatus(StrEnum):
+    """Known values of :attr:`PluginHealth.status`."""
+
+    OK = "ok"
+    WARN = "warn"
+    FAIL = "fail"
+
+
 class PluginHealth(_Model):
-    status: Literal["ok", "warn", "fail"]
-    message: str = ""
-    hint: str | None = None
+    status: StoredValue
+    message: OptionalText = None
+    hint: OptionalText = None
 
 
 class RateLimitPolicy(_Model):
-    """Per-plugin-instance request budget, enforced by the core, not the plugin."""
+    """A plugin instance's request budget, enforced by the core, not the plugin.
+
+    A *request* is one call to the remote service: one HTTP request, or one run
+    of a tool such as yt-dlp, however many requests that tool makes itself.
+    """
 
     requests_per_minute: float = Field(default=30, gt=0)
-    min_interval: timedelta = Field(default=timedelta(seconds=1), ge=timedelta(0))
+    min_interval_ms: Milliseconds = 1000
     max_concurrent_downloads: int = Field(default=1, ge=1)
 
 
 # --------------------------------------------------------------------------- sources
+
+
+class SourceKind(StrEnum):
+    """Known values of :attr:`SourceRef.kind`."""
+
+    ITEM = "item"
+    PLAYLIST = "playlist"
+    CHANNEL = "channel"
+    FEED = "feed"
+
+
+class LiveStatus(StrEnum):
+    """Known values of :attr:`SourceItem.live_status`."""
+
+    NONE = "none"
+    LIVE = "live"
+    UPCOMING = "upcoming"
+    POST_LIVE = "post_live"
+    UNKNOWN = "unknown"
 
 
 class SourceRef(_Model):
@@ -71,7 +154,7 @@ class SourceRef(_Model):
     """
 
     source: str = Field(description="plugin id, e.g. 'youtube'")
-    kind: Literal["item", "playlist", "channel", "feed"] = "item"
+    kind: StoredValue = SourceKind.ITEM
     id: str
     url: str | None = None
 
@@ -90,20 +173,29 @@ class SourceRef(_Model):
 
 
 class SourceItem(_Model):
+    """One item a source found, as ``discover`` yields it.
+
+    ``cursor`` is an opaque marker the plugin may set: passed back to
+    ``discover`` as its ``cursor``, it asks for the items newer than this one.
+    ``provider_data`` is the plugin's own: the core stores it and never reads it.
+    """
+
     ref: SourceRef
-    title: str = ""
+    title: OptionalText = None
     published_at: AwareDatetime | None = None
-    live_status: Literal["none", "live", "upcoming", "post_live", "unknown"] = "unknown"
+    live_status: StoredValue = LiveStatus.UNKNOWN
+    cursor: str | None = None
+    provider_data: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class SourceChapter(_Model):
-    start: float = Field(ge=0)
-    end: float | None = Field(default=None, ge=0)
+    start_ms: Milliseconds
+    end_ms: Milliseconds | None = None
     title: str
 
     @model_validator(mode="after")
     def _ordered(self) -> Self:
-        if self.end is not None and self.end < self.start:
+        if self.end_ms is not None and self.end_ms < self.start_ms:
             raise ValueError("chapter end is before its start")
         return self
 
@@ -135,33 +227,46 @@ class Thumbnail(_Model):
 
 
 class SourceMetadata(_Model):
-    """Metadata a source reports for one item (before any setlist is known)."""
+    """Metadata a source reports for one item (before any setlist is known).
+
+    ``provider_data`` is the plugin's own: the core stores it and never reads it.
+    """
 
     id: str
-    title: str = ""
-    uploader: str | None = None
-    channel: str | None = None
-    upload_date: str | None = Field(default=None, description="YYYYMMDD, as yt-dlp reports it")
-    description: str | None = None
-    duration: float | None = Field(default=None, ge=0)
-    webpage_url: str | None = None
+    title: OptionalText = None
+    uploader: OptionalText = None
+    channel: OptionalText = None
+    #: The day the source published the item.
+    upload_date: dt.date | None = None
+    description: OptionalText = None
+    duration_ms: Milliseconds | None = None
+    webpage_url: OptionalText = None
     chapters: tuple[SourceChapter, ...] = ()
     thumbnails: tuple[Thumbnail, ...] = ()
+    provider_data: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class DownloadedMedia(_Model):
+    """What ``download`` produced, inside the job's ``workdir``.
+
+    ``metadata`` is what the download already learned about the item, so the core
+    needn't ask the source again (ADR-0012); None if the download learned nothing.
+    """
+
     path: Path
-    format_id: str | None = None
-    codec: str | None = None
+    format_id: OptionalText = None
+    codec: OptionalText = None
     bitrate_kbps: float | None = Field(default=None, ge=0)
     thumbnail_path: Path | None = None
-    info_path: Path | None = None
+    metadata: SourceMetadata | None = None
 
 
 # --------------------------------------------------------------------------- setlists
 
 
 class EntryKind(StrEnum):
+    """Known values of :attr:`SetlistEntry.kind`."""
+
     TRACK = "track"
     ID = "id"
     MASHUP = "mashup"
@@ -170,12 +275,12 @@ class EntryKind(StrEnum):
 
 
 class TrackRef(_Model):
-    artist: str = Field(default="", description="credited artists as displayed")
-    title: str = ""
-    version: str | None = None
-    label: str | None = None
-    isrc: str | None = None
-    mbid: str | None = None
+    artist: OptionalText = Field(default=None, description="credited artists as displayed")
+    title: OptionalText = None
+    version: OptionalText = None
+    label: OptionalText = None
+    isrc: OptionalText = None
+    mbid: OptionalText = None
 
     @property
     def display(self) -> str:
@@ -188,24 +293,20 @@ class SetlistEntry(_Model):
     """One setlist row. Concurrent rows (``w/``) point at their head via parent_position."""
 
     position: int = Field(ge=0)
-    number: str | None = None
-    kind: EntryKind = EntryKind.TRACK
+    number: OptionalText = None
+    kind: StoredValue = EntryKind.TRACK
     parent_position: int | None = Field(default=None, ge=0)
     track: TrackRef = TrackRef()
 
 
 class TimingSource(StrEnum):
+    """Known values of :attr:`EntryTime.source`."""
+
     PROVIDER = "provider"
     PARSED = "parsed"
     EMBEDDED = "embedded"
     MANUAL = "manual"
     ESTIMATED = "estimated"
-
-
-#: The latest start an :class:`EntryTime` accepts, in milliseconds: the same
-#: 1000 hours as :data:`~boardtape_sdk.timecode.MAX_TIMESTAMP_SECONDS`, so every
-#: parsed timestamp fits and no plugin can hand the planner an unbounded integer.
-MAX_START_MS = MAX_TIMESTAMP_SECONDS * 1000
 
 
 class EntryTime(_Model):
@@ -217,9 +318,9 @@ class EntryTime(_Model):
     """
 
     position: int = Field(ge=0)
-    start_ms: int | None = Field(ge=0, le=MAX_START_MS)
-    raw: str | None = None
-    source: TimingSource = TimingSource.PROVIDER
+    start_ms: Milliseconds | None
+    raw: OptionalText = None
+    source: StoredValue = TimingSource.PROVIDER
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
@@ -234,10 +335,10 @@ class SetlistCandidate(_Model):
     """
 
     provider: str
-    provider_ref: str | None = None
-    title: str = ""
-    performer: str = ""
-    source_url: str = ""
+    provider_ref: OptionalText = None
+    title: OptionalText = None
+    performer: OptionalText = None
+    source_url: OptionalText = None
     recording: SourceRef | None = None
     #: When the setlist was captured (timezone-aware).
     extracted_at: AwareDatetime | None = None
@@ -279,50 +380,76 @@ class SetlistCandidate(_Model):
 class ImportPayload(_Model):
     """What a user handed in: a file, a pasted document or a URL.
 
-    ``content`` is base64 in JSON, so binary uploads survive the job queue and the API.
+    ``content`` is base64 in JSON, so binary uploads survive the job queue and the
+    API. ``metadata`` is the source's metadata for the recording the import is
+    for, when the core has it: an importer that reads a recording's own chapters
+    or description (YouTube's, say) takes them from here, with no request of its own.
     """
 
     model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
 
-    filename: str | None = None
-    media_type: str | None = None
+    filename: OptionalText = None
+    media_type: OptionalText = None
     content: bytes | None = None
     data: Any = None
-    url: str | None = None
+    url: OptionalText = None
+    metadata: SourceMetadata | None = None
 
 
 class PerformanceQuery(_Model):
-    artist: str | None = None
-    title: str | None = None
-    event: str | None = None
+    artist: OptionalText = None
+    title: OptionalText = None
+    event: OptionalText = None
     #: The day of the performance (an ISO ``YYYY-MM-DD`` string in JSON).
     date: dt.date | None = None
 
 
 # --------------------------------------------------------------------------- storage
 
+#: What :attr:`ObjectMeta.content_hash` and :attr:`StoredObject.content_hash` look like.
+CONTENT_HASH_PATTERN = r"^sha256:[0-9a-f]{64}$"
+
 
 class ObjectMeta(_Model):
-    content_type: str | None = None
-    content_hash: str | None = None
+    """What the core tells a driver about an object it puts.
+
+    A ``content_hash`` given here is the SHA-256 the source file must have: the
+    driver checks it and refuses the write if it differs (ADR-0009).
+    """
+
+    content_type: OptionalText = None
+    content_hash: Annotated[str, StringConstraints(pattern=CONTENT_HASH_PATTERN)] | None = None
 
 
 class StoredObject(_Model):
     key: str
     size: int = Field(ge=0)
-    content_hash: str | None = None
+    content_hash: OptionalText = None
     modified_at: AwareDatetime | None = None
 
 
 # --------------------------------------------------------------------------- delivery
 
 
+class Rendition(StrEnum):
+    """Known values of :attr:`DeliveryConventions.renditions`."""
+
+    EMBEDDED_CHAPTERS = "embedded_chapters"
+    CUE_SIDECAR = "cue_sidecar"
+    SPLIT_TRACKS = "split_tracks"
+
+
+class TagSchema(StrEnum):
+    """Known values of :attr:`DeliveryConventions.tag_schema`."""
+
+    MP4 = "mp4"
+    ID3 = "id3"
+    VORBIS = "vorbis"
+
+
 class DeliveryConventions(_Model):
-    renditions: tuple[Literal["embedded_chapters", "cue_sidecar", "split_tracks"], ...] = (
-        "embedded_chapters",
-        "cue_sidecar",
-    )
-    tag_schema: Literal["mp4", "id3", "vorbis"] = "mp4"
+    renditions: tuple[StoredValue, ...] = (Rendition.EMBEDDED_CHAPTERS, Rendition.CUE_SIDECAR)
+    tag_schema: StoredValue = TagSchema.MP4
     #: A bare file name next to the audio (no directories).
     cover_sidecar: str | None = "cover.jpg"
 
@@ -339,16 +466,51 @@ class DeliveryConventions(_Model):
         return value
 
 
+class PublishedEvent(StrEnum):
+    """Known values of :attr:`PublishedChange.event`."""
+
+    CREATED = "publication.created"
+    UPDATED = "publication.updated"
+    MOVED = "publication.moved"
+    DELETED = "publication.deleted"
+
+
+def _storage_keys(value: dict[str, str]) -> dict[str, str]:
+    for key in value.values():
+        try:
+            check_key(key)
+        except PluginError as exc:
+            raise ValueError(exc.message) from None
+    return value
+
+
 class PublishedChange(_Model):
-    event: Literal[
-        "publication.created", "publication.updated", "publication.moved", "publication.deleted"
-    ]
+    """A change to one publication that a player is told about.
+
+    ``paths`` and ``previous_paths`` map each published file's role (such as
+    ``audio``, ``cue`` or ``cover``) to its *storage key* in the storage instance
+    ``storage_id``, never to a host path: a player maps keys to its own paths
+    (ADR-0012).
+    """
+
+    event: StoredValue
     publication_id: str
+    storage_id: str
     paths: dict[str, str] = Field(default_factory=dict)
     previous_paths: dict[str, str] = Field(default_factory=dict)
 
+    _check_paths = field_validator("paths", "previous_paths")(_storage_keys)
+
 
 class NotifyResult(_Model):
+    """What a player reports for one ``notify`` call.
+
+    When ``delivered`` is False, ``retryable`` says whether trying again may
+    succeed, and ``retry_after_ms`` how long to wait first, when the player
+    knows (from a 429's ``Retry-After``, say).
+    """
+
     delivered: bool
-    detail: str = ""
-    retry_after: timedelta | None = None
+    detail: OptionalText = None
+    retryable: bool = False
+    retry_after_ms: Milliseconds | None = None

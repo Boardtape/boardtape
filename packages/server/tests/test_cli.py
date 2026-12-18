@@ -1149,8 +1149,8 @@ def test_force_quit_still_runs_the_app_shutdown():
 # ---------------------------------------------------------------- create-admin, reset-password
 
 #: Synthetic passwords: long enough for AUTH-2, and easy to search output for.
-PASSWORD = "synthetic-password-0123"
-NEW_PASSWORD = "synthetic-password-4567"
+ADMIN_PASSWORD = "synthetic-password-0123"
+NEW_ADMIN_PASSWORD = "synthetic-password-4567"
 COMMANDS = ("serve", "migrate", "version", "create-admin", "reset-password")
 
 
@@ -1218,8 +1218,8 @@ def migrated(db: Path, not_set_up: None) -> Path:
 
 @pytest.fixture
 def admin(migrated: Path) -> Path:
-    """``migrated``, with the administrator ``ada`` (password ``PASSWORD``)."""
-    result = _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    """``migrated``, with the administrator ``ada`` (password ``ADMIN_PASSWORD``)."""
+    result = _invoke("create-admin", "ada", "--password-stdin", input=f"{ADMIN_PASSWORD}\n")
     assert result.exit_code == 0, result.output
     return migrated
 
@@ -1246,54 +1246,56 @@ def test_command_help_reads_no_settings(
 @pytest.mark.parametrize("command", ["create-admin", "reset-password"])
 def test_password_is_never_an_argument(command: str, migrated: Path):
     """CLI-4: there is no option that takes the password itself."""
-    result = run(command, "ada", "--password", PASSWORD)
+    result = run(command, "ada", "--password", ADMIN_PASSWORD)
     assert result.exit_code == 2
-    assert PASSWORD not in result.output
+    assert ADMIN_PASSWORD not in result.output
     assert _users(migrated) == []
 
 
 def test_create_admin_with_a_prompt(migrated: Path):
-    result = _invoke("create-admin", "  ada  ", input=f"{PASSWORD}\n{PASSWORD}\n")
+    result = _invoke("create-admin", "  ada  ", input=f"{ADMIN_PASSWORD}\n{ADMIN_PASSWORD}\n")
     assert result.exit_code == 0, result.output
     assert "New password" in result.output and "Repeat for confirmation" in result.output
-    assert PASSWORD not in result.output  # the prompt hides it
+    assert ADMIN_PASSWORD not in result.output  # the prompt hides it
     assert "Created the administrator 'ada'" in result.output
     [(username, role, password_hash)] = _users(migrated)
     assert (username, role) == ("ada", "admin")  # stripped, as the wizard does
-    assert password_hash is not None and PASSWORD not in password_hash
-    assert _verifies(PASSWORD, password_hash)
+    assert password_hash is not None and ADMIN_PASSWORD not in password_hash
+    assert _verifies(ADMIN_PASSWORD, password_hash)
 
 
 def test_create_admin_prompt_asks_again_when_the_two_differ(migrated: Path):
-    typed = f"{PASSWORD}\n{NEW_PASSWORD}\n{PASSWORD}\n{PASSWORD}\n"
+    typed = f"{ADMIN_PASSWORD}\n{NEW_ADMIN_PASSWORD}\n{ADMIN_PASSWORD}\n{ADMIN_PASSWORD}\n"
     result = _invoke("create-admin", "ada", input=typed)
     assert result.exit_code == 0, result.output
     assert "do not match" in result.output
     [(_, _, password_hash)] = _users(migrated)
-    assert _verifies(PASSWORD, password_hash)
+    assert _verifies(ADMIN_PASSWORD, password_hash)
 
 
 def test_create_admin_with_password_stdin(migrated: Path):
-    result = _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\r\nignored\n")
+    result = _invoke(
+        "create-admin", "ada", "--password-stdin", input=f"{ADMIN_PASSWORD}\r\nignored\n"
+    )
     assert result.exit_code == 0, result.output
-    assert "password" not in result.output.lower().split("created")[0]  # no prompt
-    assert PASSWORD not in result.output
+    assert result.output.startswith("Created the administrator")  # no prompt
+    assert ADMIN_PASSWORD not in result.output
     [(username, role, password_hash)] = _users(migrated)
     assert (username, role) == ("ada", "admin")
-    assert _verifies(PASSWORD, password_hash)  # only the line ending was removed
+    assert _verifies(ADMIN_PASSWORD, password_hash)  # only the line ending was removed
 
 
 def test_create_admin_closes_setup(migrated: Path):
     from boardtape.auth.setup import admin_exists_at
 
     assert not admin_exists_at(get_settings())
-    _invoke("create-admin", "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    _invoke("create-admin", "ada", "--password-stdin", input=f"{ADMIN_PASSWORD}\n")
     assert admin_exists_at(get_settings())
 
 
 def test_create_admin_refuses_a_second_administrator(admin: Path):
     """CLI-4: exit 1, before asking for a password, when an administrator exists."""
-    result = _invoke("create-admin", "grace", input=f"{PASSWORD}\n{PASSWORD}\n")
+    result = _invoke("create-admin", "grace", input=f"{ADMIN_PASSWORD}\n{ADMIN_PASSWORD}\n")
     assert result.exit_code == 1
     lines = result.output.strip().splitlines()
     assert len(lines) == 1, result.output
@@ -1333,7 +1335,7 @@ def test_create_admin_with_empty_stdin_is_one_line(migrated: Path):
 @pytest.mark.parametrize("command", ["create-admin", "reset-password"])
 @pytest.mark.parametrize("username", ["", "   ", "x" * 256])
 def test_admin_commands_refuse_a_bad_username(command: str, username: str, migrated: Path):
-    result = _invoke(command, username, "--password-stdin", input=f"{PASSWORD}\n")
+    result = _invoke(command, username, "--password-stdin", input=f"{ADMIN_PASSWORD}\n")
     assert result.exit_code == 2
     assert "USERNAME" in result.output
     assert _users(migrated) == []
@@ -1343,7 +1345,7 @@ def test_admin_commands_refuse_a_bad_username(command: str, username: str, migra
 def test_admin_commands_refuse_a_database_behind_head(command: str, db: Path, not_set_up: None):
     """They never migrate: that is ``serve``'s and ``migrate``'s job."""
     del not_set_up
-    result = _invoke(command, "ada", "--password-stdin", input=f"{PASSWORD}\n")
+    result = _invoke(command, "ada", "--password-stdin", input=f"{ADMIN_PASSWORD}\n")
     assert result.exit_code == 1
     lines = result.output.strip().splitlines()
     assert len(lines) == 1, result.output
@@ -1354,25 +1356,25 @@ def test_admin_commands_refuse_a_database_behind_head(command: str, db: Path, no
 
 def test_reset_password_with_a_prompt(admin: Path):
     _add_sessions("ada", 2)
-    result = _invoke("reset-password", "ada", input=f"{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+    result = _invoke("reset-password", "ada", input=f"{NEW_ADMIN_PASSWORD}\n{NEW_ADMIN_PASSWORD}\n")
     assert result.exit_code == 0, result.output
-    assert NEW_PASSWORD not in result.output
+    assert NEW_ADMIN_PASSWORD not in result.output
     assert "Set a new password for 'ada' and ended 2 sessions." in result.output
     [(_, role, password_hash)] = _users(admin)
     assert role == "admin"
-    assert _verifies(NEW_PASSWORD, password_hash)
-    assert not _verifies(PASSWORD, password_hash)
+    assert _verifies(NEW_ADMIN_PASSWORD, password_hash)
+    assert not _verifies(ADMIN_PASSWORD, password_hash)
     assert _sessions(admin) == 0  # CLI-5: every session ends
 
 
 def test_reset_password_with_password_stdin(admin: Path):
     _add_sessions("ada", 1)
-    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_PASSWORD}\n")
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_ADMIN_PASSWORD}\n")
     assert result.exit_code == 0, result.output
-    assert NEW_PASSWORD not in result.output
+    assert NEW_ADMIN_PASSWORD not in result.output
     assert "ended 1 session." in result.output
     [(_, _, password_hash)] = _users(admin)
-    assert _verifies(NEW_PASSWORD, password_hash)
+    assert _verifies(NEW_ADMIN_PASSWORD, password_hash)
     assert _sessions(admin) == 0
 
 
@@ -1387,18 +1389,20 @@ def test_reset_password_ends_only_that_users_sessions(admin: Path):
         conn.commit()
     _add_sessions("ada", 1)
     _add_sessions("grace", 1)
-    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_PASSWORD}\n")
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_ADMIN_PASSWORD}\n")
     assert result.exit_code == 0, result.output
     assert _sessions(admin) == 1
 
 
 def test_reset_password_for_an_unknown_user_exits_1(admin: Path):
     """CLI-5: before asking for the password."""
-    result = _invoke("reset-password", "grace", input=f"{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+    result = _invoke(
+        "reset-password", "grace", input=f"{NEW_ADMIN_PASSWORD}\n{NEW_ADMIN_PASSWORD}\n"
+    )
     assert result.exit_code == 1
     assert result.output.strip() == "error: no user named 'grace'"
     [(_, _, password_hash)] = _users(admin)
-    assert _verifies(PASSWORD, password_hash)
+    assert _verifies(ADMIN_PASSWORD, password_hash)
 
 
 @pytest.mark.parametrize("stdin", [True, False])
@@ -1411,5 +1415,5 @@ def test_reset_password_refuses_a_password_that_breaks_the_rule(admin: Path, std
     assert error.startswith("error: The password is shorter than 12 characters.")
     assert "Use at least 12 characters" in error
     [(_, _, password_hash)] = _users(admin)
-    assert _verifies(PASSWORD, password_hash)  # unchanged
+    assert _verifies(ADMIN_PASSWORD, password_hash)  # unchanged
     assert _sessions(admin) == 1  # and nobody signed out

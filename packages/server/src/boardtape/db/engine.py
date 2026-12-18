@@ -38,6 +38,13 @@ PostgreSQL connections through psycopg get libpq's ``connect_timeout=10`` and TC
 keepalives (idle 30 s, then every 10 s, dead after 3 misses) unless the URL's
 query (or ``PGCONNECT_TIMEOUT``, or a ``service``) sets them: without them a
 paused or partitioned server hangs ``migrate`` and the app forever.
+
+Every engine is made with ``hide_parameters=True`` (PRD-0001 SEC-7): a statement's
+parameters can hold a secret, such as a password typed into the username field of
+the sign-in form, so they appear in no ``database.echo`` log line and in no
+``StatementError`` or ``DBAPIError`` message. The statement text is still shown.
+Every engine the server makes comes from ``create_engine()`` here; a test checks
+that nothing else calls SQLAlchemy's engine factories.
 """
 
 from __future__ import annotations
@@ -198,8 +205,12 @@ def create_engine(url: str, *, foreign_keys: bool = True, **kwargs: Any) -> Asyn
 
     ``foreign_keys=False`` is only for migrations (see the module docstring).
     It has no effect on other databases. PostgreSQL (psycopg) connections get
-    ``POSTGRES_CONNECT_DEFAULTS`` where nothing else sets them.
+    ``POSTGRES_CONNECT_DEFAULTS`` where nothing else sets them. Query parameters
+    are always hidden from logs and errors (SEC-7); ``hide_parameters=False`` is
+    refused.
     """
+    if not kwargs.setdefault("hide_parameters", True):
+        raise ValueError("hide_parameters=False would put query parameters in logs (SEC-7)")
     connect_args = dict(kwargs.pop("connect_args", None) or {})
     if make_url(url).get_driver_name() == "aiosqlite" and "async_creator" not in kwargs:
         connect_args.setdefault("async_creator_fn", _aiosqlite_connect)

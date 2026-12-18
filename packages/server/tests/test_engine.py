@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""ADR-0002 SQLite connection policy, and the UTC column type (ADR-0017)."""
+"""ADR-0002 SQLite connection policy, the UTC column type (ADR-0017), hidden parameters (SEC-7)."""
 
+import ast
 import asyncio
+import logging
 import os
 import threading
 import time
+import traceback
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,7 +17,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
+from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, StatementError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from boardtape.db import engine as engine_module
@@ -694,3 +697,91 @@ async def test_utc_datetime_reads_back_aware_in_utc_on_postgres():
     typed, _raw = await _round_trip(PG_URL, [written, None])
     assert typed == [datetime(2026, 3, 1, 10, 30, 15, 123456, tzinfo=UTC), None]
     assert typed[0].tzinfo is UTC
+
+
+# ---- SEC-7: query parameters stay out of logs and errors ----------------------------
+
+PARAMETERS_HIDDEN = "[SQL parameters hidden due to hide_parameters=True]"
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def any_db_url(request: pytest.FixtureRequest, db_url: str) -> str:
+    if request.param == "sqlite":
+        return db_url
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+async def test_query_parameters_reach_no_log_or_error(
+    any_db_url: str, caplog: pytest.LogCaptureFixture
+):
+    """With ``database.echo`` on, a secret sent as a parameter is in no log record or error.
+
+    The secret goes through a statement that works (so it really was sent), one the
+    database refuses (a ``DBAPIError``) and one SQLAlchemy refuses before sending,
+    for a missing parameter (a plain ``StatementError``). Both errors would
+    otherwise quote the parameters they were given. A password typed into the
+    sign-in form's username field is sent exactly like this, in the lookup by
+    username (PRD-0001 SEC-7).
+    """
+    secret = f"sec7-parameter-{os.urandom(9).hex()}"
+    caplog.set_level(logging.DEBUG, logger="sqlalchemy")
+    engine = create_engine(any_db_url, echo=True)
+    errors: list[BaseException] = []
+    try:
+        async with engine.connect() as conn:
+            echoed = await conn.execute(sa.select(sa.bindparam("v", secret, type_=sa.String)))
+            assert echoed.scalar() == secret
+        async with engine.connect() as conn:
+            with pytest.raises(DBAPIError) as refused:
+                await conn.execute(
+                    text("SELECT * FROM sec7_no_such_table WHERE name = :name"), {"name": secret}
+                )
+            errors.append(refused.value)
+        async with engine.connect() as conn:
+            with pytest.raises(StatementError) as unsent:
+                await conn.execute(text("SELECT :name, :missing"), {"name": secret})
+            assert not isinstance(unsent.value, DBAPIError)
+            errors.append(unsent.value)
+    finally:
+        await engine.dispose()
+
+    for error in errors:
+        assert secret not in str(error)
+        assert secret not in "".join(traceback.format_exception(error))
+        assert PARAMETERS_HIDDEN in str(error)
+    logged = [logging.Formatter().format(r) for r in caplog.records]
+    assert [line for line in logged if secret in line] == []
+    assert any(line.endswith(PARAMETERS_HIDDEN) for line in logged), "echo logged statements"
+
+
+def test_create_engine_refuses_to_show_parameters():
+    with pytest.raises(ValueError, match="SEC-7"):
+        create_engine("sqlite+aiosqlite://", hide_parameters=False)
+
+
+#: SQLAlchemy's engine factories. Only ``boardtape.db.engine`` may call one, so
+#: every engine the server makes hides its parameters.
+_ENGINE_FACTORIES = frozenset(
+    {"create_engine", "create_async_engine", "engine_from_config", "async_engine_from_config"}
+)
+
+
+def test_engines_are_made_only_by_the_factory():
+    """No server module but ``db/engine.py`` makes an engine from SQLAlchemy directly."""
+    source = Path(engine_module.__file__).parents[1]
+    offenders: list[str] = []
+    for path in sorted(source.rglob("*.py")):
+        if path == Path(engine_module.__file__):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("sqlalchemy"):
+                names = {alias.name for alias in node.names} & _ENGINE_FACTORIES
+            elif isinstance(node, ast.Attribute) and node.attr in _ENGINE_FACTORIES:
+                module = ast.unparse(node.value).split(".")[0]
+                names = {node.attr} if module in ("sa", "sqlalchemy") else set()
+            else:
+                continue
+            offenders += [f"{path.relative_to(source)}:{node.lineno} {name}" for name in names]
+    assert offenders == []

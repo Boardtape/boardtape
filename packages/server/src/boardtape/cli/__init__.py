@@ -11,6 +11,8 @@ import platform
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
@@ -159,26 +161,81 @@ def _database_failure(where: str, exc: BaseException) -> NoReturn:
     _fail(f"database {where}: {message}" + (f" ({hint})" if hint else ""))
 
 
-def _check_database(settings: Settings, where: str) -> None:
-    """Refuse a database this version can't open or doesn't know the revision of."""
+@contextmanager
+def _migration_logs() -> Iterator[None]:
+    """Alembic's warnings, and "waiting for another migration", on stderr while migrating.
+
+    Alembic's INFO chatter is left out: the caller reports the outcome in one line.
+    """
+    from ..db import migrate as m
+
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s [%(name)s] %(message)s"))
+    alembic_log = logging.getLogger("alembic")
+    alembic_log.addHandler(handler)
+    alembic_log.setLevel(logging.WARNING)
+    # "waiting for another migration to finish (pid N)", as a plain line.
+    waiting = logging.StreamHandler(sys.stderr)
+    waiting.setFormatter(logging.Formatter("%(message)s"))
+    migrate_log = logging.getLogger(m.__name__)
+    migrate_log.addHandler(waiting)
+    migrate_log.propagate = False
+    try:
+        yield
+    finally:
+        alembic_log.removeHandler(handler)
+        migrate_log.removeHandler(waiting)
+        migrate_log.propagate = True
+
+
+def _prepare_database(settings: Settings, where: str) -> None:
+    """Bring the database to head before serving, or refuse to start (CLI-2, ADR-0017).
+
+    Refuses a database this version can't open or doesn't know the revision of.
+    A database behind head is migrated on SQLite, after a backup beside it (the
+    newest three are kept), and refused on PostgreSQL, where other replicas may
+    be running the old schema: there ``boardtape migrate`` is a deliberate step.
+    A database at ``base`` (new and empty) is migrated without a backup, as it
+    holds nothing.
+    """
+    import sqlite3
+
+    from sqlalchemy.engine import make_url
     from sqlalchemy.exc import SQLAlchemyError
 
     from ..db import migrate as m
+    from ..db.engine import sqlite_file
 
+    url = settings.database_url
     try:
         current, head = m.status(settings)
+        if current == head:
+            return
+        if make_url(url).get_backend_name() != "sqlite":
+            _fail(
+                f"the database is at revision {current}, behind {head}; run "
+                "`boardtape migrate` to bring it up to date, then start Boardtape again"
+            )
+        database = sqlite_file(url)
+        if current != "base" and database is not None:
+            try:
+                backup = m.backup_sqlite(database)
+            except (sqlite3.Error, OSError) as exc:
+                reason = _first_line(str(exc)) or type(exc).__name__
+                _fail(
+                    f"cannot back up the database before migrating it: {reason}; "
+                    "nothing was changed"
+                )
+            typer.echo(f"Backed up {database.absolute()} to {backup.absolute()}.", err=True)
+        with _migration_logs():
+            now = m.upgrade("head", settings)
+        typer.echo(f"Upgraded {where} from revision {current} to {now}.", err=True)
     except SQLAlchemyError as exc:
         _database_failure(where, exc)
     except m.MigrationError as exc:
         _fail(str(exc))
     except OSError as exc:
         _database_failure(where, exc)
-    if current != head:
-        typer.echo(
-            f"warning: the database is at revision {current}, behind {head}; "
-            "run `boardtape migrate` to bring it up to date",
-            err=True,
-        )
 
 
 def _check_sqlite_dir(settings: Settings) -> None:
@@ -321,7 +378,7 @@ def serve(
     _check_writable_dir(settings.data_dir, "data directory")
     _check_writable_dir(settings.work_dir, "work directory")
     _check_sqlite_dir(settings)
-    _check_database(settings, display_url(settings.database_url))
+    _prepare_database(settings, display_url(settings.database_url))
     run_server(application, server_options(settings, host, port))
 
 
@@ -350,8 +407,8 @@ def migrate(
         str | None,
         typer.Argument(
             help="Target revision. Upgrades default to 'head'; --down needs one "
-            "explicitly (e.g. '-1' or 'base'). Relative revisions such as '-1' "
-            "need no '--'.",
+            "explicitly (e.g. '-1'), and refuses one that would drop every table. "
+            "Relative revisions such as '-1' need no '--'.",
             show_default=False,
         ),
     ] = None,
@@ -365,7 +422,7 @@ def migrate(
         raise typer.BadParameter("--check takes no REVISION and cannot be combined with --down")
     if down and revision is None:
         raise typer.BadParameter(
-            "--down needs an explicit REVISION, e.g. '-1' (one step) or 'base' (everything)",
+            "--down needs an explicit REVISION, e.g. '-1' (one step)",
             param_hint="REVISION",
         )
 
@@ -378,39 +435,35 @@ def migrate(
     settings = _load_settings()
     where = display_url(settings.database_url)
     _check_sqlite_dir(settings)
-    # Alembic's warnings go to stderr; its INFO chatter is replaced by one line below.
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(levelname)s [%(name)s] %(message)s"))
-    alembic_log = logging.getLogger("alembic")
-    alembic_log.addHandler(handler)
-    alembic_log.setLevel(logging.WARNING)
-    # "waiting for another migration to finish (pid N)", as a plain line.
-    waiting = logging.StreamHandler(sys.stderr)
-    waiting.setFormatter(logging.Formatter("%(message)s"))
-    migrate_log = logging.getLogger(m.__name__)
-    migrate_log.addHandler(waiting)
-    migrate_log.propagate = False
     try:
-        if check:
-            m.check(settings)
-            typer.echo(f"Database models match the migrations ({where}).")
-        elif down:
-            assert revision is not None
-            now = m.downgrade(revision, settings)
-            typer.echo(f"Downgraded {where} to revision {now}.")
-        else:
-            now = m.upgrade(revision or "head", settings)
-            typer.echo(f"Upgraded {where} to revision {now}.")
+        with _migration_logs():
+            _migrate(settings, where, revision, down=down, check=check)
+    except m.ResetRefusedError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from None
     except SQLAlchemyError as exc:
         _database_failure(where, exc)
     except (CommandError, m.MigrationError) as exc:
         _fail(str(exc))
     except OSError as exc:
         _database_failure(where, exc)
-    finally:
-        alembic_log.removeHandler(handler)
-        migrate_log.removeHandler(waiting)
-        migrate_log.propagate = True
+
+
+def _migrate(
+    settings: Settings, where: str, revision: str | None, *, down: bool, check: bool
+) -> None:
+    from ..db import migrate as m
+
+    if check:
+        m.check(settings)
+        typer.echo(f"Database models match the migrations ({where}).")
+    elif down:
+        assert revision is not None
+        now = m.downgrade(revision, settings)
+        typer.echo(f"Downgraded {where} to revision {now}.")
+    else:
+        now = m.upgrade(revision or "head", settings)
+        typer.echo(f"Upgraded {where} to revision {now}.")
 
 
 @app.command()

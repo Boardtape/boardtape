@@ -17,6 +17,7 @@ from starlette.types import ASGIApp
 from .. import __version__
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
+from ..plugins import load_plugins
 from . import v1
 from .docs import OPENAPI_PATH, mount_api_docs
 from .guards import (
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_engine(settings.database_url, echo=settings.database.echo)
         app.state.engine = engine
         try:
+            app.state.plugins = load_plugins(settings.data_dir)
             yield
         finally:
             await engine.dispose()
@@ -81,6 +83,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         exception_handlers={Exception: internal_error},
     )
     app.state.settings = settings
+    #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
+    app.state.plugins = []
     server = settings.server
 
     # Middleware, outermost first (add_middleware() puts each new layer outside

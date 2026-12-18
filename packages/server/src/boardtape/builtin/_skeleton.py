@@ -4,9 +4,13 @@
 """Shared bits for first-party plugins.
 
 :class:`BuiltinPlugin` implements the SDK lifecycle (``cls(config, context)``,
-``health``, ``aclose``). :class:`Phase1Plugin` marks plugins that are declared
-now, so their entry points resolve and pass the registry's checks, and whose
-behaviour lands in Phase 1: their methods raise ``NotImplementedError``.
+``health``, ``aclose``). :class:`Phase1Plugin` marks plugins whose behaviour
+lands in Phase 1: their methods raise ``NotImplementedError``.
+
+A ``Phase1Plugin`` is never registered as an entry point, so the plugin list
+never shows a plugin that does nothing (CFG-4). A first-party plugin gets its
+entry point in ``packages/server/pyproject.toml`` in the work package that makes
+it work, and stops subclassing ``Phase1Plugin`` there; a test fails otherwise.
 """
 
 from __future__ import annotations
@@ -44,7 +48,7 @@ class BuiltinPlugin:
 
 
 class Phase1Plugin(BuiltinPlugin):
-    """Registered so entry points resolve; the behaviour lands in Phase 1."""
+    """Not registered: the behaviour lands in Phase 1."""
 
     async def health(self) -> PluginHealth:
         return PluginHealth(

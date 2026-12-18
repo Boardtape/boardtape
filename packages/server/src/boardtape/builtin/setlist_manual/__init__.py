@@ -3,7 +3,7 @@
 
 """Manual setlists: CUE, JSON and CSV files.
 
-Phase 1: a stub, declared now so its entry point resolves. ``accepts`` returns
+Phase 1: a stub, not registered as an entry point until it works. ``accepts`` returns
 False and ``import_`` raises ``NotImplementedError``.
 """
 

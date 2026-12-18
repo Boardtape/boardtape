@@ -28,7 +28,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 ## How it's built
 
-Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's. The plugin registry quarantines a plugin that fails to load instead of taking the server down, but the server doesn't call the registry yet: no plugin is loaded when it starts, and quarantine takes effect once the registry is wired in, in Phase 1.
+Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. Nothing shows the plugin list yet.
 
 ```mermaid
 flowchart LR
@@ -47,7 +47,7 @@ flowchart LR
     classDef planned stroke-dasharray: 6 4
 ```
 
-Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but the first-party plugins are declared without their behaviour, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but only the 1001tracklists importer works and is registered, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 
@@ -170,7 +170,7 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 - **`web.dist`** serves the web UI from a directory instead of the copy built into the package, such as `web/dist` after `pnpm --dir web build`. A relative path is relative to the working directory. The directory must hold an `index.html`; if it doesn't, Boardtape logs an error and serves its placeholder page, and the API keeps working.
 - **API docs:** the interactive docs at `/api/docs` are off by default, because the page loads Swagger UI from a CDN. Turn them on with `server.api_docs: true`; the page then loads a pinned Swagger UI (5.36.0) with Subresource Integrity checks. The OpenAPI schema at `/api/v1/openapi.json` is always served.
 - **Database:** SQLite at `<data_dir>/boardtape.db` by default. For PostgreSQL, install `boardtape[postgres]` and set `database.url` to `postgresql+psycopg://user:password@host/dbname`. Unless the URL sets its own, Boardtape connects to PostgreSQL with a 10-second connect timeout and TCP keepalives, so an unreachable or silently dropped server fails instead of hanging.
-- **Migrations:** `boardtape migrate` creates or upgrades the database (`docker compose exec boardtape boardtape migrate` in the container). It prints which database it's working on, and hides any password in the URL, the query string included. `boardtape migrate --check` reports drift between models and migrations; `boardtape migrate --down -1` steps back one revision. `serve` doesn't migrate: it warns when the database is behind, and refuses a database written by a newer Boardtape. Back up first, and see [Database](docs/database.md) for upgrades, backups and concurrent runs.
+- **Migrations:** `boardtape migrate` creates or upgrades the database (`docker compose exec boardtape boardtape migrate` in the container). It prints which database it's working on, and hides any password in the URL, the query string included. `boardtape migrate --check` reports drift between models and migrations; `boardtape migrate --down -1` steps back one revision, and `--down` refuses a target that would drop every table. On SQLite `serve` migrates at startup, after a backup beside the database (it keeps the newest three); on PostgreSQL it refuses to start until `boardtape migrate` has run. Both refuse a database written by a newer Boardtape. Back up first, and see [Database](docs/database.md) for upgrades, backups and concurrent runs.
 
 ### FFmpeg
 

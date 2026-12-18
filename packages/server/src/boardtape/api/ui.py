@@ -12,19 +12,32 @@ Caching: ``index.html`` (served for ``/`` and every client-side route) is sent
 with ``Cache-Control: no-cache`` so browsers revalidate it after an upgrade; a
 stale index would point at hashed bundles that no longer exist (blank UI).
 Files under ``/assets/`` carry a content hash in their name and are immutable.
+
+Path prefix (ADR-0023 decision 7). The UI is built with relative URLs (Vite's
+``base: './'``), and ``index.html`` is rewritten as it is served: each of the
+build's references to its own files (``./assets/...``, ``./cut-opener.js``,
+``./favicon.svg``) becomes the request's prefix plus the path, and
+``<meta name="boardtape-prefix">`` tells the UI the prefix, from which it
+builds every other URL. The prefix is empty except for a request that came
+through Home Assistant's Ingress (``.ingress``), so a standalone install serves
+``/assets/...``. Neither script nor ``<base>`` is added: the CSP is unchanged.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
+from html import escape
 from pathlib import Path, PurePath
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
-from starlette.staticfiles import StaticFiles
+from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .. import __version__
@@ -50,6 +63,37 @@ def route_path(scope: Scope) -> str:
     return path
 
 
+def url_prefix(scope: Scope) -> str:
+    """What every URL this request's answer generates starts with: ``""`` at the root.
+
+    The ASGI ``root_path``, which ``.ingress`` sets to ``X-Ingress-Path`` for an
+    Ingress request (ADR-0023 decision 5), without a trailing slash.
+    """
+    root: str = scope.get("root_path", "")
+    return root.rstrip("/")
+
+
+INDEX = "index.html"
+PREFIX_META = "boardtape-prefix"
+#: The build's references to its own files: ``src="./..."`` and ``href="./..."``.
+_OWN_FILE_REF = re.compile(r"""(\s(?:src|href)=)(["'])\./""", re.IGNORECASE)
+_HEAD_END = re.compile(r"</head\s*>", re.IGNORECASE)
+_DOCTYPE = re.compile(r"\A\s*<!doctype[^>]*>", re.IGNORECASE)
+
+
+def prefixed_index(html: str, prefix: str) -> str:
+    """The built ``index.html`` as served under ``prefix`` (see the module docs)."""
+    safe = escape(prefix, quote=True)  # decision 2 already limits its characters
+    html = _OWN_FILE_REF.sub(lambda m: f"{m[1]}{m[2]}{safe}/", html)
+    meta = f'<meta name="{PREFIX_META}" content="{safe}">'
+    end = _HEAD_END.search(html)
+    if end is not None:
+        return f"{html[: end.start()]}{meta}\n{html[end.start() :]}"
+    doctype = _DOCTYPE.match(html)
+    at = doctype.end() if doctype else 0
+    return f"{html[:at]}{meta}{html[at:]}"
+
+
 def is_api_path(path: str) -> bool:
     return path == "/api" or path.startswith("/api/")
 
@@ -65,6 +109,7 @@ class SPAStaticFiles(StaticFiles):
     def __init__(self, directory: PathLike) -> None:
         super().__init__(directory=directory, html=False)
         self.root = os.path.realpath(directory)
+        self._index: tuple[tuple[int, int], str] | None = None
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         try:
@@ -107,14 +152,36 @@ class SPAStaticFiles(StaticFiles):
         # unreadable file would be a 200 with a cut-off body: refuse it here.
         if not os.access(full_path, os.R_OK):
             raise HTTPException(status_code=401)  # what StaticFiles uses; see get_response
-        response = super().file_response(full_path, stat_result, scope, status_code)
         relative = os.path.relpath(full_path, self.root)
+        if relative == INDEX:
+            return self.index_response(full_path, stat_result, scope, status_code)
+        response = super().file_response(full_path, stat_result, scope, status_code)
         if relative.endswith((".html", ".js")) and PurePath(relative).parts[:1] != (ASSETS_DIR,):
             # Pages, and unhashed scripts such as cut-opener.js (ADR-0004), must
             # not outlive a release in a browser cache.
             response.headers["Cache-Control"] = NO_CACHE
         elif PurePath(relative).parts[:1] == (ASSETS_DIR,):
             response.headers["Cache-Control"] = IMMUTABLE
+        return response
+
+    def index_response(
+        self, full_path: PathLike, stat_result: os.stat_result, scope: Scope, status_code: int
+    ) -> Response:
+        """``index.html`` rewritten for the request's prefix, revalidated by its own ETag."""
+        key = (stat_result.st_mtime_ns, stat_result.st_size)
+        if self._index is None or self._index[0] != key:
+            with open(full_path, encoding="utf-8") as file:  # a few hundred bytes
+                self._index = (key, file.read())
+        body = prefixed_index(self._index[1], url_prefix(scope)).encode()
+        headers = {
+            "Cache-Control": NO_CACHE,
+            "ETag": f'"{hashlib.sha256(body).hexdigest()[:32]}"',
+        }
+        response = HTMLResponse(body, status_code=status_code, headers=headers)
+        if self.is_not_modified(response.headers, Headers(scope=scope)):
+            return NotModifiedResponse(response.headers)
+        if scope["method"] == "HEAD":
+            response.body = b""  # as FileResponse does: the GET's headers, no body
         return response
 
 
@@ -160,7 +227,7 @@ PLACEHOLDER = """<!doctype html>
   <h1>Boardtape</h1>
   <p><span class="tape">PHASE 0</span> <span class="tc">00:00:00</span></p>
   <p>The web UI is not bundled in this build. The API is up:
-     <a href="/api/v1/system/health"><code>/api/v1/system/health</code></a>.</p>
+     <a href="{prefix}/api/v1/system/health"><code>/api/v1/system/health</code></a>.</p>
   <p class="tc">vVERSION</p>
 </main>
 </body>
@@ -186,9 +253,9 @@ def mount_ui(app: FastAPI, dist: Path | None) -> str:
 
     @app.get("/", include_in_schema=False)
     @app.get("/ingest", include_in_schema=False)
-    async def placeholder() -> HTMLResponse:
+    async def placeholder(request: Request) -> HTMLResponse:
         return HTMLResponse(
-            page,
+            page.replace("{prefix}", escape(url_prefix(request.scope), quote=True)),
             headers={"Cache-Control": NO_CACHE, "Content-Security-Policy": PLACEHOLDER_CSP},
         )
 

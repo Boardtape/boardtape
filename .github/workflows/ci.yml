@@ -197,8 +197,8 @@ jobs:
           retention-days: 1
 
   # The server tests that read the built UI (the CSP check of web/dist's
-  # index.html), which skip elsewhere; BOARDTAPE_REQUIRE_WEB_DIST turns a
-  # missing web/dist into a failure instead.
+  # index.html, and serving it under a path prefix), which skip elsewhere;
+  # BOARDTAPE_REQUIRE_WEB_DIST turns a missing web/dist into a failure instead.
   web-ui-tests:
     needs: web
     runs-on: ubuntu-24.04
@@ -215,7 +215,7 @@ jobs:
           path: web/dist
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync
-      - run: uv run pytest packages/server/tests/test_api.py -k built_ui
+      - run: uv run pytest packages/server/tests/test_api.py packages/server/tests/test_ingress.py -k built_ui
 
   # The wheels and sdists, built as release.yml builds them (web UI included)
   # and checked the same way, so a packaging mistake shows up before a tag.

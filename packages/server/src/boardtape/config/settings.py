@@ -299,6 +299,14 @@ class WebSettings(_Section):
     dist: Path | None = None
 
 
+class HomeAssistantSettings(_Section):
+    #: App mode (ADR-0023): Boardtape runs as a Home Assistant app and answers
+    #: requests that come through Ingress, telling them from forged ones by the
+    #: peer address. Off by default; the app's packaging turns it on. Off, no
+    #: request is ever treated as coming from Home Assistant.
+    enabled: bool = False
+
+
 def config_file() -> Path:
     """The YAML file to read.
 
@@ -502,6 +510,7 @@ class Settings(BaseSettings):
     server: ServerSettings = ServerSettings()
     cors: CorsSettings = CorsSettings()
     web: WebSettings = WebSettings()
+    home_assistant: HomeAssistantSettings = HomeAssistantSettings()
 
     @field_validator("data_dir", mode="before")
     @classmethod
@@ -518,6 +527,18 @@ class Settings(BaseSettings):
             # Quoted: make_url() percent-decodes the path, and "?" or "#" would end it.
             path = quote((self.data_dir / "boardtape.db").as_posix(), safe="/")
             self.database = self.database.model_copy(update={"url": f"sqlite+aiosqlite:///{path}"})
+        return self
+
+    @model_validator(mode="after")
+    def _app_mode_trusts_the_socket_peer(self) -> Settings:
+        # ADR-0023 decision 4: in app mode the TCP peer tells an Ingress request
+        # from a forged one, and proxy-header handling would replace it with a
+        # value from X-Forwarded-For.
+        if self.home_assistant.enabled and self.server.forwarded_allow_ips is not None:
+            raise ValueError(
+                "server.forwarded_allow_ips must be unset when home_assistant.enabled is on: "
+                "inside Home Assistant the peer address must be the socket's"
+            )
         return self
 
     @property

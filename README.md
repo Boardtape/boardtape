@@ -228,6 +228,8 @@ alias bt=boardtape
 
 Boardtape is free software, licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
+The plugin SDK in [`packages/sdk`](packages/sdk) (`boardtape-sdk`) is the exception: it is licensed under the **Apache License 2.0** (`Apache-2.0`), so its own licence places no copyleft terms on a plugin ([ADR-0014](docs/adr/0014-sdk-licence.md)). See [its LICENSE](packages/sdk/LICENSE) and [NOTICE](packages/sdk/NOTICE).
+
 What that means in practice:
 
 - **Network users get the source (AGPL §13).** If you run a modified Boardtape as a service that other people use over a network, you must offer them the source of your modified version.

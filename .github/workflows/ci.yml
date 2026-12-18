@@ -59,12 +59,21 @@ jobs:
         env:
           ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
+      # The server is AGPL-3.0-or-later like the repository; the SDK is
+      # Apache-2.0 (ADR-0014), and its NOTICE is its own.
       - name: LICENSE and NOTICE parity (PEP 639 copies)
         run: |
-          for pkg in sdk server; do
-            cmp LICENSE "packages/$pkg/LICENSE"
-            cmp NOTICE "packages/$pkg/NOTICE"
-          done
+          cmp LICENSE packages/server/LICENSE
+          cmp NOTICE packages/server/NOTICE
+          cmp LICENSES/Apache-2.0.txt packages/sdk/LICENSE
+      # REUSE-IgnoreStart: the patterns below are not this file's licence.
+      - name: SDK files are Apache-2.0
+        run: |
+          if grep -rn "SPDX-License-Identifier: AGPL" packages/sdk; then
+            echo "::error::packages/sdk is Apache-2.0 (ADR-0014): use SPDX-License-Identifier: Apache-2.0"
+            exit 1
+          fi
+      # REUSE-IgnoreEnd
       - name: Tool pins
         run: python3 scripts/check_pins.py
       # Pull requests only: on main the commits were already checked in their PR

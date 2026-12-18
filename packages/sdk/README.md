@@ -18,4 +18,4 @@ It contains:
 
 The SDK stays at **0.x, and unstable, until Boardtape 1.0**. It needs Python 3.12 or later.
 
-Plugins run inside the Boardtape process and must use an AGPL-compatible licence. The SDK itself is licensed under AGPL-3.0-or-later; see [LICENSE](https://github.com/Boardtape/boardtape/blob/main/packages/sdk/LICENSE) and [NOTICE](https://github.com/Boardtape/boardtape/blob/main/packages/sdk/NOTICE).
+The SDK is licensed under the Apache License 2.0 (`Apache-2.0`); see [LICENSE](https://github.com/Boardtape/boardtape/blob/main/packages/sdk/LICENSE) and [NOTICE](https://github.com/Boardtape/boardtape/blob/main/packages/sdk/NOTICE). The Boardtape server is licensed under AGPL-3.0-or-later, and plugins run inside its process, so a plugin must still use an AGPL-compatible licence.

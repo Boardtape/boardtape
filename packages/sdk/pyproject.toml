@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 
 [project]
 name = "boardtape-sdk"
 version = "0.1.0a2.dev0"
 description = "Plugin SDK for Boardtape, the open-source live-performance archive"
 readme = "README.md"
-license = "AGPL-3.0-or-later"
-license-files = ["LICENSE", "NOTICE"]  # PEP 639 forbids ".." paths: CI checks these copies match /LICENSE and /NOTICE
+license = "Apache-2.0"  # ADR-0014: the SDK only; the server and everything else are AGPL-3.0-or-later
+license-files = ["LICENSE", "NOTICE"]  # PEP 639 forbids ".." paths: CI checks LICENSE matches /LICENSES/Apache-2.0.txt
 requires-python = ">=3.12"
 authors = [{ name = "The Boardtape contributors" }]
 # Python versions: the ones CI tests (ci.yml's matrix), not every one that

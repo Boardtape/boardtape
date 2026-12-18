@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: Apache-2.0
 
 """Storage keys: the one shape every StorageDriver accepts.
 

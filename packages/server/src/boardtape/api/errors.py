@@ -1,0 +1,322 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The API's error body, its stable codes, and the handlers that answer with it (API-3).
+
+Every error the API answers with, from a route, a request guard, request
+validation or the 500 handler, has one JSON body, ``ErrorResponse``::
+
+    {"code": "http.not_found", "message": "Not Found", "hint": null,
+     "retryable": false, "fields": []}
+
+``code``, ``message``, ``hint`` and ``retryable`` are ``boardtape.errors.ErrorFields``,
+the shape the ``jobs`` table stores too. ``fields`` names each field a
+validation error is about, and is empty otherwise. Codes are dotted and lower
+case, ``<area>.<what>``, and never change once published; clients branch on
+``code``, never on ``message``.
+
+A route reports an error by raising an ``ApiError`` subclass, which carries its
+HTTP status with its code::
+
+    raise NotFound("No such library.", hint="List the libraries to find its id.")
+
+``ApiError.from_error`` passes on a core ``BoardtapeError`` or a plugin's
+``PluginError`` under its own code. Any other exception escaping a route,
+including a ``BoardtapeError`` that is not an ``ApiError``, is a 500 with no
+detail (the traceback goes to the log). FastAPI's ``HTTPException`` still
+works: its status picks the code from ``HTTP_STATUS_CODES``.
+
+``add_error_handlers(app)`` installs the handlers; ``error_response(error)`` is
+the response for code outside a route, such as the guards in ``.guards``.
+Every operation in the OpenAPI schema lists ``ErrorResponse`` as its
+``default`` response (``ERROR_RESPONSES``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from http import HTTPStatus
+from typing import Any, ClassVar, Self
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse, Response
+
+from ..errors import BoardtapeError, CodedError, error_fields
+
+__all__ = [
+    "ERROR_RESPONSES",
+    "HTTP_STATUS_CODES",
+    "ApiError",
+    "Conflict",
+    "CrossSiteRefused",
+    "ErrorResponse",
+    "FieldError",
+    "HostNotAllowed",
+    "InternalError",
+    "NotFound",
+    "RequestTooLarge",
+    "UnsupportedContentType",
+    "ValidationFailed",
+    "add_error_handlers",
+    "error_response",
+]
+
+#: Where a request field was: ``FieldError.location``.
+LOCATIONS = frozenset({"body", "query", "path", "header", "cookie"})
+
+
+class FieldError(BaseModel):
+    """One field a validation error is about."""
+
+    location: str = Field(
+        description='Where the field is: "body", "query", "path", "header" or "cookie".'
+    )
+    field: str = Field(
+        description='The field\'s path within its location, dotted ("items.0.name"); '
+        '"" for the whole location, such as a body that is not JSON.'
+    )
+    message: str = Field(description="What is wrong with it, for a person.")
+    code: str = Field(
+        description='What is wrong with it, for a program ("missing", "string_too_long"). '
+        "New values may be added."
+    )
+
+
+class ErrorResponse(BaseModel):
+    """The body of every error the API answers with."""
+
+    code: str = Field(
+        description='Stable, machine-readable: "<area>.<what>", such as "http.not_found". '
+        "New codes may be added within v1; clients should treat an unknown code by its "
+        "HTTP status."
+    )
+    message: str = Field(description="What went wrong, for a person. Not stable.")
+    hint: str | None = Field(description="What to do about it, where there is something to do.")
+    retryable: bool = Field(
+        description="Whether the same request may succeed later without anything changing."
+    )
+    fields: list[FieldError] = Field(
+        description="The fields a validation error is about; empty for any other error."
+    )
+
+
+#: Every operation's ``default`` response in the OpenAPI schema.
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    "default": {"model": ErrorResponse, "description": "Error"},
+}
+
+
+class ApiError(BoardtapeError):
+    """An error a route answers with: a ``BoardtapeError`` with an HTTP status.
+
+    Subclasses fix ``status_code``, ``code``, ``default_message`` and usually
+    ``default_hint``; an instance may override each (``from_error`` does).
+    """
+
+    status_code: int = 400
+    code = "http.bad_request"
+    default_message: ClassVar[str] = "Bad Request"
+    default_hint: ClassVar[str | None] = None
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        hint: str | None = None,
+        retryable: bool | None = None,
+        code: str | None = None,
+        status_code: int | None = None,
+        headers: Mapping[str, str] | None = None,
+        fields: Iterable[FieldError] = (),
+    ) -> None:
+        super().__init__(
+            message or self.default_message,
+            hint=hint if hint is not None else self.default_hint,
+            retryable=retryable,
+        )
+        if code is not None:
+            self.code = code
+        if status_code is not None:
+            self.status_code = status_code
+        self.headers = dict(headers or {})
+        self.fields = list(fields)
+
+    @classmethod
+    def from_error(cls, error: CodedError, *, status_code: int | None = None) -> Self:
+        """``error``, a ``BoardtapeError`` or a ``PluginError``, under its own code."""
+        fields = error_fields(error)
+        return cls(
+            fields["message"],
+            hint=fields["hint"],
+            retryable=fields["retryable"],
+            code=fields["code"],
+            status_code=status_code,
+        )
+
+    def body(self) -> ErrorResponse:
+        return ErrorResponse(**error_fields(self), fields=self.fields)
+
+
+class NotFound(ApiError):
+    status_code = 404
+    code = "http.not_found"
+    default_message = "Not Found"
+
+
+class Conflict(ApiError):
+    status_code = 409
+    code = "http.conflict"
+    default_message = "Conflict"
+
+
+class ValidationFailed(ApiError):
+    """The request's fields are not valid; ``fields`` names each one."""
+
+    status_code = 422
+    code = "request.invalid"
+    default_message = "The request is not valid."
+    default_hint = "Correct the fields listed and send it again."
+
+
+class HostNotAllowed(ApiError):
+    status_code = 400
+    code = "request.host_not_allowed"
+    default_message = "Host not allowed."
+    default_hint = (
+        "If this is your Boardtape address, set server.base_url "
+        "or add the name to server.allowed_hosts."
+    )
+
+
+class CrossSiteRefused(ApiError):
+    status_code = 403
+    code = "request.cross_site"
+    default_message = "Cross-site request refused."
+    default_hint = "If this is your own web client, add its origin to cors.allowed_origins."
+
+
+class UnsupportedContentType(ApiError):
+    status_code = 415
+    code = "request.unsupported_content_type"
+    default_message = "Unsupported content type."
+    default_hint = "Send JSON (Content-Type: application/json)."
+
+
+class RequestTooLarge(ApiError):
+    status_code = 413
+    code = "request.body_too_large"
+    default_message = "Request body too large."
+
+
+class InternalError(ApiError):
+    status_code = 500
+    code = "server.internal_error"
+    default_message = "Internal Server Error"
+    default_hint = "The server's log has the details."
+
+
+#: The code for an ``HTTPException`` (FastAPI's or Starlette's) with each status.
+#: Statuses that an ``ApiError`` subclass covers share its code.
+HTTP_STATUS_CODES: Mapping[int, str] = {
+    400: "http.bad_request",
+    401: "http.unauthorized",
+    403: "http.forbidden",
+    404: NotFound.code,
+    405: "http.method_not_allowed",
+    406: "http.not_acceptable",
+    409: Conflict.code,
+    410: "http.gone",
+    413: RequestTooLarge.code,
+    415: UnsupportedContentType.code,
+    422: ValidationFailed.code,
+    429: "http.too_many_requests",
+    500: InternalError.code,
+    501: "http.not_implemented",
+    503: "http.service_unavailable",
+}
+#: Statuses whose ``HTTPException`` is ``retryable``.
+RETRYABLE_STATUSES = frozenset({429, 503})
+
+
+def error_response(error: ApiError) -> JSONResponse:
+    """The response for ``error``: its status, its headers and an ``ErrorResponse``."""
+    return JSONResponse(
+        error.body().model_dump(mode="json"),
+        status_code=error.status_code,
+        headers=error.headers or None,
+    )
+
+
+def from_http_exception(exc: HTTPException) -> ApiError:
+    status = exc.status_code
+    code = HTTP_STATUS_CODES.get(status) or (
+        "http.server_error" if status >= 500 else "http.client_error"
+    )
+    message = exc.detail if isinstance(exc.detail, str) and exc.detail else None
+    if message is None:
+        try:
+            message = HTTPStatus(status).phrase
+        except ValueError:
+            message = "Error"
+    return ApiError(
+        message,
+        code=code,
+        status_code=status,
+        retryable=status in RETRYABLE_STATUSES,
+        headers=exc.headers,
+    )
+
+
+def field_errors(errors: Sequence[Any]) -> list[FieldError]:
+    """FastAPI's validation errors as ``FieldError``: never the input they refused (SEC-7)."""
+    fields: list[FieldError] = []
+    for error in errors:
+        loc = tuple(error.get("loc", ()))
+        location = str(loc[0]) if loc and loc[0] in LOCATIONS else "body"
+        path = loc[1:] if loc and loc[0] in LOCATIONS else loc
+        kind = str(error.get("type", "invalid"))
+        field = "" if kind == "json_invalid" else ".".join(str(part) for part in path)
+        fields.append(
+            FieldError(location=location, field=field, message=str(error.get("msg", "")), code=kind)
+        )
+    return fields
+
+
+# ---- Handlers --------------------------------------------------------------------
+
+
+async def api_error(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ApiError)
+    return error_response(exc)
+
+
+async def http_error(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, HTTPException)
+    if exc.status_code in (204, 304):  # no body allowed, as Starlette's own handler does
+        return Response(status_code=exc.status_code, headers=exc.headers)
+    return error_response(from_http_exception(exc))
+
+
+async def validation_error(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, RequestValidationError)
+    return error_response(ValidationFailed(fields=field_errors(exc.errors())))
+
+
+async def internal_error(request: Request, exc: Exception) -> Response:
+    """Unhandled exceptions: a JSON 500 with no detail (the traceback goes to the log)."""
+    return error_response(InternalError())
+
+
+def add_error_handlers(app: FastAPI) -> None:
+    """Answer every error from a route, validation and the 500 handler with ``ErrorResponse``.
+
+    The ``Exception`` handler is Starlette's ``ServerErrorMiddleware``'s, which
+    answers and then re-raises, so the server logs the traceback.
+    """
+    app.add_exception_handler(ApiError, api_error)
+    app.add_exception_handler(HTTPException, http_error)
+    app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_exception_handler(Exception, internal_error)

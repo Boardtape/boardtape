@@ -32,6 +32,15 @@ DEFAULT_CSP = (
 )
 
 
+NOT_FOUND = {
+    "code": "http.not_found",
+    "message": "Not Found",
+    "hint": None,
+    "retryable": False,
+    "fields": [],
+}
+
+
 def local_client(app, **kw) -> TestClient:
     """A test client that sends ``Host: localhost``.
 
@@ -158,7 +167,7 @@ def test_hashed_assets_are_immutable(spa: TestClient):
 def test_unknown_api_paths_are_json_404(spa: TestClient, method: str, path: str):
     r = spa.request(method, path)
     assert r.status_code == 404
-    assert r.json() == {"detail": "Not Found"}
+    assert r.json() == NOT_FOUND
 
 
 def test_wrong_method_on_a_real_route_is_405(spa: TestClient):
@@ -365,7 +374,7 @@ def test_built_ui_has_no_inline_code_for_the_csp_to_block():
 def test_api_docs_are_off_by_default(settings: Settings):
     with local_client(create_app(settings)) as client:
         assert client.get("/api/docs").status_code == 404
-        assert client.get("/api/docs").json() == {"detail": "Not Found"}
+        assert client.get("/api/docs").json() == NOT_FOUND
         assert client.get("/docs/oauth2-redirect").status_code == 404
         assert client.get("/api/v1/openapi.json").status_code == 200  # still served
 
@@ -510,7 +519,7 @@ def test_api_paths_under_a_root_path_get_the_json_404(tmp_path: Path, dist: Path
     app = create_app(make_settings(tmp_path, web={"dist": dist}))
     with local_client(app, root_path="/bt") as client:
         r = client.get("/bt/api/v1/nope")
-        assert r.status_code == 404 and r.json() == {"detail": "Not Found"}
+        assert r.status_code == 404 and r.json() == NOT_FOUND
         assert client.get("/bt/api/v1/system/health").json()["status"] == "ok"
         page = client.get("/bt/ingest")
         assert page.status_code == 200 and "spa" in page.text
@@ -521,7 +530,7 @@ def test_root_path_is_only_stripped_at_a_segment_boundary(tmp_path: Path, dist: 
     app = create_app(make_settings(tmp_path, web={"dist": dist}))
     with local_client(app, root_path="/ap") as client:
         r = client.get("/api/v1/nope")
-    assert r.status_code == 404 and r.json() == {"detail": "Not Found"}
+    assert r.status_code == 404 and r.json() == NOT_FOUND
 
 
 @pytest.mark.parametrize(

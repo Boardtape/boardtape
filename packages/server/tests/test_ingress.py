@@ -448,7 +448,7 @@ def test_files_are_served_below_the_prefix(tmp_path: Path, dist: Path):
             assert r.status_code == 200, url
         assert c.get("/api/v1/system/health", headers=INGRESS_HEADERS).json()["status"] == "ok"
         assert c.get("/assets/missing.js", headers=INGRESS_HEADERS).status_code == 404
-        assert c.get("/api/v1/nope", headers=INGRESS_HEADERS).json() == {"detail": "Not Found"}
+        assert c.get("/api/v1/nope", headers=INGRESS_HEADERS).json()["code"] == "http.not_found"
 
 
 @pytest.mark.parametrize("enabled", [True, False])

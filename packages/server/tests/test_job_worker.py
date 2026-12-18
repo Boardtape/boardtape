@@ -778,7 +778,7 @@ async def forever(job, context):
     await asyncio.Event().wait()
 
 async def main():
-    engine = create_engine(os.environ["BOARDTAPE_VICTIM_URL"])
+    engine = create_engine(os.environ["VICTIM_DATABASE_URL"])
     clock = Frozen()
     backend = DatabaseJobBackend(engine, clock=clock, lease_for=LEASE)
     worker = Worker(backend, {"synthetic": forever}, work_dir=work_dir,
@@ -801,7 +801,7 @@ async def test_a_killed_workers_job_is_reclaimed_exactly_once(
 ):
     job_id = await enqueue(backend)
     marker = tmp_path / "leased"
-    env = {**os.environ, "BOARDTAPE_VICTIM_URL": engine.url.render_as_string(hide_password=False)}
+    env = {**os.environ, "VICTIM_DATABASE_URL": engine.url.render_as_string(hide_password=False)}
     victim = await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",

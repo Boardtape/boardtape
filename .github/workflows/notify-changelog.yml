@@ -1,0 +1,146 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Tell Boardtape/boardtape.org that the public changelog may have changed, so
+# that it rebuilds https://boardtape.org/changelog/ from CHANGELOG.md (the
+# convention for what the site shows is in CLAUDE.md). A repository_dispatch:
+#   push to main touching CHANGELOG.md  boardtape-changelog-updated
+#                                       client_payload {ref, after}
+#   release published (not a draft)     boardtape-release-published
+#                                       client_payload {tag, release_url}
+#
+# The token is the BOARDTAPE_ORG_DISPATCH_TOKEN secret: a fine-grained personal
+# access token for Boardtape/boardtape.org alone, with Contents: read and
+# write (what POST /repos/{owner}/{repo}/dispatches needs). This repository's
+# GITHUB_TOKEN cannot reach another repository. Without the secret (forks, or
+# before it is added) the job logs a notice and succeeds.
+#
+# No checkout and no actions: the step reads the event payload from
+# $GITHUB_EVENT_PATH with the Python standard library, so nothing from the
+# event is interpolated into the script.
+#
+# GitHub starts no workflow for events caused by GITHUB_TOKEN. release.yml
+# creates the GitHub Release with it, so that release does not trigger the
+# `release` event here; a release published by a person (or with another
+# token) does. The release commit's CHANGELOG.md change on main still sends
+# boardtape-changelog-updated.
+
+name: Notify boardtape.org Changelog
+
+on:
+  push:
+    branches: [main]
+    paths: ["CHANGELOG.md"]
+  release:
+    types: [published]
+
+permissions: {}
+
+# Pushes to main run one at a time; GitHub keeps one pending run per group, and
+# dropping an older pending one loses nothing, since the site rebuilds from the
+# CHANGELOG.md it fetches. Each release tag has its own group.
+concurrency:
+  group: notify-changelog-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Notify boardtape.org
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Send repository_dispatch to Boardtape/boardtape.org
+        env:
+          BOARDTAPE_ORG_DISPATCH_TOKEN: ${{ secrets.BOARDTAPE_ORG_DISPATCH_TOKEN }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        shell: python3 -I {0}
+        run: |
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          URL = "https://api.github.com/repos/Boardtape/boardtape.org/dispatches"
+
+
+          def say(message):
+              print(f"notify-changelog: {message}", file=sys.stderr)
+
+
+          def text(value, what):
+              if not isinstance(value, str) or not value:
+                  say(f"the event payload has no {what}")
+                  sys.exit(1)
+              return value
+
+
+          def main():
+              name = os.environ.get("GITHUB_EVENT_NAME", "")
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                  event = json.load(f)
+
+              if name == "release":
+                  release = event.get("release") or {}
+                  if release.get("draft"):
+                      say("the release is a draft; nothing to send")
+                      return 0
+                  body = {
+                      "event_type": "boardtape-release-published",
+                      "client_payload": {
+                          "tag": text(release.get("tag_name"), "release.tag_name"),
+                          "release_url": text(release.get("html_url"), "release.html_url"),
+                      },
+                  }
+              elif name == "push":
+                  body = {
+                      "event_type": "boardtape-changelog-updated",
+                      "client_payload": {
+                          "ref": text(event.get("ref"), "ref"),
+                          "after": text(event.get("after"), "after"),
+                      },
+                  }
+              else:
+                  say(f"unexpected event {name!r}")
+                  return 1
+
+              token = os.environ.get("BOARDTAPE_ORG_DISPATCH_TOKEN", "").strip()
+              if not token:
+                  say(
+                      "BOARDTAPE_ORG_DISPATCH_TOKEN is not set; not notifying "
+                      f"boardtape.org of {body['event_type']} (normal on a fork)"
+                  )
+                  return 0
+
+              request = urllib.request.Request(
+                  URL,
+                  data=json.dumps(body).encode("utf-8"),
+                  method="POST",
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                      "User-Agent": "boardtape-changelog-dispatcher",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      status = response.status
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read(2000).decode("utf-8", "replace")
+                  say(f"GitHub answered {exc.code} {exc.reason}: {detail}")
+                  return 1
+              except (urllib.error.URLError, TimeoutError) as exc:
+                  say(f"could not reach the GitHub API: {exc}")
+                  return 1
+              if status != 204:
+                  say(f"expected 204 No Content, GitHub answered {status}")
+                  return 1
+              say(f"sent {body['event_type']} {json.dumps(body['client_payload'])}")
+              return 0
+
+
+          sys.exit(main())

@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""What more than one command needs: one-line failures, settings, directories, the database."""
+"""What more than one command needs: one-line failures, settings, directories, the database.
+
+And for the commands that set a password: the username rule and reading the password.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +12,7 @@ import logging
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -20,8 +23,10 @@ from ..private_files import make_private_dir
 
 if TYPE_CHECKING:
     from pydantic import ValidationError
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from ..config import Settings
+    from ..errors import BoardtapeError
 
 
 def fail(message: str) -> NoReturn:
@@ -167,3 +172,90 @@ def check_sqlite_dir(settings: Settings) -> None:
     database = sqlite_file(settings.database_url)
     if database is not None:
         check_writable_dir(database.parent, "database directory")
+
+
+def require_current_schema(settings: Settings, where: str) -> None:
+    """One-line failure unless the database is at this version's schema.
+
+    For commands that read and write rows: they never migrate. ``serve``
+    migrates SQLite at startup; ``migrate`` does it on request.
+    """
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from ..db import migrate as m
+
+    try:
+        current, head = m.status(settings)
+    except SQLAlchemyError as exc:
+        database_failure(where, exc)
+    except m.MigrationError as exc:
+        fail(str(exc))
+    except OSError as exc:
+        database_failure(where, exc)
+    if current != head:
+        fail(
+            f"the database {where} is at revision {current}, not {head}; run "
+            "`boardtape migrate` (or start `boardtape serve` once), then try again"
+        )
+
+
+def run_in_session[T](settings: Settings, work: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Run ``work`` in one database session on an engine of its own, then close it.
+
+    ``work`` commits. Raises the driver's errors: the caller turns them into
+    ``database_failure``.
+    """
+    import asyncio
+
+    from sqlalchemy import pool
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ..db.engine import create_engine
+
+    async def run() -> T:
+        engine = create_engine(settings.database_url, poolclass=pool.NullPool)
+        try:
+            async with AsyncSession(engine, expire_on_commit=False) as db:
+                return await work(db)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def check_username(username: str) -> str:
+    """``username`` without leading and trailing spaces; a usage error if blank or too long.
+
+    The same rule as the setup wizard's, so the two agree on what a username is.
+    """
+    from ..db.models import Name
+
+    name = username.strip()
+    if not name:
+        raise typer.BadParameter("must not be blank", param_hint="USERNAME")
+    limit = Name.length or 255
+    if len(name) > limit:
+        raise typer.BadParameter(f"must be at most {limit} characters", param_hint="USERNAME")
+    return name
+
+
+def read_password(*, from_stdin: bool) -> str:
+    """The new password: the first line of standard input, or a hidden prompt, twice.
+
+    Never an argument and never echoed (CLI-4). From standard input, only the
+    line ending is removed, so ``docker compose exec -T`` and scripts can pipe
+    it in; spaces are part of the password.
+    """
+    if from_stdin:
+        line = sys.stdin.readline()
+        if not line:
+            fail("no password on standard input (--password-stdin reads its first line)")
+        return line.removesuffix("\n").removesuffix("\r")
+    return typer.prompt(
+        "New password", hide_input=True, confirmation_prompt=True, show_default=False
+    )
+
+
+def password_refused(exc: BoardtapeError) -> NoReturn:
+    """One line for a password that breaks the rule, with the rule (AUTH-2)."""
+    fail(f"{exc.message} {exc.hint}" if exc.hint else exc.message)

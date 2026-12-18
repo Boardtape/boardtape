@@ -346,6 +346,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Plugins
+         * @description The installed plugins that loaded, with what configuring one takes (CFG-3).
+         */
+        get: operations["plugins_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Instances
+         * @description The plugin instances, by id.
+         */
+        get: operations["plugin_instances_list"];
+        put?: never;
+        /**
+         * Create Instance
+         * @description Create a plugin instance, once the plugin has accepted its settings (CFG-3, CFG-6).
+         */
+        post: operations["plugin_instances_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/instances/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instance
+         * @description One plugin instance.
+         */
+        get: operations["plugin_instances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Instance
+         * @description Change a plugin instance. A change the plugin refuses saves nothing (CFG-3).
+         */
+        patch: operations["plugin_instances_update"];
+        trace?: never;
+    };
+    "/api/v1/plugins/instances/{instance_id}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Instance Health
+         * @description Run the instance's health check now, and keep its result with the time it ran (CFG-5).
+         */
+        post: operations["plugin_instances_check_health"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -585,6 +673,26 @@ export interface components {
              * @description "running"; "late" when it has not finished a tick for three of its intervals; or "stopped". More values may be added within v1.
              */
             scheduler: string;
+        };
+        /**
+         * HealthResult
+         * @description The result of a health check (CFG-5).
+         */
+        HealthResult: {
+            /**
+             * Status
+             * @description ok, warn or fail. More values may be added.
+             */
+            status: string;
+            /** Message */
+            message: string | null;
+            /** Hint */
+            hint: string | null;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
         };
         /**
          * JobAction
@@ -845,6 +953,180 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /** Page[PluginInstanceOut] */
+        Page_PluginInstanceOut_: {
+            /** Items */
+            items: components["schemas"]["PluginInstanceOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
+        /**
+         * PluginInfo
+         * @description An installed plugin that loaded, and what configuring an instance of it takes.
+         */
+        PluginInfo: {
+            /**
+             * Kind
+             * @description source, setlist, storage or player. More may be added.
+             */
+            kind: string;
+            /**
+             * Id
+             * @description The plugin's id, which an instance's ``plugin`` names.
+             */
+            id: string;
+            /** Version */
+            version: string;
+            /** Capabilities */
+            capabilities: string[];
+            /**
+             * First Party
+             * @description Whether it ships with Boardtape.
+             */
+            first_party: boolean;
+            /**
+             * Config Schema
+             * @description The JSON Schema of its settings, secret fields included (``writeOnly``); null when the plugin's settings cannot be described.
+             */
+            config_schema: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Secret Fields
+             * @description The settings that are secret: write-only, sent under ``secrets``.
+             */
+            secret_fields: string[];
+        };
+        /** PluginInstanceCreate */
+        PluginInstanceCreate: {
+            /**
+             * Kind
+             * @description source, setlist, storage or player.
+             */
+            kind: string;
+            /**
+             * Plugin
+             * @description The plugin's id, as ``GET /plugins`` lists it.
+             */
+            plugin: string;
+            /**
+             * Name
+             * @description A name for people, unique among the instances of its kind.
+             */
+            name: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Config
+             * @description The settings, secret fields left out.
+             */
+            config?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Secrets
+             * @description Secret field to its new value. On an update, ``null`` or an empty string clears the secret, and a secret left out keeps its value.
+             */
+            secrets?: {
+                [key: string]: string | null;
+            };
+        };
+        /**
+         * PluginInstanceOut
+         * @description A plugin instance: its settings, which of its secrets are set, its state and health.
+         */
+        PluginInstanceOut: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Plugin */
+            plugin: string;
+            /** Name */
+            name: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Config
+             * @description The settings that were set, secret fields left out. Defaults are in the plugin's ``config_schema``.
+             */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Secrets */
+            secrets: components["schemas"]["SecretFieldState"][];
+            /**
+             * State
+             * @description ready, disabled, plugin_unavailable or invalid_configuration. More values may be added.
+             */
+            state: string;
+            /**
+             * Message
+             * @description Why the instance is not ready; null when it is.
+             */
+            message: string | null;
+            /** Hint */
+            hint: string | null;
+            /**
+             * Problems
+             * @description For invalid_configuration: each saved setting that is not valid.
+             */
+            problems: components["schemas"]["SettingProblem"][];
+            /** @description The last health check; null before one. */
+            health: components["schemas"]["HealthResult"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** PluginInstanceUpdate */
+        PluginInstanceUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Config
+             * @description Every setting, secret fields left out: replaces the saved ones. Leave it out to keep them.
+             */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Secrets
+             * @description Secret field to its new value. On an update, ``null`` or an empty string clears the secret, and a secret left out keeps its value.
+             */
+            secrets?: {
+                [key: string]: string | null;
+            };
+        };
+        /** PluginList */
+        PluginList: {
+            /** Items */
+            items: components["schemas"]["PluginInfo"][];
+        };
+        /**
+         * SecretFieldState
+         * @description A secret field of an instance: whether it has a value, never the value (CFG-6).
+         */
+        SecretFieldState: {
+            /** Name */
+            name: string;
+            /** Is Set */
+            is_set: boolean;
+        };
         /**
          * SessionInfo
          * @description Who the request is signed in as.
@@ -867,6 +1149,21 @@ export interface components {
              * @description How the request is signed in: `session` (Boardtape's own sign-in) or `home_assistant`. New values may be added.
              */
             via: string;
+        };
+        /**
+         * SettingProblem
+         * @description Why a saved setting is not valid now.
+         */
+        SettingProblem: {
+            /**
+             * Field
+             * @description "config.<field>" or "secrets.<field>"; "config" for all.
+             */
+            field: string;
+            /** Message */
+            message: string;
+            /** Code */
+            code: string;
         };
         /**
          * SetupStatus
@@ -936,6 +1233,7 @@ export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
+export type HealthResult = components['schemas']['HealthResult'];
 export type JobAction = components['schemas']['JobAction'];
 export type JobDetail = components['schemas']['JobDetail'];
 export type JobError = components['schemas']['JobError'];
@@ -948,7 +1246,15 @@ export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
 export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
 export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
 export type PageJobSummary = components['schemas']['Page_JobSummary_'];
+export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
+export type PluginInfo = components['schemas']['PluginInfo'];
+export type PluginInstanceCreate = components['schemas']['PluginInstanceCreate'];
+export type PluginInstanceOut = components['schemas']['PluginInstanceOut'];
+export type PluginInstanceUpdate = components['schemas']['PluginInstanceUpdate'];
+export type PluginList = components['schemas']['PluginList'];
+export type SecretFieldState = components['schemas']['SecretFieldState'];
 export type SessionInfo = components['schemas']['SessionInfo'];
+export type SettingProblem = components['schemas']['SettingProblem'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
 export type StreamReady = components['schemas']['StreamReady'];
@@ -1516,6 +1822,204 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugins_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_list: {
+        parameters: {
+            query?: {
+                /** @description Only instances of this kind. */
+                kind?: string | null;
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PluginInstanceOut_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginInstanceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstanceOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstanceOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginInstanceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstanceOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_check_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstanceOut"];
                 };
             };
             /** @description Error */

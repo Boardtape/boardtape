@@ -1,0 +1,732 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The plugin routes and plugin instances (work package 4.2; CFG-3, CFG-5, CFG-6).
+
+The app is driven over ASGI with ``httpx``, with a fake actor source in place
+of a session and a ``PluginInstances`` holding synthetic plugins in place of
+the lifespan's. Every response a test's client receives is kept, and each
+test ends by searching them all for every secret value it used: a secret
+value never appears in any response. Tests run on SQLite, and on PostgreSQL
+when ``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets as std_secrets
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import Any, ClassVar, cast
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from sqlalchemy import Table, delete, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from boardtape.api import ui
+from boardtape.api.app import create_app
+from boardtape.auth.authorize import Actor, Via
+from boardtape.config import Settings
+from boardtape.config.settings import DatabaseSettings
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import (
+    AuditEntry,
+    Job,
+    JobLog,
+    Library,
+    PluginInstance,
+    Role,
+    Secret,
+    User,
+)
+from boardtape.plugins.instances import (
+    InstanceState,
+    InstanceUnavailable,
+    PluginInstances,
+    secret_fields,
+    unsupported_secrets,
+)
+from boardtape.plugins.registry import LoadedPlugin, QuarantinedPlugin
+from boardtape.secrets import KEY_FILE, SecretsKey, load_secrets
+from boardtape_sdk import HealthStatus, PluginContext, PluginError, PluginHealth
+from boardtape_sdk.testing import FakeSource
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+USERNAME = "synthetic-plugins-admin"
+SDK_RANGE = ">=0.1.0.dev0,<0.2"
+INSTANCES = "/api/v1/plugins/instances"
+
+
+def synthetic(label: str) -> str:
+    """A secret value for this run only."""
+    return f"synthetic-{label}-{std_secrets.token_urlsafe(12)}"
+
+
+# ---------------------------------------------------------------- synthetic plugins
+
+
+class SyntheticConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: str = "https://synthetic.example.test"
+    retries: int = Field(default=3, ge=0, le=10)
+    token: SecretStr
+    password: SecretStr | None = None
+
+    @field_validator("token")
+    @classmethod
+    def _no_spaces(cls, value: SecretStr) -> SecretStr:
+        if " " in value.get_secret_value():
+            # A careless plugin that names the value: the API must not pass it on.
+            raise ValueError(f"the token {value.get_secret_value()!r} has a space")
+        return value
+
+
+class SyntheticPlayer:
+    """A player whose health check does what ``behaviour`` says."""
+
+    id: ClassVar[str] = "synthetic"
+    version: ClassVar[str] = "1.0"
+    requires_sdk: ClassVar[str] = SDK_RANGE
+    capabilities: ClassVar[frozenset[str]] = frozenset()
+    config_model: ClassVar[type[BaseModel]] = SyntheticConfig
+
+    behaviour: ClassVar[str] = "ok"
+    built: ClassVar[list[SyntheticPlayer]] = []
+
+    def __init__(self, config: SyntheticConfig, context: PluginContext) -> None:
+        self.config = config
+        self.context = context
+        self.closed = False
+        if self.behaviour == "refuse":
+            raise PluginError(
+                code="synthetic.refused",
+                message=f"refused {config.token.get_secret_value()}",
+                hint="Synthetic hint.",
+            )
+        SyntheticPlayer.built.append(self)
+
+    async def health(self) -> Any:
+        token = self.context.secrets.get("token")
+        match self.behaviour:
+            case "raise":
+                raise RuntimeError(f"cannot reach the service with {token}")
+            case "hang":
+                await asyncio.sleep(60)
+            case "wrong":
+                return {"status": "ok"}
+            case "warn":
+                return PluginHealth(status=HealthStatus.WARN, message="Synthetic warning.")
+        return PluginHealth(
+            status=HealthStatus.OK, message=f"answered for {token}", hint=f"hint {token}"
+        )
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+    def wants(self, *_: object) -> bool:
+        return False
+
+    async def notify(self, *_: object) -> Any:
+        return None
+
+
+class Inner(BaseModel):
+    key: SecretStr
+
+
+class NestedConfig(BaseModel):
+    inner: Inner
+    keys: list[SecretStr] = []
+
+
+class NestedPlayer(SyntheticPlayer):
+    id: ClassVar[str] = "nested"
+    config_model: ClassVar[type[BaseModel]] = NestedConfig
+
+
+PLUGINS = [
+    LoadedPlugin("boardtape.players", "synthetic", SyntheticPlayer, "synthetic-dist"),
+    LoadedPlugin("boardtape.players", "nested", NestedPlayer, "synthetic-dist"),
+    LoadedPlugin("boardtape.sources", "fake", FakeSource, "boardtape-sdk"),
+    QuarantinedPlugin("boardtape.players", "broken", "synthetic:Broken", "ImportError: x"),
+]
+
+
+class Source:
+    """A fake actor source: the actor every request has."""
+
+    def __init__(self, actor: Actor | None) -> None:
+        self.actor = actor
+
+    async def __call__(self, request: Request, db: AsyncSession) -> Actor | None:
+        return self.actor
+
+
+# ---------------------------------------------------------------- fixtures
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'plugins.db'}"
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+@pytest.fixture
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=2)
+    try:
+        await migrate.upgrade_async(engine)
+        async with engine.begin() as conn:  # PostgreSQL: a shared database
+            for model in (JobLog, Job, Library, Secret, PluginInstance, AuditEntry):
+                await conn.execute(delete(cast(Table, model.__table__)))
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def reset_synthetic_player() -> Iterator[None]:
+    SyntheticPlayer.behaviour = "ok"
+    SyntheticPlayer.built = []
+    yield
+    SyntheticPlayer.behaviour = "ok"
+    SyntheticPlayer.built = []
+
+
+@pytest.fixture
+async def instances() -> AsyncIterator[PluginInstances]:
+    async with httpx.AsyncClient() as http:
+        manager = PluginInstances(PLUGINS, SecretsKey.generate(), http, health_timeout=0.2)
+        yield manager
+        await manager.aclose()
+
+
+@pytest.fixture
+def role() -> str:
+    return Role.ADMIN
+
+
+@pytest.fixture
+async def actor(engine: AsyncEngine, role: str) -> Actor:
+    """The signed-in user, a row of its own, since an instance records who created it."""
+    users = cast(Table, User.__table__)
+    async with engine.begin() as conn:
+        await conn.execute(delete(users).where(users.c.username == USERNAME))
+        user_id = (
+            await conn.execute(
+                insert(users).values(username=USERNAME, role=role).returning(users.c.id)
+            )
+        ).scalar_one()
+    return Actor(user_id=user_id, role=role, via=Via.SESSION, credential_id=10)
+
+
+@pytest.fixture
+def source(actor: Actor) -> Source:
+    return Source(actor)
+
+
+@pytest.fixture
+def app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    engine: AsyncEngine,
+    source: Source,
+    instances: PluginInstances,
+) -> FastAPI:
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'unused.db'}"),
+        )
+    )
+    app.state.engine = engine
+    app.state.actor_sources = (source,)
+    app.state.plugin_instances = instances
+    return app
+
+
+class Seen:
+    """Every response the test's client received, and every secret value it used."""
+
+    def __init__(self) -> None:
+        self.responses: list[httpx.Response] = []
+        self.values: set[str] = set()
+
+    def secret(self, label: str) -> str:
+        value = synthetic(label)
+        self.values.add(value)
+        return value
+
+
+@pytest.fixture
+async def seen() -> AsyncIterator[Seen]:
+    found = Seen()
+    yield found
+    # A secret value never appears in any response (CFG-6, SEC-7).
+    leaks = [
+        f"{value} in {r.request.method} {r.request.url.path}"
+        for r in found.responses
+        for value in found.values
+        if value in r.text or any(value in v for v in r.headers.values())
+    ]
+    assert leaks == []
+
+
+@pytest.fixture
+async def client(app: FastAPI, seen: Seen) -> AsyncIterator[httpx.AsyncClient]:
+    async def keep(response: httpx.Response) -> None:
+        await response.aread()
+        seen.responses.append(response)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://localhost", event_hooks={"response": [keep]}
+    ) as client:
+        yield client
+
+
+async def create(
+    client: httpx.AsyncClient, token: str, *, name: str = "Synthetic Player", **body: Any
+) -> dict[str, Any]:
+    r = await client.post(
+        INSTANCES,
+        json={"kind": "player", "plugin": "synthetic", "name": name, "secrets": {"token": token}}
+        | body,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def fields_of(response: httpx.Response) -> dict[str, str]:
+    return {f["field"]: f["code"] for f in response.json()["fields"]}
+
+
+async def rows(engine: AsyncEngine, model: type[Any]) -> list[Any]:
+    async with AsyncSession(engine) as db:
+        return list((await db.scalars(select(model))).all())
+
+
+# ---------------------------------------------------------------- the plugin list
+
+
+async def test_the_plugin_list_describes_each_loaded_plugin(client: httpx.AsyncClient):
+    r = await client.get("/api/v1/plugins")
+    assert r.status_code == 200, r.text
+    items = {(p["kind"], p["id"]): p for p in r.json()["items"]}
+    assert set(items) == {("player", "synthetic"), ("player", "nested"), ("source", "fake")}
+    player = items[("player", "synthetic")]
+    assert player["version"] == "1.0" and player["first_party"] is False
+    assert player["secret_fields"] == ["token", "password"]
+    properties = player["config_schema"]["properties"]
+    assert properties["token"]["writeOnly"] is True
+    assert properties["retries"]["maximum"] == 10
+    assert "resolve" in items[("source", "fake")]["capabilities"]
+
+
+def test_secret_fields_are_the_top_level_secret_str_ones():
+    assert secret_fields(SyntheticConfig) == ("token", "password")
+    assert unsupported_secrets(SyntheticConfig) == ()
+    assert secret_fields(NestedConfig) == ()
+    assert unsupported_secrets(NestedConfig) == ("inner", "keys")
+
+
+# ---------------------------------------------------------------- create and read
+
+
+async def test_an_instance_is_created_with_its_secret_kept_apart(
+    client: httpx.AsyncClient,
+    engine: AsyncEngine,
+    seen: Seen,
+    instances: PluginInstances,
+    actor: Actor,
+):
+    token = seen.secret("token")
+    created = await create(client, token, config={"retries": 5})
+    assert created["config"] == {"retries": 5}
+    assert created["secrets"] == [
+        {"name": "token", "is_set": True},
+        {"name": "password", "is_set": False},
+    ]
+    assert created["state"] == InstanceState.READY
+    assert (created["message"], created["problems"], created["health"]) == (None, [], None)
+    assert created["enabled"] is True
+
+    r = await client.get(f"{INSTANCES}/{created['id']}")
+    assert r.status_code == 200 and r.json() == created
+    listed = await client.get(INSTANCES, params={"kind": "player"})
+    assert [i["id"] for i in listed.json()["items"]] == [created["id"]]
+    assert (await client.get(INSTANCES, params={"kind": "source"})).json()["items"] == []
+
+    (row,) = await rows(engine, PluginInstance)
+    assert row.config == {"retries": 5} and row.created_by == actor.user_id
+    (secret,) = await rows(engine, Secret)
+    assert (secret.field, secret.key_id) == ("token", instances.key.key_id)
+    assert token.encode() not in secret.ciphertext
+    (entry,) = await rows(engine, AuditEntry)
+    assert entry.action == "plugin_instances.create"
+    assert entry.details["write_only_fields"] == ["token"]
+    assert token not in repr(entry.details)
+
+
+async def test_settings_the_plugin_refuses_save_nothing(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    token, spaced = seen.secret("token"), seen.secret("spaced") + " x"
+    seen.values.add(spaced)
+    body = {"kind": "player", "plugin": "synthetic", "name": "Refused"}
+    cases: list[tuple[dict[str, Any], dict[str, str]]] = [
+        ({}, {"secrets.token": "missing"}),
+        (
+            {"secrets": {"token": token}, "config": {"retries": 99}},
+            {"config.retries": "less_than_equal"},
+        ),
+        (
+            {"secrets": {"token": token}, "config": {"colour": "red"}},
+            {"config.colour": "extra_forbidden"},
+        ),
+        ({"config": {"token": token}}, {"config.token": "secret_field"}),
+        ({"secrets": {"token": token, "nope": token}}, {"secrets.nope": "unknown"}),
+        ({"secrets": {"token": spaced}}, {"secrets.token": "value_error"}),
+        ({"secrets": {"token": None}}, {"secrets.token": "missing"}),
+    ]
+    for extra, expected in cases:
+        r = await client.post(INSTANCES, json=body | extra)
+        assert r.status_code == 422, (extra, r.text)
+        assert r.json()["code"] == "plugin_instance.config_invalid"
+        assert fields_of(r) == expected, extra
+    spaced_refusal = seen.responses[-2].json()["fields"][0]["message"]
+    assert "[redacted]" in spaced_refusal
+
+    r = await client.post(INSTANCES, json=body | {"plugin": "missing"})
+    assert r.status_code == 422 and fields_of(r) == {"plugin": "unknown"}
+    r = await client.post(INSTANCES, json=body | {"plugin": "broken"})  # quarantined
+    assert r.json()["code"] == "plugin_instance.plugin_unavailable"
+    r = await client.post(INSTANCES, json=body | {"name": "  "})
+    assert r.status_code == 422 and fields_of(r) == {"name": "string_too_short"}
+    r = await client.post(INSTANCES, json=body | {"surprise": True})
+    assert r.status_code == 422 and fields_of(r) == {"surprise": "extra_forbidden"}
+    r = await client.post(INSTANCES, json=body | {"secrets": {"token": 12345678901234}})
+    assert r.status_code == 422 and fields_of(r) == {"secrets.token": "string_type"}
+    assert await rows(engine, PluginInstance) == []
+    assert await rows(engine, Secret) == []
+
+
+async def test_a_plugin_with_a_nested_secret_cannot_be_configured(
+    client: httpx.AsyncClient, seen: Seen
+):
+    r = await client.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "nested",
+            "name": "Nested",
+            "config": {"inner": {"key": seen.secret("nested")}},
+        },
+    )
+    assert r.status_code == 422
+    assert fields_of(r) == {
+        "config.inner": "secret_field_unsupported",
+        "config.keys": "secret_field_unsupported",
+    }
+
+
+async def test_names_are_unique_within_a_kind(client: httpx.AsyncClient, seen: Seen):
+    first = await create(client, seen.secret("a"), name="Same")
+    r = await client.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "synthetic",
+            "name": "Same",
+            "secrets": {"token": seen.secret("b")},
+        },
+    )
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.name_taken"
+    source = await client.post(INSTANCES, json={"kind": "source", "plugin": "fake", "name": "Same"})
+    assert source.status_code == 201, source.text  # another kind may use it
+    second = await create(client, seen.secret("c"), name="Other")
+    r = await client.patch(f"{INSTANCES}/{second['id']}", json={"name": "Same"})
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.name_taken"
+    r = await client.patch(f"{INSTANCES}/{first['id']}", json={"name": "Same"})
+    assert r.status_code == 200  # its own name
+
+
+# ---------------------------------------------------------------- update
+
+
+async def test_secrets_are_replaced_kept_and_cleared(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen, instances: PluginInstances
+):
+    token, password, new_token = seen.secret("token"), seen.secret("pw"), seen.secret("new")
+    created = await create(client, token, secrets={"token": token, "password": password})
+    url = f"{INSTANCES}/{created['id']}"
+    assert [s["is_set"] for s in created["secrets"]] == [True, True]
+
+    async def stored() -> dict[str, str]:
+        async with AsyncSession(engine) as db:
+            return dict((await load_secrets(db, instances.key, created["id"])).values)
+
+    r = await client.patch(url, json={"config": {"endpoint": "https://other.example.test"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["config"] == {"endpoint": "https://other.example.test"}
+    assert await stored() == {"token": token, "password": password}  # left out: kept
+
+    r = await client.patch(url, json={"secrets": {"token": new_token, "password": None}})
+    assert r.status_code == 200, r.text
+    assert r.json()["secrets"] == [
+        {"name": "token", "is_set": True},
+        {"name": "password", "is_set": False},
+    ]
+    assert r.json()["config"] == {"endpoint": "https://other.example.test"}  # config kept
+    assert await stored() == {"token": new_token}
+
+    r = await client.patch(url, json={"secrets": {"password": password}})
+    r = await client.patch(url, json={"secrets": {"password": ""}})  # "" clears too
+    assert await stored() == {"token": new_token}
+
+    entries = [e for e in await rows(engine, AuditEntry) if e.action == "plugin_instances.update"]
+    assert entries[1].details["write_only_fields_replaced"] == ["token"]
+    assert entries[1].details["write_only_fields_cleared"] == ["password"]
+    assert entries[0].details["fields"] == ["endpoint"]
+    for entry in entries:
+        assert not any(v in repr(entry.details) for v in seen.values)
+
+
+async def test_a_refused_update_changes_nothing(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen, instances: PluginInstances
+):
+    token = seen.secret("token")
+    created = await create(client, token, config={"retries": 2})
+    url = f"{INSTANCES}/{created['id']}"
+    before = (await rows(engine, PluginInstance))[0]
+    for body, expected in [
+        (
+            {"config": {"retries": 99}, "secrets": {"token": seen.secret("x")}},
+            {"config.retries": "less_than_equal"},
+        ),
+        ({"secrets": {"token": None}, "name": "Renamed"}, {"secrets.token": "missing"}),
+        ({"secrets": {"other": seen.secret("y")}}, {"secrets.other": "unknown"}),
+        ({"config": {"token": seen.secret("z")}}, {"config.token": "secret_field"}),
+    ]:
+        r = await client.patch(url, json=body)
+        assert r.status_code == 422, r.text
+        assert fields_of(r) == expected
+    (after,) = await rows(engine, PluginInstance)
+    assert (after.config, after.name, after.updated_at) == (
+        before.config,
+        before.name,
+        before.updated_at,
+    )
+    async with AsyncSession(engine) as db:
+        assert (await load_secrets(db, instances.key, created["id"])).values == {"token": token}
+    assert [e.action for e in await rows(engine, AuditEntry)] == ["plugin_instances.create"]
+
+
+async def test_renaming_and_disabling(client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen):
+    created = await create(client, seen.secret("token"))
+    url = f"{INSTANCES}/{created['id']}"
+    r = await client.patch(url, json={"name": " Renamed ", "enabled": False})
+    assert r.status_code == 200, r.text
+    assert (r.json()["name"], r.json()["enabled"]) == ("Renamed", False)
+    assert r.json()["state"] == InstanceState.DISABLED and r.json()["hint"]
+    assert r.json()["updated_at"] > created["updated_at"]
+    r = await client.patch(url, json={})
+    assert r.status_code == 200
+    assert len(await rows(engine, AuditEntry)) == 2  # no entry for a change of nothing
+
+
+async def test_unknown_instances_are_not_found(client: httpx.AsyncClient):
+    for method, path, body in [
+        ("GET", f"{INSTANCES}/999", None),
+        ("PATCH", f"{INSTANCES}/999", {}),
+        ("POST", f"{INSTANCES}/999/health", None),
+    ]:
+        r = await client.request(method, path, json=body)
+        assert r.status_code == 404 and r.json()["code"] == "http.not_found"
+
+
+# ---------------------------------------------------------------- health
+
+
+async def test_a_health_check_runs_on_request_and_is_kept(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    token = seen.secret("token")
+    created = await create(client, token)
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.status_code == 200, r.text
+    health = r.json()["health"]
+    assert health["status"] == "ok"
+    # The plugin put its secret in its message: it is redacted before anyone sees it.
+    assert health["message"] == "answered for [redacted]"
+    assert health["hint"] == "hint [redacted]"
+    assert health["checked_at"]
+    (row,) = await rows(engine, PluginInstance)
+    assert row.last_health == {
+        "status": "ok",
+        "message": "answered for [redacted]",
+        "hint": "hint [redacted]",
+    }
+    assert (await client.get(f"{INSTANCES}/{created['id']}")).json()["health"] == health
+    (plugin,) = SyntheticPlayer.built
+    assert plugin.context.secrets.get("token") == token
+    assert plugin.config.token.get_secret_value() == token
+    assert plugin.context.instance_id == str(created["id"])
+
+    SyntheticPlayer.behaviour = "warn"
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.json()["health"]["status"] == "warn"
+    assert len(SyntheticPlayer.built) == 1  # the live object is reused
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "message"),
+    [
+        ("raise", "RuntimeError: cannot reach the service with [redacted]"),
+        ("hang", "did not answer within 0.2 seconds"),
+        ("wrong", "answered with a dict, not a PluginHealth"),
+        ("refuse", "could not be started: refused [redacted]"),
+    ],
+)
+async def test_a_health_check_that_goes_wrong_is_a_failure(
+    client: httpx.AsyncClient, seen: Seen, behaviour: str, message: str
+):
+    created = await create(client, seen.secret("token"))
+    SyntheticPlayer.behaviour = behaviour
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.status_code == 200, r.text
+    health = r.json()["health"]
+    assert health["status"] == "fail"
+    assert message in health["message"]
+
+
+async def test_a_reconfigured_instance_is_closed_and_built_again(
+    client: httpx.AsyncClient, seen: Seen
+):
+    first, second = seen.secret("first"), seen.secret("second")
+    created = await create(client, first)
+    url = f"{INSTANCES}/{created['id']}"
+    await client.post(f"{url}/health")
+    r = await client.patch(url, json={"secrets": {"token": second}})
+    assert r.status_code == 200
+    await client.post(f"{url}/health")
+    old, new = SyntheticPlayer.built
+    assert old.closed and not new.closed
+    assert new.context.secrets.get("token") == second
+
+
+async def test_a_disabled_instance_is_checked_then_closed(client: httpx.AsyncClient, seen: Seen):
+    created = await create(client, seen.secret("token"), enabled=False)
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.json()["health"]["status"] == "ok"
+    (plugin,) = SyntheticPlayer.built
+    assert plugin.closed
+
+
+async def test_an_instance_whose_plugin_is_gone_fails_its_check(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    created = await create(client, seen.secret("token"))
+    async with engine.begin() as conn:
+        await conn.execute(update(cast(Table, PluginInstance.__table__)).values(plugin="broken"))
+    r = await client.get(f"{INSTANCES}/{created['id']}")
+    assert r.json()["state"] == InstanceState.PLUGIN_UNAVAILABLE
+    assert "failed to load" in r.json()["message"]
+    assert r.json()["secrets"] == [{"name": "token", "is_set": True}]
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.json()["health"]["status"] == "fail"
+    assert SyntheticPlayer.built == []
+    r = await client.patch(f"{INSTANCES}/{created['id']}", json={"config": {}})
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.plugin_unavailable"
+    r = await client.patch(f"{INSTANCES}/{created['id']}", json={"enabled": False})
+    assert r.status_code == 200  # what doesn't need the plugin still changes
+
+
+async def test_a_secret_stored_with_another_key_must_be_set_again(
+    client: httpx.AsyncClient, seen: Seen, instances: PluginInstances
+):
+    created = await create(
+        client,
+        seen.secret("token"),
+        secrets={"token": seen.secret("t"), "password": seen.secret("p")},
+    )
+    url = f"{INSTANCES}/{created['id']}"
+    instances.key = SecretsKey.generate()  # as if the database was restored without its key
+    r = await client.get(url)
+    assert r.json()["state"] == InstanceState.INVALID_CONFIGURATION
+    problems = {p["field"]: p for p in r.json()["problems"]}
+    assert set(problems) == {"secrets.token", "secrets.password"}
+    assert "another secrets key" in problems["secrets.token"]["message"]
+    assert (await client.post(f"{url}/health")).json()["health"]["status"] == "fail"
+
+    r = await client.patch(url, json={"config": {"retries": 1}})
+    assert r.status_code == 422
+    assert fields_of(r) == {"secrets.token": "unreadable"}
+    r = await client.patch(url, json={"secrets": {"token": seen.secret("again")}})
+    assert r.status_code == 200
+    assert r.json()["state"] == InstanceState.INVALID_CONFIGURATION  # the password still is
+    r = await client.patch(url, json={"secrets": {"password": None}})
+    assert r.json()["state"] == InstanceState.READY
+
+
+async def test_get_refuses_an_instance_that_cannot_run(
+    engine: AsyncEngine, instances: PluginInstances
+):
+    async with AsyncSession(engine) as db:
+        row = PluginInstance(kind="player", plugin="synthetic", name="Broken", config={})
+        db.add(row)
+        await db.flush()
+        with pytest.raises(InstanceUnavailable):
+            await instances.get(db, row)  # the token is missing
+        assert SyntheticPlayer.built == []
+
+
+# ---------------------------------------------------------------- authorization
+
+
+@pytest.mark.parametrize("role", [Role.VIEWER])
+async def test_only_administrators_reach_the_plugins(client: httpx.AsyncClient):
+    for method, path in [
+        ("GET", "/api/v1/plugins"),
+        ("GET", INSTANCES),
+        ("POST", INSTANCES),
+        ("GET", f"{INSTANCES}/1"),
+        ("PATCH", f"{INSTANCES}/1"),
+        ("POST", f"{INSTANCES}/1/health"),
+    ]:
+        body = {"kind": "player", "plugin": "synthetic", "name": "x"} if method != "GET" else None
+        r = await client.request(method, path, json=body)
+        assert r.status_code == 403, (method, path, r.text)
+
+
+# ---------------------------------------------------------------- the lifespan
+
+
+def test_the_lifespan_creates_the_key_and_the_instances(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'data' / 'b.db'}"),
+    )
+    migrate.upgrade("head", settings)
+    app = create_app(settings)
+    with TestClient(app):
+        manager = app.state.plugin_instances
+        assert isinstance(manager, PluginInstances)
+        assert (tmp_path / "data" / KEY_FILE).is_file()
+        first = manager.key
+    with TestClient(create_app(settings)) as again:
+        assert cast(FastAPI, again.app).state.plugin_instances.key == first

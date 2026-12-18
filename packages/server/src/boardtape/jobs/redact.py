@@ -13,7 +13,8 @@ replaced with ``[redacted]``:
 1. **Every secret the server knows of,** wherever it appears in the text.
    Code that holds a secret in memory registers it with ``REDACTOR.add()``:
    the setup token when it is issued (``auth.setup``), and each plugin
-   secret when the secret store decrypts it (CFG-6, a later work package).
+   secret when the secret store writes or decrypts it (CFG-6,
+   ``boardtape.secrets``).
    Values shorter than ``MIN_KNOWN_SECRET`` characters are not registered:
    they would blank out ordinary words.
 2. **Credential headers:** the value of an ``Authorization``,
@@ -48,6 +49,7 @@ log route, a diagnostics bundle, a backup.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from collections.abc import Iterable
@@ -57,6 +59,7 @@ __all__ = [
     "MIN_KNOWN_SECRET",
     "REDACTED",
     "REDACTOR",
+    "RedactingFilter",
     "Redactor",
     "redact",
 ]
@@ -169,3 +172,31 @@ REDACTOR: Final = Redactor()
 def redact(text: str) -> str:
     """``text`` with every secret ``REDACTOR`` recognises replaced by ``REDACTED``."""
     return REDACTOR(text)
+
+
+class RedactingFilter(logging.Filter):
+    """Redacts a log record in place, before any handler sees it (SEC-7).
+
+    Put it on a logger that a plugin or a job writes to (a job's logger,
+    ``boardtape.jobs.context``; a plugin instance's, ``boardtape.plugins.instances``),
+    so the record is clean in every handler and in the loggers it propagates
+    to. The message is formatted and redacted once; an exception's traceback
+    is formatted, redacted and kept as text only.
+    """
+
+    _formatter = logging.Formatter()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # a bad format string in a plugin's log call
+            message = str(record.msg)
+        record.msg, record.args = REDACTOR(message), None
+        if record.exc_info:
+            record.exc_text = REDACTOR(self._formatter.formatException(record.exc_info))
+            record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = REDACTOR(record.exc_text)
+        if record.stack_info:
+            record.stack_info = REDACTOR(record.stack_info)
+        return True

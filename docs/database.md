@@ -70,7 +70,7 @@ pg_dump --format=custom --file="boardtape-$(date +%F).dump" "postgresql://user@h
 
 To restore, stop Boardtape, then restore into an empty database with `pg_restore --dbname=… boardtape-<date>.dump`.
 
-Back up `config.yaml` and your Docker secrets too. They aren't in the database.
+Back up `config.yaml` and your Docker secrets too. They aren't in the database. Nor is the secrets key, `secrets.key` in the data directory: keep it with the database backup, since without it the stored plugin secrets cannot be read and each has to be set again.
 
 ## Going back to an older version
 
@@ -126,7 +126,7 @@ Plugins:
 | Table | One row is | Notes |
 |---|---|---|
 | `plugin_instances` | a configured use of a plugin | Its kind (source, setlist, storage or player), its plugin, its name, its non-secret configuration, and its last health result with the time it ran (CFG-3 to CFG-5). Instance-wide, never library-scoped. |
-| `secrets` | one secret field of a plugin instance | The encrypted value (CFG-6). |
+| `secrets` | one secret field of a plugin instance | The encrypted value (CFG-6), and `key_id`, which names the secrets key that encrypted it (revision `0003`). The key is `secrets.key` in the data directory, never in the database. |
 | `player_targets` | a player instance a library notifies | LIB-1's "zero or more player targets"; a player instance can serve several libraries. |
 
 Work ([ADR-0002](adr/0002-job-backend-and-sqlite.md)):

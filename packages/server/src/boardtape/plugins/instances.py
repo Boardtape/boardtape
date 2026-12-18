@@ -1,0 +1,543 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Plugin instances: settings, validation, live plugin objects, health (CFG-3, CFG-5, CFG-6).
+
+A plugin instance is one configured use of an installed plugin: a row of
+``plugin_instances`` with its kind, its plugin's id, a name, whether it is
+enabled, and the plugin's settings. This module holds the rules the routes in
+``api.v1.plugins`` and, later, the pipeline apply to them.
+
+**Secret fields.** A plugin declares a secret as a top-level
+``pydantic.SecretStr`` field of its ``config_model``, which may be optional
+(``SecretStr | None``) (ADR-0011). ``secret_fields`` finds them. Their values
+never go into ``plugin_instances.config``: each is encrypted into the
+``secrets`` table (``boardtape.secrets``). A ``SecretStr`` anywhere else in the
+model (inside a list or a nested model) or a ``SecretBytes`` could not be kept
+apart that way, so an instance of such a plugin cannot be created:
+``unsupported_secrets`` names those fields.
+
+**Validation** (CFG-3). ``validate_config`` checks the settings and the
+secrets together against the plugin's ``config_model``, so the plugin's own
+validators see every value. A failure raises ``ConfigInvalid``, with one
+``ConfigProblem`` per field, located under ``config`` or ``secrets``. Its
+messages never hold a submitted secret value: each is removed from them, and
+the redactor removes any other secret it knows. ``stored_config`` is the
+validated settings as ``plugin_instances.config`` keeps them: the fields that
+were given, normalised by the model, without the secret ones.
+
+**State.** ``PluginInstances.check`` says whether an instance could run now:
+``ready``, ``disabled``, ``plugin_unavailable`` (its plugin is not installed,
+or failed to load) or ``invalid_configuration`` (its stored settings no longer
+validate, for example after the plugin was upgraded, or a required secret is
+missing or was stored with another secrets key). Each state but ``ready``
+comes with a message and a hint. More states may be added.
+
+**Live objects** (ADR-0001). ``PluginInstances`` builds one plugin object per
+instance, as ``cls(config, context)``, when it is first needed, and keeps it.
+``forget`` calls the object's ``aclose()`` when the instance is reconfigured
+or disabled, and ``aclose`` does so for every one at shutdown. The context is
+an ``InstanceContext``: the instance's id, a logger that redacts every record
+(``boardtape.jobs.redact.RedactingFilter``), the shared HTTP client
+and the instance's decrypted secrets, which the plugin reads with
+``context.secrets.get(field)``. The validated ``config`` holds the secret
+fields too, as ``SecretStr``.
+
+**Health** (CFG-5). ``check_health`` runs the plugin's ``health()`` with a
+time limit and returns a ``PluginHealth``. Anything that keeps it from
+answering is a ``fail`` result, never an error: an instance that cannot be
+built, a plugin that raises or does not answer in time, or an answer that is
+not a ``PluginHealth``. The plugin's message and hint are redacted before they
+are returned, since a plugin may put a secret in them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import types
+import typing
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+import httpx
+from pydantic import BaseModel, SecretBytes, SecretStr, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boardtape_sdk import HealthStatus, PluginError, PluginHealth
+
+from ..db.models import PluginInstance, PluginKind
+from ..errors import BoardtapeError
+from ..jobs.redact import REDACTED, RedactingFilter, redact
+from ..secrets import SecretsKey, StoredSecrets, load_secrets
+from .registry import LoadedPlugin, QuarantinedPlugin
+
+__all__ = [
+    "GROUP_KINDS",
+    "HEALTH_TIMEOUT",
+    "KIND_GROUPS",
+    "PLUGIN_LOGGER",
+    "ConfigInvalid",
+    "ConfigProblem",
+    "InstanceCheck",
+    "InstanceContext",
+    "InstanceState",
+    "InstanceUnavailable",
+    "PluginInstances",
+    "secret_fields",
+    "stored_config",
+    "unsupported_secrets",
+    "validate_config",
+]
+
+log = logging.getLogger(__name__)
+
+#: ``plugin_instances.kind`` for each entry-point group.
+GROUP_KINDS: Final[Mapping[str, str]] = types.MappingProxyType(
+    {
+        "boardtape.sources": PluginKind.SOURCE,
+        "boardtape.setlists": PluginKind.SETLIST,
+        "boardtape.storage": PluginKind.STORAGE,
+        "boardtape.players": PluginKind.PLAYER,
+    }
+)
+#: The entry-point group of each kind.
+KIND_GROUPS: Final[Mapping[str, str]] = types.MappingProxyType(
+    {kind: group for group, kind in GROUP_KINDS.items()}
+)
+
+#: The parent of every plugin instance's logger.
+PLUGIN_LOGGER: Final = logging.getLogger("boardtape.plugins.instance")
+
+#: How long, in seconds, a plugin's ``health()`` may take.
+HEALTH_TIMEOUT: Final = 30.0
+#: How long, in seconds, a plugin's ``aclose()`` may take.
+CLOSE_TIMEOUT: Final = 10.0
+
+
+class InstanceState:
+    """Known values of an instance's state (see the module docstring). More may be added."""
+
+    READY: Final = "ready"
+    DISABLED: Final = "disabled"
+    PLUGIN_UNAVAILABLE: Final = "plugin_unavailable"
+    INVALID_CONFIGURATION: Final = "invalid_configuration"
+
+
+# ---------------------------------------------------------------- secret fields
+
+
+def _is_secret_str(annotation: object) -> bool:
+    """``SecretStr``, or ``SecretStr | None``: what a top-level secret field may be."""
+    if annotation is SecretStr:
+        return True
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        args = [a for a in typing.get_args(annotation) if a is not type(None)]
+        return args == [SecretStr]
+    return False
+
+
+def _mentions_secret(annotation: object, seen: set[type]) -> bool:
+    if annotation in (SecretStr, SecretBytes):
+        return True
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen:
+            return False
+        seen.add(annotation)
+        return any(_mentions_secret(f.annotation, seen) for f in annotation.model_fields.values())
+    return any(_mentions_secret(arg, seen) for arg in typing.get_args(annotation))
+
+
+def secret_fields(model: type[BaseModel]) -> tuple[str, ...]:
+    """The names of ``model``'s secret fields: its top-level ``SecretStr`` fields, in order."""
+    return tuple(
+        name for name, info in model.model_fields.items() if _is_secret_str(info.annotation)
+    )
+
+
+def unsupported_secrets(model: type[BaseModel]) -> tuple[str, ...]:
+    """The fields of ``model`` that hold a secret Boardtape cannot keep apart from the rest."""
+    return tuple(
+        name
+        for name, info in model.model_fields.items()
+        if not _is_secret_str(info.annotation) and _mentions_secret(info.annotation, set())
+    )
+
+
+# ---------------------------------------------------------------- validation
+
+
+@dataclass(frozen=True)
+class ConfigProblem:
+    """One field a configuration is refused for.
+
+    ``location`` is ``config`` or ``secrets``; ``field`` the dotted path within
+    it, ``""`` for the configuration as a whole.
+    """
+
+    location: str
+    field: str
+    message: str
+    code: str
+
+
+class ConfigInvalid(BoardtapeError):
+    """The plugin refused the configuration; ``problems`` says where and why."""
+
+    code = "plugin_instance.config_invalid"
+
+    def __init__(self, problems: Iterable[ConfigProblem], message: str | None = None) -> None:
+        self.problems = list(problems)
+        super().__init__(
+            message or "The plugin refused these settings.",
+            hint="Correct the fields listed and save again.",
+        )
+
+
+def _scrub(text: str, secret_values: Iterable[str]) -> str:
+    """``text`` without any of ``secret_values``, nor any secret the redactor knows."""
+    for value in sorted({v for v in secret_values if v}, key=len, reverse=True):
+        text = text.replace(value, REDACTED)
+    return redact(text)
+
+
+def validate_config(
+    model: type[BaseModel], config: Mapping[str, Any], secrets: Mapping[str, str]
+) -> BaseModel:
+    """``config`` with ``secrets``, validated by ``model``. Raises ``ConfigInvalid``.
+
+    ``config`` must not name a secret field, nor ``secrets`` anything else;
+    either is a ``ConfigProblem`` of its own.
+    """
+    secret_names = secret_fields(model)
+    problems: list[ConfigProblem] = []
+    unsupported = unsupported_secrets(model)
+    if unsupported:
+        raise ConfigInvalid(
+            [
+                ConfigProblem(
+                    "config",
+                    name,
+                    "This plugin keeps a secret in a field Boardtape cannot store apart from "
+                    "the other settings, so it cannot be configured.",
+                    "secret_field_unsupported",
+                )
+                for name in unsupported
+            ],
+            "This plugin cannot be configured: it declares a secret Boardtape cannot store.",
+        )
+    for name in config:
+        if name in secret_names:
+            problems.append(
+                ConfigProblem(
+                    "config",
+                    name,
+                    "This field is secret: send its value under secrets.",
+                    "secret_field",
+                )
+            )
+    for name in secrets:
+        if name not in secret_names:
+            problems.append(
+                ConfigProblem(
+                    "secrets", name, "The plugin has no secret field of this name.", "unknown"
+                )
+            )
+    if problems:
+        raise ConfigInvalid(problems)
+    values = secrets.values()
+    try:
+        return model.model_validate({**config, **secrets})
+    except ValidationError as exc:
+        found = []
+        for error in exc.errors(include_input=False, include_url=False, include_context=False):
+            loc = tuple(str(part) for part in error.get("loc", ()))
+            if loc and loc[0] in secret_names:
+                location, path = "secrets", loc[0]
+            else:
+                location, path = "config", ".".join(loc)
+            found.append(
+                ConfigProblem(
+                    location, path, _scrub(str(error.get("msg", "")), values), error["type"]
+                )
+            )
+        raise ConfigInvalid(found) from None
+    except Exception as exc:  # a plugin's validator that raised something pydantic doesn't catch
+        log.warning("a plugin's configuration check raised %s", type(exc).__name__)
+        raise ConfigInvalid(
+            [
+                ConfigProblem(
+                    "config",
+                    "",
+                    f"The plugin's check of these settings failed ({type(exc).__name__}).",
+                    "check_failed",
+                )
+            ]
+        ) from None
+
+
+def stored_config(validated: BaseModel) -> dict[str, Any]:
+    """``validated`` as ``plugin_instances.config`` keeps it: given fields, secrets left out.
+
+    Raises ``ConfigInvalid`` if the model cannot write them as JSON.
+    """
+    secret_names = set(secret_fields(type(validated)))
+    try:
+        return validated.model_dump(mode="json", exclude=secret_names, exclude_unset=True)
+    except Exception as exc:  # a setting the plugin's model cannot write as JSON
+        log.warning("a plugin's settings could not be stored: %s", type(exc).__name__)
+        raise ConfigInvalid(
+            [
+                ConfigProblem(
+                    "config",
+                    "",
+                    f"The plugin's settings cannot be stored ({type(exc).__name__}).",
+                    "not_storable",
+                )
+            ]
+        ) from None
+
+
+# ---------------------------------------------------------------- the instances
+
+
+@dataclass(frozen=True)
+class InstanceContext:
+    """The ``boardtape_sdk.PluginContext`` an instance's plugin object is built with."""
+
+    instance_id: str
+    log: logging.Logger
+    http: httpx.AsyncClient
+    secrets: StoredSecrets
+
+
+@dataclass(frozen=True)
+class InstanceCheck:
+    """Whether an instance could run now, and what it would run with."""
+
+    state: str
+    message: str | None = None
+    hint: str | None = None
+    #: The validated configuration, secrets included; None unless it validated.
+    config: BaseModel | None = field(default=None, repr=False)
+    secrets: StoredSecrets = field(default_factory=StoredSecrets, repr=False)
+    #: Why each field of the stored configuration is refused, when it is.
+    problems: tuple[ConfigProblem, ...] = ()
+
+
+class InstanceUnavailable(BoardtapeError):
+    """An instance that cannot be used now: disabled, its plugin missing, or misconfigured."""
+
+    code = "plugin_instance.unavailable"
+
+
+def _instance_logger(row: PluginInstance) -> logging.Logger:
+    """The logger a plugin instance writes to: redacted before any handler sees it (SEC-7).
+
+    Made directly, not registered with the logging module, so instances that
+    come and go do not pile up; its parent, ``PLUGIN_LOGGER``, passes records
+    on to the server's log.
+    """
+    logger = logging.Logger(f"{PLUGIN_LOGGER.name}.{row.kind}.{row.plugin}.{row.id}")
+    logger.parent = PLUGIN_LOGGER
+    logger.addFilter(RedactingFilter())
+    return logger
+
+
+def _describe(exc: BaseException) -> tuple[str, str | None]:
+    """A message and hint for ``exc`` that a person may read: redacted, never a traceback."""
+    if isinstance(exc, PluginError | BoardtapeError):
+        return redact(exc.message), redact(exc.hint) if exc.hint else None
+    text = redact(str(exc))
+    return (f"{type(exc).__name__}: {text}" if text else type(exc).__name__), None
+
+
+class PluginInstances:
+    """The installed plugins an instance can use, and each instance's live plugin object."""
+
+    def __init__(
+        self,
+        plugins: Iterable[LoadedPlugin | QuarantinedPlugin],
+        key: SecretsKey,
+        http: httpx.AsyncClient,
+        *,
+        health_timeout: float = HEALTH_TIMEOUT,
+    ) -> None:
+        self.key = key
+        self.http = http
+        self.health_timeout = health_timeout
+        self._plugins: dict[tuple[str, str], LoadedPlugin] = {}
+        self._quarantined: dict[tuple[str, str], QuarantinedPlugin] = {}
+        for plugin in plugins:
+            kind = GROUP_KINDS.get(plugin.group)
+            if kind is None:
+                continue
+            if isinstance(plugin, LoadedPlugin):
+                self._plugins[(kind, plugin.name)] = plugin
+            else:
+                self._quarantined[(kind, plugin.name)] = plugin
+        self._live: dict[int, object] = {}
+        self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    # ------------------------------------------------------------ the plugins
+
+    def plugin(self, kind: str, name: str) -> LoadedPlugin | None:
+        """The loaded plugin of ``kind`` with id ``name``, if there is one."""
+        return self._plugins.get((kind, name))
+
+    def plugins(self) -> list[tuple[str, LoadedPlugin]]:
+        """Every loaded plugin of the four kinds, with its kind, by kind and id."""
+        return [(kind, self._plugins[(kind, name)]) for kind, name in sorted(self._plugins)]
+
+    # ------------------------------------------------------------ the state
+
+    async def check(self, db: AsyncSession, row: PluginInstance) -> InstanceCheck:
+        """Whether ``row`` could run now; its validated configuration when it could."""
+        plugin = self.plugin(row.kind, row.plugin)
+        if plugin is None:
+            if (row.kind, row.plugin) in self._quarantined:
+                message = f"The {row.kind} plugin {row.plugin!r} failed to load."
+                hint = "The plugin list shows why. Fix or reinstall the plugin, then restart."
+            else:
+                message = f"The {row.kind} plugin {row.plugin!r} is not installed."
+                hint = "Install the plugin again and restart, or use another instance."
+            return InstanceCheck(InstanceState.PLUGIN_UNAVAILABLE, message, hint)
+        secrets = await load_secrets(db, self.key, row.id)
+        # A secret that cannot be read makes the instance invalid even when the
+        # field is optional: running without it would surprise whoever set it.
+        problems = [
+            ConfigProblem("secrets", name, f"{reason} Set it again.", "unreadable")
+            for name, reason in secrets.unreadable.items()
+        ]
+        config: BaseModel | None = None
+        try:
+            config = validate_config(plugin.cls.config_model, row.config, secrets.values)
+        except ConfigInvalid as exc:
+            problems += [
+                p
+                for p in exc.problems
+                if not (p.location == "secrets" and p.field in secrets.unreadable)
+            ]
+        if problems or config is None:
+            return InstanceCheck(
+                InstanceState.INVALID_CONFIGURATION,
+                "The saved settings are not valid for this version of the plugin.",
+                "Edit the instance and save its settings again.",
+                secrets=secrets,
+                problems=tuple(problems),
+            )
+        if not row.enabled:
+            return InstanceCheck(
+                InstanceState.DISABLED,
+                "The instance is disabled.",
+                "Enable it to use it.",
+                config=config,
+                secrets=secrets,
+            )
+        return InstanceCheck(InstanceState.READY, config=config, secrets=secrets)
+
+    # ------------------------------------------------------------ live objects
+
+    async def get(
+        self, db: AsyncSession, row: PluginInstance, *, allow_disabled: bool = False
+    ) -> object:
+        """The live plugin object of ``row``, built the first time it is asked for.
+
+        Raises ``InstanceUnavailable`` when the instance cannot run, and passes
+        on what the plugin's constructor raises.
+        """
+        async with self._locks[row.id]:
+            live = self._live.get(row.id)
+            if live is not None:
+                return live
+            check = await self.check(db, row)
+            usable = check.state == InstanceState.READY or (
+                allow_disabled and check.state == InstanceState.DISABLED
+            )
+            if not usable or check.config is None:
+                raise InstanceUnavailable(
+                    check.message or "The instance cannot run.", hint=check.hint
+                )
+            plugin = self.plugin(row.kind, row.plugin)
+            assert plugin is not None  # check() said so
+            context = InstanceContext(
+                instance_id=str(row.id),
+                log=_instance_logger(row),
+                http=self.http,
+                secrets=check.secrets,
+            )
+            live = plugin.cls(check.config, context)
+            self._live[row.id] = live
+            return live
+
+    async def forget(self, instance_id: int) -> None:
+        """Close ``instance_id``'s live object, if it has one: it was reconfigured or disabled."""
+        async with self._locks[instance_id]:
+            live = self._live.pop(instance_id, None)
+        if live is not None:
+            await self._close(instance_id, live)
+
+    async def aclose(self) -> None:
+        """Close every live object: the server is stopping."""
+        for instance_id in list(self._live):
+            await self.forget(instance_id)
+
+    async def _close(self, instance_id: int, live: object) -> None:
+        try:
+            async with asyncio.timeout(CLOSE_TIMEOUT):
+                await live.aclose()  # type: ignore[attr-defined]  # the registry checked it
+        except Exception as exc:  # a plugin that fails to close does not stop the others
+            log.warning(
+                "plugin instance %s did not close cleanly: %s", instance_id, type(exc).__name__
+            )
+
+    # ------------------------------------------------------------ health
+
+    async def check_health(self, db: AsyncSession, row: PluginInstance) -> PluginHealth:
+        """Run ``row``'s health check now (CFG-5). A problem is a ``fail`` result, never raised."""
+        check = await self.check(db, row)
+        if check.config is None:
+            return PluginHealth(status=HealthStatus.FAIL, message=check.message, hint=check.hint)
+        try:
+            live = await self.get(db, row, allow_disabled=True)
+        except Exception as exc:
+            message, hint = _describe(exc)
+            log.warning("plugin instance %s could not be started: %s", row.id, message)
+            return PluginHealth(
+                status=HealthStatus.FAIL,
+                message=f"The plugin could not be started: {message}",
+                hint=hint or "Check the instance's settings.",
+            )
+        try:
+            result = await self._health(live)
+        finally:
+            if not row.enabled:  # built only for this check
+                await self.forget(row.id)
+        return result
+
+    async def _health(self, live: object) -> PluginHealth:
+        try:
+            async with asyncio.timeout(self.health_timeout):
+                answer = await live.health()  # type: ignore[attr-defined]  # the registry checked it
+        except TimeoutError:
+            return PluginHealth(
+                status=HealthStatus.FAIL,
+                message=f"The plugin did not answer within {self.health_timeout:g} seconds.",
+                hint="Check that what it connects to is reachable, then check again.",
+            )
+        except Exception as exc:
+            message, hint = _describe(exc)
+            return PluginHealth(status=HealthStatus.FAIL, message=message, hint=hint)
+        if not isinstance(answer, PluginHealth):
+            return PluginHealth(
+                status=HealthStatus.FAIL,
+                message=f"The plugin answered with a {type(answer).__name__}, not a PluginHealth.",
+                hint="This is a bug in the plugin: report it to its authors.",
+            )
+        return PluginHealth(
+            status=answer.status,
+            message=redact(answer.message) if answer.message else None,
+            hint=redact(answer.hint) if answer.hint else None,
+        )

@@ -42,6 +42,7 @@ from sqlalchemy import select
 
 from ..api.guards import host_name, is_loopback_name, split_host
 from ..db.models import Role, User
+from ..jobs.redact import REDACTOR
 from . import audit
 from .passwords import hash_password
 
@@ -103,8 +104,10 @@ class SetupState:
 
     def issue_token(self) -> str:
         """A new token, which replaces any earlier one. The caller prints it, once."""
+        REDACTOR.discard(self._token)
         self._token = secrets.token_urlsafe(TOKEN_BYTES)
         self._failures = 0
+        REDACTOR.add(self._token)  # never in a job log (SEC-7)
         return self._token
 
     def check_token(self, presented: str | None) -> bool:

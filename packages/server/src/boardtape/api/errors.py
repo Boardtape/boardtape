@@ -58,6 +58,8 @@ __all__ = [
     "Forbidden",
     "HostNotAllowed",
     "InternalError",
+    "JobNotCancellable",
+    "JobNotRetryable",
     "NotFound",
     "NotSignedIn",
     "RequestTooLarge",
@@ -179,6 +181,22 @@ class Conflict(ApiError):
     status_code = 409
     code = "http.conflict"
     default_message = "Conflict"
+
+
+class JobNotRetryable(Conflict):
+    """A retry of a job that succeeded: there is nothing to retry (ACT-6)."""
+
+    code = "job.not_retryable"
+    default_message = "The job succeeded, so there is nothing to retry."
+    default_hint = "Only a failed or cancelled job can be retried."
+
+
+class JobNotCancellable(Conflict):
+    """A cancel of a job that already succeeded or failed (ACT-6)."""
+
+    code = "job.not_cancellable"
+    default_message = "The job has already finished, so it cannot be cancelled."
+    default_hint = "Only a queued or running job can be cancelled."
 
 
 class NotSignedIn(ApiError):

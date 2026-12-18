@@ -63,6 +63,15 @@ After editing any `pyproject.toml`, run `uv lock` (`uvx --from 'uv==0.13.12' uv 
 
 pyright runs through a Node.js wrapper, so it needs `node` on your `PATH`.
 
+After changing an API route or a model it uses, regenerate the UI's API client and commit `web/src/api/schema.d.ts` with the change:
+
+```bash
+pnpm --dir web generate:api
+```
+
+It runs `uv run python scripts/openapi_schema.py`, which prints the schema `app.openapi()` builds from default settings (not the served `/api/v1/openapi.json`, which adds a `servers` entry for the request's prefix), and generates the types from it with openapi-typescript. CI's `api-client` job runs the same command and fails if the committed file differs. Its `openapi-diff` job lists what a pull request changes in the API against the base branch, in the job summary, and warns about a change that can break an existing client: list such a change in `CHANGELOG.md`. The UI calls the API only through `web/src/api` (`api().GET("/api/v1/...")`), whose client puts every path under the page's prefix.
+
+
 Quote the bookmarklet glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same.
 
 uv must be 0.13.12 (`required-version` in `pyproject.toml`, kept equal to the Dockerfile's uv image and to `constraints.uv` in `renovate.json`); if your installed uv is another version, run the pinned one with `uvx --from 'uv==0.13.12' uv …`. pnpm must be the `packageManager` version in `web/package.json`. corepack selects that version: Node 22–24 bundle it, so `corepack enable` is enough; Node ≥ 25 no longer ships it, so run `npm i -g corepack` first.

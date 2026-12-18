@@ -43,17 +43,37 @@ test("url puts an app path under the prefix", () => {
 });
 
 // No root-absolute URL of the UI's own (ADR-0023 decision 8): every string that
-// starts with "/" is an argument to url(). A literal such as fetch("/api/...")
-// would leave the app inside Home Assistant.
+// starts with "/" is an argument to url(), or the path of a call to the
+// generated API client (api().GET("/api/v1/...")), whose methods accept only
+// the schema's paths and put each under the same prefix (src/api/client.ts). A
+// literal such as fetch("/api/...") would leave the app inside Home Assistant.
+// src/api/schema.d.ts is skipped: generated types, whose keys are those paths.
 const sources = import.meta.glob<string>(
-  ["../**/*.{ts,tsx}", "!../**/*.test.ts", "!./prefix.ts"],
+  ["../**/*.{ts,tsx}", "!../**/*.test.ts", "!./prefix.ts", "!../api/schema.d.ts"],
   { query: "?raw", import: "default", eager: true },
 );
 
+const ROOT_ABSOLUTE =
+  /(?<!(?:\burl|\.(?:GET|PUT|POST|DELETE|OPTIONS|HEAD|PATCH|TRACE))\(\s*)(["'`])\/(?![/*])/g;
+
+test.each([
+  ['fetch("/api/v1/system/health")', 1],
+  ["const a = '/x';", 1],
+  ["`/x/${id}`", 1],
+  ['GET("/api/v1/system/health")', 1],
+  ['url("/api/v1/system/health")', 0],
+  ['api().GET("/api/v1/system/health")', 0],
+  ['client.POST(\n  "/api/v1/jobs",', 0],
+  ['"//comment-like"', 0],
+])("the scan for root-absolute URLs: %s", (text, count) => {
+  expect([...text.matchAll(ROOT_ABSOLUTE)]).toHaveLength(count);
+});
+
 test("the UI's sources have no root-absolute URL outside url()", () => {
   expect(Object.keys(sources)).toContain("../App.tsx");
+  expect(Object.keys(sources)).toContain("../api/client.ts");
   const offenders = Object.entries(sources).flatMap(([file, text]) =>
-    [...text.matchAll(/(?<!\burl\()(["'`])\/(?![/*])/g)].map((m) => {
+    [...text.matchAll(ROOT_ABSOLUTE)].map((m) => {
       const line = text.slice(0, m.index).split("\n").length;
       return `${file}:${line}`;
     }),

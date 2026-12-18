@@ -54,10 +54,13 @@ __all__ = [
     "CrossSiteRefused",
     "ErrorResponse",
     "FieldError",
+    "Forbidden",
     "HostNotAllowed",
     "InternalError",
     "NotFound",
+    "NotSignedIn",
     "RequestTooLarge",
+    "TooManySignInAttempts",
     "UnsupportedContentType",
     "ValidationFailed",
     "add_error_handlers",
@@ -172,6 +175,23 @@ class Conflict(ApiError):
     default_message = "Conflict"
 
 
+class NotSignedIn(ApiError):
+    """No actor: the request carries no credential, or none that is valid (AUTH-6)."""
+
+    status_code = 401
+    code = "auth.unauthenticated"
+    default_message = "Sign in to do this."
+    default_hint = "Sign in, or send a valid API key."
+
+
+class Forbidden(ApiError):
+    """An actor that ``boardtape.auth.authorize.authorize()`` refused (AUTH-6)."""
+
+    status_code = 403
+    code = "auth.forbidden"
+    default_message = "You are not allowed to do this."
+
+
 class ValidationFailed(ApiError):
     """The request's fields are not valid; ``fields`` names each one."""
 
@@ -209,6 +229,27 @@ class RequestTooLarge(ApiError):
     status_code = 413
     code = "request.body_too_large"
     default_message = "Request body too large."
+
+
+class TooManySignInAttempts(ApiError):
+    """Sign-in is slowed for now (AUTH-3); ``Retry-After`` says for how many seconds.
+
+    It does not say why: not whether the username or the address had too many
+    failures, nor whether the username exists.
+    """
+
+    status_code = 429
+    code = "auth.too_many_attempts"
+    default_message = "Too many sign-in attempts. Try again later."
+    retryable = True
+
+    def __init__(self, retry_after: int = 1) -> None:
+        self.retry_after = max(1, retry_after)
+        unit = "second" if self.retry_after == 1 else "seconds"
+        super().__init__(
+            hint=f"Wait {self.retry_after} {unit}, then sign in again.",
+            headers={"Retry-After": str(self.retry_after)},
+        )
 
 
 class InternalError(ApiError):

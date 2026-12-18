@@ -20,18 +20,21 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from typer.testing import CliRunner
 
 from boardtape import cli
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.api.setup_gate import passes_before_setup
-from boardtape.auth.passwords import PASSWORD_RULE, verify_password
+from boardtape.auth import setup as auth_setup
+from boardtape.auth.passwords import PASSWORD_RULE, PasswordTooShort, verify_password
 from boardtape.auth.sessions import SESSION_COOKIE
 from boardtape.auth.setup import (
     MAX_TOKEN_FAILURES,
     TOKEN_LINE_PREFIX,
     SetupState,
+    create_administrator,
     setup_host_allowed,
 )
 from boardtape.config import Settings
@@ -156,6 +159,26 @@ def test_marking_setup_complete_drops_the_token():
     token = state.issue_token()
     state.mark_complete()
     assert not state.check_token(token)
+
+
+async def test_create_administrator_adds_one_with_a_hashed_password(tmp_path: Path):
+    url = f"sqlite+aiosqlite:///{tmp_path / 'boardtape.db'}"
+    await migrate.upgrade_async(url)
+    engine = create_engine(url)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            user = await create_administrator(db, f" {USERNAME}\t", PASSWORD)
+            assert user.id is not None
+            assert (user.username, user.role) == (USERNAME, Role.ADMIN)
+            assert user.password_hash and verify_password(PASSWORD, user.password_hash).ok
+            with pytest.raises(PasswordTooShort):
+                await create_administrator(db, "synthetic-other", "short")
+            with pytest.raises(ValueError, match="username"):
+                await create_administrator(db, "   ", PASSWORD)
+            await db.commit()
+        assert await auth_setup.admin_exists(engine)  # the real check (not_set_up)
+    finally:
+        await engine.dispose()
 
 
 # ---- the host rule (SETUP-3) ----------------------------------------------------

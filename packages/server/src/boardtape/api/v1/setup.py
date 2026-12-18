@@ -25,19 +25,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
-from starlette.concurrency import run_in_threadpool
 
 from ...auth.passwords import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
     PASSWORD_RULE,
     PasswordRejected,
-    hash_password,
 )
 from ...auth.sessions import create_session, set_session_cookie
-from ...auth.setup import SetupState, setup_host_allowed
+from ...auth.setup import SetupState, create_administrator, setup_host_allowed
 from ...config import Settings
-from ...db.models import Role, User
 from ..deps import DbSession
 from ..errors import (
     FieldError,
@@ -85,6 +82,12 @@ class Administrator(BaseModel):
     role: str
 
 
+def _password_refused(err: PasswordRejected) -> ValidationFailed:
+    """A ``422`` naming the password, under the rule's own code (AUTH-2)."""
+    field = FieldError(location="body", field="password", message=err.message, code=err.code)
+    return ValidationFailed(err.message, hint=err.hint, code=err.code, fields=[field])
+
+
 async def _open_setup(request: Request) -> SetupState:
     """The setup state if setup is open to this request; ``404`` or ``403`` if not."""
     settings: Settings = request.app.state.settings
@@ -119,19 +122,11 @@ async def setup_create_admin(
         if not setup.check_token(form.token):
             raise SetupTokenRefused()
         try:
-            password_hash = await run_in_threadpool(hash_password, form.password)
+            user = await create_administrator(db, form.username, form.password)
         except PasswordRejected as err:
-            field = FieldError(
-                location="body", field="password", message=err.message, code=err.code
-            )
-            raise ValidationFailed(
-                err.message, hint=err.hint, code=err.code, fields=[field]
-            ) from None
-        user = User(username=form.username, password_hash=password_hash, role=Role.ADMIN)
-        db.add(user)
-        await db.flush()
+            raise _password_refused(err) from None
         token, session = await create_session(db, user.id)
         await db.commit()
         setup.mark_complete()
     set_session_cookie(response, request, token, session.expires_at)
-    return Administrator(id=user.id, username=form.username, role=user.role)
+    return Administrator(id=user.id, username=user.username or "", role=user.role)

@@ -42,9 +42,10 @@ from sqlalchemy import select
 
 from ..api.guards import host_name, is_loopback_name, split_host
 from ..db.models import Role, User
+from .passwords import hash_password
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncEngine
+    from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
     from ..config import Settings
 
@@ -55,6 +56,7 @@ __all__ = [
     "SetupState",
     "admin_exists",
     "admin_exists_at",
+    "create_administrator",
     "setup_host_allowed",
 ]
 
@@ -150,6 +152,27 @@ async def admin_exists(engine: AsyncEngine | None) -> bool:
     async with engine.connect() as connection:
         found = await connection.scalar(select(User.id).where(User.role == Role.ADMIN).limit(1))
     return found is not None
+
+
+async def create_administrator(db: AsyncSession, username: str, password: str) -> User:
+    """Add an administrator who signs in with ``username`` and ``password``.
+
+    The one way an administrator with a password is made: the setup wizard
+    here, and ``boardtape create-admin`` (work package 2.5). ``username`` is
+    stripped of leading and trailing spaces. The password is checked against
+    AUTH-2 and hashed with Argon2id in a worker thread (``PasswordTooShort``
+    or ``PasswordTooLong`` if it breaks the rule). The row is flushed, so it
+    has its id; the caller commits. Writes no audit entry yet: the audit log
+    arrives with work package 2.4.
+    """
+    name = username.strip()
+    if not name:
+        raise ValueError("an administrator needs a username")
+    password_hash = await asyncio.to_thread(hash_password, password)
+    user = User(username=name, password_hash=password_hash, role=Role.ADMIN)
+    db.add(user)
+    await db.flush()
+    return user
 
 
 def admin_exists_at(settings: Settings) -> bool:

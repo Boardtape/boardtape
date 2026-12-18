@@ -32,6 +32,7 @@ Put it in `tests/`, in a file named `*.spec.ts`, and import `test` and `expect` 
 | `instance` | a fresh server, not set up. `instance.setupToken` is the token from its log, `instance.log()` the log so far. |
 | `administrator` | the server set up through the API, with a synthetic administrator (`username`, `password`); the browser is not signed in. |
 | `signedIn` | as `administrator`, with the page's browser signed in. |
+| `fakeJobs` | as `signedIn`, with `fakeJobs.queue({...})` to queue the development fake job through the API and `fakeJobs.get(id)` to read a job. The file must turn the fake job on, below. |
 
 `page.goto("/archive")` opens a screen of that test's server: `baseURL` is its address.
 
@@ -56,9 +57,28 @@ test("the Activity screen is empty", async ({ page, signedIn }) => {
 test.use({ instanceOptions: { env: { BOARDTAPE__SOME__SETTING: "value" } } });
 ```
 
+### Jobs, and restarting the server
+
+The server registers no job kind of its own yet, so a test of the job machinery uses the development fake job (`packages/server/src/boardtape/jobs/fake.py`). It is off unless the server runs with `development.fake_jobs`, which a file turns on for its own tests:
+
+```ts
+import { FAKE_JOBS_ENV, test } from "../harness/fixtures";
+
+test.use({ instanceOptions: { env: FAKE_JOBS_ENV } });
+
+test("a job runs", async ({ page, fakeJobs }) => {
+  const job = await fakeJobs.queue({ steps: 3, step_seconds: 0.2, fail_runs: 0, warn: false });
+  await page.goto(`/activity/${job.id}`);
+});
+```
+
+`steps` and `step_seconds` set how long it runs (long enough to cancel it), `fail_runs` how many of its runs fail before one succeeds, and `warn` whether it logs a warning. `depends_on` makes it wait for another job.
+
+`instance.restart()` stops the server cleanly, as an operator would, and starts it again on the same address and data directory with the same settings, so the browser's page and session carry on. `tests/m3-activity-fake-job.spec.ts` uses it for milestone M3's exit.
+
 ### Adding a fixture
 
-Add it to `harness/fixtures.ts`, in the `Fixtures` interface and in `base.extend`, built on the fixtures above. For example, a fixture that queues a job would take `signedIn` and `page`, call the API with `page.request` (which carries the browser's cookie), and `use()` what it made. Keep anything that starts or configures the server in `harness/instance.ts`.
+Add it to `harness/fixtures.ts`, in the `Fixtures` interface and in `base.extend`, built on the fixtures above. For example, `fakeJobs` takes `signedIn` and `page`, calls the API with `page.request` (which carries the browser's cookie), and `use()`s what it made. Keep anything that starts or configures the server in `harness/instance.ts`.
 
 ## What is not here
 

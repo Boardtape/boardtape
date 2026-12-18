@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -30,6 +31,7 @@ from ..jobs import (
     job_log_writer,
 )
 from ..jobs.events import EventBus
+from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
 from ..plugins import load_plugins
 from . import v1
 from .deps import actor_sources
@@ -59,6 +61,9 @@ __all__ = [
     "begin_shutdown",
     "create_app",
 ]
+
+
+log = logging.getLogger(__name__)
 
 
 class _App(FastAPI):
@@ -127,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #: The job kinds the worker runs, and what runs each. None yet: the plugins'
     #: handlers come with work package 4.5. A test adds its own before startup.
     app.state.job_handlers = {}
+    _add_fake_jobs(app, settings)
     server = settings.server
 
     # Middleware, outermost first (add_middleware() puts each new layer outside
@@ -180,6 +186,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mount_api_docs(app)
     app.state.ui = mount_ui(app, settings.web.dist)
     return app
+
+
+def _add_fake_jobs(app: FastAPI, settings: Settings) -> None:
+    """The fake job kind, only while ``development.fake_jobs`` is on (``boardtape.jobs.fake``).
+
+    For development and the browser end-to-end tests. Off, which is the
+    default, nothing is registered and ``POST /api/v1/development/fake-jobs``
+    answers 404.
+    """
+    if not settings.development.fake_jobs:
+        return
+    app.state.job_handlers[FAKE_JOB_KIND] = FakeJobs().run
+    log.warning(
+        "development.fake_jobs is on: this server runs fake jobs, for development and "
+        "testing only. Turn it off in an install that keeps real recordings."
+    )
 
 
 # ---------------------------------------------------------------- startup steps

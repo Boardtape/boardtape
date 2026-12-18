@@ -66,7 +66,9 @@ function Pages() {
   const Screen = isScreen(page) ? SCREEN_COMPONENTS[page] : NotFound;
   return (
     <Shell>
-      <ErrorBoundary key={path}>
+      {/* Reset on a change of screen, not of address within one: the Activity
+          screen keeps its live stream open between its list and a job. */}
+      <ErrorBoundary key={page}>
         <Screen />
       </ErrorBoundary>
     </Shell>

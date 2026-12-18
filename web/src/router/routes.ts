@@ -37,13 +37,28 @@ export function pathOf(address: string): string {
   return address.replace(/^\/+|\/+$/g, "");
 }
 
-// The page a path names. A screen has one path and nothing below it yet; the
-// screens that gain addresses of their own (an Archive entry, the Ingest
-// bookmarklet hand-off) add them here.
+// A job's own address on the Activity screen: activity/<job id>.
+const ACTIVITY_JOB = /^activity\/([1-9][0-9]{0,15})$/;
+
+// The job a path names on the Activity screen, or null for the list.
+export function activityJobOf(path: string): number | null {
+  const match = ACTIVITY_JOB.exec(path);
+  return match ? Number(match[1]) : null;
+}
+
+// The path of a job's own address on the Activity screen.
+export function activityJobPath(id: number): string {
+  return `activity/${id}`;
+}
+
+// The page a path names. A screen has its own path, and some have addresses
+// below it: a job on the Activity screen (activity/<id>). The screens that gain
+// more (an Archive entry, the Ingest bookmarklet hand-off) add them here.
 export function pageOf(path: string): Page {
   if (path === "") return "home";
   if (path === "sign-in" || path === "setup") return path;
   if (isScreen(path)) return path;
+  if (activityJobOf(path) !== null) return "activity";
   return "not-found";
 }
 

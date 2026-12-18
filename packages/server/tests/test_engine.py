@@ -1,18 +1,20 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""ADR-0002 SQLite connection policy."""
+"""ADR-0002 SQLite connection policy, and the UTC column type (ADR-0017)."""
 
 import asyncio
 import os
 import threading
 import time
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from boardtape.db import engine as engine_module
@@ -24,6 +26,7 @@ from boardtape.db.engine import (
     immediate,
     sqlite_file,
 )
+from boardtape.db.types import UTCDateTime
 
 
 @pytest.fixture
@@ -594,3 +597,100 @@ def test_existing_database_file_is_left_alone(tmp_path: Path):
     db.write_bytes(b"not touched")
     ensure_sqlite_parent_dir(f"sqlite+aiosqlite:///{db}")
     assert db.read_bytes() == b"not touched"
+
+
+# ---------------------------------------------------------------- UTCDateTime
+
+
+def _stamped() -> tuple[sa.MetaData, sa.Table]:
+    metadata = sa.MetaData()
+    table = sa.Table(
+        "stamped",
+        metadata,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("at", UTCDateTime(), nullable=True),
+    )
+    return metadata, table
+
+
+async def _round_trip(url: str, values: list[datetime | None]) -> tuple[list, list]:
+    """Write ``values``, then read them back through the type and as stored."""
+    metadata, table = _stamped()
+    engine = create_engine(url)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.drop_all)
+            await conn.run_sync(metadata.create_all)
+            await conn.execute(table.insert(), [{"id": n, "at": v} for n, v in enumerate(values)])
+        async with engine.connect() as conn:
+            typed = (await conn.execute(sa.select(table.c.at).order_by(table.c.id))).scalars()
+            raw = await conn.execute(text("SELECT at FROM stamped ORDER BY id"))
+            result = list(typed), [row[0] for row in raw]
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.drop_all)
+        return result
+    finally:
+        await engine.dispose()
+
+
+PLUS_TWO = timezone(timedelta(hours=2), "synthetic +02")
+
+
+async def test_utc_datetime_reads_back_aware_in_utc_on_sqlite(db_url: str):
+    """SQLite drops offsets: without the type an aware value reads back naive."""
+    written = datetime(2026, 3, 1, 12, 30, 15, 123456, tzinfo=PLUS_TWO)
+    typed, raw = await _round_trip(db_url, [written, None])
+    assert typed == [datetime(2026, 3, 1, 10, 30, 15, 123456, tzinfo=UTC), None]
+    assert typed[0].tzinfo is UTC
+    assert raw == ["2026-03-01 10:30:15.123456", None]  # stored in UTC, no offset
+
+
+async def test_utc_datetime_orders_by_instant_on_sqlite(db_url: str):
+    """Stored text sorts in time order even when the values were written in other zones."""
+    metadata, table = _stamped()
+    earlier = datetime(2026, 3, 1, 11, 0, tzinfo=PLUS_TWO)  # 09:00 UTC
+    later = datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
+    engine = create_engine(db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+            await conn.execute(table.insert(), [{"id": 1, "at": later}, {"id": 2, "at": earlier}])
+            ordered = await conn.execute(sa.select(table.c.id).order_by(table.c.at))
+            assert list(ordered.scalars()) == [2, 1]
+            after = await conn.execute(
+                sa.select(table.c.id).where(table.c.at > datetime(2026, 3, 1, 9, 30, tzinfo=UTC))
+            )
+            assert list(after.scalars()) == [1]
+    finally:
+        await engine.dispose()
+
+
+async def test_utc_datetime_refuses_naive_values(db_url: str):
+    metadata, table = _stamped()
+    engine = create_engine(db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.create_all)
+            with pytest.raises(StatementError, match="naive datetime"):
+                await conn.execute(table.insert(), {"id": 1, "at": datetime(2026, 3, 1, 12, 0)})
+    finally:
+        await engine.dispose()
+
+
+def test_utc_datetime_is_a_timezone_column():
+    """On PostgreSQL that is TIMESTAMP WITH TIME ZONE; the type caches like a plain one."""
+    from sqlalchemy.dialects import postgresql
+
+    column_type = UTCDateTime()
+    assert column_type.cache_ok is True
+    impl = column_type.load_dialect_impl(postgresql.dialect())
+    assert isinstance(impl, sa.DateTime) and impl.timezone is True
+    assert impl.compile(dialect=postgresql.dialect()) == "TIMESTAMP WITH TIME ZONE"
+
+
+@pytest.mark.skipif(not PG_URL.startswith("postgresql"), reason="no Postgres test database")
+async def test_utc_datetime_reads_back_aware_in_utc_on_postgres():
+    written = datetime(2026, 3, 1, 12, 30, 15, 123456, tzinfo=PLUS_TWO)
+    typed, _raw = await _round_trip(PG_URL, [written, None])
+    assert typed == [datetime(2026, 3, 1, 10, 30, 15, 123456, tzinfo=UTC), None]
+    assert typed[0].tzinfo is UTC

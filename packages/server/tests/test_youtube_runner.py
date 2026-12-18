@@ -371,9 +371,15 @@ async def test_a_group_that_ignores_sigterm_is_killed_after_the_grace(
 async def test_a_finished_run_waits_for_the_rest_of_its_group(
     youtube: YouTubeSource, ctx: FakeJobContext, bin_dir: Path
 ):
-    """Rule 1: ffmpeg may outlive yt-dlp; the files are touched once it is gone."""
+    """Rule 1: ffmpeg may outlive yt-dlp; the files are touched once it is gone.
+
+    The child sleeps for ten minutes: the run must stop it, not wait it out,
+    whatever the Python version (``Process.wait()`` on 3.12 waits for the pipes).
+    """
     youtube.grace = 0.3
+    started = time.monotonic()
     media = await youtube.download(item("BTstray0001"), ctx)
+    assert time.monotonic() - started < 60, "the child was waited out, not stopped"
     (run,) = runs(bin_dir)
     (child,) = children(bin_dir)
     assert gone(child) and group_gone(run["pgid"])

@@ -28,6 +28,12 @@ An entry point is quarantined (kept out of the app, reported with its error) whe
   ships with Boardtape itself it is kept; all others are quarantined, so a
   third-party package can't shadow or knock out a first-party plugin.
 
+A distribution whose metadata cannot be read (an ``entry_points.txt`` that is not
+UTF-8, a file the server may not read) would make ``entry_points()`` raise for
+every plugin. When it does, each distribution is read on its own instead: the
+unreadable ones are quarantined with ``group`` empty, since their groups are
+unknown, and every other plugin still loads (see :func:`discover`).
+
 "Ships with Boardtape" is decided by the code, not by the distribution name
 (any package can call itself ``boardtape``, and an entry point may have no
 distribution at all): the entry point must name a module in
@@ -45,10 +51,12 @@ import os
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
-from importlib.metadata import EntryPoint, entry_points
+from importlib.metadata import Distribution, EntryPoint, distributions, entry_points
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
 
@@ -105,6 +113,7 @@ class LoadedPlugin:
 
 @dataclass(frozen=True)
 class QuarantinedPlugin:
+    #: Empty for a distribution whose metadata could not be read: its groups are unknown.
     group: str
     name: str
     value: str
@@ -249,12 +258,13 @@ def _load(group: str, ep: EntryPoint) -> LoadedPlugin | QuarantinedPlugin:
     try:
         cls = _check(group, ep, ep.load())
         first_party = is_first_party(ep.value, cls)
+        # Reads the distribution's METADATA, which may be missing or not UTF-8.
+        dist = ep.dist.name if ep.dist is not None else None
     except KeyboardInterrupt:
         raise
     except BaseException as exc:  # quarantine anything a plugin raises, SystemExit too
         log.warning("quarantined plugin %s:%s: %s", group, ep.name, exc)
-        return QuarantinedPlugin(group, ep.name, ep.value, f"{type(exc).__name__}: {exc}")
-    dist = ep.dist.name if ep.dist is not None else None
+        return QuarantinedPlugin(group, ep.name, ep.value, _describe(exc))
     return LoadedPlugin(group, ep.name, cls, dist, first_party)
 
 
@@ -284,6 +294,58 @@ def _dedupe(
     return out
 
 
+def _where(dist: Distribution) -> str:
+    # PathDistribution keeps its .dist-info directory in _path; the public API
+    # has no name for a distribution whose metadata can't be read.
+    path = getattr(dist, "_path", None)
+    return os.fspath(path) if isinstance(path, os.PathLike | str) else repr(dist)
+
+
+def _read_each_distribution(
+    groups: tuple[str, ...], dists: Iterable[Distribution]
+) -> tuple[dict[str, list[EntryPoint]], list[QuarantinedPlugin]]:
+    """``entry_points()`` one distribution at a time, quarantining unreadable ones.
+
+    As ``entry_points()`` does, only the first distribution of each name on
+    ``sys.path`` counts.
+    """
+    found: dict[str, list[EntryPoint]] = {group: [] for group in groups}
+    broken: list[QuarantinedPlugin] = []
+    seen: set[str] = set()
+    for dist in dists:
+        try:
+            name = dist.name  # None on Python 3.12 when METADATA is missing
+            key = canonicalize_name(name) if isinstance(name, str) else None
+            if key is not None and key in seen:
+                continue
+            eps = list(dist.entry_points)
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            where = _where(dist)
+            log.warning("quarantined plugin distribution %s: %s", where, exc)
+            broken.append(QuarantinedPlugin("", os.path.basename(where), where, _describe(exc)))
+            continue
+        if key is not None:
+            seen.add(key)
+        for ep in eps:
+            if ep.group in found:
+                found[ep.group].append(ep)
+    return found, broken
+
+
+def _describe(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
 def discover(groups: tuple[str, ...] = GROUPS) -> list[LoadedPlugin | QuarantinedPlugin]:
-    results = [_load(group, ep) for group in groups for ep in entry_points(group=group)]
+    try:
+        by_group = {group: list(entry_points(group=group)) for group in groups}
+        broken: list[QuarantinedPlugin] = []
+    except KeyboardInterrupt:
+        raise
+    except Exception:  # one distribution's metadata is unreadable: find out which
+        by_group, broken = _read_each_distribution(groups, distributions())
+    results: list[LoadedPlugin | QuarantinedPlugin] = [*broken]
+    results += [_load(group, ep) for group in groups for ep in by_group[group]]
     return _dedupe(results)

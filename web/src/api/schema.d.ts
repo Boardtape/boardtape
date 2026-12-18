@@ -24,6 +24,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup Status
+         * @description Whether setup is open to this request, and what the form must say.
+         */
+        get: operations["setup_status"];
+        put?: never;
+        /**
+         * Setup Create Admin
+         * @description Create the first administrator and sign them in. Closes setup for good.
+         */
+        post: operations["setup_create_admin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -53,6 +77,40 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * Administrator
+         * @description The administrator setup created, now signed in.
+         */
+        Administrator: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+            /** Role */
+            role: string;
+        };
+        /**
+         * CreateAdmin
+         * @description The setup form.
+         */
+        CreateAdmin: {
+            /**
+             * Token
+             * @description The setup token from the log of `boardtape serve`. Missing, wrong and used tokens are refused alike.
+             * @default
+             */
+            token: string;
+            /**
+             * Username
+             * @description Leading and trailing spaces are removed.
+             */
+            username: string;
+            /**
+             * Password
+             * @description Checked against the password rule; the form confirms it before sending.
+             */
+            password: string;
+        };
         /**
          * ErrorResponse
          * @description The body of every error the API answers with.
@@ -197,6 +255,21 @@ export interface components {
             updated_at: string;
         };
         /**
+         * SetupStatus
+         * @description Setup is open to this request: show the form.
+         */
+        SetupStatus: {
+            /**
+             * Password Rule
+             * @description The password rule, for the form to show (AUTH-2).
+             */
+            password_rule: string;
+            /** Min Password Length */
+            min_password_length: number;
+            /** Max Password Length */
+            max_password_length: number;
+        };
+        /**
          * StreamReady
          * @description The ``ready`` event's data: the stream is subscribed; fetch the snapshot now.
          */
@@ -225,12 +298,15 @@ export interface components {
     headers: never;
     pathItems: never;
 }
+export type Administrator = components['schemas']['Administrator'];
+export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
 export type JobError = components['schemas']['JobError'];
 export type JobSummary = components['schemas']['JobSummary'];
+export type SetupStatus = components['schemas']['SetupStatus'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
 export type $defs = Record<string, never>;
@@ -251,6 +327,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setup_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setup_create_admin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdmin"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Administrator"];
                 };
             };
             /** @description Error */

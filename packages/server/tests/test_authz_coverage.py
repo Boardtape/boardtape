@@ -63,6 +63,10 @@ PUBLIC_ROUTES: dict[tuple[str, str], Public] = {
     # router's default handler, not a route, and serves only files.
     ("GET", "/"): Public.STATIC_ASSET,
     ("GET", "/ingest"): Public.STATIC_ASSET,
+    # First-run setup, open only until an administrator exists and never in app
+    # mode (SETUP-1 to SETUP-5, ADR-0023 decision 17); the setup token is its check.
+    ("GET", "/api/v1/setup"): Public.SETUP,
+    ("POST", "/api/v1/setup"): Public.SETUP,
 }
 
 

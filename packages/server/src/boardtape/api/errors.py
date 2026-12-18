@@ -60,6 +60,9 @@ __all__ = [
     "NotFound",
     "NotSignedIn",
     "RequestTooLarge",
+    "SetupHostNotAllowed",
+    "SetupRequired",
+    "SetupTokenRefused",
     "TooManySignInAttempts",
     "UnsupportedContentType",
     "ValidationFailed",
@@ -190,6 +193,49 @@ class Forbidden(ApiError):
     status_code = 403
     code = "auth.forbidden"
     default_message = "You are not allowed to do this."
+
+
+class SetupRequired(ApiError):
+    """No administrator yet: every route but health, static assets and setup (SETUP-1)."""
+
+    status_code = 503
+    code = "setup.required"
+    default_message = "Boardtape is not set up yet."
+    default_hint = (
+        "Open the setup page on the computer Boardtape runs on to create the "
+        "administrator, or run `boardtape create-admin`."
+    )
+
+
+class SetupHostNotAllowed(ApiError):
+    """The setup routes reached by a name that is neither loopback nor ``server.base_url``'s.
+
+    The ``Host`` header is the client's to choose, so this is not the control
+    (the setup token is, PD-3): it keeps a web page in the operator's browser
+    away from the wizard (SETUP-3, ADR-0018).
+    """
+
+    status_code = 403
+    code = "setup.host_not_allowed"
+    default_message = "Setup is only open at a loopback address, or at server.base_url."
+    default_hint = (
+        "Open Boardtape as http://localhost on the computer it runs on, set server.base_url "
+        "to the address you use and restart, or create the administrator with "
+        "`boardtape create-admin`."
+    )
+
+
+class SetupTokenRefused(ApiError):
+    """A missing, wrong or used setup token: one message for all three (SETUP-4)."""
+
+    status_code = 403
+    code = "setup.token_refused"
+    default_message = "The setup token is not valid."
+    default_hint = (
+        "Copy the token from the line that starts with 'Boardtape setup token:' in the log "
+        "of `boardtape serve`. After five wrong tokens it stops working: restart Boardtape "
+        "for a new one, or run `boardtape create-admin`."
+    )
 
 
 class ValidationFailed(ApiError):

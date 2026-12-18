@@ -11,6 +11,10 @@
 // - `administrator`: the instance set up through the API with a synthetic
 //   administrator; its username and password. The browser is not signed in.
 // - `signedIn`: as `administrator`, with the page's browser signed in as it.
+// - `fakeJobs`: as `signedIn`, and a way to queue the development fake job
+//   (packages/server/src/boardtape/jobs/fake.py) through the API, as the
+//   browser's own session. The instance must run with FAKE_JOBS_ENV:
+//   test.use({ instanceOptions: { env: FAKE_JOBS_ENV } }).
 //
 // Every test's browser reaches only its instance: any other request is
 // aborted, so a test never uses the network.
@@ -30,11 +34,40 @@ export const ADMINISTRATOR: Administrator = {
   password: "synthetic-password-0123",
 };
 
+// The setting that turns the fake job on (development.fake_jobs, off by
+// default), for a file whose tests queue one.
+export const FAKE_JOBS_ENV: Record<string, string> = { BOARDTAPE__DEVELOPMENT__FAKE_JOBS: "true" };
+
+// What a fake job does (boardtape.jobs.fake.FakeJobPayload), and the job it
+// waits for. Every field has a default on the server.
+export interface FakeJob {
+  steps?: number;
+  step_seconds?: number;
+  fail_runs?: number;
+  warn?: boolean;
+  depends_on?: number;
+}
+
+// The part of a job (JobSummary) the tests read.
+export interface QueuedJob {
+  id: number;
+  kind: string;
+  status: string;
+}
+
+export interface FakeJobs {
+  // POST /api/v1/development/fake-jobs: the job as queued.
+  queue(job?: FakeJob): Promise<QueuedJob>;
+  // GET /api/v1/jobs/{id}: its state now.
+  get(id: number): Promise<QueuedJob & Record<string, unknown>>;
+}
+
 interface Fixtures {
   instanceOptions: InstanceOptions;
   instance: Instance;
   administrator: Administrator;
   signedIn: Administrator;
+  fakeJobs: FakeJobs;
 }
 
 // POST /api/v1/setup with the token from the log (work package 2.3). It also
@@ -88,6 +121,25 @@ export const test = base.extend<Fixtures>({
     const response = await page.request.post("/api/v1/auth/sign-in", { data: administrator });
     expect(response.status(), await response.text()).toBe(204);
     await use(administrator);
+  },
+
+  fakeJobs: async ({ signedIn, page }, use) => {
+    void signedIn;
+    await use({
+      async queue(job = {}) {
+        const response = await page.request.post("/api/v1/development/fake-jobs", { data: job });
+        if (response.status() === 404) {
+          throw new Error("the fake job is off: test.use({ instanceOptions: { env: FAKE_JOBS_ENV } })");
+        }
+        expect(response.status(), await response.text()).toBe(201);
+        return (await response.json()) as QueuedJob;
+      },
+      async get(id) {
+        const response = await page.request.get(`/api/v1/jobs/${id}`);
+        expect(response.status(), await response.text()).toBe(200);
+        return (await response.json()) as QueuedJob & Record<string, unknown>;
+      },
+    });
   },
 });
 

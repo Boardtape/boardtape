@@ -46,8 +46,12 @@ export interface Instance {
   // The setup token from `serve`'s log, or null when it printed none.
   setupToken: string | null;
   dataDir: string;
-  // Everything `serve` wrote to stdout and stderr so far.
+  // Everything `serve` wrote to stdout and stderr so far, over every start.
   log(): string;
+  // Stop it as an operator would (SIGTERM, which shuts down cleanly) and start
+  // it again on the same address and data directory, with the same settings:
+  // what it keeps across a restart is what a person would see after one.
+  restart(): Promise<void>;
   // Stop it (SIGTERM, then SIGKILL) and remove its data directory.
   stop(): Promise<void>;
 }
@@ -82,11 +86,22 @@ function exited(child: ChildProcess): Promise<void> {
   return new Promise((done) => child.once("exit", () => done()));
 }
 
-export async function startInstance(options: InstanceOptions = {}): Promise<Instance> {
+interface Running {
+  child: ChildProcess;
+  url: string;
+}
+
+// `serve` on `port` (0 for any free one) in `dataDir`, until it listens.
+// Everything it writes is passed to `write`.
+async function launch(
+  dataDir: string,
+  port: number,
+  options: InstanceOptions,
+  write: (text: string) => void,
+): Promise<Running> {
   const command = serverCommand();
   const dist = webDist();
-  const dataDir = await mkdtemp(join(tmpdir(), "boardtape-e2e-"));
-  const child = spawn(command, ["serve", "--host", "127.0.0.1", "--port", "0"], {
+  const child = spawn(command, ["serve", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: dataDir,
     env: {
       ...cleanEnvironment(),
@@ -97,26 +112,16 @@ export async function startInstance(options: InstanceOptions = {}): Promise<Inst
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-
   let output = "";
-  const log = () => output;
-  const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-      const timer = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
-      await exited(child);
-      clearTimeout(timer);
-    }
-    await rm(dataDir, { recursive: true, force: true });
-  };
-
   const url = await new Promise<string>((ready, failed) => {
     const timer = setTimeout(
       () => failed(new Error(`boardtape serve did not start within ${START_TIMEOUT_MS} ms:\n${output}`)),
       START_TIMEOUT_MS,
     );
     const read = (chunk: Buffer) => {
-      output += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      output += text;
+      write(text);
       const listening = LISTENING_LINE.exec(output);
       if (listening) {
         clearTimeout(timer);
@@ -134,11 +139,50 @@ export async function startInstance(options: InstanceOptions = {}): Promise<Inst
       failed(new Error(`boardtape serve exited (${signal ?? code}) before it listened:\n${output}`));
     });
   }).catch(async (error: unknown) => {
-    await stop();
+    await halt(child);
     throw error;
   });
+  return { child, url };
+}
+
+// SIGTERM, then SIGKILL if it has not stopped in time.
+async function halt(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
+  await exited(child);
+  clearTimeout(timer);
+}
+
+export async function startInstance(options: InstanceOptions = {}): Promise<Instance> {
+  const dataDir = await mkdtemp(join(tmpdir(), "boardtape-e2e-"));
+  let output = "";
+  const log = () => output;
+  const write = (text: string) => {
+    output += text;
+  };
+
+  let running: Running;
+  try {
+    running = await launch(dataDir, 0, options, write);
+  } catch (error) {
+    await rm(dataDir, { recursive: true, force: true });
+    throw error;
+  }
+  const url = running.url;
+  const port = Number(new URL(url).port);
+
+  const restart = async () => {
+    await halt(running.child);
+    write("\n--- restarted by the test ---\n");
+    running = await launch(dataDir, port, options, write);
+  };
+  const stop = async () => {
+    await halt(running.child);
+    await rm(dataDir, { recursive: true, force: true });
+  };
 
   // The token is printed before uvicorn starts, so it is in the log by now.
   const token = SETUP_TOKEN_LINE.exec(output);
-  return { url, setupToken: token ? token[1] : null, dataDir, log, stop };
+  return { url, setupToken: token ? token[1] : null, dataDir, log, restart, stop };
 }

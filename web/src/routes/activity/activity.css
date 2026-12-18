@@ -1,0 +1,82 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * The Activity screen, on the shell's tokens and components (styles.css).
+ * Targets stay 44px square (UI-3), and everything fits from 360px wide (UI-2):
+ * the jobs table stacks into cards on its own (DataTable).
+ */
+
+.activity h2 { margin: 0; font-size: var(--bt-step-1); }
+
+/* Whether the view is live (ACT-5). The stale and ended states say so in words;
+   the tape border only draws the eye. */
+.activity-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bt-space-2) var(--bt-space-3);
+  padding: var(--bt-space-2) var(--bt-space-3);
+  border-inline-start: 4px solid var(--bt-rule);
+}
+.activity-notice[data-state="live"],
+.activity-notice[data-state="connecting"] { color: var(--bt-muted); padding-block: 0; }
+.activity-notice[data-state="stale"],
+.activity-notice[data-state="ended"] { border: 2px solid var(--bt-ink); border-inline-start: 8px solid var(--bt-tape); }
+.activity-notice-detail { color: var(--bt-muted); }
+
+.activity-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--bt-space-3); }
+.activity-filters fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: var(--bt-space-1); }
+.activity-filters legend { padding: 0; font-weight: 700; }
+.activity-filters-hint { color: var(--bt-muted); font-size: 0.9375rem; }
+.activity-filters-options { display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
+.activity-check { display: inline-flex; align-items: center; gap: var(--bt-space-1); min-height: 2.75rem; cursor: pointer; }
+.activity-check input { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--bt-ink); }
+.activity-filters .field.activity-library { width: auto; }
+.activity-library select { min-width: 12rem; }
+
+.activity-list { display: grid; gap: var(--bt-space-2); justify-items: start; }
+.activity-list .data-table { width: 100%; }
+.activity-list caption { white-space: nowrap; }
+.activity-list td a { white-space: nowrap; }
+
+.activity-status { display: inline-grid; gap: var(--bt-space-1); justify-items: start; }
+.activity-status-note { display: block; color: var(--bt-muted); font-size: 0.9375rem; }
+.activity-none { color: var(--bt-muted); }
+
+.activity-job,
+.activity-failure,
+.activity-actions,
+.activity-log { display: grid; gap: var(--bt-space-2); }
+
+.activity-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--bt-space-2) var(--bt-space-4);
+}
+.activity-fact dt { font-weight: 700; }
+.activity-fact dd { margin: 0; }
+
+.activity-failure { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-3); }
+
+.activity-action-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-2) var(--bt-space-4); }
+.activity-unavailable { color: var(--bt-muted); }
+.activity-unavailable strong { color: var(--bt-ink); }
+
+.activity-log-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--bt-space-1);
+  font-size: 0.9375rem;
+}
+.activity-log-lines li { display: grid; gap: 0 var(--bt-space-2); padding-block: var(--bt-space-1); border-bottom: 1px solid var(--bt-rule); overflow-wrap: anywhere; }
+.activity-log-lines li[data-level="warning"],
+.activity-log-lines li[data-level="error"] { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-2); }
+.activity-log-meta { color: var(--bt-muted); font-family: var(--bt-font-mono); font-variant-numeric: tabular-nums; }
+.activity-log-level { text-transform: uppercase; }
+.activity-log-lines li[data-level="warning"] .activity-log-level,
+.activity-log-lines li[data-level="error"] .activity-log-level { color: var(--bt-ink); font-weight: 700; }
+.activity-log-hint { color: var(--bt-muted); }

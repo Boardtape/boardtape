@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Everything the UI does with Home Assistant's page (ADR-0023 decision 25).
+// Inside Home Assistant the UI is a frame on Home Assistant's own origin, so it
+// could reach far more of that page than it needs. This is the only module of
+// the UI that names window.top or window.parent (public/cut-opener.js, a
+// classic script, is the other file; frame-references.test.ts fails on any
+// third), and it does exactly four things with them:
+//
+//   1. the opener cut, in public/cut-opener.js;
+//   2. takeFragment(): read and clear the address's fragment, which the
+//      bookmarklet's hand-off puts on Home Assistant's address (decision 24);
+//   3. followHomeAssistantAddress() and showScreenInAddress(): the two messages
+//      that keep Home Assistant's address in step with the screen (decision 9);
+//   4. homeAssistantDarkMode(): whether Home Assistant is in dark mode (HA-7).
+//
+// It never reads Home Assistant's storage, tokens or cookies, never calls its
+// API, and changes nothing on its page beyond those messages and the fragment.
+// Each function takes the frame's window, so the tests can pass a stand-in.
+
+import { prefix, readPrefix } from "./prefix";
+
+// The path prefix of a request through Home Assistant's Ingress (decision 2).
+const INGRESS_PREFIX = /^\/api\/hassio_ingress\/[A-Za-z0-9_-]{1,128}$/;
+
+// Whether this page came through Home Assistant: the server gives the page its
+// Ingress path as the prefix only then (decisions 5 and 7). HA-10's port serves
+// under /boardtape, and a standalone install under nothing, so neither counts.
+export function insideHomeAssistant(base: string = prefix()): boolean {
+  return INGRESS_PREFIX.test(base);
+}
+
+// Home Assistant's page, when this page is framed in it. Inside Home Assistant
+// the frame is a direct child of Home Assistant's page, so its parent is it.
+function homeAssistantPage(win: Window): Window | null {
+  if (!insideHomeAssistant(readPrefix(win.document))) return null;
+  const parent = win.parent;
+  return parent && parent !== win ? parent : null;
+}
+
+// --- 2. The fragment (decision 24) -------------------------------------------
+
+// The address's fragment, cleared at once: Home Assistant's inside Home
+// Assistant, this page's own otherwise. "" when there is none or it cannot be
+// read. For the Ingest screen at /ingest/bookmarklet (work package 7.10).
+export function takeFragment(win: Window = window): string {
+  const target = (homeAssistantPage(win) ? win.top : null) ?? win;
+  try {
+    const { hash, pathname, search } = target.location;
+    if (hash) {
+      target.history.replaceState(target.history.state, "", pathname + search);
+    }
+    return hash;
+  } catch {
+    return "";
+  }
+}
+
+// --- 3. Home Assistant's address (decision 9) --------------------------------
+
+// Home Assistant's panel route: `prefix` is the panel's own path (/<slug>, or
+// /app/<slug>), `path` the rest of the address, which names the screen.
+export interface PanelRoute {
+  prefix: string;
+  path: string;
+}
+
+function panelRoute(data: unknown): PanelRoute | null {
+  if (typeof data !== "object" || data === null) return null;
+  const message = data as { type?: unknown; route?: unknown };
+  if (message.type !== "home-assistant/properties") return null;
+  if (typeof message.route !== "object" || message.route === null) return null;
+  const route = message.route as { prefix?: unknown; path?: unknown };
+  if (typeof route.prefix !== "string" || typeof route.path !== "string") return null;
+  return { prefix: route.prefix, path: route.path };
+}
+
+// Ask Home Assistant for its panel route, and hear each change of it (a reload,
+// a link to <panel>/<screen>, the back button). A message counts only when it
+// comes from Home Assistant's page itself and from this page's own origin.
+// Returns the function that stops listening. Does nothing outside Home
+// Assistant.
+export function followHomeAssistantAddress(
+  onRoute: (route: PanelRoute) => void,
+  win: Window = window,
+): () => void {
+  const page = homeAssistantPage(win);
+  if (!page) return () => {};
+  const origin = win.location.origin;
+  const listener = (event: MessageEvent) => {
+    if (event.source !== page || event.origin !== origin) return;
+    const route = panelRoute(event.data);
+    if (route) onRoute(route);
+  };
+  win.addEventListener("message", listener);
+  page.postMessage({ type: "home-assistant/subscribe-properties" }, origin);
+  return () => win.removeEventListener("message", listener);
+}
+
+// Put the screen in Home Assistant's address, under the panel's prefix, without
+// reloading the frame. `path` is the screen's path below the app's root,
+// without its leading slash (archive). Does nothing outside Home Assistant.
+export function showScreenInAddress(panelPrefix: string, path: string, win: Window = window): void {
+  const page = homeAssistantPage(win);
+  if (!page) return;
+  page.postMessage({ type: "home-assistant/navigate", path: `${panelPrefix}/${path}` }, win.location.origin);
+}
+
+// --- 4. Home Assistant's light or dark theme (HA-7) --------------------------
+
+// Whether Home Assistant shows its dark theme, from hass.themes.darkMode on its
+// <home-assistant> element, where the spike read it. null when it cannot be
+// read (outside Home Assistant, or a Home Assistant that has changed), and the
+// theme then follows prefers-color-scheme (decision 25).
+export function homeAssistantDarkMode(win: Window = window): boolean | null {
+  const page = homeAssistantPage(win);
+  if (!page) return null;
+  try {
+    const element = page.document.querySelector("home-assistant") as
+      | (Element & { hass?: { themes?: { darkMode?: unknown } } })
+      | null;
+    const dark = element?.hass?.themes?.darkMode;
+    return typeof dark === "boolean" ? dark : null;
+  } catch {
+    return null;
+  }
+}

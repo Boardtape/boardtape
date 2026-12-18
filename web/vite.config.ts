@@ -23,5 +23,7 @@ export default defineConfig({
     // smoke-test.sh (image) fail without it.
     license: { fileName: "licenses.md" },
   },
-  test: { environment: "node", include: ["src/**/*.test.ts"] },
+  // Pure modules are tested in Node. A test that renders has
+  // "// @vitest-environment jsdom" in its header, under the SPDX lines.
+  test: { environment: "node", include: ["src/**/*.test.{ts,tsx}"] },
 });

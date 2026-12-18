@@ -48,8 +48,10 @@ test("url puts an app path under the prefix", () => {
 // the schema's paths and put each under the same prefix (src/api/client.ts). A
 // literal such as fetch("/api/...") would leave the app inside Home Assistant.
 // src/api/schema.d.ts is skipped: generated types, whose keys are those paths.
+// Tests are skipped (.test.ts, and .test.tsx for those that render): they name
+// the addresses they expect.
 const sources = import.meta.glob<string>(
-  ["../**/*.{ts,tsx}", "!../**/*.test.ts", "!./prefix.ts", "!../api/schema.d.ts"],
+  ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!./prefix.ts", "!../api/schema.d.ts"],
   { query: "?raw", import: "default", eager: true },
 );
 

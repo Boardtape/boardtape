@@ -3,11 +3,16 @@
 
 """Programmatic Alembic entry points used by the CLI and the tests.
 
-The app doesn't migrate at startup. Whether it should is a Phase 1 decision
-(ADR-0006).
+The app doesn't migrate at startup yet. ADR-0017 decided that ``serve`` will
+(on SQLite, after a backup) or will refuse to start (on PostgreSQL) while the
+database is behind; that arrives with the startup migration, built on
+``upgrade_async``.
 
 Every command runs on one connection inside one transaction (Alembic's
-connection-sharing recipe), so env.py never creates its own engine here.
+connection-sharing recipe), so env.py never creates its own engine here. The
+target is a database URL or an ``AsyncEngine`` (ADR-0006 *Simplifications*):
+the connection is always one this module opens, so it controls the transaction,
+the SQLite pragmas and the lock from the start.
 
 On SQLite the migration connection has ``foreign_keys`` off: batch mode rebuilds
 a table by dropping the original, and with foreign keys on that drop would fire
@@ -31,12 +36,12 @@ legitimate; a holder that dies releases the lock with its connection (TCP
 keepalives, see ``db.engine``, notice a vanished client).
 
 A database at a revision these scripts don't know (written by a newer
-Boardtape) is refused up front with a ``MigrationError`` saying so, rather
-than Alembic's "Can't locate revision".
+Boardtape) is refused up front with an ``UnknownRevisionError`` saying so,
+rather than Alembic's "Can't locate revision".
 
 The sync functions (``upgrade`` ...) call ``asyncio.run``; from inside a running
-event loop use the ``*_async`` variants, which accept a URL, an ``AsyncEngine``
-or an ``AsyncConnection``.
+event loop use the ``*_async`` variants, which accept a URL or an
+``AsyncEngine``.
 """
 
 from __future__ import annotations
@@ -59,12 +64,15 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from ..config import Settings, get_settings
-from .engine import SQLITE_BEGIN_OPTION, create_engine, ensure_sqlite_parent_dir, immediate
+from ..errors import BoardtapeError
+from .engine import create_engine, ensure_sqlite_parent_dir, immediate
 
 INI = Path(__file__).with_name("alembic.ini")
 SCRIPT_LOCATION = Path(__file__).with_name("alembic")
 
-Target = str | AsyncEngine | AsyncConnection
+#: What a migration runs against: a database URL, or an engine (the app's own,
+#: for the startup migration). Never a connection: see the module docstring.
+Target = str | AsyncEngine
 
 #: pg_advisory_xact_lock key held by every migration transaction on PostgreSQL
 #: (the ASCII bytes of "boardtap").
@@ -75,8 +83,16 @@ LOCK_POLL_SECONDS = 0.5
 log = logging.getLogger(__name__)
 
 
-class MigrationError(RuntimeError):
+class MigrationError(BoardtapeError):
     """A migration could not run, or left the database inconsistent."""
+
+    code = "db.migration_failed"
+
+
+class UnknownRevisionError(MigrationError):
+    """The database is at a revision this version doesn't know: a newer Boardtape wrote it."""
+
+    code = "db.unknown_revision"
 
 
 def alembic_config() -> Config:
@@ -155,52 +171,38 @@ async def _postgres_lock(conn: AsyncConnection) -> None:
 
 
 async def _on_connection[T](conn: AsyncConnection, work: Callable[[Connection], T]) -> T:
+    """Run ``work`` in one migration transaction on ``conn``, freshly checked out."""
     if conn.dialect.name != "sqlite":
-
-        async def locked_work() -> T:
+        async with conn.begin():
             if conn.dialect.name == "postgresql":
                 await _postgres_lock(conn)
             return await conn.run_sync(work)
-
-        if conn.in_transaction():  # the caller's transaction; the caller commits
-            return await locked_work()
-        async with conn.begin():
-            return await locked_work()
 
     def sqlite_work(sync_conn: Connection) -> T:
         result = work(sync_conn)
         _check_foreign_keys(sync_conn)
         return result
 
-    if conn.in_transaction():  # already begun: the caller chose its BEGIN mode
-        if await conn.run_sync(_foreign_keys_on):
-            raise MigrationError(
-                "SQLite migrations need foreign_keys off, which cannot change inside a "
-                "transaction: pass the engine or URL instead, or a connection opened "
-                "with create_engine(..., foreign_keys=False)"
-            )
-        return await conn.run_sync(sqlite_work)
-
+    # An app engine's connection has foreign keys on; switched off before BEGIN,
+    # since SQLite ignores the pragma inside a transaction.
     restore = await conn.run_sync(_foreign_keys_on)
-    begin_mode = await conn.run_sync(lambda c: c.get_execution_options().get(SQLITE_BEGIN_OPTION))
     if restore:
         await conn.run_sync(_set_foreign_keys, False)
     try:
         # BEGIN IMMEDIATE: a concurrent migration waits here (see module docstring).
+        # The mark belongs to this AsyncConnection, which is closed after the work.
         conn = await immediate(conn)
         async with conn.begin():
             return await conn.run_sync(sqlite_work)
     finally:
-        # The connection may be the caller's, or go back to a pool shared with the app.
-        await conn.execution_options(**{SQLITE_BEGIN_OPTION: begin_mode or "DEFERRED"})
+        # The pragma belongs to the DBAPI connection, which goes back to the
+        # engine's pool: the app's pool, for the startup migration.
         if restore:
             await conn.run_sync(_set_foreign_keys, True)
 
 
 async def run_migration_work[T](target: Target, work: Callable[[Connection], T]) -> T:
     """Run ``work`` on a migration connection for ``target`` (see module docstring)."""
-    if isinstance(target, AsyncConnection):
-        return await _on_connection(target, work)
     if isinstance(target, AsyncEngine):
         ensure_sqlite_parent_dir(target.url.render_as_string(hide_password=False))
         async with target.connect() as conn:
@@ -215,14 +217,14 @@ async def run_migration_work[T](target: Target, work: Callable[[Connection], T])
 
 
 def _refuse_unknown_revisions(current: tuple[str, ...], script: ScriptDirectory) -> None:
-    """MigrationError if the database is at a revision these scripts don't have."""
+    """UnknownRevisionError if the database is at a revision these scripts don't have."""
     for revision in current:
         try:
             known = script.get_revision(revision)
         except CommandError:  # alembic's ResolutionError ("Can't locate revision ...")
             known = None
         if known is None:
-            raise MigrationError(
+            raise UnknownRevisionError(
                 f"the database is at revision {revision}, newer than this version of "
                 f"Boardtape knows (its latest is {script.get_current_head() or 'base'}); "
                 "upgrade Boardtape or restore a backup"
@@ -266,7 +268,7 @@ async def check_async(target: Target) -> None:
 async def status_async(url: str) -> tuple[str, str]:
     """``(current, head)`` revisions of the database at ``url``, changing nothing.
 
-    A plain read: no write lock, no advisory lock. Raises ``MigrationError`` if
+    A plain read: no write lock, no advisory lock. Raises ``UnknownRevisionError`` if
     the database is at a revision this version doesn't know (a newer Boardtape
     migrated it), and the driver's errors if it can't be opened.
     """

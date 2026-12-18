@@ -54,9 +54,11 @@ __all__ = [
     "CrossSiteRefused",
     "ErrorResponse",
     "FieldError",
+    "Forbidden",
     "HostNotAllowed",
     "InternalError",
     "NotFound",
+    "NotSignedIn",
     "RequestTooLarge",
     "TooManySignInAttempts",
     "UnsupportedContentType",
@@ -171,6 +173,23 @@ class Conflict(ApiError):
     status_code = 409
     code = "http.conflict"
     default_message = "Conflict"
+
+
+class NotSignedIn(ApiError):
+    """No actor: the request carries no credential, or none that is valid (AUTH-6)."""
+
+    status_code = 401
+    code = "auth.unauthenticated"
+    default_message = "Sign in to do this."
+    default_hint = "Sign in, or send a valid API key."
+
+
+class Forbidden(ApiError):
+    """An actor that ``boardtape.auth.authorize.authorize()`` refused (AUTH-6)."""
+
+    status_code = 403
+    code = "auth.forbidden"
+    default_message = "You are not allowed to do this."
 
 
 class ValidationFailed(ApiError):

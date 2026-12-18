@@ -3,6 +3,8 @@
 
 """Authentication and the authorize() seam (ADR-0003).
 
+- ``authorize``: ``Actor``, ``Action``, the resources and ``authorize()``
+  itself (AUTH-6). Routes reach it through ``boardtape.api.deps.require``.
 - ``passwords``: the password rules of AUTH-2, and Argon2id hashing (AUTH-1).
 - ``sessions``: server-side sessions in the ``sessions`` table, and the
   session cookie (AUTH-4, AUTH-5).

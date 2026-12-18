@@ -3,5 +3,6 @@
 
 """Authentication and the authorize() seam (ADR-0003).
 
-Phase 1: nothing is implemented here yet.
+- ``authorize``: ``Actor``, ``Action``, the resources and ``authorize()``
+  itself (AUTH-6). Routes reach it through ``boardtape.api.deps.require``.
 """

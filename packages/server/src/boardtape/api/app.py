@@ -18,6 +18,7 @@ from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..plugins import load_plugins
 from . import v1
+from .deps import actor_sources
 from .docs import OPENAPI_PATH, mount_api_docs
 from .errors import ERROR_RESPONSES, add_error_handlers
 from .guards import (
@@ -76,6 +77,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    #: Where a request's actor comes from, in order (see .deps).
+    app.state.actor_sources = actor_sources(settings)
     add_error_handlers(app)
     #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
     app.state.plugins = []

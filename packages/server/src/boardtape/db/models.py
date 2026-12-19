@@ -442,6 +442,9 @@ class Job(_CreatedBy, Base):
     lease_owner: Mapped[str | None] = mapped_column(Name)
     lease_expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     heartbeat_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    #: When an operator last queued it again after it failed or was cancelled
+    #: (``JobBackend.retry``); NULL if never (revision 0005).
+    retried_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     #: What the job is about, for Activity's links (ACT-1).
     performance_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("performances.id", ondelete="SET NULL")

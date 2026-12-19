@@ -28,7 +28,9 @@ result or lease token.
 - ``POST /api/v1/jobs/{job_id}/cancel``: a queued job is cancelled, with the
   queued jobs that wait on it; a running job becomes *cancelling* until its
   worker stops it. Cancelling a cancelled or cancelling job changes nothing.
-  ``409 job.not_cancellable`` for a job that succeeded or failed.
+  ``409 job.not_cancellable`` for a job that succeeded or failed. A pipeline
+  step's performance becomes *needs attention* once the step is cancelled
+  (``boardtape.pipeline.core.after_cancel``, PIPE-1).
 
 Both actions answer with the job's ``JobDetail``, and both are idempotent.
 A missing job is ``404 http.not_found``.
@@ -50,7 +52,7 @@ worker.
 import datetime as dt
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Path, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,7 +68,7 @@ from ...auth.authorize import (
 )
 from ...db.models import Job, JobLog, JobStatus
 from ...jobs.backend import JobRecord
-from ...pipeline.core import after_retry, retry_target
+from ...pipeline.core import after_cancel, after_retry, retry_target
 from ..deps import DbSession, require
 from ..errors import JobNotCancellable, JobNotRetryable, NotFound
 from ..job_deps import JobBackendDep
@@ -184,6 +186,7 @@ def record_of(job: Job) -> JobRecord:
         started_at=job.started_at,
         finished_at=job.finished_at,
         updated_at=job.updated_at,
+        retried_at=job.retried_at,
     )
 
 
@@ -347,11 +350,14 @@ async def retry_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> Job
     operation_id="jobs_cancel",
     dependencies=[require(JOBS_CANCEL, job_resource)],
 )
-async def cancel_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> JobDetail:
+async def cancel_job(
+    job_id: JobId, request: Request, db: DbSession, backend: JobBackendDep
+) -> JobDetail:
     """Cancel a queued or running job (ACT-6). Idempotent.
 
     A running job is ``cancelling`` until its worker has stopped it, then
-    ``cancelled``; the event stream reports both.
+    ``cancelled``; the event stream reports both. A cancelled pipeline step
+    makes its performance *needs attention* (``after_cancel``, PIPE-1).
     """
     await db.commit()  # end the read, so the detail below sees the backend's write
     job = await backend.cancel(job_id)
@@ -359,4 +365,5 @@ async def cancel_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> Jo
         raise _no_job(job_id)
     if job.status in (JobStatus.SUCCEEDED, JobStatus.FAILED):
         raise JobNotCancellable()
+    await after_cancel(request.app.state.engine, job)
     return await _detail(db, job)

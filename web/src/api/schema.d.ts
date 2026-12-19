@@ -340,7 +340,8 @@ export interface paths {
          * @description Cancel a queued or running job (ACT-6). Idempotent.
          *
          *     A running job is ``cancelling`` until its worker has stopped it, then
-         *     ``cancelled``; the event stream reports both.
+         *     ``cancelled``; the event stream reports both. A cancelled pipeline step
+         *     makes its performance *needs attention* (``after_cancel``, PIPE-1).
          */
         post: operations["jobs_cancel"];
         delete?: never;
@@ -768,6 +769,28 @@ export interface components {
             last_used_at: string | null;
         };
         /**
+         * AttentionStep
+         * @description The step that failed or was cancelled, for a performance that needs attention (PIPE-1).
+         */
+        AttentionStep: {
+            /**
+             * Job Id
+             * @description The step's job: its page in Activity says why.
+             */
+            job_id: number;
+            /**
+             * Kind
+             * @description The job's kind: the pipeline step that failed or was cancelled.
+             */
+            kind: string;
+            /**
+             * Status
+             * @description Whether the step failed or was cancelled: its job's status.
+             * @enum {string}
+             */
+            status: "failed" | "cancelled";
+        };
+        /**
          * AuditEntryInfo
          * @description One audited action.
          */
@@ -969,22 +992,6 @@ export interface components {
             fields: components["schemas"]["FieldError"][];
         };
         EventData: components["schemas"]["StreamReady"] | components["schemas"]["JobSummary"] | components["schemas"]["StreamReconnect"];
-        /**
-         * FailedStep
-         * @description The step that failed, for a performance that needs attention (PIPE-1).
-         */
-        FailedStep: {
-            /**
-             * Job Id
-             * @description The failed job: its page in Activity says why.
-             */
-            job_id: number;
-            /**
-             * Kind
-             * @description The job's kind: the pipeline step that failed.
-             */
-            kind: string;
-        };
         /**
          * FieldError
          * @description One field a validation error is about.
@@ -1692,8 +1699,8 @@ export interface components {
              */
             state: string;
             library: components["schemas"]["LibraryRef"];
-            /** @description For a performance that needs attention, the step that failed; else null. */
-            attention: components["schemas"]["FailedStep"] | null;
+            /** @description For a performance that needs attention, the step that failed or was cancelled; else null. */
+            attention: components["schemas"]["AttentionStep"] | null;
             /**
              * Created At
              * Format: date-time
@@ -1774,8 +1781,8 @@ export interface components {
              */
             state: string;
             library: components["schemas"]["LibraryRef"];
-            /** @description For a performance that needs attention, the step that failed; else null. */
-            attention: components["schemas"]["FailedStep"] | null;
+            /** @description For a performance that needs attention, the step that failed or was cancelled; else null. */
+            attention: components["schemas"]["AttentionStep"] | null;
             /**
              * Created At
              * Format: date-time
@@ -2332,6 +2339,7 @@ export interface components {
 export type AddedPerformance = components['schemas']['AddedPerformance'];
 export type Administrator = components['schemas']['Administrator'];
 export type ApiKeyInfo = components['schemas']['ApiKeyInfo'];
+export type AttentionStep = components['schemas']['AttentionStep'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
 export type ChangePassword = components['schemas']['ChangePassword'];
 export type ChapterPlan = components['schemas']['ChapterPlan'];
@@ -2341,7 +2349,6 @@ export type DeliveryOut = components['schemas']['DeliveryOut'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
-export type FailedStep = components['schemas']['FailedStep'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];

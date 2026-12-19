@@ -13,6 +13,7 @@ import type { Tone } from "../../components/StatusBadge";
 import { insideHomeAssistant } from "../../lib/home-assistant";
 import { formatTimecode } from "../../lib/timecode";
 import { useSession } from "../../session/context";
+import { kindLabel } from "../activity/jobs";
 
 // What a refused call does: signed out, outside Home Assistant, the shell asks
 // again and shows sign-in; inside it, Home Assistant's own sign-in has ended.
@@ -64,6 +65,13 @@ const STATE_NAMES: Record<string, Named> = {
 
 export function stateName(state: string): Named {
   return lookup(STATE_NAMES, state);
+}
+
+// PIPE-1: the step that holds a performance that needs attention, and whether
+// it failed or was cancelled.
+export function attentionText(attention: { kind: string; status: string }): string {
+  const step = kindLabel(attention.kind);
+  return attention.status === "cancelled" ? `${step} was cancelled` : `${step} failed`;
 }
 
 // What the last reconciliation found for a file (REC-1).

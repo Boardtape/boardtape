@@ -93,6 +93,23 @@ def test_chapters_follow_tracks():
     assert chapters[0].title == "Synthetic Artist 01 - Opening Theme"
 
 
+def test_a_chapter_that_names_no_artist_keeps_its_title_alone():
+    """A source's ``Intro`` stays ``Intro``; the CUE sheet keeps its placeholder performer."""
+    entries = [
+        SetlistEntry(position=0, track=TrackRef(title="Intro")),
+        SetlistEntry(position=1, track=TrackRef(artist="Synthetic Artist", title="Second")),
+        SetlistEntry(position=2, kind="id"),
+    ]
+    times = [EntryTime(position=i, start_ms=i * 60_000) for i in range(3)]
+    plan = plan_chapters(group_entries(entries, times), 300)
+    assert [c.title for c in plan.chapters()] == ["Intro", "Synthetic Artist - Second", "ID"]
+    assert [(t.performer, t.credited) for t in plan.tracks] == [
+        ("Unknown Artist", False),
+        ("Synthetic Artist", True),
+        ("Unknown Artist", False),
+    ]
+
+
 def test_entries_types():
     plan = _plan("mashups.json", duration=4300)
     assert all(isinstance(e, CueTrack | Skipped) for e in plan.entries)

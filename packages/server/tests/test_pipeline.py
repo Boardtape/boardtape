@@ -47,6 +47,7 @@ from boardtape.api.v1.performances import AttentionStep
 from boardtape.api.v1.performances import (
     _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
 )
+from boardtape.builtin.setlist_youtube import YouTubeChapters
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config.settings import ToolsSettings
 from boardtape.db import migrate
@@ -63,8 +64,9 @@ from boardtape.db.models import (
     TracklistOrigin,
 )
 from boardtape.jobs import Worker
-from boardtape.media.probe import probe
+from boardtape.media.probe import Chapter, probe
 from boardtape.pipeline import core
+from boardtape.pipeline import tracklists as tracklists_module
 from boardtape.pipeline.core import (
     CHAIN,
     DOWNLOAD,
@@ -79,6 +81,7 @@ from boardtape.pipeline.limits import SourceLimiter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.renditions import tags as tagging
+from boardtape.renditions.mp4_chapters import write_chapters
 from boardtape_sdk import (
     DownloadedMedia,
     EntryTime,
@@ -409,6 +412,177 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
     assert set(await published_files(world.engine, performance_id)) == {"audio", "cue", "cover"}
 
 
+# ---------------------------------------------------------------- source tracklists (SET-3)
+
+#: The provider of a recording's own chapters and description, as the server registers it.
+YOUTUBE_CHAPTERS = LoadedPlugin(
+    "boardtape.setlists", "youtube", YouTubeChapters, "boardtape", first_party=True
+)
+#: The harness's plugins, with that provider.
+WITH_SOURCE_TRACKLISTS = [*PLUGINS, YOUTUBE_CHAPTERS]
+
+
+@pytest.fixture
+def fake_source_reads_as_youtube(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the provider read the fake source's recordings, as it reads YouTube's."""
+    monkeypatch.setattr(
+        tracklists_module, "SOURCE_TRACKLIST_SOURCES", frozenset({"youtube", "fake"})
+    )
+
+
+async def tracklists_of(engine: AsyncEngine, performance_id: int) -> list[Tracklist]:
+    async with AsyncSession(engine) as db:
+        return list(
+            await db.scalars(
+                select(Tracklist)
+                .where(Tracklist.performance_id == performance_id)
+                .order_by(Tracklist.id)
+            )
+        )
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_recording_s_chapters_and_description_become_tracklists(world: World, worker):
+    """SET-2, SET-3: both are stored, the chapters are active, and they are published."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+
+    tracklists = await tracklists_of(world.engine, performance_id)
+    assert [(t.origin, t.provider, t.is_active, t.timed) for t in tracklists] == [
+        (TracklistOrigin.SOURCE_CHAPTERS, "youtube", True, True),
+        (TracklistOrigin.SOURCE_DESCRIPTION, "youtube", False, True),
+    ]
+    assert {t.row_count for t in tracklists} == {2}
+
+    files = library_files(world.root)
+    (audio,) = [k for k in files if k.endswith(".m4a")]
+    assert audio.removesuffix(".m4a") + ".cue" in files
+    chapters = probe(world.root / audio).chapters
+    # The fake source's chapters name no artist: each keeps its title alone.
+    assert [(round(c.start), c.title) for c in chapters] == [(0, "Intro"), (4, "Second Track")]
+    tags = MP4(world.root / audio).tags
+    assert tags is not None
+    assert tagging.TRACKLIST_URL not in tags  # the chapters did not come from a page
+
+    # The plan still to come read them: the chain ran once, with no republish after it.
+    jobs = await jobs_of(world.engine, performance_id)
+    assert [(j.kind, j.status, j.attempts) for j in jobs] == [
+        (kind, JobStatus.SUCCEEDED, 1) for kind in CHAIN
+    ]
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_recording_without_chapters_or_timestamps_gets_no_tracklist(world: World, worker):
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await tracklists_of(world.engine, performance_id) == []
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_second_download_stores_no_second_tracklist(world: World, worker):
+    """PIPE-5: the same chapters, read again, are the same tracklists."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    first = [t.id for t in await tracklists_of(world.engine, performance_id)]
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(DOWNLOAD, PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert [t.id for t in await tracklists_of(world.engine, performance_id)] == first
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+async def test_only_a_youtube_recording_s_metadata_is_read(world: World, worker):
+    """SET-3 is about YouTube's: another source's chapters are not made a tracklist."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await tracklists_of(world.engine, performance_id) == []
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
+
+
+# ---------------------------------------------------------------- working copy metadata (#188)
+
+
+class ChapteredSource(ThumbnailSource):
+    """Its downloads carry chapters and tags of their own, as yt-dlp's did before #188."""
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        media = await super().download(item, ctx)
+        embedded = [Chapter(0, 2, "Embedded One"), Chapter(2, 4, "Embedded Two")]
+        await asyncio.to_thread(write_chapters, media.path, embedded)
+        mp4 = MP4(media.path)
+        if mp4.tags is None:
+            mp4.add_tags()
+        assert mp4.tags is not None
+        mp4.tags["desc"] = ["0:00 Embedded One\n0:02 Embedded Two"]
+        mp4.tags["ldes"] = ["A synthetic synopsis"]
+        mp4.tags["\xa9cmt"] = ["https://fake.invalid/watch/synthetic"]
+        mp4.tags["\xa9ART"] = ["Synthetic Uploader"]
+        mp4.save()
+        return media
+
+
+#: The tags a published file without a tracklist carries, and no others.
+CORE_TAGS = {
+    tagging.ARTIST,
+    tagging.ALBUM_ARTIST,
+    tagging.ALBUM,
+    tagging.TITLE,
+    tagging.GENRE_KEY,
+    tagging.DATE,
+    tagging.SOURCE,
+    tagging.SOURCE_ID,
+}
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", ChapteredSource, "x"), PLUGINS[1]]]
+)
+async def test_a_working_copy_s_own_chapters_and_tags_are_never_published(world: World, worker):
+    """PUB-1, #188: no tracklist, no chapters; with one, the plan's only; the core's tags only."""
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    recording = await recording_of(world.engine, performance_id)
+    assert len(probe(world.work_dir / str(recording.working_copy)).chapters) == 2  # the setup
+
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    assert probe(world.root / WARM_UP_AUDIO).chapters == ()
+    tags = MP4(world.root / WARM_UP_AUDIO).tags
+    assert tags is not None
+    assert set(tags.keys()) == CORE_TAGS
+    assert tags[tagging.ARTIST] == ["Synthetic Channel"]
+
+    async with AsyncSession(world.engine) as db:
+        db.add(
+            Tracklist(
+                library_id=world.library_id, performance_id=performance_id,
+                provider="synthetic", origin=TracklistOrigin.IMPORT, is_active=True,
+                row_count=2, timed=True, candidate=candidate(),
+            )
+        )  # fmt: skip
+        await db.commit()
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    chapters = probe(world.root / WARM_UP_AUDIO).chapters
+    assert [(round(c.start), c.title) for c in chapters] == [
+        (0, "Synthetic One - First Tune"),
+        (4, "Synthetic Two - Second Tune"),
+    ]
+    tags = MP4(world.root / WARM_UP_AUDIO).tags
+    assert tags is not None
+    assert set(tags.keys()) == CORE_TAGS | {tagging.TRACKLIST_URL}
+
+
 # ---------------------------------------------------------------- failures (PIPE-1, PIPE-2)
 
 
@@ -504,6 +678,34 @@ class FlakyStorage(LocalStorage):
             FlakyStorage.failed = True
             raise PluginError("synthetic.full", "The synthetic library refused the write.")
         return await super().put(key, src, meta)
+
+
+@pytest.mark.parametrize(
+    "plugins",
+    [[LoadedPlugin("boardtape.sources", "fake", FlakySource, "x"), PLUGINS[1], YOUTUBE_CHAPTERS]],
+)
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_the_ingest_stores_the_source_s_tracklists_before_any_download(world: World, worker):
+    """SET-3: they are there once the ingest has run, even while the download fails."""
+    FlakySource.failed = set()
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs["pipeline.download"].status == JobStatus.FAILED
+    tracklists = await tracklists_of(world.engine, performance_id)
+    assert [(t.origin, t.is_active) for t in tracklists] == [
+        (TracklistOrigin.SOURCE_CHAPTERS, True),
+        (TracklistOrigin.SOURCE_DESCRIPTION, False),
+    ]
+
+    # The retried download reads the same metadata again, and stores nothing new.
+    await retry(world, jobs["pipeline.download"].id)
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert [t.id for t in await tracklists_of(world.engine, performance_id)] == [
+        t.id for t in tracklists
+    ]
+    assert any(k.endswith(".cue") for k in library_files(world.root))
 
 
 @pytest.mark.parametrize(

@@ -66,3 +66,8 @@ config.yaml
 # Browser end-to-end tests (e2e/): Playwright's results and report
 e2e/test-results/
 e2e/playwright-report/
+
+# A checkout of Boardtape/boardtape.org made by CI (scripts/sync_brand.py --check-site)
+.brand-site/
+.home-assistant-frontend/
+**/.impeccable/hook.cache.json

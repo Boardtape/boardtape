@@ -173,6 +173,18 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "postgres"
+    },
+    {
+      "customType": "regex",
+      "description": "The Home Assistant frontend release whose theme the UI follows inside Home Assistant (ADR-0026); CI checks the listed variables against it",
+      "managerFilePatterns": [
+        "/^web/src/theme/home-assistant/variables\\.json$/"
+      ],
+      "matchStrings": [
+        "\"repository\": \"(?<depName>home-assistant/frontend)\",\\s*\"release\": \"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "loose"
     }
   ],
   "packageRules": [

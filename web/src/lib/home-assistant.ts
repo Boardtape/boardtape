@@ -6,19 +6,23 @@
 // could reach far more of that page than it needs. This is the only module of
 // the UI that names window.top or window.parent (public/cut-opener.js, a
 // classic script, is the other file; frame-references.test.ts fails on any
-// third), and it does exactly four things with them:
+// third), and it does exactly five things with them:
 //
 //   1. the opener cut, in public/cut-opener.js;
 //   2. takeFragment(): read and clear the address's fragment, which the
 //      bookmarklet's hand-off puts on Home Assistant's address (decision 24);
 //   3. followHomeAssistantAddress() and showScreenInAddress(): the two messages
 //      that keep Home Assistant's address in step with the screen (decision 9);
-//   4. homeAssistantDarkMode(): whether Home Assistant is in dark mode (HA-7).
+//   4. homeAssistantDarkMode(): whether Home Assistant is in dark mode (HA-7);
+//   5. readHomeAssistantTheme() and watchHomeAssistantTheme(): the values of a
+//      fixed list of Home Assistant's theme variables, checked before use, and
+//      a call when they may have changed (ADR-0026, HA-7 as #193 proposes).
 //
 // It never reads Home Assistant's storage, tokens or cookies, never calls its
 // API, and changes nothing on its page beyond those messages and the fragment.
 // Each function takes the frame's window, so the tests can pass a stand-in.
 
+import theme from "../theme/home-assistant/variables.json";
 import { prefix, readPrefix } from "./prefix";
 
 // The path prefix of a request through Home Assistant's Ingress (decision 2).
@@ -124,5 +128,94 @@ export function homeAssistantDarkMode(win: Window = window): boolean | null {
     return typeof dark === "boolean" ? dark : null;
   } catch {
     return null;
+  }
+}
+
+// --- 5. Home Assistant's theme (ADR-0026) ------------------------------------
+
+export type VariableKind = "color" | "length" | "font" | "number";
+
+// The variables the UI reads, and what each must be. The same file names the
+// Home Assistant frontend release they are checked against (HA-13).
+export const HOME_ASSISTANT_VARIABLES = theme.variables as Readonly<Record<string, VariableKind>>;
+export const HOME_ASSISTANT_RELEASE: string = theme.release;
+
+// The CSS property each kind of value must be valid for.
+const PROPERTY: Record<VariableKind, string> = {
+  color: "color",
+  length: "width",
+  font: "font-family",
+  number: "line-height",
+};
+
+// Never copied, whatever CSS.supports says: anything that could load a
+// resource, refer to something else, or end the declaration.
+const UNSAFE = /url\(|image|var\(|attr\(|env\(|expression|\/\*|[;{}<>\\@!]/i;
+const FONT_LIST = /^[\w\s,"'-]+$/;
+
+// A variable's value, if it is a plain value of its kind; null otherwise.
+export function checkedValue(
+  kind: VariableKind,
+  raw: string,
+  supports: (property: string, value: string) => boolean,
+): string | null {
+  const value = raw.trim();
+  if (!value || value.length > 120 || UNSAFE.test(value)) return null;
+  if (kind === "font" && !FONT_LIST.test(value)) return null;
+  return supports(PROPERTY[kind], value) ? value : null;
+}
+
+// The listed variables as Home Assistant's page has them now, computed on its
+// <html>, where Home Assistant puts its defaults and applies a user's theme,
+// dark mode and colours. Values that fail checkedValue() are left out, and the
+// UI's own fallbacks stand in for them. null outside Home Assistant, or when
+// the page cannot be read.
+export function readHomeAssistantTheme(win: Window = window): Record<string, string> | null {
+  const page = homeAssistantPage(win);
+  if (!page) return null;
+  try {
+    const style = page.getComputedStyle(page.document.documentElement);
+    const { CSS } = win as Window & typeof globalThis;
+    const supports = (property: string, value: string) => CSS.supports(property, value);
+    const values: Record<string, string> = {};
+    for (const [name, kind] of Object.entries(HOME_ASSISTANT_VARIABLES)) {
+      const value = checkedValue(kind, style.getPropertyValue(name), supports);
+      if (value !== null) values[name] = value;
+    }
+    return values;
+  } catch {
+    return null;
+  }
+}
+
+// Calls `changed` when Home Assistant may have changed its theme: it rewrites
+// the inline style of its <html> and its colour-scheme <meta> when a theme,
+// dark mode or a colour changes. Returns the function that stops watching. The
+// caller also looks again when the page is shown and on a timer, in case a
+// change reaches neither.
+export function watchHomeAssistantTheme(changed: () => void, win: Window = window): () => void {
+  const page = homeAssistantPage(win);
+  if (!page) return () => undefined;
+  try {
+    const { MutationObserver } = win as Window & typeof globalThis;
+    const observer = new MutationObserver(() => changed());
+    const doc = page.document;
+    observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    const meta = doc.querySelector('meta[name="color-scheme"]');
+    if (meta) observer.observe(meta, { attributes: true, attributeFilter: ["content"] });
+    return () => observer.disconnect();
+  } catch {
+    return () => undefined;
+  }
+}
+
+// Copy Home Assistant's values onto <html> (CSSOM, which the Content Security
+// Policy allows), and remove any it no longer has, so the fallbacks in
+// home-assistant.css apply to them.
+export function applyHomeAssistantTheme(root: HTMLElement, values: Record<string, string> | null): void {
+  for (const name of Object.keys(HOME_ASSISTANT_VARIABLES)) {
+    const value = values?.[name];
+    if (value === undefined) root.style.removeProperty(name);
+    else if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
   }
 }

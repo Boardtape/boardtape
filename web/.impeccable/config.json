@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "roboto",
+        "createdAt": "2026-12-19T16:13:16.424Z",
+        "reason": "Home Assistant mode must match Home Assistant's own typeface (ADR-0026); Roboto is served only inside Home Assistant"
+      }
+    ]
+  }
+}

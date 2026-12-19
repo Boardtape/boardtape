@@ -7,17 +7,27 @@
 // and offers no choice (HA-7); when that cannot be read, the system's. The
 // choice is applied as data-theme on <html>, which tokens.css reads; with none,
 // prefers-color-scheme decides.
+//
+// Inside Home Assistant the UI also takes Home Assistant's own theme (ADR-0026):
+// <html> gets data-host="home-assistant", which home-assistant.css reads, and
+// the values of Home Assistant's theme variables, copied onto <html> under
+// their own names. They follow Home Assistant as its theme changes.
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
 
-import { homeAssistantDarkMode, insideHomeAssistant } from "../lib/home-assistant";
+import {
+  applyHomeAssistantTheme,
+  homeAssistantDarkMode,
+  insideHomeAssistant,
+  readHomeAssistantTheme,
+  watchHomeAssistantTheme,
+} from "../lib/home-assistant";
 import { ThemeContext, useTheme, type ThemeChoice } from "./context";
 
 const THEME_CHOICES: readonly { value: ThemeChoice; label: string }[] = [
@@ -31,7 +41,8 @@ const THEME_CHOICES: readonly { value: ThemeChoice; label: string }[] = [
 export const THEME_KEY = "boardtape.theme";
 
 // How often to look at Home Assistant's theme again, while the page is shown:
-// Home Assistant sends no message when it changes.
+// Home Assistant sends no message when it changes, and not every change
+// rewrites what watchHomeAssistantTheme() watches.
 export const HOME_ASSISTANT_THEME_POLL_MS = 2000;
 
 function isChoice(value: unknown): value is ThemeChoice {
@@ -54,16 +65,27 @@ export function ThemeProvider({ children, win = window }: { children: ReactNode;
     followsHomeAssistant ? homeAssistantDarkMode(win) : null,
   );
 
-  useEffect(() => {
+  // Before the first paint, so the page never shows Boardtape's own look first.
+  useLayoutEffect(() => {
     if (!followsHomeAssistant) return;
-    const look = () => setHomeAssistantDark(homeAssistantDarkMode(win));
+    const root = win.document.documentElement;
+    root.setAttribute("data-host", "home-assistant");
+    const look = () => {
+      setHomeAssistantDark(homeAssistantDarkMode(win));
+      applyHomeAssistantTheme(root, readHomeAssistantTheme(win));
+    };
+    look();
+    const unwatch = watchHomeAssistantTheme(look, win);
     const timer = win.setInterval(() => {
       if (win.document.visibilityState !== "hidden") look();
     }, HOME_ASSISTANT_THEME_POLL_MS);
     win.document.addEventListener("visibilitychange", look);
     return () => {
+      unwatch();
       win.clearInterval(timer);
       win.document.removeEventListener("visibilitychange", look);
+      root.removeAttribute("data-host");
+      applyHomeAssistantTheme(root, null);
     };
   }, [followsHomeAssistant, win]);
 

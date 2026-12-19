@@ -2,37 +2,54 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
 /*
- * The shell's styles, on the tokens in theme/tokens.css (UI-1). Every pointer
- * target is at least 44px square (UI-3), every layout works from 360px wide
- * (UI-2), and nothing here is inline: the Content Security Policy allows no
- * inline style (ADR-0023 decision 11).
+ * The shell and the shared components, on the --bt-* tokens only
+ * (theme/tokens.css; DESIGN.md says what each is for). Every pointer target is
+ * at least 44px square (UI-3), every layout works from 360px wide (UI-2), and
+ * nothing here is inline: the Content Security Policy allows no inline style
+ * (ADR-0023 decision 11).
  */
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { scrollbar-color: var(--bt-muted) var(--bt-panel); }
+
 body {
   margin: 0;
-  background: var(--bt-paper);
+  background: var(--bt-canvas);
   color: var(--bt-ink);
-  font: var(--bt-step-0) / 1.5 var(--bt-font-sans);
+  font-family: var(--bt-font-sans);
+  font-size: var(--bt-text-md);
+  line-height: var(--bt-leading);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
+::selection { background: var(--bt-accent-fill); color: var(--bt-on-accent); }
+
 :focus-visible {
-  /* Two-tone ring: the ink outline keeps >= 3:1 contrast (WCAG 2.4.13) on paper,
-     where the tape accent alone would not; the tape halo carries the brand. */
-  outline: 3px solid var(--bt-ink);
+  outline: 2px solid var(--bt-focus);
   outline-offset: 2px;
-  box-shadow: 0 0 0 5px var(--bt-tape);
 }
 
 /* Headings and <main> take focus from script only (a change of page, the skip
    link), so the screen reader starts there; they are not controls, and a ring
    on them would only distract. */
-[tabindex="-1"]:focus { outline: none; box-shadow: none; }
+[tabindex="-1"]:focus { outline: none; }
 
-a { color: inherit; text-underline-offset: 0.2em; }
+a {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+}
+a:hover { color: var(--bt-accent-text); }
 
-.tc { font-family: var(--bt-font-mono); font-variant-numeric: tabular-nums; }
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
+code { font-family: var(--bt-font-mono); font-size: 0.9375em; }
+
+/* Timecodes, counts, sizes, log metadata: the mono face, tabular (UI-1). */
+.tc { font-family: var(--bt-figures-font); font-variant-numeric: tabular-nums; }
 
 .visually-hidden {
   position: absolute;
@@ -50,45 +67,64 @@ a { color: inherit; text-underline-offset: 0.2em; }
 
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
-  min-height: 2.75rem;
+  min-height: var(--bt-target);
 }
 
 button {
-  min-width: 2.75rem;
+  min-width: var(--bt-target);
   padding: 0 var(--bt-space-3);
-  border: 2px solid var(--bt-ink);
-  border-radius: 0;
-  background: var(--bt-paper);
-  font-weight: 700;
+  border: var(--bt-control-border) solid var(--bt-button-border);
+  border-radius: var(--bt-radius-button);
+  background: var(--bt-button-bg);
+  color: var(--bt-ink);
+  font-weight: var(--bt-weight-strong);
   cursor: pointer;
+  transition: background-color var(--bt-duration) var(--bt-ease), color var(--bt-duration) var(--bt-ease),
+    border-color var(--bt-duration) var(--bt-ease);
 }
 
-button:hover:not(:disabled) { background: var(--bt-rule); }
-button:disabled { cursor: not-allowed; opacity: 0.6; }
-button.primary { background: var(--bt-ink); color: var(--bt-paper); }
-button.primary:hover:not(:disabled) { background: var(--bt-muted); }
-/* Destructive: inverted, and its words say what it does (UI-6). */
-button.danger { background: var(--bt-ink); color: var(--bt-paper); text-decoration: underline; text-underline-offset: 0.2em; }
+button:hover:not(:disabled) { background: var(--bt-button-hover-bg); color: var(--bt-button-hover-ink); }
+button:disabled { cursor: not-allowed; opacity: 0.55; }
+button[aria-busy="true"] { cursor: progress; }
+
+/* The one action a form or page is for. */
+button.primary { background: var(--bt-accent-fill); border-color: var(--bt-accent-fill); color: var(--bt-on-accent); }
+button.primary:hover:not(:disabled) { background: var(--bt-accent-fill-hover); border-color: var(--bt-accent-fill-hover); color: var(--bt-on-accent); }
+
+/* Destructive: its own colour, and its words say what it does (UI-6). */
+button.danger { background: var(--bt-fail-fill); border-color: var(--bt-fail-fill); color: var(--bt-on-fail); }
+button.danger:hover:not(:disabled) { background: var(--bt-fail-fill-hover); border-color: var(--bt-fail-fill-hover); color: var(--bt-on-fail); }
 
 select,
-input {
-  border: 1px solid var(--bt-ink);
-  border-radius: 0;
-  background: var(--bt-paper);
+input:not([type="checkbox"], [type="radio"]),
+textarea {
+  border: var(--bt-rule-width) solid var(--bt-rule-strong);
+  border-radius: var(--bt-radius-control);
+  background: var(--bt-sheet);
   padding: 0 var(--bt-space-2);
 }
 
-/* --- Layout -------------------------------------------------------------- */
+textarea { padding-block: var(--bt-space-2); }
 
-.app {
-  max-width: 72rem;
+input::placeholder,
+textarea::placeholder { color: var(--bt-muted); opacity: 1; }
+
+input[type="checkbox"],
+input[type="radio"] { accent-color: var(--bt-accent); }
+
+/* --- The shell ----------------------------------------------------------- */
+
+.app { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; }
+
+.app > main {
+  width: 100%;
+  max-width: var(--bt-content-width);
   margin-inline: auto;
   padding: var(--bt-space-4) var(--bt-space-3) var(--bt-space-5);
-  display: grid;
-  gap: var(--bt-space-4);
 }
 
 .skip-link {
@@ -97,33 +133,51 @@ input {
   inset-block-start: var(--bt-space-2);
   translate: 0 -200%;
   padding: var(--bt-space-2) var(--bt-space-3);
-  background: var(--bt-tape);
-  color: var(--bt-on-tape);
-  font-weight: 700;
-  z-index: 1;
+  background: var(--bt-accent-fill);
+  color: var(--bt-on-accent);
+  font-weight: var(--bt-weight-strong);
+  z-index: 2;
 }
 .skip-link:focus { translate: 0 0; }
 
+/* Standalone: a utility bar across the page, as on boardtape.org. */
 .masthead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--bt-space-3) var(--bt-space-4);
-  border-bottom: 2px solid var(--bt-ink);
-  padding-bottom: var(--bt-space-3);
+  align-items: stretch;
+  gap: 0 var(--bt-space-4);
+  padding-inline: var(--bt-space-3);
+  background: var(--bt-canvas);
+  border-bottom: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
 }
 
 .wordmark {
   display: inline-flex;
   align-items: center;
-  min-height: 2.75rem;
-  font-size: var(--bt-step-1);
-  font-weight: 700;
-  letter-spacing: -0.04em;
+  gap: var(--bt-space-2);
+  min-height: 3.5rem;
+  font-weight: var(--bt-weight-title);
+  font-size: var(--bt-text-md);
+  letter-spacing: var(--bt-tracking-stamp);
+  text-transform: uppercase;
   text-decoration: none;
+}
+.wordmark:hover { color: inherit; }
+
+/* The pixel "B", drawn from the brand's own file and coloured by the accent. */
+.brand-mark {
+  width: 1.2rem;
+  height: 1.5rem;
+  flex: none;
+  background: var(--bt-accent);
+  mask: url("./theme/brand/boardtape-mark.svg") center / contain no-repeat;
 }
 
 /* The screens: four words, one row from 360px up. */
+.screen-nav { display: flex; }
 .screen-nav ul {
   list-style: none;
   margin: 0;
@@ -137,20 +191,21 @@ input {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 2.75rem;
+  height: 100%;
+  min-height: var(--bt-target);
   padding: 0 var(--bt-space-2);
+  color: var(--bt-ink-2);
   text-decoration: none;
-  border-bottom: 4px solid transparent;
+  border-block: 3px solid transparent;
 }
 
-.screen-nav a:hover { border-bottom-color: var(--bt-rule); }
+.screen-nav a:hover { color: var(--bt-ink); border-bottom-color: var(--bt-rule); }
 
-/* The open screen: bold and a tape bar, not the colour alone (UI-3). The bar's
-   ink edge keeps it visible on light paper (see --bt-tape-edge). */
+/* The open screen: bold, in ink, over an accent bar; not the colour alone (UI-3). */
 .screen-nav a[aria-current="page"] {
-  font-weight: 700;
-  border-bottom-color: var(--bt-tape);
-  box-shadow: 0 1px 0 var(--bt-tape-edge);
+  color: var(--bt-ink);
+  font-weight: var(--bt-weight-strong);
+  border-bottom-color: var(--bt-accent);
 }
 
 .account {
@@ -159,47 +214,105 @@ input {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--bt-space-2) var(--bt-space-3);
+  padding-block: var(--bt-space-2);
 }
 
 .account-user,
-.account-note { margin: 0; color: var(--bt-muted); }
+.account-note { margin: 0; color: var(--bt-muted); font-size: var(--bt-text-sm); }
 .account-user strong { color: var(--bt-ink); }
 
-.theme-select { display: inline-flex; align-items: center; gap: var(--bt-space-2); }
+.theme-select { display: inline-flex; align-items: center; gap: var(--bt-space-2); font-size: var(--bt-text-sm); }
 
-/* Inside Home Assistant: a compact switcher, under Home Assistant's own toolbar
-   (HA-7). */
-.app-home-assistant { padding-block-start: var(--bt-space-2); gap: var(--bt-space-3); }
+@media (max-width: 40rem) {
+  .masthead { padding-inline: var(--bt-space-2); }
+  .screen-nav { order: 3; width: 100%; border-top: var(--bt-rule-width) solid var(--bt-rule); }
+  .screen-nav ul { width: 100%; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .screen-nav a { padding: 0; }
+  .account { padding-block: var(--bt-space-1); }
+  .account-user { display: none; }
+}
 
+/* Inside Home Assistant: a compact switcher under Home Assistant's own toolbar
+   (HA-7); home-assistant.css gives it Home Assistant's look. */
 .switcher {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--bt-space-2) var(--bt-space-3);
-  border-bottom: 1px solid var(--bt-rule);
+  padding-inline: var(--bt-space-3);
+  background: var(--bt-canvas);
+  border-bottom: var(--bt-rule-width) solid var(--bt-rule);
 }
 
 @media (max-width: 30rem) {
-  .screen-nav { width: 100%; }
-  .screen-nav ul { grid-template-columns: repeat(4, 1fr); gap: 0; }
-  .screen-nav a { padding: 0; font-size: 0.9375rem; }
-  .account { margin-inline-start: 0; }
+  .switcher { padding-inline: 0; }
+  .switcher .screen-nav { width: 100%; }
+  .switcher .screen-nav ul { width: 100%; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .switcher .account-note { padding-inline: var(--bt-space-2); padding-bottom: var(--bt-space-2); }
 }
 
 main { display: block; }
 
-.page { display: grid; gap: var(--bt-space-3); align-content: start; }
-.page-title { margin: 0; font-size: var(--bt-step-4); font-weight: 700; letter-spacing: -0.04em; line-height: 1; }
-.page p { margin: 0; max-width: 60ch; }
+/* --- Pages --------------------------------------------------------------- */
+
+.page { display: grid; gap: var(--bt-space-4); align-content: start; }
+.page-title {
+  margin: 0;
+  font-size: var(--bt-text-2xl);
+  font-weight: var(--bt-weight-title);
+  letter-spacing: var(--bt-tracking-title);
+  line-height: var(--bt-leading-tight);
+}
+.page h2,
+.confirm-dialog h2 { margin: 0; font-size: var(--bt-text-xl); font-weight: var(--bt-weight-title); letter-spacing: var(--bt-tracking-title); line-height: var(--bt-leading-tight); }
+.page h3 { margin: 0; font-size: var(--bt-text-lg); font-weight: var(--bt-weight-strong); line-height: var(--bt-leading-tight); }
+.page p { margin: 0; max-width: 65ch; }
+.back-link { margin: 0; }
+.page-lead { color: var(--bt-ink-2); }
 .empty { color: var(--bt-muted); }
+
+/* A raised sheet: a section that is its own unit of work. */
+.sheet {
+  display: grid;
+  gap: var(--bt-space-3);
+  padding: var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-radius: var(--bt-radius);
+}
+
+/* A small uppercase label, such as a table's column names: the brand's stamp. */
+.stamp {
+  font-family: var(--bt-label-font);
+  font-size: var(--bt-text-xs);
+  font-weight: var(--bt-label-weight);
+  letter-spacing: var(--bt-tracking-stamp);
+  text-transform: var(--bt-label-transform);
+  font-variant-numeric: tabular-nums;
+}
 
 /* --- Sign-in, setup and the states before them --------------------------- */
 
-.gate { max-width: 32rem; gap: var(--bt-space-5); padding-block-start: var(--bt-space-5); }
-.gate-header { border-bottom: 2px solid var(--bt-ink); padding-bottom: var(--bt-space-2); }
-.gate-wordmark { margin: 0; font-size: var(--bt-step-1); font-weight: 700; letter-spacing: -0.04em; }
-.gate .page-title { font-size: clamp(2rem, 8vw, 3rem); }
+.app.gate { grid-template-rows: auto auto; align-content: start; justify-items: center; padding: var(--bt-space-5) var(--bt-space-3); }
+.app.gate > * { width: 100%; max-width: 30rem; }
+.app.gate > main { padding: 0; }
+.gate-header {
+  display: flex;
+  align-items: center;
+  gap: var(--bt-space-2);
+  padding-bottom: var(--bt-space-3);
+  margin-bottom: var(--bt-space-4);
+  border-bottom: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+}
+.gate-wordmark {
+  margin: 0;
+  font-size: var(--bt-text-md);
+  font-weight: var(--bt-weight-title);
+  letter-spacing: var(--bt-tracking-stamp);
+  text-transform: uppercase;
+}
+.gate .page { padding: var(--bt-space-4); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-rule-strong); border-radius: var(--bt-radius); }
 .gate-loading { color: var(--bt-muted); }
 
 /* --- Forms --------------------------------------------------------------- */
@@ -207,80 +320,135 @@ main { display: block; }
 .form { display: grid; gap: var(--bt-space-4); justify-items: start; }
 
 .field { display: grid; gap: var(--bt-space-1); width: 100%; }
-.field label { font-weight: 700; }
+.field label { font-weight: var(--bt-weight-strong); }
 .field input { width: 100%; }
-.field-hint { margin: 0; color: var(--bt-muted); font-size: 0.9375rem; }
-.field-hint code { font-family: var(--bt-font-mono); }
+.field-hint { margin: 0; color: var(--bt-muted); font-size: var(--bt-text-sm); }
+
+/* An error: the field's border in the failure colour and its words, beside the
+   input, not the colour alone (UI-3). */
+.field[data-invalid] input { border: var(--bt-rule-strong-width) solid var(--bt-fail); }
+.field-error {
+  margin: 0;
+  display: flex;
+  gap: var(--bt-space-2);
+  align-items: baseline;
+  color: var(--bt-fail);
+  font-weight: var(--bt-weight-strong);
+}
+.field-error::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; background: currentColor; translate: 0 -0.05em; }
 
 /* A form's buttons, side by side, the primary one first. */
-.form-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-3); }
-
-/* An error: a thick rule and words, not the colour alone (UI-3). */
-.field[data-invalid] { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-3); }
-.field[data-invalid] input { border-width: 2px; }
-.field-error { margin: 0; font-weight: 700; }
+.form-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-2) var(--bt-space-3); }
 
 .error-summary {
-  border: 2px solid var(--bt-ink);
-  border-inline-start-width: 8px;
-  padding: var(--bt-space-3);
   display: grid;
   gap: var(--bt-space-1);
+  padding: var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-fail);
+  border-radius: var(--bt-radius);
 }
-.error-summary-title { font-weight: 700; }
+.error-summary-title { font-weight: var(--bt-weight-strong); color: var(--bt-fail); }
+.error-summary p { margin: 0; }
 
 /* --- The confirm dialog -------------------------------------------------- */
 
 .confirm-dialog {
-  max-width: min(32rem, calc(100vw - 2 * var(--bt-space-3)));
-  border: 2px solid var(--bt-ink);
-  border-radius: 0;
+  width: min(32rem, calc(100vw - 2 * var(--bt-space-3)));
+  max-width: none;
+  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-radius: var(--bt-radius-dialog);
   padding: var(--bt-space-4);
-  background: var(--bt-paper);
+  background: var(--bt-sheet);
   color: var(--bt-ink);
 }
 
-.confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
-.confirm-dialog h2 { margin: 0 0 var(--bt-space-3); font-size: var(--bt-step-1); }
+.confirm-dialog::backdrop { background: var(--bt-backdrop); }
+.confirm-dialog h2 { margin-block-end: var(--bt-space-3); }
 .confirm-dialog-body { display: grid; gap: var(--bt-space-2); }
-.confirm-dialog-files { margin: 0; }
+.confirm-dialog-body p { margin: 0; }
+.confirm-dialog-files { margin: 0; padding: var(--bt-space-2) var(--bt-space-3); background: var(--bt-panel); border-radius: var(--bt-radius); }
 .confirm-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--bt-space-2); margin-top: var(--bt-space-4); }
 
 /* --- The status badge ---------------------------------------------------- */
 
+/* A stamp with a square indicator, as on the site. Its words carry the state;
+   the mark's shape differs too, so colour is never the only cue (UI-3):
+   hollow for waiting, filled for running and done, a diamond for a warning,
+   and a filled, ruled badge for a failure. */
 .status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.4em;
-  padding: 0.1em 0.5em;
-  border: 1px solid var(--bt-ink);
-  font-size: 0.875rem;
-  font-weight: 700;
+  gap: 0.5em;
+  padding: 0.2em 0.5em;
+  font-family: var(--bt-label-font);
+  font-size: var(--bt-text-xs);
+  font-weight: var(--bt-label-weight);
+  letter-spacing: var(--bt-tracking-stamp);
+  text-transform: var(--bt-label-transform);
+  line-height: var(--bt-leading-tight);
   white-space: nowrap;
+  border: var(--bt-rule-width) solid transparent;
+  border-radius: var(--bt-radius-button);
 }
 
-/* The mark's shape tells the tones apart without colour (UI-3): a ring,
-   a tape-filled circle, a filled circle, a diamond, a filled square. */
-.status-badge-mark { width: 0.7em; height: 0.7em; border: 2px solid currentColor; border-radius: 50%; }
-.status-badge[data-tone="active"] .status-badge-mark { background: var(--bt-tape); border-color: var(--bt-ink); }
-.status-badge[data-tone="success"] .status-badge-mark { background: currentColor; }
-.status-badge[data-tone="warning"] .status-badge-mark { border-radius: 0; rotate: 45deg; }
-.status-badge[data-tone="failure"] { background: var(--bt-ink); color: var(--bt-paper); }
-.status-badge[data-tone="failure"] .status-badge-mark { border-radius: 0; background: currentColor; }
+.status-badge-mark { width: var(--bt-mark-size); height: var(--bt-mark-size); flex: none; border: var(--bt-mark-border) solid var(--bt-muted); }
+.status-badge[data-tone="neutral"] { color: var(--bt-ink-2); }
+.status-badge[data-tone="active"] .status-badge-mark { background: var(--bt-accent); border-color: var(--bt-accent); }
+.status-badge[data-tone="success"] .status-badge-mark { background: var(--bt-ok); border-color: var(--bt-ok); }
+.status-badge[data-tone="warning"] .status-badge-mark { background: var(--bt-warn); border-color: var(--bt-warn); rotate: 45deg; scale: 0.85; }
+.status-badge[data-tone="failure"] { border-color: var(--bt-fail); color: var(--bt-fail); }
+.status-badge[data-tone="failure"] .status-badge-mark { background: var(--bt-fail); border-color: var(--bt-fail); }
+
+@media (forced-colors: active) {
+  .status-badge-mark { border-color: CanvasText; }
+  .status-badge[data-tone="active"] .status-badge-mark,
+  .status-badge[data-tone="success"] .status-badge-mark,
+  .status-badge[data-tone="warning"] .status-badge-mark,
+  .status-badge[data-tone="failure"] .status-badge-mark { background: CanvasText; border-color: CanvasText; }
+}
 
 /* --- The table that stacks (UI-2) ---------------------------------------- */
 
 .data-table { container-type: inline-size; }
-.data-table table { width: 100%; border-collapse: collapse; }
-.data-table caption { text-align: start; font-weight: 700; padding-bottom: var(--bt-space-2); }
+.data-table table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+}
+.data-table caption {
+  text-align: start;
+  font-weight: var(--bt-weight-strong);
+  padding-bottom: var(--bt-space-2);
+}
 .data-table th,
-.data-table td { text-align: start; padding: var(--bt-space-2); border-bottom: 1px solid var(--bt-rule); vertical-align: top; }
-.data-table th { border-bottom: 2px solid var(--bt-ink); }
-.data-table .numeric { text-align: end; }
+.data-table td {
+  text-align: start;
+  padding: var(--bt-space-2);
+  border-bottom: var(--bt-rule-width) solid var(--bt-rule);
+  vertical-align: top;
+}
+.data-table td { font-size: var(--bt-text-sm); }
+.data-table thead th {
+  background: var(--bt-panel);
+  color: var(--bt-ink-2);
+  font-family: var(--bt-label-font);
+  font-size: var(--bt-text-xs);
+  font-weight: var(--bt-label-weight);
+  letter-spacing: var(--bt-tracking-stamp);
+  text-transform: var(--bt-label-transform);
+  border-bottom: var(--bt-rule-width) solid var(--bt-rule-strong);
+}
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:hover td { background: var(--bt-canvas); }
+.data-table .numeric { text-align: end; font-family: var(--bt-figures-font); font-variant-numeric: tabular-nums; }
+.data-table th.numeric { font-family: var(--bt-label-font); }
 .data-table-label { display: none; }
-.data-table-empty { color: var(--bt-muted); }
+.data-table-empty { color: var(--bt-muted); padding-block: var(--bt-space-4); }
 
 @container (max-width: 40rem) {
+  .data-table table { background: none; border: 0; }
   .data-table thead {
     position: absolute;
     width: 1px;
@@ -292,7 +460,14 @@ main { display: block; }
   .data-table tbody,
   .data-table tr,
   .data-table td { display: block; width: 100%; }
-  .data-table tr { border-bottom: 2px solid var(--bt-ink); padding-block: var(--bt-space-2); }
+  .data-table tbody { display: grid; gap: var(--bt-space-2); }
+  .data-table tr {
+    padding: var(--bt-space-2) var(--bt-space-3);
+    background: var(--bt-sheet);
+    border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+    border-radius: var(--bt-radius);
+  }
+  .data-table tbody tr:hover td { background: none; }
   .data-table td {
     display: grid;
     grid-template-columns: minmax(6rem, 35%) 1fr;
@@ -302,7 +477,35 @@ main { display: block; }
     text-align: start;
   }
   .data-table td.numeric { text-align: start; }
-  .data-table-label { display: block; color: var(--bt-muted); font-family: var(--bt-font-sans); }
+  .data-table-label {
+    display: block;
+    color: var(--bt-muted);
+    font-family: var(--bt-label-font);
+    font-size: var(--bt-text-xs);
+    font-weight: var(--bt-label-weight);
+    letter-spacing: var(--bt-tracking-stamp);
+    text-transform: var(--bt-label-transform);
+    padding-top: 0.2em;
+  }
   .data-table-value { overflow-wrap: anywhere; }
   .data-table-empty { display: block; }
 }
+
+/* The brand's 16-segment LCD meter (ProgressMeter): unlit segments are the
+   rule colour, lit ones the accent. It repeats the words beside it. */
+.meter { display: inline-grid; flex: none; }
+.meter-segments { display: grid; grid-template-columns: repeat(16, var(--bt-meter-segment)); gap: var(--bt-meter-gap); height: var(--bt-meter-height); }
+.meter-bar { display: none; }
+.meter-segment { background: var(--bt-rule); }
+.meter-segment[data-lit] { background: var(--bt-accent); }
+@media (forced-colors: active) {
+  .meter-segment { background: Canvas; outline: 1px solid CanvasText; }
+  .meter-segment[data-lit] { background: CanvasText; }
+}
+
+/* A link that stands on its own, or opens a row's record, is a whole target
+   (UI-3); links inside prose are not. */
+.skip-link,
+.back-link a,
+.archive-back a,
+.data-table td > a:first-child { display: inline-flex; align-items: center; min-height: var(--bt-target); }

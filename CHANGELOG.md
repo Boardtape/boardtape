@@ -4,10 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The web UI takes boardtape.org's design system (ADR-0025): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
+- Inside Home Assistant the UI takes Home Assistant's design (ADR-0026): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
+
+### Changed
+
+- The browser tab icon is the boardtape.org app tile.
+
 ### Internal
 
 - `main` carries the development version `0.1.0a3.dev0` after the `0.1.0a2` release. `BT_VERSION` in `.env.example` stays `0.1.0a2`.
 - Release workflow runs are listed as *Release v<version>*, whatever the tagged commit's title. `docs/releasing.md` gives the titles of the release and post-release pull requests, and says what to expect when a maintainer deletes a tag after a failed `check`.
+- `scripts/sync_brand.py` keeps the UI's copy of boardtape.org's tokens, fonts and mark at a pinned commit, and CI checks the copy against that commit.
+- `scripts/check_home_assistant_theme.py` checks the Home Assistant theme variables the UI reads against the Home Assistant frontend release they name; CI runs it, and Renovate moves the release.
 
 ## [0.1.0a2] - 2026-12-19
 

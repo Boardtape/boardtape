@@ -144,10 +144,13 @@ test("a message from anywhere but Home Assistant's page is ignored", async () =>
 });
 
 test("there is no setup or sign-in page inside Home Assistant", async () => {
-  for (const path of ["/setup", "/sign-in"] as const) {
+  // The setup wizard's first-library step included (ADR-0023 decision 17).
+  for (const path of ["/setup", "/setup/library", "/sign-in"] as const) {
     window.history.replaceState(null, "", url(path));
-    await render(<App fetch={server().fetch} />);
+    const answering = server();
+    await render(<App fetch={answering.fetch} />);
     expect(heading()).toBe("Page not found");
+    expect(answering.requests).toEqual(["GET api/v1/auth/session"]);
   }
 });
 

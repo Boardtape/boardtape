@@ -19,7 +19,12 @@ export const SCREENS = [
 export type ScreenId = (typeof SCREENS)[number]["id"];
 
 // Every page the UI can show. "home" is the root, which opens HOME.
-export type Page = ScreenId | "sign-in" | "setup" | "not-found" | "home";
+// "setup-library" is the setup wizard's second step, the first library, at
+// setup/library.
+export type Page = ScreenId | "sign-in" | "setup" | "setup-library" | "not-found" | "home";
+
+// The address of the setup wizard's second step (SETUP-5).
+export const SETUP_LIBRARY = "setup/library";
 
 // Where the root goes once signed in: the Archive (S1).
 export const HOME: ScreenId = "archive";
@@ -72,6 +77,7 @@ export function archivePerformancePath(id: number): string {
 export function pageOf(path: string): Page {
   if (path === "") return "home";
   if (path === "sign-in" || path === "setup") return path;
+  if (path === SETUP_LIBRARY) return "setup-library";
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
   if (archivePerformanceOf(path) !== null) return "archive";

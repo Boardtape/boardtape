@@ -11,8 +11,8 @@ import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { byText, click, render, servePage, unmount, violations } from "./test/dom";
 
 // An automated accessibility scan of every page the UI has (UI-3), standalone:
-// each screen in the shell, the not-found page, sign-in and setup with and
-// without errors, and the states before anyone is signed in. The Home
+// each screen in the shell, the not-found page, sign-in and both steps of
+// setup with and without errors, and the states before anyone is signed in. The Home
 // Assistant variants are scanned in a11y.home-assistant.test.tsx. The shared
 // components are scanned in components/components.test.tsx.
 
@@ -55,6 +55,16 @@ test("the setup page, and with its errors", async () => {
   expect(await violations()).toEqual([]);
   await click(byText("button", "Create the administrator"));
   expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(3);
+  expect(await violations()).toEqual([]);
+});
+
+test("the setup wizard's first-library step, and with the server's refusal", async () => {
+  await open("/setup/library", { ...SIGNED_IN, folders: { "/library": "other-library" } });
+  expect(document.querySelector("h1")?.textContent).toBe("Create the first library");
+  expect(await violations()).toEqual([]);
+  await click(byText("button", "Create the library"));
+  expect(document.querySelector('[aria-invalid="true"]')).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
   expect(await violations()).toEqual([]);
 });
 

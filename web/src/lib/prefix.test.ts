@@ -48,10 +48,12 @@ test("url puts an app path under the prefix", () => {
 // the schema's paths and put each under the same prefix (src/api/client.ts). A
 // literal such as fetch("/api/...") would leave the app inside Home Assistant.
 // src/api/schema.d.ts is skipped: generated types, whose keys are those paths.
+// So is src/lib/server-paths.ts, which holds the paths on the server's
+// filesystem the UI offers (a library's folder) and nothing else: no URL.
 // Tests are skipped (.test.ts, and .test.tsx for those that render): they name
 // the addresses they expect.
 const sources = import.meta.glob<string>(
-  ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!./prefix.ts", "!../api/schema.d.ts"],
+  ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!./prefix.ts", "!./server-paths.ts", "!../api/schema.d.ts"],
   { query: "?raw", import: "default", eager: true },
 );
 
@@ -73,6 +75,7 @@ test.each([
 
 test("the UI's sources have no root-absolute URL outside url()", () => {
   expect(Object.keys(sources)).toContain("../App.tsx");
+  expect(Object.keys(sources)).not.toContain("./server-paths.ts");
   expect(Object.keys(sources)).toContain("../api/client.ts");
   const offenders = Object.entries(sources).flatMap(([file, text]) =>
     [...text.matchAll(ROOT_ABSOLUTE)].map((m) => {

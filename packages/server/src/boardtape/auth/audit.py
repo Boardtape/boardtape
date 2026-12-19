@@ -32,6 +32,17 @@ guard, ``record`` refuses a ``details`` key that names a secret
 (``SECRET_WORDS``), at any depth. It cannot tell a secret by its value, so the
 caller never passes one: a username that did not match any user is not
 recorded either, since it is often a password typed in the wrong field.
+
+**Entries are kept for good.** Nothing prunes the audit log in v0.1, and
+other code relies on that: the default-instance step
+(``boardtape.plugins.defaults``) reads its ``plugin_instances.create_default``,
+``plugin_instances.default_not_created`` and ``plugin_instances.create``
+entries to know that a source's default has been dealt with: it has had an
+instance, or another instance held its name. So a deleted default is never
+created again (SRC-9, CFG-12), and none appears after a name clash. A change
+that removes entries, such as retention or pruning, must first move that
+record somewhere that is kept, or the server would create a default that an
+operator deleted, or one they never had.
 """
 
 from __future__ import annotations

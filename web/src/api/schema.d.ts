@@ -314,7 +314,9 @@ export interface paths {
          * @description Queue a failed or cancelled job again (ACT-6). Idempotent.
          *
          *     The answer is the job queued, which is another job when one with the same
-         *     work was already active. A pipeline step's followers, which a cancel
+         *     work was already active. A pipeline step that waits on a step that was
+         *     cancelled or failed is retried from the earliest such step, and the answer
+         *     is that job (``retry_target``). A pipeline step's followers, which a cancel
          *     cancelled with it, are queued again behind it (``after_retry``).
          */
         post: operations["jobs_retry"];

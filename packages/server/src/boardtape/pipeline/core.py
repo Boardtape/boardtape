@@ -44,6 +44,11 @@ route calls ``after_retry``, which queues again the steps after a retried
 step (bug #178): the performance then carries on to *published*, whether the
 step had failed (its followers still queued, and found again by their dedupe
 keys) or been cancelled (its followers cancelled with it, and queued anew).
+A cancelled step that waits on a step that was cancelled or failed would wait
+for good once queued, as a job runs only once the job it waits on has
+succeeded. So the route first asks ``retry_target`` which job to retry: the
+earliest step before it that has not succeeded, and the route answers with
+that job (bug #184).
 
 **Restarts** (PIPE-5, S4). Every step can run again from its start, after a
 crash at any point, and end as an uninterrupted run would: each reads its
@@ -103,6 +108,7 @@ __all__ = [
     "enqueue_chain",
     "load",
     "pipeline_step",
+    "retry_target",
     "source_item",
     "upstream_result",
     "write_session",
@@ -280,6 +286,40 @@ async def after_retry(backend: JobBackend, job: JobRecord) -> None:
         after=job.id,
         created_by=job.created_by,
     )
+
+
+#: A step that ended without succeeding: a step waiting on it would never run.
+_UNFINISHED: Final = (JobStatus.FAILED, JobStatus.CANCELLED)
+
+
+async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
+    """The job to retry when an operator retries ``job`` (ACT-6, bug #184).
+
+    A pipeline step that waits, directly or through queued steps, on a step
+    that was cancelled or failed would never run: the earliest such step
+    before it, in the same performance's chain, is retried instead, and
+    ``after_retry`` then queues the steps after that one, ``job``'s kind
+    included, behind it. The walk back stops at a step that succeeded or is
+    running. Any other job, and a step with nothing cancelled or failed before
+    it, is retried itself.
+    """
+    if job.kind not in CHAIN or job.performance_id is None:
+        return job
+    if job.status not in _UNFINISHED:
+        return job
+    target, current = job, job
+    while current.depends_on_id is not None:
+        before = await backend.get(current.depends_on_id)
+        if before is None or before.kind not in CHAIN:
+            break
+        if before.performance_id != job.performance_id:
+            break
+        if before.status in _UNFINISHED:
+            target = before
+        elif before.status != JobStatus.QUEUED:
+            break  # it succeeded, or is running: what waits on it will run
+        current = before
+    return target
 
 
 async def is_deleted(engine: AsyncEngine, performance_id: int | None) -> bool:

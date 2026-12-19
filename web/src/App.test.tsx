@@ -170,10 +170,139 @@ test("before setup, every page opens setup, which signs in and returns to the sc
   await type(field("Setup token"), " synthetic-token-0001 ");
   await click(byText("button", "Create the administrator"));
   expect(server.state.administrator).toEqual(ADMIN);
-  // Setup signs the administrator in, and opens the screen first asked for.
+  // Setup signs the administrator in and offers the first library (SETUP-5),
+  // which can be skipped; then the screen first asked for opens.
+  expect(window.location.pathname).toBe(url("/setup/library"));
+  expect(heading()).toBe("Create the first library");
+  expect(document.activeElement).toBe(document.querySelector("h1"));
+  await click(byText("button", "Skip for now"));
   expect(window.location.pathname).toBe(url("/ingest"));
   expect(heading()).toBe("Ingest");
   expect(document.activeElement).toBe(document.querySelector("h1"));
+  expect(server.state.libraries).toEqual([]);
+  expect(server.state.instances).toEqual([]);
+});
+
+// The administrator exists and is signed in, as setup leaves them, and the
+// wizard's second step is open, on its way to `from`.
+async function firstLibraryStep(options: Parameters<typeof mockServer>[0] = {}, from = "/archive") {
+  at("/setup");
+  const server = mockServer({ prefix: PREFIX, setupToken: "synthetic-token-0001", ...options });
+  await render(<App fetch={server.fetch} />);
+  window.history.replaceState({ from: from.slice(1) }, "", url("/setup"));
+  await type(field("Setup token"), "synthetic-token-0001");
+  await type(field("Username"), ADMIN.username);
+  await type(field("Password"), ADMIN.password);
+  await type(field("Confirm the password"), ADMIN.password);
+  await click(byText("button", "Create the administrator"));
+  expect(heading()).toBe("Create the first library");
+  server.requests.length = 0;
+  return server;
+}
+
+test("the first library is created in the folder offered, through the plugin and library routes", async () => {
+  const server = await firstLibraryStep();
+  expect(window.location.pathname).toBe(url("/setup/library"));
+  expect(field("Name").value).toBe("Library");
+  expect(field("Folder").value).toBe("/library");
+  // The folder is the path as the server sees it, inside a container (LIB-3).
+  const hint = document.getElementById(field("Folder").getAttribute("aria-describedby")!.split(" ")[0]);
+  expect(hint?.textContent).toContain("If Boardtape runs in a container, this is the path inside the container");
+  expect(hint?.textContent).toContain(".boardtape-library");
+
+  await type(field("Name"), "Synthetic Sets");
+  await click(byText("button", "Create the library"));
+  expect(server.requests).toEqual(["POST api/v1/plugins/instances", "POST api/v1/libraries"]);
+  expect(server.state.instances).toEqual([
+    { id: 1, kind: "storage", plugin: "local", name: "Synthetic Sets", config: { root: "/library" } },
+  ]);
+  expect(server.state.libraries).toEqual([{ id: 1, name: "Synthetic Sets", storage_instance_id: 1 }]);
+  expect(window.location.pathname).toBe(url("/archive"));
+  expect(heading()).toBe("Archive");
+
+  // With a library, the step's address leads on, and so does setup's.
+  for (const path of ["/setup/library", "/setup"] as const) {
+    unmount();
+    at(path);
+    await render(<App fetch={server.fetch} />);
+    expect(window.location.pathname).toBe(url("/archive"));
+  }
+});
+
+test("a folder the server refuses shows its reason by the field, and the retry reuses the instance", async () => {
+  const server = await firstLibraryStep({ folders: { "/srv/taken": "other-library", "/srv/free": "free" } });
+
+  // The folder must not be empty; the server checks the rest.
+  await type(field("Folder"), "  ");
+  await click(byText("button", "Create the library"));
+  expect(document.activeElement).toBe(field("Folder"));
+  expect(server.requests).toEqual([]);
+
+  await type(field("Folder"), "relative/path");
+  await click(byText("button", "Create the library"));
+  expect(document.activeElement).toBe(field("Folder"));
+  const described = () => document.getElementById(field("Folder").getAttribute("aria-describedby")!.split(" ")[1]);
+  expect(described()?.textContent).toBe("Error: must be an absolute path");
+  expect(server.state.instances).toEqual([]);
+
+  // A folder of another library: the driver's message and hint (no adopt step).
+  await type(field("Folder"), "/srv/taken");
+  await click(byText("button", "Create the library"));
+  const alert = document.querySelector('[role="alert"]')?.textContent ?? "";
+  expect(alert).toContain("already holds another Boardtape library");
+  expect(alert).toContain("remove its .boardtape-library file first");
+  expect(described()?.textContent).toBe("Error: This folder holds another Boardtape library.");
+  expect(document.activeElement).toBe(field("Folder"));
+  expect(server.state.libraries).toEqual([]);
+
+  // A folder that does not exist, on the same instance.
+  await type(field("Folder"), "/srv/nowhere");
+  await click(byText("button", "Create the library"));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Boardtape never creates it.");
+  expect(described()?.textContent).toBe("Error: This folder does not exist on the server.");
+
+  server.requests.length = 0;
+  await type(field("Folder"), "/srv/free");
+  await click(byText("button", "Create the library"));
+  expect(server.requests).toEqual(["PATCH api/v1/plugins/instances/1", "POST api/v1/libraries"]);
+  expect(server.state.instances).toHaveLength(1);
+  expect(server.state.instances[0].config).toEqual({ root: "/srv/free" });
+  expect(server.state.libraries).toEqual([{ id: 1, name: "Library", storage_instance_id: 1 }]);
+  expect(heading()).toBe("Archive");
+});
+
+test("after a reload, the step finds the storage instance it made before by its name", async () => {
+  const server = await firstLibraryStep({ folders: { "/srv/taken": "other-library", "/library": "free" } });
+  await type(field("Folder"), "/srv/taken");
+  await click(byText("button", "Create the library"));
+  expect(server.state.instances).toHaveLength(1);
+
+  unmount();
+  at("/setup/library");
+  await render(<App fetch={server.fetch} />);
+  expect(heading()).toBe("Create the first library");
+  server.requests.length = 0;
+  await click(byText("button", "Create the library"));
+  expect(server.requests).toEqual([
+    "POST api/v1/plugins/instances",
+    "GET api/v1/plugins/instances",
+    "PATCH api/v1/plugins/instances/1",
+    "POST api/v1/libraries",
+  ]);
+  expect(server.state.instances).toHaveLength(1);
+  expect(server.state.libraries).toHaveLength(1);
+});
+
+test("signed in with no library, the step's address offers it; signed out, it leads to sign-in", async () => {
+  at("/setup/library");
+  await render(<App fetch={mockServer({ prefix: PREFIX, administrator: ADMIN }).fetch} />);
+  expect(window.location.pathname).toBe(url("/sign-in"));
+  unmount();
+  at("/setup/library");
+  await signedIn();
+  expect(heading()).toBe("Create the first library");
+  await click(byText("button", "Skip for now"));
+  expect(window.location.pathname).toBe(url("/archive"));
 });
 
 test("setup's fields show the server's own refusals", async () => {
@@ -248,7 +377,7 @@ test("once set up, the setup address leads to sign-in, and once signed in to the
   await render(<App fetch={mockServer({ prefix: PREFIX, administrator: ADMIN }).fetch} />);
   expect(window.location.pathname).toBe(url("/sign-in"));
   at("/setup");
-  await signedIn();
+  await signedIn(mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username, libraries: ["Synthetic Sets"] }));
   expect(window.location.pathname).toBe(url("/archive"));
   at("/sign-in");
   await signedIn();

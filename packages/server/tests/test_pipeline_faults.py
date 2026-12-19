@@ -14,6 +14,11 @@ A second server process, the restart, then takes over once the dead one's
 lease has run out, and must end with exactly the reference's files, recorded
 with their hashes, and every job succeeded.
 
+Only the killed server's leases are short, so that the restart takes over
+soon. The restart's own leases are the server's default: a one-second lease
+would run out whenever a CI runner stalled for a second, and the restart
+would then run its step a second time.
+
 A kill during a job's last attempt (bug #167) leaves no attempt to re-run:
 the restart fails the job with ``job.lease_expired`` once its lease has run
 out, and the performance must then need attention, naming that step. A kill
@@ -70,6 +75,7 @@ from boardtape.db.models import (
     Publication,
     PublicationFile,
 )
+from boardtape.jobs.backend import DEFAULT_LEASE
 from boardtape.pipeline.core import CHAIN, DOWNLOAD, STATE_DURING
 from boardtape.pipeline.sweep import sweep_staging
 from boardtape.storage.atomic import tmp_owner
@@ -78,8 +84,11 @@ pytestmark = pytest.mark.ffmpeg
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 CHILD = Path(__file__).parent / "_pipeline_child.py"
-#: How long the child's leases last: a restart takes over a killed job this soon.
+#: How long the killed server's leases last: a restart takes over its job this soon.
 LEASE_SECONDS = 1.0
+#: How long the restart's leases last: the server's default, so that a runner
+#: that stalls for a second does not take the restart's own attempt from it.
+RESTART_LEASE_SECONDS = DEFAULT_LEASE.total_seconds()
 
 #: Every point the server is killed at: after each step, and inside the long ones.
 KILL_POINTS = [
@@ -149,6 +158,11 @@ async def server(world: World, database_url: str, tmp_path: Path, **spec: object
     )
 
 
+async def restart(world: World, database_url: str, tmp_path: Path):
+    """Start the server process that takes over from a killed one."""
+    return await server(world, database_url, tmp_path, owner="rescuer", lease=RESTART_LEASE_SECONDS)
+
+
 async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:
     async with AsyncSession(engine) as db:
         return list(
@@ -190,7 +204,7 @@ async def test_a_server_killed_at_any_point_restarts_to_the_same_published_resul
         assert len(left) == 1 and tmp_owner(Path(left[0]).name) is not None
 
     # The restart ends where an uninterrupted run would.
-    rescuer = await server(world, database_url, tmp_path, owner="rescuer")
+    rescuer = await restart(world, database_url, tmp_path)
     try:
         await wait_for(engine, performance_id, PerformanceState.PUBLISHED, within=120)
     finally:
@@ -246,7 +260,7 @@ async def restart_until(
     state: str,
 ) -> Performance:
     """Start a server process again, and wait until the performance is in ``state``."""
-    rescuer = await server(world, database_url, tmp_path, owner="rescuer")
+    rescuer = await restart(world, database_url, tmp_path)
     try:
         return await wait_for(engine, performance_id, state, within=120)
     finally:

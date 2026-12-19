@@ -58,6 +58,8 @@ from boardtape_sdk.testing import offline_client
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 START = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
 LEASE = dt.timedelta(seconds=30)
+#: The worker's tick with the default ``progress_every``: how often it writes progress and logs.
+TICK = 1.0
 jobs = cast(Table, Job.__table__)
 job_logs = cast(Table, JobLog.__table__)
 
@@ -351,7 +353,8 @@ async def test_progress_is_coalesced_and_written_within_two_seconds(
     await make_worker({"synthetic": chatty})
     await eventually(reported.is_set)
     assert backend.progress_writes == []  # nothing written while the job reports
-    clock.advance(1)
+    await eventually(lambda: clock.waits_for(TICK))  # an advance before this would wake nothing
+    clock.advance(TICK)
     job = await eventually(lambda: _with_progress(backend, job_id))
     assert job.progress == {
         "fraction": 1.0,
@@ -387,7 +390,10 @@ async def test_warnings_and_log_lines_reach_the_job_log(
     job_id = await enqueue(backend)
     await make_worker({"synthetic": handler})
     await eventually(lambda: backend.leases)
-    clock.advance(1)  # a tick writes what the job logged so far
+    # The lease is counted before the worker starts waiting for its first tick:
+    # an advance before that wait begins would wake nothing.
+    await eventually(lambda: clock.waits_for(TICK))
+    clock.advance(TICK)  # a tick writes what the job logged so far
     await eventually(lambda: _rows(engine, job_id, 2))
     finish.set()
     await eventually(status_is(backend, job_id, JobStatus.SUCCEEDED))

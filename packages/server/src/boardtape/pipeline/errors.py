@@ -20,6 +20,8 @@ __all__ = [
     "PlanInvalid",
     "RenderFailed",
     "SourceInstanceMissing",
+    "TracklistImporterMissing",
+    "TracklistTargetMissing",
     "UnreadableAudio",
     "UnsafeMediaPath",
     "WorkingCopyMissing",
@@ -81,3 +83,15 @@ class ItemIsLive(BoardtapeError):
     """The item is a live stream or an upcoming premiere: it is never queued (ING-5)."""
 
     code = "ingest.live_or_upcoming"
+
+
+class TracklistTargetMissing(BoardtapeError):
+    """A tracklist names no recording, or one that matches nothing, and none was chosen (ING-9)."""
+
+    code = "tracklist.no_performance"
+
+
+class TracklistImporterMissing(BoardtapeError):
+    """No setlist importer can read what was handed in, or the one named cannot run."""
+
+    code = "tracklist.no_importer"

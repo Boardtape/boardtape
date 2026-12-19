@@ -53,6 +53,7 @@ from boardtape.db.models import (
     Performance,
     PerformanceState,
     PluginInstance,
+    Recording,
     Role,
     User,
 )
@@ -667,8 +668,9 @@ async def test_a_channel_leaves_out_live_and_upcoming_items(
     assert added["skipped_live_or_upcoming"] == 2
     assert len(added["performances"]) == 3
     async with AsyncSession(world.engine) as db:
-        titles = set((await db.scalars(select(Performance.title))).all())
-    assert titles == {None}  # filled in by each ingest job from the source
+        added_ids = set((await db.scalars(select(Recording.external_id))).all())
+    # Not the titles: the running worker's ingest jobs may have filled them in.
+    assert added_ids == {CLOSING, WARM_UP, OPENING}
     assert await count(world.engine, Performance) == 3
 
 

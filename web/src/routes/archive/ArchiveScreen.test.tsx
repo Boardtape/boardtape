@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+import { act } from "react";
+import { afterEach, beforeAll, expect, test } from "vitest";
+
+import type { LibraryOut, PerformanceDetail, PerformanceSummary } from "../../api/schema";
+import { App } from "../../App";
+import { url } from "../../lib/prefix";
+import { byText, choose, click, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { mockServer } from "../../test/mock-server";
+import { SEARCH_DELAY_MS } from "./ArchiveScreen";
+import { archiveServer, detail, library, performance, type ArchiveServer } from "./test-support";
+
+// The Archive screen against an in-memory server (ARC-1 to ARC-3, ARC-5,
+// ARC-6): the list with its search, filters and paging, the empty archive,
+// a performance's read-only page with its problems, and the accessibility
+// scan of each.
+
+const PREFIX = "/boardtape";
+const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
+
+let server: ArchiveServer;
+let session: ReturnType<typeof mockServer>;
+
+beforeAll(() => servePage(PREFIX));
+afterEach(() => unmount());
+
+interface Options {
+  performances?: PerformanceSummary[];
+  details?: PerformanceDetail[];
+  libraries?: LibraryOut[];
+  // Every performance route answers this status from the start.
+  refuse?: number;
+}
+
+async function open(path: `/${string}`, { performances = [], refuse, ...rest }: Options = {}) {
+  session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  server = archiveServer(performances, { ...rest, fallback: session.fetch, prefix: PREFIX });
+  server.refuse = refuse ?? null;
+  window.history.replaceState(null, "", url(path));
+  await render(<App fetch={server.fetch} />);
+}
+
+function rows(): string[][] {
+  return [...document.querySelectorAll(".archive-list tbody tr")].map((tr) =>
+    [...tr.querySelectorAll("td .data-table-value, td.data-table-empty")].map((td) => td.textContent?.trim() ?? ""),
+  );
+}
+
+function listRequests(): string[] {
+  return server.requests.filter((r) => r.startsWith("GET /api/v1/performances?"));
+}
+
+function checkbox(label: string): HTMLInputElement {
+  return byText<HTMLLabelElement>(".archive-check", label).querySelector("input")!;
+}
+
+async function waitForSearch() {
+  await new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 50));
+  await settle();
+}
+
+test("the list shows each performance's title, performer, date, duration, state and library, newest first", async () => {
+  await open("/archive", {
+    performances: [
+      performance(1),
+      performance(2, {
+        title: null,
+        performer: null,
+        performed_on: null,
+        duration_ms: null,
+        state: "needs_attention",
+        attention: { job_id: 77, kind: "pipeline.download" },
+      }),
+    ],
+  });
+
+  expect(listRequests()).toEqual(["GET /api/v1/performances?limit=50"]);
+  expect(rows().map((r) => r.slice(0, 6))).toEqual([
+    ["Untitled performance 2", "Not known", "Not known", "Not known", "Needs attentionpipeline.download failed: job 77", "Synthetic Library 1"],
+    ["Synthetic Set 1", "Synthetic Artist A", expect.stringContaining("2026"), "1:02:03", "Published", "Synthetic Library 1"],
+  ]);
+  // Timecodes use the mono face with tabular numerals (ARC-6).
+  const duration = [...document.querySelectorAll(".archive-list tbody tr")][1].querySelectorAll("td")[3];
+  expect(duration.classList.contains("tc")).toBe(true);
+  // PIPE-1: needs attention names the failed step and links to its job.
+  const job = byText<HTMLAnchorElement>(".archive-list a", "job 77");
+  expect(job.getAttribute("href")).toBe(url("/activity/77"));
+  // The title opens the performance's own page.
+  expect(byText<HTMLAnchorElement>(".archive-list a", "Synthetic Set 1").getAttribute("href")).toBe(url("/archive/1"));
+  expect(await violations()).toEqual([]);
+});
+
+test("a long title is shown in full, to wrap rather than be cut (ARC-6)", async () => {
+  const title = `Synthetic ${"Very Long ".repeat(30)}Set`;
+  await open("/archive", { performances: [performance(1, { title })] });
+  expect(byText(".archive-list a", title).textContent).toBe(title);
+});
+
+test("an empty archive offers Ingest (ARC-2)", async () => {
+  await open("/archive");
+  const empty = document.querySelector(".archive-empty")!;
+  expect(empty.textContent).toContain("The archive is empty.");
+  expect(await violations()).toEqual([]);
+  await click(byText("a", "Ingest screen"));
+  expect(window.location.pathname).toBe(url("/ingest"));
+});
+
+test("the state filter asks the server, and deleted performances are shown only when chosen", async () => {
+  await open("/archive", {
+    performances: [performance(1), performance(2, { state: "queued" }), performance(3, { state: "deleted" })],
+  });
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2", "Synthetic Set 1"]);
+
+  await click(checkbox("Queued"));
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&state=queued");
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2"]);
+
+  await click(checkbox("Deleted"));
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&state=queued&state=deleted");
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 3", "Synthetic Set 2"]);
+
+  await click(checkbox("Queued"));
+  await click(checkbox("Deleted"));
+  await click(checkbox("Downloading"));
+  expect(rows()).toEqual([["No performances match these filters."]]);
+
+  await click(byText("button", "Clear the search and filters"));
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2", "Synthetic Set 1"]);
+  expect(queryText("button", "Clear the search and filters")).toBeUndefined();
+});
+
+test("the search waits for typing to pause, and Enter searches at once", async () => {
+  await open("/archive", {
+    performances: [
+      performance(1, { title: "Sunrise Synthetic Session" }),
+      performance(2, { performer: "DJ Sunrise Synthetic" }),
+      performance(3, { title: "Evening Synthetic Session" }),
+    ],
+  });
+  const search = document.getElementById("archive-search") as HTMLInputElement;
+
+  await type(search, "sun");
+  await type(search, "sunrise");
+  await settle();
+  expect(listRequests()).toEqual(["GET /api/v1/performances?limit=50"]);
+  await waitForSearch();
+  expect(listRequests()).toEqual(["GET /api/v1/performances?limit=50", "GET /api/v1/performances?limit=50&q=sunrise"]);
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2", "Sunrise Synthetic Session"]);
+
+  await type(search, "evening");
+  await act(async () => search.form!.requestSubmit());
+  await settle();
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&q=evening");
+  expect(rows().map((r) => r[0])).toEqual(["Evening Synthetic Session"]);
+  // The pause after typing asks for nothing more.
+  await waitForSearch();
+  expect(listRequests().filter((r) => r.endsWith("q=evening"))).toHaveLength(1);
+});
+
+test("with one library there is no library filter; with more, it filters (LIB-4)", async () => {
+  await open("/archive", { performances: [performance(1)] });
+  expect(document.getElementById("archive-library")).toBeNull();
+
+  await open("/archive", {
+    libraries: [library(1), library(2)],
+    performances: [performance(1), performance(2, { library: { id: 2, name: "Synthetic Library 2" } })],
+  });
+  const select = document.getElementById("archive-library") as HTMLSelectElement;
+  expect([...select.options].map((o) => o.textContent)).toEqual(["All libraries", "Synthetic Library 1", "Synthetic Library 2"]);
+  await choose(select, "2");
+  await settle();
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&library_id=2");
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2"]);
+});
+
+test("the list pages: more performances come after the first fifty", async () => {
+  await open("/archive", { performances: Array.from({ length: 60 }, (_, i) => performance(i + 1)) });
+  expect(rows()).toHaveLength(50);
+  expect(rows()[0][0]).toBe("Synthetic Set 60");
+
+  await click(byText("button", "Show more performances"));
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&cursor=50");
+  expect(rows()).toHaveLength(60);
+  expect(rows().at(-1)![0]).toBe("Synthetic Set 1");
+  expect(queryText("button", "Show more performances")).toBeUndefined();
+});
+
+test("a list the server refuses for a signed-out session asks for the session again", async () => {
+  await open("/archive", { performances: [performance(1)] });
+  const before = session.requests.filter((r) => r === "GET api/v1/auth/session").length;
+  server.refuse = 401;
+  await click(checkbox("Queued"));
+  expect(session.requests.filter((r) => r === "GET api/v1/auth/session").length).toBe(before + 1);
+});
+
+test("a list that fails to load says so", async () => {
+  await open("/archive", { refuse: 500 });
+  expect(rows()[0][0]).toContain("The archive could not be loaded. Refused.");
+});
+
+// ------------------------------------------------------------------ one performance
+
+test("a performance's page shows its metadata, source, tracklists, chapter plan, publication and jobs (ARC-3)", async () => {
+  await open("/archive/5", { performances: [performance(5)], details: [detail(5)] });
+
+  expect(document.querySelector("h1")?.textContent).toBe("Synthetic Set 5");
+  expect(document.title).toBe("Synthetic Set 5 - Boardtape");
+  expect(server.requests).toContain("GET /api/v1/performances/5");
+  const text = document.querySelector(".archive-performance")!.textContent!;
+  for (const expected of [
+    "Synthetic Artist A",
+    "1:02:03",
+    "Synthetic Library 1",
+    "synthetic (item)",
+    "synthetic-item-5",
+    "Downloaded",
+    "synthetic-import",
+    "First Track",
+    "Synthetic Artist D - No Time: no timestamp",
+    "Synthetic Artist A/2026-06-01 Synthetic Set/Synthetic Artist A - Synthetic Set.m4a",
+    "Unchanged",
+    "123.5 MB",
+    "Synthetic Player",
+    "Delivered",
+    "pipeline.publish",
+  ]) {
+    expect(text).toContain(expected);
+  }
+  // The source link is the stored address, opened apart from Boardtape.
+  const source = byText<HTMLAnchorElement>("a", "https://media.example.test/watch/5");
+  expect(source.getAttribute("href")).toBe("https://media.example.test/watch/5");
+  expect(source.getAttribute("rel")).toBe("noopener noreferrer");
+  // Chapter start times are timecodes in tabular numerals.
+  const start = byText("td", /1:01:01/);
+  expect(start.classList.contains("tc")).toBe(true);
+  // Nothing is wrong, so nothing asks for attention.
+  expect(document.querySelector(".archive-problems")).toBeNull();
+  expect(byText<HTMLAnchorElement>("a", "Job 301").getAttribute("href")).toBe(url("/activity/301"));
+  expect(await violations()).toEqual([]);
+
+  await click(byText("a", "Back to the Archive"));
+  expect(window.location.pathname).toBe(url("/archive"));
+  expect(rows()[0][0]).toBe("Synthetic Set 5");
+});
+
+test("the five problems of ARC-5 are each named, with what they concern and their own next step", async () => {
+  await open("/archive/5", {
+    details: [
+      detail(5, {
+        state: "needs_attention",
+        attention: { job_id: 88, kind: "pipeline.render" },
+        problems: [
+          { code: "files_missing", items: ["Synthetic Artist A/a.cue"], message: null },
+          { code: "files_changed", items: ["Synthetic Artist A/cover.jpg"], message: null },
+          { code: "path_conflict", items: ["Synthetic Artist A/b.m4a"], message: null },
+          { code: "storage_unreachable", items: ["Synthetic Storage"], message: "The folder is not mounted." },
+          { code: "notification_failed", items: ["Synthetic Player"], message: "The player refused the request." },
+          { code: "synthetic_future_problem", items: [], message: null },
+        ],
+      }),
+    ],
+  });
+
+  const problems = [...document.querySelectorAll(".archive-problem")];
+  expect(problems.map((p) => p.querySelector("h3")?.textContent)).toEqual([
+    "Missing files",
+    "Changed files",
+    "Path conflict",
+    "Storage unreachable",
+    "Notification failed",
+    // A problem this version does not know is shown as it came.
+    "synthetic_future_problem",
+  ]);
+  const nextSteps = problems.slice(0, 5).map((p) => p.querySelector("p")?.textContent);
+  expect(new Set(nextSteps).size).toBe(5);
+  expect(problems[0].textContent).toContain("Synthetic Artist A/a.cue");
+  expect(problems[3].textContent).toContain("The folder is not mounted.");
+  expect(problems[4].textContent).toContain("Synthetic Player");
+  // PIPE-1: the failed step and its job.
+  expect(byText<HTMLAnchorElement>("a", "job 88").getAttribute("href")).toBe(url("/activity/88"));
+  expect(document.querySelector(".archive-performance")!.textContent).toContain("pipeline.render failed.");
+  expect(await violations()).toEqual([]);
+});
+
+test("a performance not yet published says what it has not got", async () => {
+  await open("/archive/6", {
+    details: [
+      detail(6, {
+        state: "queued",
+        title: null,
+        recordings: [],
+        tracklists: [],
+        chapter_plan: {
+          available: false,
+          reason: "No tracklist is active.",
+          tracklist_id: null,
+          duration_ms: null,
+          chapters: [],
+          skipped: [],
+        },
+        publication: null,
+        jobs: [],
+      }),
+    ],
+  });
+  expect(document.querySelector("h1")?.textContent).toBe("Untitled performance 6");
+  const text = document.querySelector(".archive-performance")!.textContent!;
+  for (const expected of ["No recording yet.", "No tracklist yet.", "No chapters. No tracklist is active.", "Not published yet.", "No jobs yet."]) {
+    expect(text).toContain(expected);
+  }
+  expect(await violations()).toEqual([]);
+});
+
+test("a stored source address that is not a web address is shown, never linked", async () => {
+  const base = detail(7);
+  await open("/archive/7", {
+    details: [detail(7, { recordings: [{ ...base.recordings[0], source_url: "javascript:alert(1)" }] })],
+  });
+  expect(queryText("a", "javascript:alert(1)")).toBeUndefined();
+  expect(document.querySelector(".archive-performance")!.textContent).toContain("javascript:alert(1)");
+});
+
+test("a performance that does not exist says so, with the way back", async () => {
+  await open("/archive/404");
+  expect(document.querySelector("h1")?.textContent).toBe("Performance not found");
+  expect(document.querySelector(".archive-performance")!.textContent).toContain("There is no performance 404.");
+  expect(byText<HTMLAnchorElement>("a", "Back to the Archive").getAttribute("href")).toBe(url("/archive"));
+  expect(await violations()).toEqual([]);
+});
+
+test("a performance that fails to load can be tried again", async () => {
+  await open("/archive/8", { details: [detail(8)], refuse: 500 });
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("The performance could not be loaded. Refused.");
+  expect(await violations()).toEqual([]);
+  server.refuse = null;
+  await click(byText("button", "Try again"));
+  expect(document.querySelector("h1")?.textContent).toBe("Synthetic Set 8");
+});

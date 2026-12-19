@@ -1,0 +1,662 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The performance routes: the Archive list and a performance's page (ARC-1, ARC-3, ARC-5).
+
+Both only read. The pipeline (``boardtape.pipeline``) writes performances,
+recordings, tracklists and publications; editing, republishing, checking and
+deleting come with their own work packages (M5, M6).
+
+- ``GET /api/v1/performances``: the Archive's list, newest added first, paged
+  (``limit``, ``cursor``). ``q`` searches title and performer, ignoring letter
+  case; ``state`` (repeatable) and ``library_id`` filter (ARC-1). A
+  performance in the trash (*deleted*) is listed only when ``state`` asks for
+  it, so the list holds what is in the libraries. Each item has its title,
+  performer, date, duration, state (PIPE-1) and library, and for a
+  performance that needs attention, the step that failed and its job.
+- ``GET /api/v1/performances/{performance_id}``: one performance, with what
+  its page shows (ARC-3): its metadata; its recordings, each with its source
+  and source identifier; its tracklists (SET-1); the chapter plan the active
+  tracklist gives the recording; its publication, each file with its path in
+  the library, its reconciliation status and when it was last checked, and
+  each player's latest result; the latest job of each kind (ACT-7); and its
+  problems (ARC-5).
+
+**Problems (ARC-5).** Five, each its own ``code``, so the page can name it and
+give its own next step: ``files_missing``, ``files_changed`` and
+``path_conflict`` (what the last reconciliation found, REC-1),
+``storage_unreachable`` (the last health check of the library's storage
+instance failed, CFG-5) and ``notification_failed`` (a player's latest result
+for the publication failed, PLY-2). Like every stored value, the set may grow
+(ADR-0007): a reader shows a code it does not know as it is.
+
+**The chapter plan** is what ``boardtape.chapters.planner`` makes of the active
+tracklist's rows and times against the recording's duration, with the
+planner's defaults: the chapters, and the rows it skipped with the reason.
+When there is no plan, ``available`` is false and ``reason`` says why.
+
+**Authorization.** The list is instance-wide in Phase 1 (``PERFORMANCES_LIST``),
+like the job list; one performance is read on its library
+(``PERFORMANCES_READ``, ``performance_resource``). A missing performance is
+``404 http.not_found``.
+"""
+
+# No ``from __future__ import annotations``: FastAPI reads these signatures.
+
+import datetime as dt
+from collections.abc import Sequence
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Path, Query
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boardtape_sdk import SetlistCandidate
+
+from ...auth.authorize import PERFORMANCES_LIST, PERFORMANCES_READ, InLibrary
+from ...chapters.planner import CueTrack, PlanError, group_entries, plan_chapters
+from ...db.models import (
+    Delivery,
+    DeliveryStatus,
+    FileStatus,
+    Job,
+    JobStatus,
+    Library,
+    Performance,
+    PerformanceState,
+    PluginInstance,
+    Publication,
+    PublicationFile,
+    Recording,
+    Tracklist,
+)
+from ..deps import DbSession, require
+from ..errors import NotFound
+from ..paging import Page, PageQuery, Sort, keyset_query, next_cursor
+
+__all__ = [
+    "ChapterPlan",
+    "DeliveryOut",
+    "FailedStep",
+    "JobRef",
+    "LibraryRef",
+    "PerformanceDetail",
+    "PerformanceSummary",
+    "PlannedChapter",
+    "Problem",
+    "ProblemCode",
+    "PublicationFileOut",
+    "PublicationOut",
+    "RecordingOut",
+    "SkippedRow",
+    "TracklistOut",
+    "performance_resource",
+    "router",
+]
+
+router = APIRouter(prefix="/performances", tags=["performances"])
+
+PerformanceId = Annotated[int, Path(description="The performance's id.")]
+
+#: The longest search the list accepts.
+MAX_QUERY_LENGTH = 200
+
+
+class ProblemCode:
+    """``Problem.code``: the five named states of ARC-5."""
+
+    FILES_MISSING = "files_missing"
+    FILES_CHANGED = "files_changed"
+    PATH_CONFLICT = "path_conflict"
+    STORAGE_UNREACHABLE = "storage_unreachable"
+    NOTIFICATION_FAILED = "notification_failed"
+
+
+#: The publication file statuses that are a problem, and the problem each is.
+_FILE_PROBLEMS = {
+    FileStatus.MISSING: ProblemCode.FILES_MISSING,
+    FileStatus.CHANGED: ProblemCode.FILES_CHANGED,
+    FileStatus.CONFLICTING: ProblemCode.PATH_CONFLICT,
+}
+
+#: The order the page lists problems in.
+_PROBLEM_ORDER = (
+    ProblemCode.FILES_MISSING,
+    ProblemCode.FILES_CHANGED,
+    ProblemCode.PATH_CONFLICT,
+    ProblemCode.STORAGE_UNREACHABLE,
+    ProblemCode.NOTIFICATION_FAILED,
+)
+
+#: ``PluginHealth.status`` of a failed health check.
+_HEALTH_FAIL = "fail"
+
+
+# ------------------------------------------------------------------ the models
+
+
+class LibraryRef(BaseModel):
+    """The library a performance is in."""
+
+    id: int
+    name: str
+
+
+class FailedStep(BaseModel):
+    """The step that failed, for a performance that needs attention (PIPE-1)."""
+
+    job_id: int = Field(description="The failed job: its page in Activity says why.")
+    kind: str = Field(description="The job's kind: the pipeline step that failed.")
+
+
+class PerformanceSummary(BaseModel):
+    """A performance as the Archive lists it (ARC-1)."""
+
+    id: int
+    title: str | None
+    performer: str | None
+    performed_on: dt.date | None = Field(description="The date it was performed.")
+    duration_ms: int | None = Field(description="The recording's length; null until known.")
+    state: str = Field(
+        description="queued, downloading, processing, published, needs_attention or deleted."
+    )
+    library: LibraryRef
+    attention: FailedStep | None = Field(
+        description="For a performance that needs attention, the step that failed; else null."
+    )
+    created_at: dt.datetime = Field(description="When it was added.")
+    updated_at: dt.datetime
+
+
+class RecordingOut(BaseModel):
+    """A recording of the performance, and the source item it came from (ARC-3)."""
+
+    id: int
+    origin: str = Field(description="download or import.")
+    source: str = Field(description="The source plugin, such as youtube.")
+    source_kind: str
+    external_id: str = Field(description="The source's identifier for the item.")
+    source_url: str | None
+    import_path: str | None
+    duration_ms: int | None
+    created_at: dt.datetime
+
+
+class TracklistOut(BaseModel):
+    """One of the performance's tracklists (SET-1)."""
+
+    id: int
+    provider: str
+    provider_ref: str | None
+    origin: str = Field(description="import, edit, source_chapters or source_description.")
+    is_active: bool
+    row_count: int
+    timed: bool = Field(description="Whether its rows have times.")
+    recording_id: int | None
+    edited_from_id: int | None = Field(description="The tracklist this one is an edit of.")
+    created_at: dt.datetime = Field(description="When it was imported.")
+
+
+class PlannedChapter(BaseModel):
+    number: int
+    performer: str
+    title: str
+    start_ms: int
+
+
+class SkippedRow(BaseModel):
+    """A tracklist row the plan leaves out, and why."""
+
+    display: str
+    reason: str
+
+
+class ChapterPlan(BaseModel):
+    """The chapters the active tracklist gives the recording (ARC-3)."""
+
+    available: bool
+    reason: str | None = Field(description="Why there is no plan; null when there is one.")
+    tracklist_id: int | None
+    duration_ms: int | None
+    chapters: list[PlannedChapter]
+    skipped: list[SkippedRow]
+
+
+class PublicationFileOut(BaseModel):
+    """One published file (ARC-3)."""
+
+    id: int
+    rendition: str = Field(description="Which rendition: the audio, the CUE sidecar, the cover.")
+    key: str = Field(description="Its path relative to the library.")
+    size: int
+    status: str = Field(
+        description="What the last check found: unchecked, unchanged, missing, changed, "
+        "conflicting or trashed."
+    )
+    checked_at: dt.datetime | None
+
+
+class DeliveryOut(BaseModel):
+    """A player's latest result for the publication (PLY-2)."""
+
+    player_instance_id: int
+    player_name: str
+    event: str
+    status: str = Field(description="pending, delivered or failed.")
+    detail: str | None
+    retryable: bool | None
+    created_at: dt.datetime
+    attempted_at: dt.datetime | None
+
+
+class PublicationOut(BaseModel):
+    published_at: dt.datetime | None
+    checked_at: dt.datetime | None = Field(description="When it was last checked.")
+    files: list[PublicationFileOut]
+    deliveries: list[DeliveryOut] = Field(description="Each player's latest result.")
+
+
+class JobRef(BaseModel):
+    """The performance's latest job of one kind (ACT-7)."""
+
+    id: int
+    kind: str
+    status: str
+    created_at: dt.datetime
+    finished_at: dt.datetime | None
+
+
+class Problem(BaseModel):
+    """Something wrong with the performance's files or their delivery (ARC-5)."""
+
+    code: str = Field(
+        description="files_missing, files_changed, path_conflict, storage_unreachable or "
+        "notification_failed."
+    )
+    items: list[str] = Field(description="The files' paths, or the players' names, it concerns.")
+    message: str | None = Field(description="What the storage or the player said, if anything.")
+
+
+class PerformanceDetail(PerformanceSummary):
+    """A performance as its page shows it (ARC-3, ARC-5)."""
+
+    subscription_id: int | None
+    tracklist_chosen: bool
+    deleted_at: dt.datetime | None
+    recordings: list[RecordingOut]
+    tracklists: list[TracklistOut] = Field(description="The active one first, then newest first.")
+    chapter_plan: ChapterPlan
+    publication: PublicationOut | None = Field(description="Null until it is published.")
+    jobs: list[JobRef] = Field(description="The latest job of each kind, newest first.")
+    problems: list[Problem]
+
+
+# ------------------------------------------------------------------ dependencies
+
+
+async def performance_resource(performance_id: PerformanceId, db: DbSession) -> InLibrary:
+    """What a performance's actions are on: its library. ``404`` if there is no such one."""
+    library_id = await db.scalar(
+        select(Performance.library_id).where(Performance.id == performance_id)
+    )
+    if library_id is None:
+        raise _not_found(performance_id)
+    return InLibrary(library_id)
+
+
+def _not_found(performance_id: int) -> NotFound:
+    return NotFound(f"There is no performance {performance_id}.")
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _duration() -> Any:
+    """The performance's recording length, as a correlated subquery."""
+    return (
+        select(func.max(Recording.duration_ms))
+        .where(Recording.performance_id == Performance.id)
+        .correlate(Performance)
+        .scalar_subquery()
+    )
+
+
+async def _failed_steps(db: AsyncSession, ids: Sequence[int]) -> dict[int, FailedStep]:
+    """For each performance in ``ids``, its latest failed job (PIPE-1)."""
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(Job.performance_id, Job.id, Job.kind)
+        .where(Job.performance_id.in_(ids), Job.status == JobStatus.FAILED)
+        .order_by(Job.created_at.desc(), Job.id.desc())
+    )
+    found: dict[int, FailedStep] = {}
+    for performance_id, job_id, kind in rows:
+        if performance_id is not None:
+            found.setdefault(performance_id, FailedStep(job_id=job_id, kind=kind))
+    return found
+
+
+def _summary_fields(row: Any, attention: dict[int, FailedStep]) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "title": row.title,
+        "performer": row.performer,
+        "performed_on": row.performed_on,
+        "duration_ms": row.duration_ms,
+        "state": row.state,
+        "library": LibraryRef(id=row.library_id, name=row.library_name),
+        "attention": (
+            attention.get(row.id) if row.state == PerformanceState.NEEDS_ATTENTION else None
+        ),
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+def _summary_query() -> Any:
+    return select(
+        Performance.id,
+        Performance.title,
+        Performance.performer,
+        Performance.performed_on,
+        Performance.state,
+        Performance.library_id,
+        Performance.created_at,
+        Performance.updated_at,
+        Library.name.label("library_name"),
+        _duration().label("duration_ms"),
+    ).join(Library, Library.id == Performance.library_id)
+
+
+def _chapter_plan(active: Tracklist | None, recordings: Sequence[Recording]) -> ChapterPlan:
+    def unavailable(reason: str, duration_ms: int | None = None) -> ChapterPlan:
+        return ChapterPlan(
+            available=False,
+            reason=reason,
+            tracklist_id=active.id if active else None,
+            duration_ms=duration_ms,
+            chapters=[],
+            skipped=[],
+        )
+
+    if active is None:
+        return unavailable("No tracklist is active.")
+    recording = next((r for r in recordings if r.id == active.recording_id), None)
+    if recording is None or recording.duration_ms is None:
+        recording = next((r for r in recordings if r.duration_ms is not None), None)
+    if recording is None or recording.duration_ms is None or recording.duration_ms <= 0:
+        return unavailable("The recording's length is not known yet.")
+    duration_ms = recording.duration_ms
+    try:
+        candidate = SetlistCandidate.model_validate(active.candidate)
+    except ValidationError:
+        return unavailable("The active tracklist could not be read.", duration_ms)
+    try:
+        plan = plan_chapters(group_entries(candidate.entries, candidate.times), duration_ms / 1000)
+    except PlanError as error:
+        return unavailable(f"The active tracklist gives no chapters: {error}.", duration_ms)
+    chapters: list[PlannedChapter] = []
+    skipped: list[SkippedRow] = []
+    for entry in plan.entries:
+        if isinstance(entry, CueTrack):
+            chapters.append(
+                PlannedChapter(
+                    number=entry.number,
+                    performer=entry.performer,
+                    title=entry.title,
+                    start_ms=round(entry.start * 1000),
+                )
+            )
+        else:
+            skipped.append(SkippedRow(display=entry.display, reason=entry.reason))
+    return ChapterPlan(
+        available=True,
+        reason=None,
+        tracklist_id=active.id,
+        duration_ms=duration_ms,
+        chapters=chapters,
+        skipped=skipped,
+    )
+
+
+async def _publication(
+    db: AsyncSession, performance_id: int
+) -> tuple[PublicationOut | None, list[Problem]]:
+    publication = await db.scalar(
+        select(Publication).where(Publication.performance_id == performance_id)
+    )
+    if publication is None:
+        return None, []
+    files = list(
+        await db.scalars(
+            select(PublicationFile)
+            .where(PublicationFile.publication_id == publication.id)
+            .order_by(PublicationFile.key, PublicationFile.id)
+        )
+    )
+    rows = await db.execute(
+        select(Delivery, PluginInstance.name)
+        .join(PluginInstance, PluginInstance.id == Delivery.player_instance_id)
+        .where(Delivery.publication_id == publication.id)
+        .order_by(Delivery.created_at.desc(), Delivery.id.desc())
+    )
+    latest: dict[int, DeliveryOut] = {}
+    for delivery, player_name in rows:
+        if delivery.player_instance_id in latest:
+            continue
+        latest[delivery.player_instance_id] = DeliveryOut(
+            player_instance_id=delivery.player_instance_id,
+            player_name=player_name,
+            event=delivery.event,
+            status=delivery.status,
+            detail=delivery.detail,
+            retryable=delivery.retryable,
+            created_at=delivery.created_at,
+            attempted_at=delivery.attempted_at,
+        )
+    deliveries = sorted(latest.values(), key=lambda d: (d.player_name, d.player_instance_id))
+
+    problems: list[Problem] = []
+    for status, code in _FILE_PROBLEMS.items():
+        keys = [f.key for f in files if f.status == status]
+        if keys:
+            problems.append(Problem(code=code, items=keys, message=None))
+    failed = [d for d in deliveries if d.status == DeliveryStatus.FAILED]
+    if failed:
+        details = [d.detail for d in failed if d.detail]
+        problems.append(
+            Problem(
+                code=ProblemCode.NOTIFICATION_FAILED,
+                items=[d.player_name for d in failed],
+                message=details[0] if len(details) == 1 else None,
+            )
+        )
+    out = PublicationOut(
+        published_at=publication.published_at,
+        checked_at=publication.checked_at,
+        files=[
+            PublicationFileOut(
+                id=f.id,
+                rendition=f.rendition,
+                key=f.key,
+                size=f.size,
+                status=f.status,
+                checked_at=f.checked_at,
+            )
+            for f in files
+        ],
+        deliveries=deliveries,
+    )
+    return out, problems
+
+
+async def _storage_problem(db: AsyncSession, library_id: int) -> Problem | None:
+    """``storage_unreachable`` when the library's storage instance last failed its check."""
+    row = (
+        await db.execute(
+            select(PluginInstance.name, PluginInstance.last_health)
+            .join(Library, Library.storage_instance_id == PluginInstance.id)
+            .where(Library.id == library_id)
+        )
+    ).first()
+    if row is None or not isinstance(row.last_health, dict):
+        return None
+    if row.last_health.get("status") != _HEALTH_FAIL:
+        return None
+    message = row.last_health.get("message")
+    return Problem(
+        code=ProblemCode.STORAGE_UNREACHABLE,
+        items=[row.name],
+        message=message if isinstance(message, str) else None,
+    )
+
+
+# ------------------------------------------------------------------ the routes
+
+
+@router.get("", operation_id="performances_list", dependencies=[require(PERFORMANCES_LIST)])
+async def list_performances(
+    db: DbSession,
+    page: PageQuery,
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=MAX_QUERY_LENGTH,
+            description="Only performances whose title or performer contains this, "
+            "ignoring letter case.",
+        ),
+    ] = None,
+    state: Annotated[
+        list[PerformanceState] | None,
+        Query(
+            description="Only performances in these states. Repeat it for more than one. "
+            "Left out: every state but deleted."
+        ),
+    ] = None,
+    library_id: Annotated[
+        int | None, Query(description="Only this library's performances.")
+    ] = None,
+) -> Page[PerformanceSummary]:
+    """Performances, newest added first (ARC-1)."""
+    statement = _summary_query()
+    if state:
+        statement = statement.where(Performance.state.in_([str(s) for s in state]))
+    else:
+        statement = statement.where(Performance.state != PerformanceState.DELETED)
+    if library_id is not None:
+        statement = statement.where(Performance.library_id == library_id)
+    search = (q or "").strip()
+    if search:
+        statement = statement.where(
+            or_(
+                Performance.title.icontains(search, autoescape=True),
+                Performance.performer.icontains(search, autoescape=True),
+            )
+        )
+    sort = [Sort(Performance.created_at, descending=True), Sort(Performance.id, descending=True)]
+    rows = list(await db.execute(keyset_query(statement, sort, page)))
+    cursor = next_cursor(rows, sort, page)
+    rows = rows[: page.limit]
+    attention = await _failed_steps(
+        db, [r.id for r in rows if r.state == PerformanceState.NEEDS_ATTENTION]
+    )
+    return Page(
+        items=[PerformanceSummary(**_summary_fields(r, attention)) for r in rows],
+        next_cursor=cursor,
+    )
+
+
+@router.get(
+    "/{performance_id}",
+    operation_id="performances_get",
+    dependencies=[require(PERFORMANCES_READ, performance_resource)],
+)
+async def get_performance(performance_id: PerformanceId, db: DbSession) -> PerformanceDetail:
+    """One performance, with what its page shows (ARC-3, ARC-5)."""
+    row = (await db.execute(_summary_query().where(Performance.id == performance_id))).first()
+    performance = await db.get(Performance, performance_id)
+    if row is None or performance is None:
+        raise _not_found(performance_id)
+    attention = await _failed_steps(db, [performance_id])
+
+    recordings = list(
+        await db.scalars(
+            select(Recording)
+            .where(Recording.performance_id == performance_id)
+            .order_by(Recording.created_at, Recording.id)
+        )
+    )
+    tracklists = list(
+        await db.scalars(
+            select(Tracklist)
+            .where(Tracklist.performance_id == performance_id)
+            .order_by(Tracklist.is_active.desc(), Tracklist.created_at.desc(), Tracklist.id.desc())
+        )
+    )
+    active = next((t for t in tracklists if t.is_active), None)
+
+    job_rows = await db.scalars(
+        select(Job)
+        .where(Job.performance_id == performance_id)
+        .order_by(Job.created_at.desc(), Job.id.desc())
+    )
+    latest_jobs: dict[str, JobRef] = {}
+    for job in job_rows:
+        latest_jobs.setdefault(
+            job.kind,
+            JobRef(
+                id=job.id,
+                kind=job.kind,
+                status=job.status,
+                created_at=job.created_at,
+                finished_at=job.finished_at,
+            ),
+        )
+
+    publication, problems = await _publication(db, performance_id)
+    storage = await _storage_problem(db, performance.library_id)
+    if storage is not None:
+        problems.append(storage)
+    problems.sort(key=lambda p: _PROBLEM_ORDER.index(p.code))
+
+    return PerformanceDetail(
+        **_summary_fields(row, attention),
+        subscription_id=performance.subscription_id,
+        tracklist_chosen=performance.tracklist_chosen,
+        deleted_at=performance.deleted_at,
+        recordings=[
+            RecordingOut(
+                id=r.id,
+                origin=r.origin,
+                source=r.source,
+                source_kind=r.source_kind,
+                external_id=r.external_id,
+                source_url=r.source_url,
+                import_path=r.import_path,
+                duration_ms=r.duration_ms,
+                created_at=r.created_at,
+            )
+            for r in recordings
+        ],
+        tracklists=[
+            TracklistOut(
+                id=t.id,
+                provider=t.provider,
+                provider_ref=t.provider_ref,
+                origin=t.origin,
+                is_active=t.is_active,
+                row_count=t.row_count,
+                timed=t.timed,
+                recording_id=t.recording_id,
+                edited_from_id=t.edited_from_id,
+                created_at=t.created_at,
+            )
+            for t in tracklists
+        ],
+        chapter_plan=_chapter_plan(active, recordings),
+        publication=publication,
+        jobs=list(latest_jobs.values()),
+        problems=problems,
+    )

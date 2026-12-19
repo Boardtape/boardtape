@@ -205,7 +205,9 @@ These limits protect a LAN instance from a stray client. They aren't meant to fa
 
 ## Players
 
-A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Until the Settings screen has a section for players, create a player instance through the API, `POST /api/v1/plugins/instances`, and send it a test notification with `POST /api/v1/plugins/instances/{id}/test-notification`, which answers with whether it arrived and, if not, why. Publishing does not notify players yet: only the test notification does.
+A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Until the Settings screen has a section for players, create a player instance through the API, `POST /api/v1/plugins/instances`, and add its id to the library's `player_instance_ids`, when you create the library or with `PATCH /api/v1/libraries/{id}`. `POST /api/v1/plugins/instances/{id}/test-notification` sends it a test notification and answers with whether it arrived and, if not, why.
+
+When a publish changes a library's files, each of its players is told, by a *Notify players* job in Activity. The first change waits 15 seconds for more, so a burst of publications makes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again later; a failure shows on the job and on the performance's page, and leaves the published files as they are.
 
 A player reaches only the address its instance is configured with, which is checked when the instance is saved, and never follows a redirect. Private addresses are allowed, since a media server at home is normally on one. So whoever can edit the settings can make the server send requests to any address on your local network.
 
@@ -230,7 +232,7 @@ Boardtape sends a `POST` with a JSON body like this, where `type` is `test` and 
               "previous_paths": {}}]}
 ```
 
-`event` is `publication.created`, `publication.updated`, `publication.moved` or `publication.deleted`; `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
+`event` is `publication.created`, `publication.updated` or `publication.moved` (`publication.deleted` is defined too, but nothing sends it yet); `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
 
 1. computes the HMAC over the body exactly as it received it, before parsing it, and compares it with the signature in constant time;
 2. rejects a timestamp more than five minutes from its own clock;

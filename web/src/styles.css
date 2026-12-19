@@ -210,6 +210,10 @@ main { display: block; }
 .field label { font-weight: 700; }
 .field input { width: 100%; }
 .field-hint { margin: 0; color: var(--bt-muted); font-size: 0.9375rem; }
+.field-hint code { font-family: var(--bt-font-mono); }
+
+/* A form's buttons, side by side, the primary one first. */
+.form-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-3); }
 
 /* An error: a thick rule and words, not the colour alone (UI-3). */
 .field[data-invalid] { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-3); }

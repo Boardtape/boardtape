@@ -1,6 +1,6 @@
 # Browser end-to-end tests
 
-These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks; the first is S1, from a fresh install to a signed-in, empty Archive. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
+These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks; the first is S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
 
 Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted.
 

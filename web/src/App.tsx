@@ -4,7 +4,8 @@
 // The UI: the theme, the router and the session around the page the address
 // names. Until someone is signed in it shows the setup page (no administrator
 // yet) or the sign-in page, and remembers the screen asked for; then the shell
-// and the screen. Inside Home Assistant, Home Assistant's sign-in is the only
+// and the screen. Setup signs the new administrator in and goes on to its
+// second step, the first library, which ends on the screen asked for. Inside Home Assistant, Home Assistant's sign-in is the only
 // one: there is no setup or sign-in page, and those addresses are not found.
 
 import type { ComponentType } from "react";
@@ -14,11 +15,12 @@ import { ActivityScreen } from "./routes/activity/ActivityScreen";
 import { ArchiveScreen } from "./routes/archive/ArchiveScreen";
 import { IngestScreen } from "./routes/ingest/IngestScreen";
 import { SettingsScreen } from "./routes/settings/SettingsScreen";
+import { FirstLibraryPage } from "./routes/setup/FirstLibraryPage";
 import { SetupPage } from "./routes/setup/SetupPage";
 import { SignInPage } from "./routes/sign-in/SignInPage";
 import { useRouter } from "./router/context";
 import { Redirect, RouterProvider } from "./router/router";
-import { HOME, isScreen, type ScreenId } from "./router/routes";
+import { HOME, isScreen, SETUP_LIBRARY, type ScreenId } from "./router/routes";
 import { FetchContext, type Fetch } from "./session/http";
 import { useSession } from "./session/context";
 import { SessionProvider } from "./session/session";
@@ -61,7 +63,13 @@ function Pages() {
   }
 
   if (page === "home") return <Redirect to={HOME} quiet />;
-  if (!homeAssistant && (page === "sign-in" || page === "setup")) return <Redirect to={note.from ?? HOME} />;
+  if (!homeAssistant) {
+    // Signed in at setup's address: setup has just signed the administrator
+    // in. Its second step offers the first library, unless one exists.
+    if (page === "setup") return <Redirect to={SETUP_LIBRARY} note={{ from: note.from }} />;
+    if (page === "setup-library") return <FirstLibraryPage />;
+    if (page === "sign-in") return <Redirect to={note.from ?? HOME} />;
+  }
 
   const Screen = isScreen(page) ? SCREEN_COMPONENTS[page] : NotFound;
   return (

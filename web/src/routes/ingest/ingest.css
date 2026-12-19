@@ -7,16 +7,20 @@
  * (UI-2). Addresses and titles wrap, so the whole value is always shown.
  */
 
-.ingest h2 { margin: 0; font-size: var(--bt-step-1); }
-.ingest h3 { margin: 0; font-size: var(--bt-step-0); }
 
 .ingest-url,
 .ingest-preview,
 .ingest-added { display: grid; gap: var(--bt-space-2); }
 
-/* The preview and its result stand apart from the address they came from. */
+/* The preview and its result are sheets of their own, apart from the address
+   they came from. */
 .ingest-preview,
-.ingest-added { border-top: 1px solid var(--bt-rule); padding-top: var(--bt-space-3); }
+.ingest-added {
+  padding: var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-radius: var(--bt-radius);
+}
 
 .ingest-form { display: grid; gap: var(--bt-space-2); max-width: 48rem; }
 .ingest-form input[type="url"] { width: 100%; }
@@ -25,14 +29,14 @@
 .ingest-recognised { min-height: 1.5rem; margin: 0; color: var(--bt-muted); overflow-wrap: anywhere; }
 .ingest-recognised p { margin: 0; }
 .ingest-unrecognised { color: var(--bt-ink); }
-.ingest-label { font-weight: 700; }
+.ingest-label { font-weight: var(--bt-weight-strong); }
 .ingest-value { overflow-wrap: anywhere; }
 
 .ingest-job { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-2); margin: 0; }
 .ingest-code { font-family: var(--bt-font-mono); }
 
 .ingest-item { display: flex; flex-wrap: wrap; gap: var(--bt-space-3); align-items: start; }
-.ingest-thumbnail { max-width: min(100%, 20rem); height: auto; border: 1px solid var(--bt-rule); }
+.ingest-thumbnail { max-width: min(100%, 20rem); height: auto; border: var(--bt-rule-width) solid var(--bt-rule); border-radius: var(--bt-radius); }
 
 .ingest-details {
   margin: 0;
@@ -41,8 +45,8 @@
   gap: var(--bt-space-2) var(--bt-space-4);
   flex: 1 1 20rem;
 }
-.ingest-row dt { font-weight: 700; }
+.ingest-row dt { font-family: var(--bt-label-font); font-size: var(--bt-text-xs); font-weight: var(--bt-label-weight); letter-spacing: var(--bt-tracking-stamp); text-transform: var(--bt-label-transform); color: var(--bt-muted); }
 .ingest-row dd { margin: 0; overflow-wrap: anywhere; }
 
-.ingest-refusal { margin: 0; font-weight: 700; }
-.ingest-jobs { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--bt-space-1); }
+.ingest-refusal { margin: 0; font-weight: var(--bt-weight-strong); }
+.ingest-jobs { margin: 0; padding-inline-start: var(--bt-space-4); display: grid; gap: var(--bt-space-1); }

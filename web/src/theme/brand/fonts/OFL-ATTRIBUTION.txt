@@ -1,0 +1,11 @@
+Font Attribution (SIL Open Font License 1.1)
+
+1. Overused Grotesk (v0.5-alpha.2)
+   Copyright (c) 2023-2026 RandomMaerks
+   License: SIL Open Font License 1.1
+   Source: https://github.com/RandomMaerks/Overused-Grotesk
+
+2. Commit Mono (v1.143)
+   Copyright (c) 2023 Eigil Nikolajsen
+   License: SIL Open Font License 1.1
+   Source: https://github.com/eigilnikolajsen/commit-mono

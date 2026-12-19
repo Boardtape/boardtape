@@ -1,0 +1,34 @@
+{
+  "repository": "Boardtape/boardtape.org",
+  "commit": "decce8d02accf4276877204011726837a879da7d",
+  "files": [
+    {
+      "path": "public/assets/css/tokens.css",
+      "sha256": "3e785e1c9ec303f99e5c69574889ee365d399047502b5b9e86b78934a956cb18"
+    },
+    {
+      "path": "public/assets/fonts/OverusedGroteskRoman-VF.woff2",
+      "sha256": "509fa7fd5203e883bb9a98b4108288ceed84358ee2c50e5446c7ff45bbe3601d"
+    },
+    {
+      "path": "public/assets/fonts/CommitMono-400-Regular.woff2",
+      "sha256": "684ea74b0dcd7840d40529fe32469b0c200765298a2debe599ad8d2461a05445"
+    },
+    {
+      "path": "public/assets/fonts/CommitMono-700-Regular.woff2",
+      "sha256": "2a85c44b768195b336d24dbc3221b5c87fed9536ded71b198d70c6a163b76460"
+    },
+    {
+      "path": "public/assets/fonts/OFL-ATTRIBUTION.txt",
+      "sha256": "2ec2af8b1eb5c50525d54f033b9fb89b459ed994a940280b823f4535dcc5ebd8"
+    },
+    {
+      "path": "public/assets/brand/boardtape-mark-ink.svg",
+      "sha256": "2285d4f0efeea2111ce546180de9981df6bcdee3830d6885e0a324cb3060d1d6"
+    },
+    {
+      "path": "public/assets/brand/boardtape-tile-cobalt.svg",
+      "sha256": "709fdac84e84f0167559301ba0c8e42460ae77e1d8bb370a3f7cd228430e11f3"
+    }
+  ]
+}

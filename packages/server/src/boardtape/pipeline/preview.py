@@ -19,7 +19,8 @@ its result:
   itself (SEC-5);
 - for a playlist or a channel, the items under it, newest first, at most
   ``MAX_LISTING_ITEMS`` of them (``truncated`` says when there were more),
-  each with its id, URL and live status (ING-4, ING-5).
+  each with its id, URL, title and live status (ING-4, ING-5); the title is
+  what a subscription's title filter reads (SUB-7).
 
 Nothing is queued for the library here: confirming the preview does that
 (``boardtape.api.v1.ingest``), and passes the item's metadata on to
@@ -150,7 +151,14 @@ async def run_preview(services: Services, job: JobRecord, ctx: JobContext) -> di
             truncated = True
             break
         seen.add(item.ref.id)
-        items.append({"id": item.ref.id, "url": item.ref.url, "live_status": item.live_status})
+        items.append(
+            {
+                "id": item.ref.id,
+                "url": item.ref.url,
+                "title": item.title,
+                "live_status": item.live_status,
+            }
+        )
         ctx.progress(stage="discover", done=len(items))
     ctx.progress(1.0, stage="discover", done=len(items), message="The preview is ready.")
     return {

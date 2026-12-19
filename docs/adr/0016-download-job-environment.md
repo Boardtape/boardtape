@@ -29,3 +29,13 @@ The recommendation above is the decision.
 ## Consequences
 
 All five land before Phase 1 ships `source_youtube`: the proxy setting in Settings (work package 7.3, SRC-5); the job workdir under `/data/work` (1.5, PERF-5); the stereo-first format chain (4.4, SRC-6); and the retry rule (4.5, PUB-11). For Deno's cache, work package 4.4 first checks whether Deno runs with a read-only cache built into the image, and uses it if so; otherwise it uses the shared `DENO_DIR` under `/data/.cache/deno`. The check's result is recorded in this ADR.
+
+## The Deno cache check (2026-12-19)
+
+Run during the M4 exit download, on the image built from `main` at c5f616f (linux/arm64, Deno 2.9.8, yt-dlp 2026.12.12), with one real, cookie-free YouTube extraction per run and no PO-token sidecar. Each run used a fresh `HOME`, so yt-dlp had no cached challenge result and ran Deno every time.
+
+- yt-dlp runs Deno as `deno run --ext=js --no-code-cache --no-prompt --no-remote --no-lock --node-modules-dir=none --no-config --no-npm --cached-only -`, with the challenge solver read from its Python package. Deno loads nothing from its cache.
+- With a per-job cache, as before this change, Deno writes about 170 KB: two SQLite analysis caches and `node_compat_bin/node`. In Deno 2.9.8 that file is a symlink to the `deno` binary, not the 85 MB copy that the ADR-0005 progress spike saw.
+- On a read-only root filesystem, with the container run as Compose runs it (uid 1000, `read_only`, `cap_drop: ALL`), Deno solved the challenge both with a `DENO_DIR` that Deno had filled at image build time and was then made read-only, and with an empty read-only `DENO_DIR`. Neither run logged a warning, and nothing was written. A first attempt on a macOS bind mount did not count: that mount ignored the directory's read-only mode.
+
+**Result:** Deno runs with a read-only cache built into the image, so that is what jobs use. Because Deno needs nothing in it, the image's cache is an empty directory, `/opt/boardtape/deno`, owned by root with mode 0555, and `DENO_DIR` names it. `subprocess_env` passes `DENO_DIR` to the yt-dlp subprocess only when it names a directory the server cannot write. A writable `DENO_DIR`, for example one set outside the image, is not passed, and the job keeps its own cache under its `HOME`, so no job can leave cache entries that a later job runs. The shared `DENO_DIR` under `/data/.cache/deno` is not used.

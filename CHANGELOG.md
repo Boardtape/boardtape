@@ -78,6 +78,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `main` carries the development version `0.1.0a2.dev0` between releases, as `docs/releasing.md` describes, so `boardtape version` on a build from `main` no longer reports the released `0.1.0a1`. `docs/releasing.md` now lists that bump as a step after each release.
 - Every CI and release job has a `timeout-minutes` limit, several times its longest run, instead of GitHub's default of six hours. The steps that install FFmpeg with apt give up on a stalled mirror connection after 30 s and retry, and stop after 5 minutes, so a stall fails quickly and can be re-run.
 - The README documents `server.forwarded_allow_ips`, `web.dist`, `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`, and says that plugin quarantine takes effect once the server calls the plugin registry, in Phase 1. ADR-0001's release table lists the `ffmpeg-source` job.
+- **Operators:** YouTube download jobs share the image's Deno cache, an empty read-only directory at `/opt/boardtape/deno`, in place of a cache of their own (ADR-0016). `DENO_DIR` in the image now names it, and `/data/.cache/deno` is no longer used. The server passes `DENO_DIR` to yt-dlp only when it names a directory the server cannot write; otherwise each job keeps its own cache, as before.
 
 ### Removed
 

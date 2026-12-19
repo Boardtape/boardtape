@@ -70,9 +70,24 @@ export function archivePerformancePath(id: number): string {
   return `archive/${id}`;
 }
 
+// A subscription's own address on the Settings screen: settings/subscriptions/<id>.
+const SETTINGS_SUBSCRIPTION = /^settings\/subscriptions\/([1-9][0-9]{0,15})$/;
+
+// The subscription a path names on the Settings screen, or null for none.
+export function settingsSubscriptionOf(path: string): number | null {
+  const match = SETTINGS_SUBSCRIPTION.exec(path);
+  return match ? Number(match[1]) : null;
+}
+
+// The path of a subscription's own address on the Settings screen.
+export function settingsSubscriptionPath(id: number): string {
+  return `settings/subscriptions/${id}`;
+}
+
 // The page a path names. A screen has its own path, and some have addresses
 // below it: a job on the Activity screen (activity/<id>), a performance on the
-// Archive screen (archive/<id>). The screens that gain more (the Ingest
+// Archive screen (archive/<id>), a subscription on the Settings screen
+// (settings/subscriptions/<id>). The screens that gain more (the Ingest
 // bookmarklet hand-off) add them here.
 export function pageOf(path: string): Page {
   if (path === "") return "home";
@@ -81,6 +96,7 @@ export function pageOf(path: string): Page {
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
   if (archivePerformanceOf(path) !== null) return "archive";
+  if (settingsSubscriptionOf(path) !== null) return "settings";
   return "not-found";
 }
 

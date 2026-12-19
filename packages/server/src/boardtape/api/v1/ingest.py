@@ -35,8 +35,10 @@ the last (ING-1):
   PIPE-3). A live or upcoming item is refused with ``409
   ingest.live_or_upcoming`` and is never queued (ING-5).
 
-Subscribing to a playlist or a channel, ING-4's second action, comes with the
-subscriptions (work package 6.4).
+Subscribing to a playlist or a channel, ING-4's second action, also starts
+from its preview: ``.../previews/{job_id}/subscription-estimate`` and
+``.../previews/{job_id}/subscribe`` are in ``boardtape.api.v1.subscriptions``
+(work package 6.4).
 
 **Transactions.** Each write route ends its transaction before it queues a
 job or adds a recording, which take the write lock on connections of their

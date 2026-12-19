@@ -56,8 +56,22 @@ _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEX
 _READ_CHUNK = 1024 * 1024
 
 
+#: Why a tracklist is refused, in the operator's terms (ING-10): the ``reason``
+#: of a ``TracklistError``. More values may be added.
+TOO_LARGE = "too_large"
+TOO_MANY_ROWS = "too_many_rows"
+FIELD_TOO_LONG = "field_too_long"
+NOT_AN_EXPORT = "not_an_export"
+DAMAGED = "damaged"
+INVALID = "invalid"
+
+
 class TracklistError(ValueError):
-    """The tracklist JSON is unusable."""
+    """The tracklist JSON is unusable; ``reason`` says which limit or rule it broke."""
+
+    def __init__(self, message: str, *, reason: str = INVALID) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def load_tracklist(path: Path) -> SetlistCandidate:
@@ -86,7 +100,9 @@ def _read_file(path: Path) -> bytes:
         if not stat.S_ISREG(st.st_mode):
             raise TracklistError(f"{path.name!r} is not a regular file")
         if st.st_size > MAX_BYTES:
-            raise TracklistError(f"{path.name!r} is {st.st_size} bytes (limit {MAX_BYTES})")
+            raise TracklistError(
+                f"{path.name!r} is {st.st_size} bytes (limit {MAX_BYTES})", reason=TOO_LARGE
+            )
         os.set_blocking(fd, True)
         remaining = MAX_BYTES + 1
         while remaining > 0 and (chunk := os.read(fd, min(remaining, _READ_CHUNK))):
@@ -98,24 +114,28 @@ def _read_file(path: Path) -> bytes:
         os.close(fd)
     data = b"".join(chunks)
     if len(data) > MAX_BYTES:
-        raise TracklistError(f"{path.name!r} is over {MAX_BYTES} bytes (limit {MAX_BYTES})")
+        raise TracklistError(
+            f"{path.name!r} is over {MAX_BYTES} bytes (limit {MAX_BYTES})", reason=TOO_LARGE
+        )
     return data
 
 
 def parse_bytes(data: bytes, *, name: str = "tracklist") -> SetlistCandidate:
     """Parse an uploaded file. ``name`` is shown with repr(): it may hold control characters."""
     if len(data) > MAX_BYTES:
-        raise TracklistError(f"{name!r} is {len(data)} bytes (limit {MAX_BYTES})")
+        raise TracklistError(f"{name!r} is {len(data)} bytes (limit {MAX_BYTES})", reason=TOO_LARGE)
     try:
         doc = json.loads(data.decode("utf-8-sig"))
     except UnicodeDecodeError as exc:
-        raise TracklistError(f"{name!r} is not UTF-8: {exc}") from exc
+        raise TracklistError(f"{name!r} is not UTF-8: {exc}", reason=DAMAGED) from exc
     except json.JSONDecodeError as exc:
-        raise TracklistError(f"{name!r} is not valid JSON: {exc}") from exc
+        raise TracklistError(f"{name!r} is not valid JSON: {exc}", reason=DAMAGED) from exc
     except ValueError:  # an integer literal past sys.get_int_max_str_digits()
-        raise TracklistError(f"{name!r} holds a number too long to read") from None
+        raise TracklistError(
+            f"{name!r} holds a number too long to read", reason=FIELD_TOO_LONG
+        ) from None
     except RecursionError:  # e.g. 200k nested "[": fits in MAX_BYTES, too deep for json
-        raise TracklistError(f"{name!r} is nested too deeply") from None
+        raise TracklistError(f"{name!r} is nested too deeply", reason=DAMAGED) from None
     return parse_tracklist(doc)
 
 
@@ -144,9 +164,12 @@ def _opt_str(value: object, field: str) -> str | None:
     try:
         raw = value if isinstance(value, str) else str(value)
     except ValueError:  # an int past sys.get_int_max_str_digits() (payload.data)
-        raise TracklistError(f"{field}: number too long") from None
+        raise TracklistError(f"{field}: number too long", reason=FIELD_TOO_LONG) from None
     if len(raw) > MAX_TEXT_CHARS:
-        raise TracklistError(f"{field} is {len(raw)} characters long (limit {MAX_TEXT_CHARS})")
+        raise TracklistError(
+            f"{field} is {len(raw)} characters long (limit {MAX_TEXT_CHARS})",
+            reason=FIELD_TOO_LONG,
+        )
     text = clean_text(raw)
     return text or None
 
@@ -210,9 +233,12 @@ def _frame(time: EntryTime | None) -> int | None:
 
 def parse_tracklist(data: object) -> SetlistCandidate:
     if not isinstance(data, dict):
-        raise TracklistError("top-level JSON value must be an object")
+        raise TracklistError("top-level JSON value must be an object", reason=NOT_AN_EXPORT)
     if data.get("schema") != SCHEMA_ID:
-        raise TracklistError(f"schema must be {SCHEMA_ID!r}, got {_brief(data.get('schema'))}")
+        raise TracklistError(
+            f"schema must be {SCHEMA_ID!r}, got {_brief(data.get('schema'))}",
+            reason=NOT_AN_EXPORT,
+        )
 
     youtube_id = data.get("youtube_id")
     if not isinstance(youtube_id, str) or not YOUTUBE_ID_RE.fullmatch(youtube_id):
@@ -222,7 +248,9 @@ def parse_tracklist(data: object) -> SetlistCandidate:
     if not isinstance(tracks, list) or not tracks:
         raise TracklistError("tracks must be a non-empty list")
     if len(tracks) > MAX_TRACKS:
-        raise TracklistError(f"tracks has {len(tracks)} rows (limit {MAX_TRACKS})")
+        raise TracklistError(
+            f"tracks has {len(tracks)} rows (limit {MAX_TRACKS})", reason=TOO_MANY_ROWS
+        )
 
     entries: list[SetlistEntry] = []
     times: list[EntryTime] = []
@@ -241,13 +269,14 @@ def parse_tracklist(data: object) -> SetlistCandidate:
             timestamp = _opt_str(item.get("timestamp"), "timestamp")
             is_with = _opt_bool(item.get("is_with")) or (number or "").lower() == "w/"
         except TracklistError as exc:
-            raise TracklistError(f"tracks[{index}]: {exc}") from exc
+            raise TracklistError(f"tracks[{index}]: {exc}", reason=exc.reason) from exc
         parent = head if is_with else None
         if parent is not None:
             with_rows += 1
             if with_rows > MAX_WITH_ROWS:
                 raise TracklistError(
-                    f"tracks[{index}]: more than {MAX_WITH_ROWS} w/ rows under tracks[{parent}]"
+                    f"tracks[{index}]: more than {MAX_WITH_ROWS} w/ rows under tracks[{parent}]",
+                    reason=TOO_MANY_ROWS,
                 )
         else:
             with_rows = 0
@@ -262,7 +291,8 @@ def parse_tracklist(data: object) -> SetlistCandidate:
         if group_rows > MAX_GROUP_ROWS:
             raise TracklistError(
                 f"tracks[{index}]: more than {MAX_GROUP_ROWS} rows would merge into one"
-                " chapter (w/ rows and rows with the same timestamp)"
+                " chapter (w/ rows and rows with the same timestamp)",
+                reason=TOO_MANY_ROWS,
             )
         entries.append(
             SetlistEntry(
@@ -291,4 +321,4 @@ def parse_tracklist(data: object) -> SetlistCandidate:
             times=tuple(times),
         )
     except TracklistError as exc:
-        raise TracklistError(f"header: {exc}") from exc
+        raise TracklistError(f"header: {exc}", reason=exc.reason) from exc

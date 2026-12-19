@@ -1,0 +1,674 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The tracklist preview and submission routes (work package 5.6).
+
+ING-8, ING-10, ING-11, ING-12, SEC-4 and API-5. The app is driven over ASGI
+with ``httpx``, with a fake actor source in place of a session. Its library is
+a temporary folder with the local storage driver, its source the SDK's
+``FakeSource``, and its setlist importer the built-in 1001tracklists one,
+which reads the bookmarklet's export, with no instance. Nothing here uses the
+network. Tests run on SQLite, and on PostgreSQL when
+``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import copy
+import json
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any, ClassVar, cast
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from pipeline_harness import CLOSING, WARM_UP, ThumbnailSource, World, clear, make_world
+from sqlalchemy import Table, delete, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from boardtape.api import ui
+from boardtape.api.app import create_app
+from boardtape.api.errors import RequestTooLarge
+from boardtape.api.guards import MAX_BODY_BYTES
+from boardtape.api.v1 import ingest_tracklists as module
+from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin.setlist_1001tl import TracklistImporter
+from boardtape.builtin.setlist_1001tl.parser import MAX_TEXT_CHARS, MAX_TRACKS
+from boardtape.builtin.storage_local import LocalStorage
+from boardtape.config import Settings
+from boardtape.config.settings import DatabaseSettings
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import Base, Job, JobStatus, Recording, Role, Tracklist, User
+from boardtape.pipeline.core import write_session
+from boardtape.pipeline.tracklists import IMPORT
+from boardtape.plugins.instances import PluginInstances
+from boardtape.plugins.registry import LoadedPlugin
+from boardtape.secrets import SecretsKey
+from boardtape_sdk import ImportPayload, JobContext, SetlistCandidate
+from boardtape_sdk.testing import FakeSetlists
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+USERNAME = "synthetic-tracklist-admin"
+FIXTURES = Path(__file__).parent / "fixtures" / "tracklists"
+MiB = 1024 * 1024
+
+
+# ---------------------------------------------------------------- importers
+
+
+class LockProbe(FakeSetlists):
+    """Reads ``application/x-lock-probe`` drafts, after taking the write lock itself (rule 12).
+
+    If the route held a writing transaction while the importer ran, the lock
+    would not come within the probe's time.
+    """
+
+    engine: ClassVar[AsyncEngine | None] = None
+
+    def accepts(self, payload: ImportPayload) -> bool:
+        return payload.media_type == "application/x-lock-probe"
+
+    async def import_(self, payload: ImportPayload, ctx: JobContext) -> list[SetlistCandidate]:
+        assert self.engine is not None
+        async with asyncio.timeout(2), write_session(self.engine):
+            pass
+        return await super().import_(payload.model_copy(update={"media_type": "text/plain"}), ctx)
+
+
+class Broken(FakeSetlists):
+    """Reads ``application/x-broken`` drafts by failing, as a buggy plugin might."""
+
+    def accepts(self, payload: ImportPayload) -> bool:
+        return payload.media_type == "application/x-broken"
+
+    async def import_(self, payload: ImportPayload, ctx: JobContext) -> list[SetlistCandidate]:
+        raise RuntimeError("synthetic failure")
+
+
+class Slow(FakeSetlists):
+    """Reads ``application/x-slow`` drafts, too slowly."""
+
+    def accepts(self, payload: ImportPayload) -> bool:
+        return payload.media_type == "application/x-slow"
+
+    async def import_(self, payload: ImportPayload, ctx: JobContext) -> list[SetlistCandidate]:
+        await asyncio.sleep(10)
+        return []
+
+
+PLUGINS = [
+    LoadedPlugin("boardtape.sources", "fake", ThumbnailSource, "boardtape-sdk"),
+    LoadedPlugin("boardtape.storage", "local", LocalStorage, "boardtape", first_party=True),
+    LoadedPlugin(
+        "boardtape.setlists", "1001tracklists", TracklistImporter, "boardtape", first_party=True
+    ),
+    LoadedPlugin("boardtape.setlists", "lock_probe", LockProbe, "boardtape", first_party=True),
+    LoadedPlugin("boardtape.setlists", "broken", Broken, "boardtape", first_party=True),
+    LoadedPlugin("boardtape.setlists", "slow", Slow, "boardtape", first_party=True),
+]
+
+
+# ---------------------------------------------------------------- documents
+
+
+def short_set() -> dict[str, Any]:
+    """The short synthetic set: six rows, one ``w/``, one with no time, one at 0:09."""
+    return json.loads((FIXTURES / "short_set.json").read_text())
+
+
+def export(rows: int = 2, **header: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "schema": "superset.tracklist/1",
+        "youtube_id": "SyntheticF6",
+        "set_title": "Synthetic Draft Set",
+        "dj": "DJ Synthetic",
+        "tracks": [
+            {
+                "number": f"{i + 1:02d}",
+                "artist": f"Synthetic Artist {i}",
+                "title": f"Synthetic Title {i}",
+                "timestamp": f"0:{i:02d}",
+            }
+            for i in range(rows)
+        ],
+    }
+    doc.update(header)
+    return doc
+
+
+def encoded(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def padded(doc: dict[str, Any], size: int) -> bytes:
+    """``doc`` as JSON of exactly ``size`` bytes, padded with spaces."""
+    raw = json.dumps(doc).encode()
+    assert len(raw) <= size
+    return raw + b" " * (size - len(raw))
+
+
+def draft(doc: dict[str, Any] | bytes, **fields: Any) -> dict[str, Any]:
+    raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+    return {"content": encoded(raw), **fields}
+
+
+# ---------------------------------------------------------------- fixtures
+
+
+class ActorSource:
+    def __init__(self, actor: Actor | None) -> None:
+        self.actor = actor
+
+    async def __call__(self, request: Request, db: AsyncSession) -> Actor | None:
+        return self.actor
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'tracklists.db'}"
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+@pytest.fixture
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(database_url, pool_size=4, max_overflow=2, pool_timeout=5)
+    try:
+        await migrate.upgrade_async(engine)
+        await clear(engine)
+        LockProbe.engine = engine
+        yield engine
+        await clear(engine)
+    finally:
+        LockProbe.engine = None
+        await engine.dispose()
+
+
+@pytest.fixture
+async def instances() -> AsyncIterator[PluginInstances]:
+    async with httpx.AsyncClient() as http:
+        manager = PluginInstances(PLUGINS, SecretsKey.generate(), http)
+        yield manager
+        await manager.aclose()
+
+
+@pytest.fixture
+async def world(engine: AsyncEngine, instances: PluginInstances, tmp_path: Path) -> World:
+    return await make_world(engine, instances, tmp_path / "library", tmp_path / "work")
+
+
+@pytest.fixture
+async def actor(engine: AsyncEngine) -> Actor:
+    users = cast(Table, User.__table__)
+    async with engine.begin() as conn:
+        await conn.execute(delete(users).where(users.c.username == USERNAME))
+        user_id = (
+            await conn.execute(
+                insert(users).values(username=USERNAME, role=Role.ADMIN).returning(users.c.id)
+            )
+        ).scalar_one()
+    return Actor(user_id=user_id, role=Role.ADMIN, via=Via.SESSION, credential_id=7)
+
+
+@pytest.fixture
+def signed_in() -> bool:
+    return True
+
+
+@pytest.fixture
+def app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World, actor: Actor, signed_in: bool
+) -> FastAPI:
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    app = create_app(
+        Settings(
+            data_dir=tmp_path / "data",
+            database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'unused.db'}"),
+        )
+    )
+    app.state.engine = world.engine
+    app.state.actor_sources = (ActorSource(actor if signed_in else None),)
+    app.state.plugin_instances = world.instances
+    app.state.job_backend = world.backend
+    app.state.pipeline = world.pipeline
+    return app
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        yield client
+
+
+def base(world: World) -> str:
+    return f"/api/v1/libraries/{world.library_id}/ingest/tracklists"
+
+
+async def preview(client: httpx.AsyncClient, world: World, body: Any) -> httpx.Response:
+    return await client.post(f"{base(world)}/preview", json=body)
+
+
+async def submit(client: httpx.AsyncClient, world: World, body: Any) -> httpx.Response:
+    return await client.post(base(world), json=body)
+
+
+async def rows_in_every_table(engine: AsyncEngine) -> dict[str, int]:
+    async with AsyncSession(engine) as db:
+        return {
+            table.name: int(await db.scalar(select(func.count()).select_from(table)) or 0)
+            for table in Base.metadata.sorted_tables
+        }
+
+
+async def imports(engine: AsyncEngine) -> list[Job]:
+    async with AsyncSession(engine) as db:
+        return list(await db.scalars(select(Job).where(Job.kind == IMPORT).order_by(Job.id)))
+
+
+def refused(r: httpx.Response, code: str) -> dict[str, Any]:
+    assert r.status_code == 422, r.text
+    body = r.json()
+    assert body["code"] == code, body
+    return body
+
+
+# ---------------------------------------------------------------- the preview (ING-8, ING-11)
+
+
+async def test_a_preview_shows_every_row_and_what_the_plan_does_with_it(
+    client: httpx.AsyncClient, world: World
+):
+    r = await preview(client, world, draft(short_set()))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["library_id"] == world.library_id
+    assert body["importer"] == "1001tracklists"
+    [tracklist] = body["tracklists"]
+    assert tracklist["provider"] == "1001tracklists"
+    assert tracklist["title"] == "Short Synthetic Set"
+    assert tracklist["performer"] == "DJ Synthetic"
+    assert tracklist["recording"] == {
+        "source": "youtube",
+        "kind": "item",
+        "id": "SyntheticE5",
+        "url": None,
+    }
+    assert (tracklist["row_count"], tracklist["timed"]) == (6, True)
+    rows = tracklist["rows"]
+    assert [(r["position"], r["status"], r["chapter"]) for r in rows] == [
+        (0, "chapter", 1),
+        (1, "chapter", 2),
+        (2, "merged", 2),
+        (3, "skipped", None),
+        (4, "chapter", 3),
+        (5, "chapter", 4),
+    ]
+    assert (rows[0]["artist"], rows[0]["title"], rows[0]["timecode"]) == (
+        "Alpha Synth",
+        "First",
+        "0:00",
+    )
+    assert (rows[2]["merged_into"], rows[2]["merged_because"]) == (1, "with")
+    assert rows[3]["skip_reason"] == "no timestamp"
+    plan = tracklist["plan"]
+    assert (plan["available"], plan["reason"], plan["duration_ms"]) == (True, None, None)
+    assert [(c["number"], c["start_ms"]) for c in plan["chapters"]] == [
+        (1, 0),
+        (2, 2000),
+        (3, 4000),
+        (4, 9000),
+    ]
+    assert plan["chapters"][1]["title"] == "Second w/ Gamma Synth - Layer"
+
+
+async def test_a_preview_checks_the_plan_against_the_recording_once_its_length_is_known(
+    client: httpx.AsyncClient, world: World
+):
+    performance_id = await world.add(CLOSING)
+    async with AsyncSession(world.engine) as db:
+        await db.execute(
+            update(Recording)
+            .where(Recording.performance_id == performance_id)
+            .values(duration_ms=9000)
+        )
+        await db.commit()
+    r = await preview(client, world, draft(short_set(), performance_id=performance_id))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["target"]["performance"]["id"] == performance_id
+    [tracklist] = body["tracklists"]
+    assert tracklist["plan"]["duration_ms"] == 9000
+    late = tracklist["rows"][5]
+    assert late["status"] == "skipped"
+    assert late["skip_reason"].startswith("beyond end")
+    assert len(tracklist["plan"]["chapters"]) == 3
+
+
+async def test_a_row_whose_timecode_cannot_be_read_is_skipped_and_says_so(
+    client: httpx.AsyncClient, world: World
+):
+    doc = export(3)
+    doc["tracks"][1]["timestamp"] = "1:xx"
+    r = await preview(client, world, draft(doc))
+    assert r.status_code == 200, r.text
+    row = r.json()["tracklists"][0]["rows"][1]
+    assert row["status"] == "skipped"
+    assert row["skip_reason"] == "unparseable timestamp '1:xx'"
+    assert row["warnings"] == ["Its timecode '1:xx' could not be read."]
+
+
+async def test_a_tracklist_with_no_times_gives_no_chapters(client: httpx.AsyncClient, world: World):
+    doc = export(2)
+    for track in doc["tracks"]:
+        track["timestamp"] = None
+    r = await preview(client, world, draft(doc))
+    assert r.status_code == 200, r.text
+    tracklist = r.json()["tracklists"][0]
+    assert tracklist["timed"] is False
+    assert tracklist["plan"]["available"] is False
+    assert "no usable timestamps" in tracklist["plan"]["reason"]
+    assert [row["skip_reason"] for row in tracklist["rows"]] == ["no timestamp"] * 2
+
+
+async def test_a_preview_writes_no_row_and_queues_nothing(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(WARM_UP)
+    before = await rows_in_every_table(world.engine)
+    for body in (
+        draft(short_set()),
+        draft(short_set(), performance_id=performance_id),
+        draft(short_set(), url=f"https://fake.invalid/item/{CLOSING}"),
+        draft(export(MAX_TRACKS + 1)),
+    ):
+        r = await preview(client, world, body)
+        assert r.status_code in (200, 422), r.text
+    assert await rows_in_every_table(world.engine) == before
+
+
+async def test_a_preview_can_send_the_document_as_json(client: httpx.AsyncClient, world: World):
+    r = await preview(client, world, {"data": short_set()})
+    assert r.status_code == 200, r.text
+    assert r.json()["tracklists"][0]["row_count"] == 6
+
+
+async def test_the_preview_says_which_performance_the_draft_is_for(
+    client: httpx.AsyncClient, world: World
+):
+    r = await preview(client, world, draft(short_set()))
+    assert r.json()["target"] == {
+        "performance": None,
+        "adds_recording": None,
+        "reason": "The recording the tracklist names is not in the library.",
+    }
+    r = await preview(client, world, draft(short_set(), url=f"https://fake.invalid/item/{CLOSING}"))
+    target = r.json()["target"]
+    assert (target["performance"], target["reason"]) == (None, None)
+    assert target["adds_recording"]["id"] == CLOSING
+    performance_id = await world.add(CLOSING)
+    r = await preview(client, world, draft(short_set(), url=f"https://fake.invalid/item/{CLOSING}"))
+    assert r.json()["target"]["performance"]["id"] == performance_id
+    r = await preview(client, world, draft(short_set(), performance_id=performance_id + 1000))
+    missing = performance_id + 1000
+    assert r.json()["target"]["reason"] == f"Performance {missing} is not in this library."
+
+
+async def test_no_transaction_is_held_while_the_importer_runs(
+    client: httpx.AsyncClient, world: World
+):
+    """Rule 12: the probe takes the write lock while it reads, which it could not if held."""
+    body = {
+        "content": encoded(b"0:00 Synthetic One - First Tune\n"),
+        "media_type": "application/x-lock-probe",
+    }
+    r = await preview(client, world, body)
+    assert r.status_code == 200, r.text
+    performance_id = await world.add(CLOSING)
+    r = await submit(client, world, {**body, "performance_id": performance_id})
+    assert r.status_code == 202, r.text
+
+
+# ---------------------------------------------------------------- refusals (ING-10)
+
+
+@pytest.mark.parametrize(
+    ("doc", "code"),
+    [
+        (export(MAX_TRACKS + 1), "tracklist.too_many_rows"),
+        (export(2, set_title="x" * (MAX_TEXT_CHARS + 1)), "tracklist.field_too_long"),
+        ({"schema": "something.else/1", "tracks": []}, "tracklist.not_an_export"),
+        ({"tracks": [{"artist": "Synthetic"}]}, "tracklist.not_an_export"),
+        (b"0:00 Synthetic One - First Tune\n", "tracklist.not_an_export"),
+        (b"\xff\xfe\x00not text", "tracklist.not_an_export"),
+        (json.dumps(export(4)).encode()[:-40], "tracklist.damaged"),
+        (export(2, youtube_id="not-an-id"), "tracklist.invalid"),
+    ],
+    ids=[
+        "too-many-rows",
+        "field-too-long",
+        "other-schema",
+        "no-schema",
+        "plain-text",
+        "binary",
+        "cut-short",
+        "bad-recording-id",
+    ],
+)
+async def test_a_refused_draft_says_which_limit_or_rule_it_broke(
+    client: httpx.AsyncClient, world: World, doc: dict[str, Any] | bytes, code: str
+):
+    for send in (preview, submit):
+        body = refused(await send(client, world, draft(doc)), code)
+        assert body["message"]
+        assert body["hint"]
+        assert body["fields"][0]["field"] == "content"
+        assert "downloaded" not in body["message"]
+    assert await imports(world.engine) == []
+
+
+async def test_a_refusal_names_the_limit(client: httpx.AsyncClient, world: World):
+    r = await preview(client, world, draft(export(MAX_TRACKS + 1)))
+    body = refused(r, "tracklist.too_many_rows")
+    assert body["message"].startswith("The tracklist has too many rows.")
+    assert f"{MAX_TRACKS + 1} rows (limit {MAX_TRACKS})" in body["message"]
+
+
+async def test_an_importer_that_fails_refuses_the_draft(client: httpx.AsyncClient, world: World):
+    body = {"content": encoded(b"anything"), "media_type": "application/x-broken"}
+    refused(await preview(client, world, body), "tracklist.import_failed")
+
+
+async def test_an_importer_that_takes_too_long_is_given_up(
+    client: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(module, "IMPORT_TIMEOUT", 0.05)
+    r = await preview(client, world, {"content": encoded(b"x"), "media_type": "application/x-slow"})
+    assert r.status_code == 503, r.text
+    assert r.json()["code"] == "tracklist.importer_timeout"
+    assert r.json()["retryable"] is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"content": None, "data": None}, {"content": "not base64!"}],
+    ids=["empty", "nothing", "not-base64"],
+)
+async def test_a_draft_must_hold_a_document(
+    client: httpx.AsyncClient, world: World, body: dict[str, Any]
+):
+    refused(await preview(client, world, body), "request.invalid")
+
+
+async def test_a_library_that_does_not_exist(client: httpx.AsyncClient, world: World):
+    r = await client.post(
+        f"/api/v1/libraries/{world.library_id + 1000}/ingest/tracklists/preview",
+        json=draft(short_set()),
+    )
+    assert r.status_code == 404, r.text
+
+
+@pytest.mark.parametrize("signed_in", [False])
+async def test_both_routes_need_a_signed_in_actor(client: httpx.AsyncClient, world: World):
+    assert (await preview(client, world, draft(short_set()))).status_code == 401
+    assert (await submit(client, world, draft(short_set()))).status_code == 401
+
+
+# ---------------------------------------------------------------- size (SEC-4)
+
+
+async def test_a_two_mebibyte_document_is_accepted(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    raw = padded(short_set(), module.MAX_DOCUMENT_BYTES)
+    assert len(raw) == 2 * MiB
+    body = draft(raw, performance_id=performance_id)
+    assert len(json.dumps(body)) > MAX_BODY_BYTES  # past the global limit
+    r = await preview(client, world, body)
+    assert r.status_code == 200, r.text
+    r = await submit(client, world, body)
+    assert r.status_code == 202, r.text
+
+
+async def test_a_larger_document_is_refused_as_too_large(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    body = draft(padded(short_set(), 2 * MiB + 1), performance_id=performance_id)
+    assert len(json.dumps(body)) <= module.BODY_LIMIT_BYTES  # it reaches the route
+    for send in (preview, submit):
+        found = refused(await send(client, world, body), "tracklist.too_large")
+        assert found["message"].startswith("The tracklist is too large.")
+        assert "2,097,153 bytes" in found["message"]
+    body = {"data": short_set() | {"padding": "x" * (2 * MiB)}, "performance_id": performance_id}
+    found = refused(await preview(client, world, body), "tracklist.too_large")
+    assert found["fields"][0]["field"] == "data"
+    assert await imports(world.engine) == []
+
+
+async def test_a_body_over_three_mebibytes_gets_413(client: httpx.AsyncClient, world: World):
+    assert 3 * MiB == module.BODY_LIMIT_BYTES
+    body = draft(b" " * (module.BODY_LIMIT_BYTES))
+    assert len(json.dumps(body)) > module.BODY_LIMIT_BYTES
+    for path in (base(world), f"{base(world)}/preview"):
+        r = await client.post(path, json=body)
+        assert r.status_code == 413, r.text
+        assert r.json()["code"] == RequestTooLarge.code
+
+
+async def test_the_global_limit_still_applies_elsewhere(client: httpx.AsyncClient, world: World):
+    body = {"url": "https://fake.invalid/item/" + "x" * (2 * MiB)}
+    for path in (
+        f"/api/v1/libraries/{world.library_id}/ingest/previews",
+        "/api/v1/ingest/recognise",
+        f"/api/v1/libraries/{world.library_id}/ingest/tracklistsx",
+    ):
+        r = await client.post(path, json=body)
+        assert r.status_code == 413, (path, r.text)
+        assert r.json()["code"] == RequestTooLarge.code
+
+
+# ---------------------------------------------------------------- submission (ING-11, ING-12)
+
+
+async def test_a_submission_queues_the_import(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    r = await submit(client, world, draft(short_set(), performance_id=performance_id))
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["queued"] is True
+    assert body["job"]["kind"] == IMPORT
+    assert body["job"]["status"] == JobStatus.QUEUED
+    assert body["job"]["library_id"] == world.library_id
+    assert body["target"]["performance"]["id"] == performance_id
+    [job] = await imports(world.engine)
+    assert job.id == body["job"]["id"]
+    assert job.payload["performance_id"] == performance_id
+    assert job.payload["payload"]["content"] == encoded(json.dumps(short_set()).encode())
+    async with AsyncSession(world.engine) as db:
+        assert await db.scalar(select(func.count()).select_from(Tracklist)) == 0
+
+
+async def test_a_submission_sent_twice_queues_one_import(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    body = draft(short_set(), performance_id=performance_id)
+    first = (await submit(client, world, body)).json()
+    second = (await submit(client, world, body)).json()
+    assert second["job"]["id"] == first["job"]["id"]
+    assert (first["queued"], second["queued"]) == (True, False)
+    assert len(await imports(world.engine)) == 1
+
+
+async def test_a_submission_after_its_import_succeeded_queues_nothing(
+    client: httpx.AsyncClient, world: World
+):
+    performance_id = await world.add(CLOSING)
+    body = draft(short_set(), performance_id=performance_id)
+    first = (await submit(client, world, body)).json()
+    await finish(world, first["job"]["id"], JobStatus.SUCCEEDED, performance_id)
+    again = (await submit(client, world, body)).json()
+    assert again["job"]["id"] == first["job"]["id"]
+    assert again["job"]["status"] == JobStatus.SUCCEEDED
+    assert again["queued"] is False
+    assert len(await imports(world.engine)) == 1
+
+
+async def test_a_submission_whose_import_failed_is_queued_again(
+    client: httpx.AsyncClient, world: World
+):
+    performance_id = await world.add(CLOSING)
+    body = draft(short_set(), performance_id=performance_id)
+    first = (await submit(client, world, body)).json()
+    await finish(world, first["job"]["id"], JobStatus.FAILED, None)
+    again = (await submit(client, world, body)).json()
+    assert again["job"]["id"] != first["job"]["id"]
+    assert again["queued"] is True
+    assert len(await imports(world.engine)) == 2
+
+
+async def test_another_draft_is_another_import(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    first = (await submit(client, world, draft(short_set(), performance_id=performance_id))).json()
+    other = copy.deepcopy(short_set())
+    other["set_title"] = "Another Synthetic Set"
+    second = (await submit(client, world, draft(other, performance_id=performance_id))).json()
+    assert second["job"]["id"] != first["job"]["id"]
+
+
+async def test_a_submission_with_no_performance_is_refused_and_queues_nothing(
+    client: httpx.AsyncClient, world: World
+):
+    body = refused(await submit(client, world, draft(short_set())), "tracklist.no_performance")
+    assert body["message"] == "The recording the tracklist names is not in the library."
+    assert body["fields"][0]["field"] == "performance_id"
+    assert await imports(world.engine) == []
+
+
+async def test_a_submission_for_a_recording_not_yet_in_the_library_queues_the_import(
+    client: httpx.AsyncClient, world: World
+):
+    """PD-5: the import adds the recording; the submission only queues it."""
+    url = f"https://fake.invalid/item/{CLOSING}"
+    r = await submit(client, world, draft(short_set(), url=url))
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["target"]["adds_recording"]["id"] == CLOSING
+    assert body["target"]["performance"] is None
+    assert [j.payload["url"] for j in await imports(world.engine)] == [url]
+
+
+async def finish(world: World, job_id: int, status: str, performance_id: int | None) -> None:
+    """Mark a job finished, as the worker would."""
+    async with AsyncSession(world.engine) as db:
+        await db.execute(
+            update(Job)
+            .where(Job.id == job_id)
+            .values(
+                status=status,
+                finished_at=func.now(),
+                result={"performance_id": performance_id} if performance_id else None,
+            )
+        )
+        await db.commit()

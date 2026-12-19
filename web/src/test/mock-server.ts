@@ -5,9 +5,10 @@
 // (#121), the session, sign-in and sign-out routes of 2.4 (#128), what the
 // setup wizard's first-library step calls of the plugin instance routes (4.2)
 // and the library routes (4.3), answered as the real ones are, and the
-// Archive's list of performances (4.8), which is empty here. For the tests
-// only; it is never part of a build. The
-// browser end-to-end tests in e2e/ run the same flows against a real server.
+// Archive's list of performances (4.8) and the Settings screen's list of
+// subscriptions (6.4), which are empty here. For the tests only; it is never
+// part of a build. The browser end-to-end tests in e2e/ run the same flows
+// against a real server.
 
 import type { ErrorResponse } from "../api";
 import { CONTAINER_LIBRARY_FOLDER, startsAtRoot } from "../lib/server-paths";
@@ -152,6 +153,7 @@ export function mockServer(options: MockOptions = {}): MockServer {
       return new Response(null, { status: 204 });
     },
     "GET api/v1/performances": () => json(200, { items: [], next_cursor: null }),
+    "GET api/v1/subscriptions": () => json(200, { items: [], next_cursor: null }),
     "POST api/v1/setup": (body) => {
       if (state.administrator || state.homeAssistantUser) return error(404, "http.not_found", "Not found.");
       if (body.token !== state.setupToken) {

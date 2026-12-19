@@ -22,9 +22,9 @@ nobody moved it since the tick read it, so two schedulers ticking at once (two
 
 A schedule whose ``next_run_at`` is NULL has never been planned: the tick sets
 it to the first run time after the tick and runs nothing. Whoever creates or
-edits a schedule (M6's subscriptions) should set ``next_run_at`` itself, with
-``next_run_after``, so the first run time is the one the user was shown
-(``upcoming_runs``).
+edits a schedule should set ``next_run_at`` itself, with ``next_run_after``,
+so the first run time is the one the user was shown (``upcoming_runs``), as
+subscriptions do (``boardtape.pipeline.subscriptions``).
 
 ``cron`` is evaluated in the schedule's ``timezone`` with ``cronsim``; run
 times are stored in UTC. A schedule whose expression or time zone cannot be
@@ -76,9 +76,16 @@ def _aware(value: dt.datetime, what: str) -> dt.datetime:
 
 
 class ScheduleInvalidError(BoardtapeError):
-    """A schedule's cron expression or time zone cannot be read."""
+    """A schedule's cron expression or time zone cannot be read.
+
+    ``field`` names which: ``cron`` or ``timezone``, for a form to point at.
+    """
 
     code = "schedule.invalid"
+
+    def __init__(self, message: str, *, hint: str | None = None, field: str = "cron") -> None:
+        super().__init__(message, hint=hint)
+        self.field = field
 
 
 def dedupe_key(schedule_id: int) -> str:
@@ -95,6 +102,7 @@ def _zone(timezone: str) -> dt.tzinfo:
         raise ScheduleInvalidError(
             f"unknown time zone {timezone!r}",
             hint="Use an IANA time zone name, such as UTC or Europe/London.",
+            field="timezone",
         ) from exc
 
 

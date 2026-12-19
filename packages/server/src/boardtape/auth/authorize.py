@@ -66,6 +66,13 @@ __all__ = [
     "PLUGIN_INSTANCES_CREATE",
     "PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION",
     "PLUGIN_INSTANCES_UPDATE",
+    "SUBSCRIPTIONS_CHECK_SCHEDULE",
+    "SUBSCRIPTIONS_CREATE",
+    "SUBSCRIPTIONS_DELETE",
+    "SUBSCRIPTIONS_LIST",
+    "SUBSCRIPTIONS_READ",
+    "SUBSCRIPTIONS_RUN",
+    "SUBSCRIPTIONS_UPDATE",
     "TRACKLISTS_ACTIVATE",
     "Action",
     "Actor",
@@ -249,6 +256,24 @@ INGEST_PREVIEW = Action("ingest.preview", InLibrary)
 #: Confirm a preview: add its recordings to the library and queue their jobs
 #: (ING-12, PIPE-3). The resource is the library.
 INGEST_ADD = Action("ingest.add", InLibrary)
+
+#: List the subscriptions of every library (``GET /api/v1/subscriptions``, work
+#: package 6.4, SUB-5). Instance-wide in Phase 1, like the job list; Phase 2
+#: filters the list by membership.
+SUBSCRIPTIONS_LIST = Action("subscriptions.list", Instance)
+#: Read one subscription, with its schedule and its last run (SUB-5).
+SUBSCRIPTIONS_READ = Action("subscriptions.read", InLibrary)
+#: Subscribe a library to a playlist or a channel that a preview recognised
+#: (ING-4, SUB-1, SUB-2, SUB-7). The resource is the library.
+SUBSCRIPTIONS_CREATE = Action("subscriptions.create", InLibrary)
+#: Pause or resume a subscription's schedule (SUB-4).
+SUBSCRIPTIONS_UPDATE = Action("subscriptions.update", InLibrary)
+#: Run a subscription now (SUB-4).
+SUBSCRIPTIONS_RUN = Action("subscriptions.run", InLibrary)
+#: Delete a subscription; its performances are kept (SUB-4).
+SUBSCRIPTIONS_DELETE = Action("subscriptions.delete", InLibrary)
+#: Check a schedule and give its next three run times (SUB-1). Touches nothing.
+SUBSCRIPTIONS_CHECK_SCHEDULE = Action("subscriptions.check_schedule", Instance)
 
 #: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
 #: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).

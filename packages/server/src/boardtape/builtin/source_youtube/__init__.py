@@ -442,6 +442,8 @@ class YouTubeSource(BuiltinPlugin):
     config_model: ClassVar[type[BaseModel]] = YouTubeConfig
     #: The default for every instance (ADR-0011); a request is one yt-dlp run.
     rate_limit: RateLimitPolicy = RateLimitPolicy(requests_per_minute=20)
+    #: YouTube's image host, where the thumbnails in its metadata are (SEC-5).
+    thumbnail_hosts: frozenset[str] = frozenset({"*.ytimg.com"})
 
     def __init__(self, config: BaseModel, context: PluginContext) -> None:
         super().__init__(config, context)

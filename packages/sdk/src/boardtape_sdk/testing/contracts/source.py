@@ -23,7 +23,8 @@ What the suite checks, beyond the protocol's names:
   first, can be stopped after the first item, and honours ``since`` and
   ``cursor`` (unless the subclass says it ignores them);
 - ``metadata`` describes the item it was given, with chapters inside the
-  recording;
+  recording, and any thumbnail it reports is an ``https`` URL on one of the
+  source's ``thumbnail_hosts``, which is a valid declaration if present;
 - ``download`` writes into ``ctx.workdir`` and nowhere else, and returns paths
   inside it;
 - a source with the ``resolve`` capability is a ``SourceResolver``, and its
@@ -38,6 +39,7 @@ import inspect
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
@@ -45,6 +47,7 @@ import pytest_asyncio
 from ...capabilities import SourceCapability
 from ...context import JobContext
 from ...errors import PluginError
+from ...hosts import check_hosts, host_declared
 from ...models import (
     DownloadedMedia,
     RateLimitPolicy,
@@ -167,6 +170,12 @@ class SourcePluginContract:
             "the class must declare a default RateLimitPolicy rate_limit"
         )
         assert isinstance(source.rate_limit, RateLimitPolicy)
+        for owner in (type(source), source):
+            declared = getattr(owner, "thumbnail_hosts", frozenset())
+            try:
+                check_hosts(declared)
+            except ValueError as exc:
+                pytest.fail(f"thumbnail_hosts: {exc}")
 
     async def test_resolve_capability_means_a_resolver(self, source: SourcePlugin):
         if SourceCapability.RESOLVE not in type(source).capabilities:
@@ -267,6 +276,13 @@ class SourcePluginContract:
                 meta = await source.metadata(item, ctx)
                 assert_stored(SourceMetadata, meta)
                 assert meta.id == item.ref.id, "metadata() describes another item"
+                hosts = getattr(source, "thumbnail_hosts", frozenset())
+                for thumbnail in meta.thumbnails:
+                    parts = urlsplit(thumbnail.url)
+                    assert parts.scheme == "https", "a thumbnail is not an https URL"
+                    assert host_declared(parts.hostname or "", hosts), (
+                        f"thumbnail host {parts.hostname!r} is not in thumbnail_hosts"
+                    )
                 starts = [c.start_ms for c in meta.chapters]
                 assert starts == sorted(starts), "chapters are not in order"
                 if meta.duration_ms is not None:

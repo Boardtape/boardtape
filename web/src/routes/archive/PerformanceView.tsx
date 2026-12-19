@@ -21,6 +21,7 @@ import { JobStatus, Time } from "../activity/format";
 import { kindLabel } from "../activity/jobs";
 import { getPerformance } from "./calls";
 import {
+  attentionText,
   dateText,
   deliveryName,
   durationText,
@@ -130,8 +131,9 @@ function Summary({ performance: p }: { performance: PerformanceDetail }) {
             <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
             {p.attention && (
               <span className="archive-state-note">
-                {kindLabel(p.attention.kind)} failed. See{" "}
-                <Link to={activityJobPath(p.attention.job_id)}>job {p.attention.job_id}</Link> for why, and to retry it.
+                {attentionText(p.attention)}. See{" "}
+                <Link to={activityJobPath(p.attention.job_id)}>job {p.attention.job_id}</Link>
+                {p.attention.status === "cancelled" ? " to retry it." : " for why, and to retry it."}
               </span>
             )}
           </span>

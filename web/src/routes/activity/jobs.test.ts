@@ -111,5 +111,6 @@ test("the pipeline's job kinds have labels", () => {
   expect(kindLabel("pipeline.plan")).toBe("Plan files");
   expect(kindLabel("pipeline.render")).toBe("Make files");
   expect(kindLabel("pipeline.publish")).toBe("Publish");
+  expect(kindLabel("ingest.preview")).toBe("Preview address");
   expect(kindLabel("synthetic.unknown")).toBe("synthetic.unknown");
 });

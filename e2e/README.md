@@ -1,6 +1,6 @@
 # Browser end-to-end tests
 
-These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks; the first is S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
+These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2 up to the published file, from a pasted URL to a published `.m4a` with tags and artwork. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
 
 Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted.
 
@@ -57,9 +57,21 @@ test("the Activity screen is empty", async ({ page, signedIn }) => {
 test.use({ instanceOptions: { env: { BOARDTAPE__SOME__SETTING: "value" } } });
 ```
 
+### The pipeline, with the stand-in source
+
+A test that adds a recording uses the stand-in source, the SDK's fake source, which serves synthetic recordings at `https://fake.invalid/...` and downloads generated audio, so nothing reaches the network. `harness/stand-in-source.ts` installs it in the server's plugin install directory (`<data_dir>/plugins`) before the server starts, as the `fake` source plugin, the way a third-party plugin is installed. A file turns it on for its own tests with the instance's `prepare` option, which is called with the data directory before the server first starts:
+
+```ts
+import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
+
+test.use({ instanceOptions: { prepare: installStandInSource } });
+```
+
+The test then creates a source instance of it, through `POST /api/v1/plugins/instances` with `kind: "source"` and `plugin: STAND_IN.plugin`. The pipeline probes and renders with `ffmpeg` and `ffprobe`, which must be on `PATH`. `tests/s2-url-to-published-file.spec.ts` is S2 up to the published file.
+
 ### Jobs, and restarting the server
 
-The server registers no job kind of its own yet, so a test of the job machinery uses the development fake job (`packages/server/src/boardtape/jobs/fake.py`). It is off unless the server runs with `development.fake_jobs`, which a file turns on for its own tests:
+A test of the job machinery alone uses the development fake job (`packages/server/src/boardtape/jobs/fake.py`). It is off unless the server runs with `development.fake_jobs`, which a file turns on for its own tests:
 
 ```ts
 import { FAKE_JOBS_ENV, test } from "../harness/fixtures";

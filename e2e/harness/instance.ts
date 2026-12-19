@@ -37,6 +37,10 @@ export interface InstanceOptions {
   // needs them. They are applied after the harness's own, so they can replace
   // them.
   env?: Record<string, string>;
+  // Called with the data directory before the server first starts, to put
+  // there what it should find, such as a plugin in its install directory
+  // (harness/stand-in-source.ts).
+  prepare?: (dataDir: string) => Promise<void>;
 }
 
 export interface Instance {
@@ -164,6 +168,7 @@ export async function startInstance(options: InstanceOptions = {}): Promise<Inst
 
   let running: Running;
   try {
+    await options.prepare?.(dataDir);
     running = await launch(dataDir, 0, options, write);
   } catch (error) {
     await rm(dataDir, { recursive: true, force: true });

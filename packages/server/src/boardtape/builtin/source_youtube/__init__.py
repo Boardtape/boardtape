@@ -105,7 +105,7 @@ from .argv import (
     prepare_download,
 )
 from .infojson import scrub_info_json
-from .metadata import metadata_from_info
+from .metadata import LIVE_STATUS, metadata_from_info
 from .progress import FileDone
 from .runner import (
     GRACE_SECONDS,
@@ -252,13 +252,7 @@ DOWNLOAD_DIR = "download"
 _AFTER_DOWNLOAD = (".home", ".partial", ".cookies.txt")
 #: An info.json larger than this is not read.
 _MAX_INFO_BYTES = 64 * 1024 * 1024
-_LIVE_STATUS = {
-    "is_live": LiveStatus.LIVE,
-    "is_upcoming": LiveStatus.UPCOMING,
-    "post_live": LiveStatus.POST_LIVE,
-    "was_live": LiveStatus.NONE,
-    "not_live": LiveStatus.NONE,
-}
+_LIVE_STATUS = LIVE_STATUS
 
 
 class YouTubeConfig(BaseModel):

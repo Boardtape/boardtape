@@ -19,7 +19,16 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from boardtape_sdk import MAX_DURATION_MS, SourceChapter, SourceMetadata, Thumbnail
+from boardtape_sdk import MAX_DURATION_MS, LiveStatus, SourceChapter, SourceMetadata, Thumbnail
+
+#: yt-dlp's ``live_status`` values, as the SDK's ``LiveStatus``.
+LIVE_STATUS: Mapping[str, str] = {
+    "is_live": LiveStatus.LIVE,
+    "is_upcoming": LiveStatus.UPCOMING,
+    "post_live": LiveStatus.POST_LIVE,
+    "was_live": LiveStatus.NONE,
+    "not_live": LiveStatus.NONE,
+}
 
 #: yt-dlp's ``YYYYMMDD``; ASCII digits only (``\d`` also matches full-width ones).
 UPLOAD_DATE_RE = re.compile(r"[0-9]{8}")
@@ -115,4 +124,12 @@ def metadata_from_info(info: Mapping[str, Any]) -> SourceMetadata:
         webpage_url=opt("webpage_url"),
         chapters=chapters,
         thumbnails=thumbnails,
+        live_status=_live_status(info.get("live_status")),
+    )
+
+
+def _live_status(value: object) -> str:
+    """yt-dlp's ``live_status`` as a ``LiveStatus``; ``unknown`` for anything else."""
+    return (
+        LIVE_STATUS.get(value, LiveStatus.UNKNOWN) if isinstance(value, str) else LiveStatus.UNKNOWN
     )

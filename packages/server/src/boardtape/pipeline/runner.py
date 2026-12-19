@@ -4,20 +4,22 @@
 """The pipeline as the server runs it: one object, its job handlers, and ``add_item``.
 
 ``create_app``'s lifespan makes one ``Pipeline`` after the job backend, on
-``app.state.pipeline``, and the worker runs its ``handlers()``. A route that
-adds a recording calls ``add_item``.
+``app.state.pipeline``, and the worker runs its ``handlers()``: the steps of
+the chain, and the ingest preview (``boardtape.pipeline.preview``). A route
+that adds a recording calls ``add_item``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from boardtape_sdk import SourceMetadata, SourceRef
+from boardtape_sdk import JobContext, SourceMetadata, SourceRef
 
 from ..config.settings import ToolsSettings
-from ..jobs.backend import JobBackend
+from ..jobs.backend import JobBackend, JobRecord
 from ..jobs.worker import JobHandler
 from ..plugins.instances import PluginInstances
 from .core import DOWNLOAD, INGEST, PLAN, PROBE, PUBLISH, RENDER, Services, pipeline_step
@@ -25,6 +27,7 @@ from .ingest import Added, add_item, run_ingest
 from .limits import SourceLimiter
 from .media import run_download, run_probe
 from .plan import run_plan
+from .preview import PREVIEW, run_preview
 from .publish import run_publish
 from .render import run_render
 
@@ -63,7 +66,12 @@ class Pipeline:
             RENDER: run_render,
             PUBLISH: run_publish,
         }
-        return {kind: pipeline_step(kind, self.services, run) for kind, run in steps.items()}
+        handlers = {kind: pipeline_step(kind, self.services, run) for kind, run in steps.items()}
+        handlers[PREVIEW] = self._preview
+        return handlers
+
+    async def _preview(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_preview(self.services, job, context)
 
     async def add_item(
         self,

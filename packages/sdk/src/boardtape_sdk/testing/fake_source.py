@@ -278,6 +278,7 @@ class FakeSource:
             duration_ms=recording.duration_ms,
             webpage_url=self.url(SourceKind.ITEM, recording.id),
             chapters=recording.chapters,
+            live_status=recording.live_status,
             provider_data={"channel_id": self.config.channel_id},
         )
 

@@ -105,3 +105,24 @@ def test_upload_date_is_a_date(value, expected):
 def test_non_list_chapters_and_thumbnails_are_ignored(value):
     meta = metadata_from_info({"id": "SyntheticE5", "chapters": value, "thumbnails": value})
     assert meta.chapters == () and meta.thumbnails == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("is_live", "live"),
+        ("is_upcoming", "upcoming"),
+        ("post_live", "post_live"),
+        ("was_live", "none"),
+        ("not_live", "none"),
+        ("something_new", "unknown"),
+        (None, "unknown"),
+        (3, "unknown"),
+    ],
+)
+def test_live_status(value, expected):
+    """yt-dlp's live_status becomes the SDK's, so the core can refuse a live item (ING-5)."""
+    info = {"id": "SyntheticLive1", "title": "Synthetic Stream"}
+    if value is not None:
+        info["live_status"] = value
+    assert metadata_from_info(info).live_status == expected

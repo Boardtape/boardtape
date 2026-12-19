@@ -45,6 +45,9 @@ __all__ = [
     "AUDIT_READ",
     "DEVELOPMENT_FAKE_JOBS",
     "EVENTS_READ",
+    "INGEST_ADD",
+    "INGEST_PREVIEW",
+    "INGEST_RECOGNISE",
     "INSTANCE",
     "JOBS_CANCEL",
     "JOBS_LIST",
@@ -226,6 +229,16 @@ PERFORMANCES_LIST = Action("performances.list", Instance)
 #: Read one performance, with its recordings, tracklists, chapter plan,
 #: publication and jobs (ARC-3). The resource is its library.
 PERFORMANCES_READ = Action("performances.read", InLibrary)
+
+#: Recognise a pasted URL: which source claims it, offline (``POST
+#: /api/v1/ingest/recognise``, work package 4.7, ING-2). Touches no library.
+INGEST_RECOGNISE = Action("ingest.recognise", Instance)
+#: Fetch and read the preview of what a URL would add to a library, before
+#: anything is queued (ING-3, ING-4). The resource is the library.
+INGEST_PREVIEW = Action("ingest.preview", InLibrary)
+#: Confirm a preview: add its recordings to the library and queue their jobs
+#: (ING-12, PIPE-3). The resource is the library.
+INGEST_ADD = Action("ingest.add", InLibrary)
 
 #: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
 #: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).

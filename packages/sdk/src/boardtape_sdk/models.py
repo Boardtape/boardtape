@@ -243,6 +243,11 @@ class SourceMetadata(_Model):
     webpage_url: OptionalText = None
     chapters: tuple[SourceChapter, ...] = ()
     thumbnails: tuple[Thumbnail, ...] = ()
+    #: Whether the item is a live stream or an upcoming premiere, as
+    #: :attr:`SourceItem.live_status`. The core refuses to add one that is
+    #: ``live`` or ``upcoming`` (PRD-0001 ING-5); leave it ``unknown`` if the
+    #: source cannot tell.
+    live_status: StoredValue = LiveStatus.UNKNOWN
     provider_data: dict[str, JsonValue] = Field(default_factory=dict)
 
 

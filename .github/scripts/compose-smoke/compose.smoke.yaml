@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The Compose smoke test's override for deploy/compose/compose.yaml
+# (.github/scripts/compose-smoke-test.sh sets every variable below). It
+# changes as little of the real file as it can:
+#
+# - boardtape runs the image CI just built, never a pulled one;
+# - receiver, a test webhook receiver (receiver.py), runs from that same image,
+#   so the test pulls nothing, hardened as boardtape is. The webhook player
+#   reaches it at http://receiver:8080/hooks/boardtape on the Compose network;
+#   the test reads what it received through a port published on 127.0.0.1.
+#
+# A later check that needs another mount (work package 6.7's import root, for
+# example) adds it to compose.yaml itself, or here if only the test needs it.
+
+services:
+  boardtape:
+    image: ${SMOKE_IMAGE:?}
+    pull_policy: never
+
+  receiver:
+    image: ${SMOKE_IMAGE:?}
+    pull_policy: never
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    command: ["python", "-I", "-u", "/smoke/receiver.py"]
+    # The image's own check asks for Boardtape's health, which is not here.
+    healthcheck:
+      disable: true
+    environment:
+      SMOKE_WEBHOOK_SECRET: ${SMOKE_WEBHOOK_SECRET:?}
+    volumes:
+      - ${SMOKE_DIR:?}/receiver.py:/smoke/receiver.py:ro
+    ports:
+      - "127.0.0.1:${SMOKE_RECEIVER_PORT:?}:8080"

@@ -22,7 +22,9 @@ result or lease token.
   active job does the same work (the same dedupe key), the answer is that
   job. ``409 job.not_retryable`` for a job that succeeded. A pipeline step
   carries on: the steps after it are queued again behind it
-  (``boardtape.pipeline.core.after_retry``, bug #178).
+  (``boardtape.pipeline.core.after_retry``, bug #178). A pipeline step that
+  waits on a step that was cancelled or failed is retried from the earliest
+  such step, and the answer is that job (``retry_target``, bug #184).
 - ``POST /api/v1/jobs/{job_id}/cancel``: a queued job is cancelled, with the
   queued jobs that wait on it; a running job becomes *cancelling* until its
   worker stops it. Cancelling a cancelled or cancelling job changes nothing.
@@ -64,7 +66,7 @@ from ...auth.authorize import (
 )
 from ...db.models import Job, JobLog, JobStatus
 from ...jobs.backend import JobRecord
-from ...pipeline.core import after_retry
+from ...pipeline.core import after_retry, retry_target
 from ..deps import DbSession, require
 from ..errors import JobNotCancellable, JobNotRetryable, NotFound
 from ..job_deps import JobBackendDep
@@ -321,14 +323,20 @@ async def retry_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> Job
     """Queue a failed or cancelled job again (ACT-6). Idempotent.
 
     The answer is the job queued, which is another job when one with the same
-    work was already active. A pipeline step's followers, which a cancel
+    work was already active. A pipeline step that waits on a step that was
+    cancelled or failed is retried from the earliest such step, and the answer
+    is that job (``retry_target``). A pipeline step's followers, which a cancel
     cancelled with it, are queued again behind it (``after_retry``).
     """
     await db.commit()  # end the read, so the detail below sees the backend's write
-    job = await backend.retry(job_id)
+    current = await backend.get(job_id)
+    if current is None:
+        raise _no_job(job_id)
+    target = await retry_target(backend, current)
+    job = await backend.retry(target.id)
     if job is None:
         raise _no_job(job_id)
-    if job.id == job_id and job.status == JobStatus.SUCCEEDED:
+    if job.id == target.id and job.status == JobStatus.SUCCEEDED:
         raise JobNotRetryable()
     await after_retry(backend, job)
     return await _detail(db, job)

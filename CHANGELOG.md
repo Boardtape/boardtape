@@ -2,7 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0a2] - 2026-12-19
+
+The first alpha that does something: paste a YouTube address, and Boardtape downloads the recording, tags it, adds its cover and publishes it to a folder on your server. It is for trying out on a network you trust, not for real use: tracklists, telling your media server, and the Home Assistant app come in later alphas.
+
+### Highlights
+
+- Paste a YouTube address on the Ingest screen, check the preview, and get a tagged `.m4a` with its cover in your library a few minutes later.
+- A setup wizard creates your administrator account and your first library, and YouTube is ready to use straight away.
+- Follow every download on the Activity screen as it happens, and cancel or retry any step.
+- Browse, search and filter what you have added on the Archive screen.
+- Sign in with a password, and give your own scripts an API key.
+
+### Known limitations
+
+- **Alpha databases aren't kept.** A later alpha may need a fresh data directory: until `0.1.0b1`, database revisions may still change ([docs/database.md](docs/database.md)). Your published files in the library are not affected.
+- **One path works.** A YouTube address to a published file in a local folder. There are no tracklists or chapter editor, no notifications to Music Assistant or other players, no subscriptions, no import of existing files, no Settings screens and no Home Assistant app yet. Libraries and plugin instances beyond the setup wizard's are managed through the API.
+- **A video's own chapters are copied as YouTube gives them.** When the video has chapters, the published file carries them, but they don't appear in a chapter editor and no `.cue` file is written ([#188](https://github.com/Boardtape/boardtape/issues/188)). PRD-0001 says a file without a tracklist has no chapters. This is fixed when YouTube chapters become tracklists, in a later alpha.
+- **The cover is a separate file.** The square JPEG cover is written beside the `.m4a`, not embedded in it.
+- **A cancelled step isn't shown as one.** After you cancel a step in Activity, the performance keeps showing the state it had, such as *downloading*, until you retry it.
+- **Performances can't be deleted yet,** and nothing removes the source audio that each one keeps in the work directory, beside the published file.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Added
 

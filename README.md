@@ -6,11 +6,12 @@
 
 Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
 
-> **Status: Phase 0 (bootstrap). The first pre-release, `0.1.0a1`, is not for real use.**
-> - The repository, licensing, CI and the core ported from the prototype are in place.
-> - Nothing is usable end to end yet. The API serves only a health check and a placeholder page. Nothing is downloaded, imported or published.
-> - There is no authentication yet. Keep an instance on a trusted network.
-> - The plugin SDK is 0.x and unstable. Don't build plugins against it yet: [ADR-0006](docs/adr/0006-open-interface-decisions.md) lists the interface decisions still open.
+> **Status: Phase 1, in progress. The second pre-release, `0.1.0a2`, is an alpha for trying out, not for real use.**
+> - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
+> - Not there yet: tracklists and the chapter editor, telling a media server such as Music Assistant, subscriptions, importing existing files, the Settings screens and the Home Assistant app.
+> - Alpha databases aren't kept: a later alpha may need a fresh data directory.
+> - Keep an instance on a trusted network.
+> - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
 > - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
 
 ## What it will do
@@ -130,7 +131,7 @@ docker compose exec boardtape boardtape migrate   # create the database
 
 Then open `http://127.0.0.1:8000/` on the same machine.
 
-- **Version.** `.env.example` pins `BT_VERSION=0.1.0a1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
+- **Version.** `.env.example` pins `BT_VERSION=0.1.0a2`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
 - **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. If you run the image without Compose, mount both yourself (`-v`). The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete.
 - **Port.** Compose publishes the port on `127.0.0.1` only (`BT_BIND` in `.env`), so other machines can't reach it.
 - **Health.** The image's health check reads `status` from `/api/v1/system/health`. `docker ps` shows the container `unhealthy` when that is not `ok`: the database does not answer, or the job worker or the scheduler is not running. The endpoint still answers `200` then, with `"status":"degraded"` and a word for each part, and `docker inspect` shows the status the check last read; the server log says why. Docker does not restart an unhealthy container, and a fresh instance waiting for setup counts as healthy.

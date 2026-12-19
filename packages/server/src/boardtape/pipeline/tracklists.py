@@ -1,0 +1,580 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""A performance's tracklists: storage, the active one, the operator's choice, the import job.
+
+**Storage** (SET-1). Each tracklist is a ``tracklists`` row: one per provider
+and import, with the SDK's ``SetlistCandidate`` as validated, its row count
+and whether its rows are timed. ``store_tracklists`` adds a performance's new
+tracklists. A tracklist the performance already holds, from the same
+provider and origin with the same content, is not added again: an import
+that runs twice, after a restart or a retry, or the same document sent
+twice, gives the same tracklist (PIPE-5, ING-12). When the content was
+captured (``extracted_at``) is not part of that comparison, since an
+importer may stamp each run with the time.
+
+**The active tracklist** (SET-2, PD-6). Exactly one of a performance's
+tracklists is active while it has any (``uq_tracklists_active`` allows at
+most one). Until the operator chooses one, it is chosen by origin, in
+SET-2's order: one the operator imported or edited (``import``, ``edit``),
+then the source's chapters, then timestamps in its description; among those
+of the same rank, the newest. Once the operator has chosen or edited one
+(``performances.tracklist_chosen``), that one stays active whatever is
+imported later, and a retry changes nothing (PD-6). ``settle_active``
+applies the rule; ``choose_tracklist`` records the operator's choice.
+
+**The import job** (``tracklist.import``). It runs a setlist importer on what
+was handed in (``ImportRequest``), finds the performance its tracklist is for,
+stores what it found and, when that changes the active tracklist, requests a
+republish (``boardtape.pipeline.republish``). Work package 5.6's submission
+queues it, with ``import_spec``.
+
+- *The importer.* An instance the request names, or the plugin it names, or
+  else the first setlist importer that accepts what was handed in. A plugin
+  is run through an enabled instance of it when there is one. A built-in
+  importer whose every setting has a default runs without one, since a fresh
+  install has none (``PluginInstances.without_instance``); a third-party
+  importer needs an instance. No transaction is open while it runs (rule 12
+  of the implementation plan).
+- *The performance* (ING-9, PD-5). The one the operator picked, else the
+  recording at the address they entered, else the recording the tracklist
+  names (``SetlistCandidate.recording``), looked up in the library. A
+  recording not yet in the library is added through ``add_item``, as
+  ``Pipeline.add_item`` does, which queues its ingest. When none of these
+  gives a performance, the job fails with ``tracklist.no_performance``, and
+  the operator picks one or enters its address.
+- *A recording that has not arrived yet* (PD-5). The tracklist is stored at
+  once, and its publication waits on the recording's download with the rest
+  of the chain: the plan, queued behind the download, reads the active
+  tracklist when it runs, so the republish folds into the chain. The
+  tracklist is not held back in a job of its own that waits on the download,
+  because cancelling the download would cancel such a job with it, and the
+  tracklist would be lost.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final, cast
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boardtape_sdk import (
+    EmptyImportError,
+    ImportPayload,
+    JobContext,
+    SetlistCandidate,
+    SetlistCapability,
+    SetlistImporter,
+    SourceKind,
+    SourceMetadata,
+    SourcePlugin,
+    SourceRef,
+    load_stored,
+)
+
+from ..db.models import (
+    Performance,
+    PerformanceState,
+    PluginInstance,
+    PluginKind,
+    Recording,
+    Tracklist,
+    TracklistOrigin,
+)
+from ..jobs.backend import JobRecord, JobSpec
+from .core import Services, write_session
+from .errors import TracklistImporterMissing, TracklistTargetMissing
+from .ingest import add_item
+from .republish import request_republish
+
+__all__ = [
+    "IMPORT",
+    "ORIGIN_RANK",
+    "ImportRequest",
+    "Stored",
+    "choose_tracklist",
+    "import_spec",
+    "pick_active",
+    "run_import",
+    "settle_active",
+    "store_tracklists",
+]
+
+log = logging.getLogger(__name__)
+
+#: The import job's kind.
+IMPORT: Final = "tracklist.import"
+
+#: SET-2's order: a lower rank is preferred. An origin not listed comes last.
+ORIGIN_RANK: Final[Mapping[str, int]] = {
+    TracklistOrigin.IMPORT: 0,
+    TracklistOrigin.EDIT: 0,
+    TracklistOrigin.SOURCE_CHAPTERS: 1,
+    TracklistOrigin.SOURCE_DESCRIPTION: 2,
+}
+
+
+# ---------------------------------------------------------------- the active tracklist
+
+
+def pick_active(tracklists: Iterable[Tracklist]) -> Tracklist | None:
+    """The tracklist SET-2's order makes active: the best origin, then the newest."""
+    return min(
+        tracklists,
+        key=lambda t: (ORIGIN_RANK.get(t.origin, len(ORIGIN_RANK)), -t.id),
+        default=None,
+    )
+
+
+async def _locked(db: AsyncSession, performance_id: int) -> Performance | None:
+    """The performance, its row locked for this transaction on PostgreSQL."""
+    return await db.scalar(
+        select(Performance).where(Performance.id == performance_id).with_for_update()
+    )
+
+
+async def _tracklists(db: AsyncSession, performance_id: int) -> list[Tracklist]:
+    return list(
+        await db.scalars(
+            select(Tracklist)
+            .where(Tracklist.performance_id == performance_id)
+            .order_by(Tracklist.id)
+        )
+    )
+
+
+async def _activate(db: AsyncSession, tracklists: Sequence[Tracklist], active: Tracklist) -> None:
+    for tracklist in tracklists:
+        if tracklist.is_active and tracklist is not active:
+            tracklist.is_active = False
+    await db.flush()  # one active at a time: clear the old one before setting the new
+    active.is_active = True
+    await db.flush()
+
+
+async def settle_active(
+    db: AsyncSession, performance: Performance
+) -> tuple[Tracklist | None, bool]:
+    """Make the tracklist SET-2 calls for active; the active one, and whether it changed.
+
+    An operator's choice is kept (PD-6). Runs in the caller's transaction,
+    which should hold the performance's row (``_locked``).
+    """
+    tracklists = await _tracklists(db, performance.id)
+    current = next((t for t in tracklists if t.is_active), None)
+    if performance.tracklist_chosen and current is not None:
+        return current, False
+    active = pick_active(tracklists)
+    if active is None or active is current:
+        return current, False
+    await _activate(db, tracklists, active)
+    return active, True
+
+
+async def choose_tracklist(db: AsyncSession, performance_id: int, tracklist_id: int) -> bool | None:
+    """Make ``tracklist_id`` the performance's active tracklist, as the operator's choice.
+
+    Returns whether the active tracklist changed, or ``None`` when the
+    performance has no such tracklist. From then on it stays active until the
+    operator chooses another (PD-6). The caller commits, then republishes if
+    it changed.
+    """
+    performance = await _locked(db, performance_id)
+    if performance is None:
+        return None
+    tracklists = await _tracklists(db, performance_id)
+    chosen = next((t for t in tracklists if t.id == tracklist_id), None)
+    if chosen is None:
+        return None
+    performance.tracklist_chosen = True
+    if chosen.is_active:
+        await db.flush()
+        return False
+    await _activate(db, tracklists, chosen)
+    return True
+
+
+# ---------------------------------------------------------------- storage
+
+
+def _comparable(candidate: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in candidate.items() if k != "extracted_at"}
+
+
+@dataclass(frozen=True)
+class Stored:
+    """What ``store_tracklists`` did.
+
+    ``tracklist_ids`` are the candidates' tracklists, in the order given,
+    whether added now or found. ``active_changed`` says whether the active
+    tracklist is another one now.
+    """
+
+    tracklist_ids: tuple[int, ...]
+    added: int
+    active_id: int | None
+    active_changed: bool
+
+
+async def store_tracklists(
+    db: AsyncSession,
+    *,
+    performance_id: int,
+    recording_id: int | None,
+    candidates: Sequence[SetlistCandidate],
+    origin: str,
+    created_by: int | None = None,
+) -> Stored:
+    """Add ``candidates`` to the performance's tracklists, then apply SET-2's rule.
+
+    Runs in the caller's writing transaction (``write_session``). A candidate
+    the performance already holds is found, not added (see the module
+    docstring). When one import gives several, the first is preferred: it is
+    stored last, so it is the newest.
+    """
+    performance = await _locked(db, performance_id)
+    if performance is None:
+        raise TracklistTargetMissing(
+            "The performance this tracklist is for no longer exists.",
+            hint="Import the tracklist again for another performance.",
+        )
+    existing = await _tracklists(db, performance_id)
+    ids: dict[int, int] = {}
+    added = 0
+    for index in reversed(range(len(candidates))):
+        candidate = candidates[index]
+        stored = candidate.model_dump(mode="json")
+        same = next(
+            (
+                t
+                for t in existing
+                if t.provider == candidate.provider
+                and t.origin == origin
+                and _comparable(t.candidate) == _comparable(stored)
+            ),
+            None,
+        )
+        if same is None:
+            same = Tracklist(
+                library_id=performance.library_id,
+                performance_id=performance_id,
+                recording_id=recording_id,
+                provider=candidate.provider,
+                provider_ref=candidate.provider_ref,
+                origin=origin,
+                is_active=False,
+                row_count=len(candidate.entries),
+                timed=any(t.start_ms is not None for t in candidate.times),
+                candidate=stored,
+                created_by=created_by,
+            )
+            db.add(same)
+            await db.flush()
+            existing.append(same)
+            added += 1
+        ids[index] = same.id
+    active, changed = await settle_active(db, performance)
+    return Stored(
+        tracklist_ids=tuple(ids[i] for i in range(len(candidates))),
+        added=added,
+        active_id=active.id if active else None,
+        active_changed=changed,
+    )
+
+
+# ---------------------------------------------------------------- the import job
+
+
+class ImportRequest(BaseModel):
+    """What the import job is asked to import, and for which performance: its payload."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    payload: ImportPayload = Field(description="What was handed in.")
+    importer: str | None = Field(
+        default=None, description="The setlist plugin to read it with; any that accepts it if null."
+    )
+    instance_id: int | None = Field(
+        default=None, description="The setlist instance to read it with, if one was chosen."
+    )
+    performance_id: int | None = Field(
+        default=None, description="The performance the operator picked for it (ING-9)."
+    )
+    url: str | None = Field(
+        default=None, description="The address the operator entered for its recording (ING-9)."
+    )
+
+
+def import_spec(
+    request: ImportRequest, *, library_id: int, created_by: int | None = None
+) -> JobSpec:
+    """The import job for ``request`` in a library.
+
+    Its dedupe key names the library and the request's content, so the same
+    request queued again while its job is queued or running returns that job.
+    """
+    stored = request.model_dump(mode="json")
+    digest = hashlib.sha256(
+        json.dumps(stored, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return JobSpec(
+        kind=IMPORT,
+        payload=stored,
+        library_id=library_id,
+        dedupe_key=f"{IMPORT}:library:{int(library_id)}:{digest}",
+        performance_id=request.performance_id,
+        created_by=created_by,
+    )
+
+
+def _accepts(importer: SetlistImporter, payload: ImportPayload, name: str) -> bool:
+    try:
+        return bool(importer.accepts(payload))
+    except Exception as exc:  # a plugin that fails here reads nothing
+        log.warning("setlist importer %s failed to look at an import: %s", name, type(exc).__name__)
+        return False
+
+
+def _as_importer(live: object, name: str) -> SetlistImporter | None:
+    return cast(SetlistImporter, live) if isinstance(live, SetlistImporter) else None
+
+
+async def _setlist_rows(db: AsyncSession, plugin: str | None = None) -> list[PluginInstance]:
+    statement = select(PluginInstance).where(
+        PluginInstance.kind == PluginKind.SETLIST, PluginInstance.enabled.is_(True)
+    )
+    if plugin is not None:
+        statement = statement.where(PluginInstance.plugin == plugin)
+    return list(await db.scalars(statement.order_by(PluginInstance.id)))
+
+
+async def _importer(
+    services: Services, db: AsyncSession, request: ImportRequest
+) -> tuple[SetlistImporter, str]:
+    """The importer to run, and its plugin's id. See the module docstring."""
+    instances = services.instances
+    payload = request.payload
+    if request.instance_id is not None:
+        row = await db.get(PluginInstance, request.instance_id)
+        if row is None or row.kind != PluginKind.SETLIST:
+            raise TracklistImporterMissing(
+                f"There is no setlist instance {request.instance_id}.",
+                hint="Import the tracklist again, with another setlist provider.",
+            )
+        importer = _as_importer(await instances.get(db, row), row.plugin)
+        if importer is None or not _accepts(importer, payload, row.plugin):
+            raise TracklistImporterMissing(
+                f"The setlist instance {row.name!r} cannot read this.",
+                hint="Import the tracklist again, with another setlist provider.",
+            )
+        return importer, row.plugin
+    if request.importer is not None:
+        names = [request.importer]
+    else:
+        names = [
+            plugin.name
+            for kind, plugin in instances.plugins()
+            if kind == PluginKind.SETLIST and SetlistCapability.IMPORT in plugin.cls.capabilities
+        ]
+    for name in names:
+        for row in await _setlist_rows(db, name):
+            try:
+                importer = _as_importer(await instances.get(db, row), name)
+            except Exception as exc:  # an instance that cannot run reads nothing
+                log.info("setlist instance %s cannot run: %s", row.id, type(exc).__name__)
+                continue
+            if importer is not None and _accepts(importer, payload, name):
+                return importer, name
+        if instances.runs_without_instance(PluginKind.SETLIST, name):
+            importer = _as_importer(
+                await instances.without_instance(PluginKind.SETLIST, name), name
+            )
+            if importer is not None and _accepts(importer, payload, name):
+                return importer, name
+    if request.importer is not None:
+        raise TracklistImporterMissing(
+            f"The {request.importer} setlist provider cannot read this, or is not set up.",
+            hint="Check the file, or add an instance of the provider in the plugin settings.",
+        )
+    raise TracklistImporterMissing(
+        "No setlist provider reads this.",
+        hint="Export the tracklist again with the Boardtape bookmarklet, or use another file.",
+    )
+
+
+def _no_target(detail: str) -> TracklistTargetMissing:
+    return TracklistTargetMissing(
+        detail, hint="Pick the performance it is for, or enter its recording's address."
+    )
+
+
+async def _claim(
+    services: Services, db: AsyncSession, url: str
+) -> tuple[PluginInstance, SourceRef] | None:
+    """The first enabled source instance that claims ``url``, and its ref (offline)."""
+    rows = await db.scalars(
+        select(PluginInstance)
+        .where(PluginInstance.kind == PluginKind.SOURCE, PluginInstance.enabled.is_(True))
+        .order_by(PluginInstance.id)
+    )
+    for row in rows:
+        try:
+            source = cast(SourcePlugin, await services.instances.get(db, row))
+            ref = source.claims(url)
+        except Exception as exc:  # an instance that cannot run, or fails here, claims nothing
+            log.info("source instance %s did not read an address: %s", row.id, type(exc).__name__)
+            continue
+        if ref is not None:
+            return row, ref
+    return None
+
+
+async def _source_instance(db: AsyncSession, source: str) -> int | None:
+    """An enabled instance of the source plugin ``source``, the oldest."""
+    return await db.scalar(
+        select(PluginInstance.id)
+        .where(
+            PluginInstance.kind == PluginKind.SOURCE,
+            PluginInstance.plugin == source,
+            PluginInstance.enabled.is_(True),
+        )
+        .order_by(PluginInstance.id)
+        .limit(1)
+    )
+
+
+async def _recording_for(db: AsyncSession, library_id: int, ref: SourceRef) -> Recording | None:
+    return await db.scalar(
+        select(Recording).where(
+            Recording.library_id == library_id,
+            Recording.source == ref.source,
+            Recording.source_kind == ref.kind,
+            Recording.external_id == ref.id,
+        )
+    )
+
+
+async def _target(
+    services: Services,
+    request: ImportRequest,
+    candidates: Sequence[SetlistCandidate],
+    library_id: int,
+    created_by: int | None,
+) -> int:
+    """The performance the tracklist is for, added to the library if it must be (ING-9, PD-5)."""
+    async with AsyncSession(services.engine) as db:
+        instance_id: int | None
+        if request.url is not None:
+            claimed = await _claim(services, db, request.url)
+            if claimed is None:
+                raise _no_target("No source recognises the address entered for the recording.")
+            instance_id, ref = claimed[0].id, claimed[1]
+        else:
+            ref_or_none = next((c.recording for c in candidates if c.recording is not None), None)
+            if ref_or_none is None:
+                raise _no_target("The tracklist does not say which recording it is for.")
+            ref = ref_or_none
+            instance_id = await _source_instance(db, ref.source)
+        recording = await _recording_for(db, library_id, ref)
+    if recording is not None:
+        return recording.performance_id
+    if instance_id is None or ref.kind != SourceKind.ITEM:
+        raise _no_target("The recording the tracklist names is not in the library.")
+    added = await add_item(
+        services.engine,
+        services.backend,
+        library_id=library_id,
+        source_instance_id=instance_id,
+        ref=ref,
+        created_by=created_by,
+    )
+    return added.performance_id
+
+
+async def _chosen(
+    db: AsyncSession, library_id: int, performance_id: int
+) -> tuple[int, SourceMetadata | None]:
+    """The performance the operator picked, checked, and its recording's stored metadata."""
+    performance = await db.get(Performance, performance_id)
+    if (
+        performance is None
+        or performance.library_id != library_id
+        or performance.state == PerformanceState.DELETED
+    ):
+        raise _no_target(f"Performance {performance_id} is not in this library.")
+    stored = await db.scalar(
+        select(Recording.metadata_)
+        .where(Recording.performance_id == performance_id)
+        .order_by(Recording.id)
+        .limit(1)
+    )
+    return performance_id, load_stored(SourceMetadata, stored) if stored is not None else None
+
+
+async def run_import(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
+    """The ``tracklist.import`` job. See the module docstring."""
+    request = load_stored(ImportRequest, job.payload)
+    library_id = job.library_id
+    if library_id is None:
+        raise _no_target("The import names no library.")
+    performance_id: int | None = None
+    metadata: SourceMetadata | None = None
+    async with AsyncSession(services.engine) as db:
+        if request.performance_id is not None:
+            performance_id, metadata = await _chosen(db, library_id, request.performance_id)
+        importer, provider = await _importer(services, db, request)
+    payload = request.payload
+    if payload.metadata is None and metadata is not None:
+        payload = payload.model_copy(update={"metadata": metadata})
+    ctx.progress(stage="import", message=f"Reading the tracklist with {provider}.")
+    found = await importer.import_(payload, ctx)  # no transaction is open
+    candidates = [load_stored(SetlistCandidate, c.model_dump(mode="json")) for c in found]
+    if not candidates:
+        raise EmptyImportError(
+            f"The {provider} setlist provider found no tracklist in this.",
+            hint="Check the file, then import it again.",
+        )
+    if performance_id is None:
+        performance_id = await _target(services, request, candidates, library_id, job.created_by)
+    async with write_session(services.engine) as db:
+        recording_id = await db.scalar(
+            select(Recording.id)
+            .where(Recording.performance_id == performance_id)
+            .order_by(Recording.id)
+            .limit(1)
+        )
+        stored = await store_tracklists(
+            db,
+            performance_id=performance_id,
+            recording_id=recording_id,
+            candidates=candidates,
+            origin=TracklistOrigin.IMPORT,
+            created_by=job.created_by,
+        )
+    republish: JobRecord | None = None
+    # An attempt after the first may be one whose predecessor stored the
+    # tracklists and stopped before it asked for the republish.
+    ours = stored.active_id in stored.tracklist_ids
+    if stored.active_changed or (ours and job.attempts > 1):
+        republish = await request_republish(
+            services.backend,
+            services.engine,
+            performance_id=performance_id,
+            created_by=job.created_by,
+        )
+    ctx.progress(1.0, stage="import", message="The tracklist is stored.")
+    return {
+        "performance_id": performance_id,
+        "provider": provider,
+        "tracklist_ids": list(stored.tracklist_ids),
+        "added": stored.added,
+        "active_tracklist_id": stored.active_id,
+        "republish_job_id": republish.id if republish is not None else None,
+    }

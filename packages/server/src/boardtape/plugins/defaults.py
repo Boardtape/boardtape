@@ -58,7 +58,12 @@ from ..auth import audit
 from ..auth.authorize import PLUGIN_INSTANCES_CREATE
 from ..db.engine import immediate
 from ..db.models import AuditEntry, PluginInstance, PluginKind
-from .instances import ConfigInvalid, PluginInstances, stored_config, validate_config
+from .instances import (
+    PluginInstances,
+    accepts_defaults,
+    stored_config,
+    validate_config,
+)
 from .registry import LoadedPlugin
 
 __all__ = [
@@ -97,11 +102,7 @@ class DefaultInstance:
 
 def _accepts_defaults(plugin: LoadedPlugin) -> bool:
     """Whether ``plugin`` takes empty settings and no secrets: every setting has a default."""
-    try:
-        stored_config(validate_config(plugin.cls.config_model, {}, {}))
-    except ConfigInvalid:
-        return False
-    return True
+    return accepts_defaults(plugin.cls.config_model)
 
 
 def default_instances(instances: PluginInstances) -> list[DefaultInstance]:

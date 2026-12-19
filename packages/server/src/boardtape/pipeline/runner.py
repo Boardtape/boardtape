@@ -5,14 +5,18 @@
 
 ``create_app``'s lifespan makes one ``Pipeline`` after the job backend, on
 ``app.state.pipeline``, and the worker runs its ``handlers()``: the steps of
-the chain, the ingest preview (``boardtape.pipeline.preview``) and the
-notify job (``boardtape.pipeline.notify``). A route
-that adds a recording calls ``add_item``.
+the chain, the ingest preview (``boardtape.pipeline.preview``), the
+tracklist import (``boardtape.pipeline.tracklists``), the republish that
+follows a running chain (``boardtape.pipeline.republish``) and the notify job
+(``boardtape.pipeline.notify``). A route that adds a recording calls
+``add_item``; one that changes what a performance publishes calls
+``republish`` once its change is committed.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +37,8 @@ from .plan import run_plan
 from .preview import PREVIEW, run_preview
 from .publish import run_publish
 from .render import run_render
+from .republish import REPUBLISH, request_republish, run_republish
+from .tracklists import IMPORT, run_import
 
 __all__ = ["Pipeline"]
 
@@ -73,6 +79,8 @@ class Pipeline:
         }
         handlers = {kind: pipeline_step(kind, self.services, run) for kind, run in steps.items()}
         handlers[PREVIEW] = self._preview
+        handlers[IMPORT] = self._import
+        handlers[REPUBLISH] = self._republish
         handlers[NOTIFY] = self._notify
         return handlers
 
@@ -81,6 +89,23 @@ class Pipeline:
 
     async def _preview(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_preview(self.services, job, context)
+
+    async def _import(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_import(self.services, job, context)
+
+    async def _republish(self, job: JobRecord, context: JobContext) -> Mapping[str, Any] | None:
+        return await run_republish(self.services, job, context)
+
+    async def republish(
+        self, performance_id: int, *, created_by: int | None = None
+    ) -> JobRecord | None:
+        """``boardtape.pipeline.republish.request_republish`` with this pipeline's backend."""
+        return await request_republish(
+            self.services.backend,
+            self.services.engine,
+            performance_id=performance_id,
+            created_by=created_by,
+        )
 
     async def add_item(
         self,

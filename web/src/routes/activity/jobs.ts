@@ -65,6 +65,8 @@ const KIND_LABELS: Record<string, string> = {
   "pipeline.plan": "Plan files",
   "pipeline.render": "Make files",
   "pipeline.publish": "Publish",
+  "pipeline.republish": "Republish",
+  "tracklist.import": "Import tracklist",
   "player.notify": "Notify players",
 };
 

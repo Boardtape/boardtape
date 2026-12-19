@@ -17,12 +17,12 @@ from pydantic import ValidationError
 
 from boardtape_sdk import MAX_DURATION_MS, SourceChapter, SourceMetadata, Thumbnail, clean_text
 
+from ...renditions import DEFAULT_GENRE
 from ...renditions.tags import (
     ALBUM,
     ALBUM_ARTIST,
     ARTIST,
     DATE,
-    GENRE,
     GENRE_KEY,
     TITLE,
     TRACKLIST_URL,
@@ -145,6 +145,7 @@ def baseline_normalize(
     meta: SourceMetadata | None,
     *,
     youtube_id: str | None,
+    genre: str = DEFAULT_GENRE,
     dry_run: bool = False,
 ) -> bool:
     """Baseline tags right after download (before any tracklist exists).
@@ -154,7 +155,7 @@ def baseline_normalize(
     well-formed id), then to the file name (``ID.m4a`` or ``Title [ID].m4a``).
 
     Files that already carry a TRACKLIST_URL keep their (better) artist/album
-    from the tracklist; only the genre is enforced.
+    from the tracklist; only the genre is enforced. ``genre`` is the library's (LIB-2).
     """
     if youtube_id is not None and not VIDEO_ID_RE.fullmatch(youtube_id):
         raise ValueError(f"invalid YouTube id {youtube_id!r}")
@@ -162,7 +163,7 @@ def baseline_normalize(
         youtube_id = meta.id
     youtube_id = youtube_id or youtube_id_from_name(path)
     if read_text_tag(path, TRACKLIST_URL):
-        return apply_tags(path, {GENRE_KEY: GENRE}, dry_run=dry_run)
+        return apply_tags(path, {GENRE_KEY: genre}, dry_run=dry_run)
 
     artist = normalize_artist((meta and (meta.uploader or meta.channel)) or "") or normalize_artist(
         read_text_tag(path, ARTIST) or ""
@@ -176,7 +177,7 @@ def baseline_normalize(
             ARTIST: artist,
             ALBUM_ARTIST: artist,
             ALBUM: album,
-            GENRE_KEY: GENRE,
+            GENRE_KEY: genre,
             DATE: year,
             YOUTUBE_ID: youtube_id,
         },

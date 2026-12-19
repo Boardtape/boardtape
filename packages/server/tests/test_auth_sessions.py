@@ -51,7 +51,7 @@ from boardtape.auth.sessions import (
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, ServerSettings
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import Session, User
 
 T0 = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
@@ -427,10 +427,12 @@ def in_db(app: FastAPI, work):
     async def run():
         engine = create_engine(app.state.test_url)
         try:
-            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-                result = await work(db)
-                await db.commit()
-                return result
+            async with engine.connect() as conn:
+                await immediate(conn)  # SQLite: read, then write, beside the app's writers
+                async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+                    result = await work(db)
+                    await db.commit()
+                    return result
         finally:
             await engine.dispose()
 

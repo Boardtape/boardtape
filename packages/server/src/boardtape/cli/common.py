@@ -204,19 +204,30 @@ def run_in_session[T](settings: Settings, work: Callable[[AsyncSession], Awaitab
 
     ``work`` commits. Raises the driver's errors: the caller turns them into
     ``database_failure``.
+
+    On SQLite every transaction of the session begins ``IMMEDIATE`` (ADR-0002):
+    a running server's job worker, scheduler and retention take the write lock
+    now and then, and a deferred transaction that has read cannot then write
+    while they hold it, or once they have written: it fails at once with
+    ``database is locked``, without waiting for the busy timeout. Taking the
+    lock first makes ``reset-password``, which reads the user and then writes,
+    wait for it instead. ``work`` must do anything slow, such as hashing a
+    password, before its first statement, while the lock is not yet held.
     """
     import asyncio
 
     from sqlalchemy import pool
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from ..db.engine import create_engine
+    from ..db.engine import create_engine, immediate
 
     async def run() -> T:
         engine = create_engine(settings.database_url, poolclass=pool.NullPool)
         try:
-            async with AsyncSession(engine, expire_on_commit=False) as db:
-                return await work(db)
+            async with engine.connect() as conn:
+                await immediate(conn)
+                async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+                    return await work(db)
         finally:
             await engine.dispose()
 

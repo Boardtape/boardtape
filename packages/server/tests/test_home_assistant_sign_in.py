@@ -24,7 +24,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.types import Message, Scope
 
 from boardtape.api import ui
@@ -48,7 +48,7 @@ from boardtape.auth.sessions import SESSION_COOKIE, create_session, session_acto
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import AuditEntry, Role, Session, User
 from boardtape.plugins.defaults import CREATE_DEFAULT
 
@@ -139,10 +139,12 @@ def in_db(app: FastAPI, work):
     async def run():
         engine = create_engine(app.state.test_url)
         try:
-            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-                result = await work(db)
-                await db.commit()
-                return result
+            async with engine.connect() as conn:
+                await immediate(conn)  # SQLite: read, then write, beside the app's writers
+                async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+                    result = await work(db)
+                    await db.commit()
+                    return result
         finally:
             await engine.dispose()
 

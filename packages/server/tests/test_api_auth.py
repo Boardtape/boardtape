@@ -36,7 +36,7 @@ from boardtape.auth.throttle import FAILURE_LIMIT
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import ApiKey, AuditEntry, Role, Session, User
 from boardtape.plugins.defaults import CREATE_DEFAULT
 
@@ -59,15 +59,23 @@ def no_bundled_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def in_db[T](app: FastAPI, work: Callable[[AsyncSession], Any]) -> Any:
-    """Run ``work`` on a session of its own, committed, as another process would."""
+    """Run ``work`` on a session of its own, committed, as another process would.
+
+    The app's job worker, scheduler and retention write while it runs. On
+    SQLite a deferred transaction that has read cannot then write beside them:
+    it fails at once with ``database is locked``. So the transaction begins
+    ``IMMEDIATE``, as ``boardtape.cli.common.run_in_session``'s does.
+    """
 
     async def run() -> Any:
         engine = create_engine(app.state.settings.database_url)
         try:
-            async with AsyncSession(engine, expire_on_commit=False) as db:
-                result = await work(db)
-                await db.commit()
-                return result
+            async with engine.connect() as conn:
+                await immediate(conn)  # SQLite: take the write lock before the first read
+                async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+                    result = await work(db)
+                    await db.commit()
+                    return result
         finally:
             await engine.dispose()
 

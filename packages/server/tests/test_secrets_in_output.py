@@ -64,7 +64,7 @@ from boardtape.auth.setup import SetupState, create_administrator
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.jobs import (
     DatabaseJobBackend,
     JobLogEntry,
@@ -524,10 +524,12 @@ def in_db(settings: Settings, work: Callable[[AsyncSession], Awaitable[Any]]) ->
     async def go() -> Any:
         engine = create_engine(settings.database_url)
         try:
-            async with AsyncSession(engine) as db:
-                result = await work(db)
-                await db.commit()
-                return result
+            async with engine.connect() as conn:
+                await immediate(conn)  # SQLite: read, then write, beside the app's writers
+                async with AsyncSession(bind=conn) as db:
+                    result = await work(db)
+                    await db.commit()
+                    return result
         finally:
             await engine.dispose()
 

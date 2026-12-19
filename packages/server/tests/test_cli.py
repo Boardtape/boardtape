@@ -1394,6 +1394,54 @@ def test_reset_password_ends_only_that_users_sessions(admin: Path):
     assert _sessions(admin) == 1
 
 
+def test_reset_password_waits_for_a_running_servers_write(
+    admin: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """ADR-0002: another connection writes between the command's read and its write.
+
+    A running server's job worker, scheduler and retention write now and then.
+    A deferred transaction that has read cannot write once another connection
+    has: it fails at once with ``database is locked``. The command's
+    transaction takes the write lock before it reads, so the other write waits
+    for it instead, and both land.
+    """
+    import sqlite3
+    import threading
+
+    from boardtape.auth import sessions
+
+    written = threading.Event()
+
+    def other_writer() -> None:  # as the server would; sqlite3 waits up to 5 s for the lock
+        with closing(sqlite3.connect(admin, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO users (username, role, created_at, updated_at) "
+                "VALUES ('grace', 'admin', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+            )
+            conn.execute("COMMIT")
+        written.set()
+
+    writer = threading.Thread(target=other_writer)
+    original = sessions.end_sessions
+
+    async def end_sessions(db, user_id):  # the command has read the user; its write is next
+        writer.start()
+        # With a deferred transaction the other write lands at once; with the
+        # lock held it waits for the command to commit, so this times out.
+        written.wait(0.5)
+        return await original(db, user_id)
+
+    monkeypatch.setattr(sessions, "end_sessions", end_sessions)
+    result = _invoke("reset-password", "ada", "--password-stdin", input=f"{NEW_ADMIN_PASSWORD}\n")
+    writer.join(10)
+    assert result.exit_code == 0, result.output
+    assert written.is_set()
+    users = {username: password_hash for username, _, password_hash in _users(admin)}
+    assert set(users) == {"ada", "grace"}
+    assert _verifies(NEW_ADMIN_PASSWORD, users["ada"])
+
+
 def _audit(db: Path) -> list[tuple[str, str, int | None, str | None, str]]:
     """``(action, actor_kind, actor_user_id, target_id, details)`` of every audit entry."""
     import sqlite3

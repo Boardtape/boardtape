@@ -6,6 +6,15 @@
 
 MP4 atoms for now; ID3 and Vorbis writers follow in Phase 1.
 
+**The tags a publication carries** are the core's, whatever the source
+(ADR-0010, PUB-4, PUB-5): :class:`PublicationTags` holds the performance's
+performer, title and date, the library's genre, and the source item it came
+from, as a neutral ``SOURCE`` (the source plugin's id, such as ``youtube``)
+and ``SOURCE_ID`` (the item's id at that source). A source supplies only its
+``SourceMetadata``; the pipeline turns that into a performance, and the
+performance into tags. A value that is absent leaves the file's own tag as it
+is.
+
 mutagen saves *in place*, shifting the audio data when the tags grow; killed half
 way, that leaves a file that probes at full length but no longer decodes. So the
 tags are saved into a hidden copy next to the file, which is then fsynced and
@@ -20,11 +29,13 @@ directly (ADR-0001).
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import logging
 import os
 import re
 import shutil
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm, MP4Tags
@@ -45,7 +56,10 @@ GENRE_KEY = "\xa9gen"
 TITLE = "\xa9nam"
 DATE = "\xa9day"
 FREEFORM = "----:com.apple.iTunes:"
-YOUTUBE_ID = FREEFORM + "YOUTUBE_ID"
+#: The source plugin's id, such as ``youtube`` (ADR-0010).
+SOURCE = FREEFORM + "SOURCE"
+#: The item's id at that source, such as a video id (ADR-0010).
+SOURCE_ID = FREEFORM + "SOURCE_ID"
 TRACKLIST_URL = FREEFORM + "TRACKLIST_URL"
 
 _TOPIC_RE = re.compile(r"\s+-\s+Topic$", re.IGNORECASE)
@@ -134,31 +148,41 @@ def _save_copy(audio: MP4, path: Path) -> None:
                 tmp.unlink()
 
 
-def set_tags_from_setlist(
-    path: Path,
-    *,
-    performer: str,
-    title: str,
-    youtube_id: str,
-    source_url: str,
-    genre: str = DEFAULT_GENRE,
-    dry_run: bool = False,
-) -> bool:
-    """Normalised tags once a setlist is known (the performer beats the channel name).
+@dataclass(frozen=True, slots=True)
+class PublicationTags:
+    """What a published file's tags say (PUB-4, PUB-5). ``None`` keeps the file's own tag.
 
-    ``genre`` is the library's (LIB-2).
+    ``performer``, ``title`` and ``date`` are the performance's: the source's
+    until the operator edits them. ``genre`` is the library's (LIB-2).
+    ``tracklist_url`` is where the active tracklist came from, when it came
+    from a page.
     """
-    artist = normalize_artist(performer) or normalize_artist(read_text_tag(path, ARTIST) or "")
-    album = clean_text(title) or read_text_tag(path, ALBUM) or read_text_tag(path, TITLE)
-    return apply_tags(
-        path,
-        {
+
+    source: str
+    source_id: str
+    performer: str | None = None
+    title: str | None = None
+    date: dt.date | None = None
+    genre: str = DEFAULT_GENRE
+    tracklist_url: str | None = None
+
+    def atoms(self) -> dict[str, str | None]:
+        """The MP4 atoms to set, each with its value; an empty value is not set."""
+        artist = normalize_artist(self.performer or "")
+        title = clean_text(self.title or "")
+        return {
             ARTIST: artist,
             ALBUM_ARTIST: artist,
-            ALBUM: album,
-            GENRE_KEY: genre,
-            YOUTUBE_ID: youtube_id,
-            TRACKLIST_URL: source_url,
-        },
-        dry_run=dry_run,
-    )
+            ALBUM: title,
+            TITLE: title,
+            GENRE_KEY: clean_text(self.genre) or DEFAULT_GENRE,
+            DATE: self.date.isoformat() if self.date is not None else None,
+            SOURCE: clean_text(self.source),
+            SOURCE_ID: clean_text(self.source_id),
+            TRACKLIST_URL: clean_text(self.tracklist_url or ""),
+        }
+
+
+def write_publication_tags(path: Path, tags: PublicationTags, *, dry_run: bool = False) -> bool:
+    """Give the working copy at ``path`` the tags of ``tags``. Returns True if any changed."""
+    return apply_tags(path, tags.atoms(), dry_run=dry_run)

@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The download and probe jobs, and the recording's working copy (REC-6, PUB-11).
+
+**Download.** A recording whose working copy is in place, with the hash
+recorded when it was stored, is not downloaded again (PIPE-3): the job ends at
+once. Otherwise the job empties its work directory first, so a retry never
+builds on what an earlier attempt left there (PUB-11, ADR-0016), and asks the
+source plugin to download into it, within the instance's rate limit
+(``boardtape.pipeline.limits``). The file the plugin returns must be a regular
+file inside the job's directory (SEC-8). Its hash is taken, it is renamed to
+``work_dir/media/recording-<id>/audio.<ext>``, and only then are its path and
+hash recorded. A crash before that leaves no recorded working copy, so the
+next attempt downloads again; one after it finds the copy in place.
+
+The source's thumbnail, when the download fetched one, is kept beside it as
+``thumbnail``, for the cover (PUB-3). The metadata the download learned
+replaces what was fetched before (ADR-0012).
+
+**Probe** reads the working copy's duration with ``tools.ffprobe``, for the
+chapter plan, and records it on the recording.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from boardtape_sdk import JobContext
+
+from ..db.models import Recording
+from ..jobs.backend import JobRecord
+from ..media.probe import ProbeError, printable, probe
+from .core import Services, load, source_for, source_item, write_session
+from .errors import UnreadableAudio, WorkingCopyMissing
+from .files import (
+    empty_dir,
+    file_in_job,
+    file_in_work_dir,
+    move_into,
+    recording_dir,
+    relative,
+    sha256_file,
+)
+from .ingest import apply_metadata
+
+__all__ = ["THUMBNAIL_NAME", "run_download", "run_probe", "thumbnail_of", "working_copy"]
+
+#: The source's thumbnail in the recording's folder, whatever its format.
+THUMBNAIL_NAME = "thumbnail"
+_SUFFIX = re.compile(r"\.[a-z0-9]{1,8}")
+
+
+def _audio_name(path: Path) -> str:
+    suffix = path.suffix.lower()
+    return "audio" + (suffix if _SUFFIX.fullmatch(suffix) else ".bin")
+
+
+def _missing() -> WorkingCopyMissing:
+    return WorkingCopyMissing(
+        "The recording's downloaded audio is gone, or is no longer the file that was downloaded.",
+        hint="Retry the performance's download job to download it again.",
+    )
+
+
+def _in_place(work_dir: Path, recording: Recording, *, verify: bool) -> Path | None:
+    """The working copy, if it is recorded and in place (with its recorded hash, if ``verify``)."""
+    if recording.working_copy is None or recording.working_copy_hash is None:
+        return None
+    path = file_in_work_dir(work_dir, recording.working_copy)
+    try:
+        if not path.is_file() or path.is_symlink():
+            return None
+        if verify and sha256_file(path) != recording.working_copy_hash:
+            return None
+    except OSError:
+        return None
+    return path
+
+
+async def working_copy(work_dir: Path, recording: Recording, *, verify: bool = False) -> Path:
+    """The recording's working copy; ``WorkingCopyMissing`` if it is gone (REC-6)."""
+    path = await asyncio.to_thread(_in_place, work_dir, recording, verify=verify)
+    if path is None:
+        raise _missing()
+    return path
+
+
+def thumbnail_of(work_dir: Path, recording_id: int) -> Path | None:
+    """The source's thumbnail of the recording, if the download kept one."""
+    path = work_dir / "media" / f"recording-{int(recording_id)}" / THUMBNAIL_NAME
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def _store(
+    work_dir: Path, recording_id: int, audio: Path, thumbnail: Path | None
+) -> tuple[str, str]:
+    """Rename the download into the recording's folder; its relative path and its hash."""
+    digest = sha256_file(audio)
+    folder = recording_dir(work_dir, recording_id)
+    final = folder / _audio_name(audio)
+    for stale in folder.glob("audio.*"):
+        if stale.name != final.name:
+            stale.unlink(missing_ok=True)
+    move_into(audio, final)
+    kept = folder / THUMBNAIL_NAME
+    if thumbnail is not None:
+        move_into(thumbnail, kept)
+    else:
+        kept.unlink(missing_ok=True)
+    return relative(work_dir, final), digest
+
+
+async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
+    """The download job. See the module docstring."""
+    async with AsyncSession(services.engine, expire_on_commit=False) as db:
+        recording = (await load(db, job.performance_id)).recording
+        if await asyncio.to_thread(_in_place, services.work_dir, recording, verify=True):
+            ctx.progress(1.0, stage="download", message="The recording is already downloaded.")
+            return {"downloaded": False, "content_hash": recording.working_copy_hash}
+        instance_id, source = await source_for(services, db, recording)
+    # PUB-11: never build on what an earlier attempt left behind.
+    await asyncio.to_thread(empty_dir, ctx.workdir)
+    ctx.progress(0.0, stage="download", message="Downloading the recording.")
+    async with services.limiter.download(instance_id, source.rate_limit, ctx):
+        media = await source.download(source_item(recording), ctx)
+    audio = file_in_job(ctx.workdir, media.path, "download")
+    thumbnail = (
+        file_in_job(ctx.workdir, media.thumbnail_path, "thumbnail")
+        if media.thumbnail_path is not None
+        else None
+    )
+    ctx.progress(stage="download", message="Keeping the downloaded audio.")
+    stored, digest = await asyncio.to_thread(
+        _store, services.work_dir, recording.id, audio, thumbnail
+    )
+    async with write_session(services.engine) as db:
+        loaded = await load(db, job.performance_id)
+        loaded.recording.working_copy = stored
+        loaded.recording.working_copy_hash = digest
+        if media.metadata is not None:
+            apply_metadata(loaded.performance, loaded.recording, media.metadata)
+    ctx.progress(1.0, stage="download", message="Downloaded.")
+    return {"downloaded": True, "content_hash": digest}
+
+
+async def run_probe(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
+    """The probe job: the working copy's duration, from ``tools.ffprobe``."""
+    async with AsyncSession(services.engine, expire_on_commit=False) as db:
+        recording = (await load(db, job.performance_id)).recording
+    path = await working_copy(services.work_dir, recording)
+    ctx.progress(stage="probe", message="Reading the audio's length.")
+    try:
+        result = await asyncio.to_thread(probe, path, ffprobe=services.tools.ffprobe)
+    except ProbeError as exc:
+        raise UnreadableAudio(
+            f"The downloaded file could not be read as audio: {printable(str(exc))}",
+            hint="Retry the download job. If it fails again, the source may not offer audio.",
+        ) from exc
+    duration_ms = round(result.duration * 1000)
+    async with write_session(services.engine) as db:
+        loaded = await load(db, job.performance_id)
+        loaded.recording.duration_ms = duration_ms
+    ctx.progress(1.0, stage="probe", message="Read the audio's length.")
+    return {"duration_ms": duration_ms}

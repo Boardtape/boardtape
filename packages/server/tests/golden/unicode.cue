@@ -1,7 +1,8 @@
 REM GENRE "DJ Set"
 REM COMMENT "boardtape"
-REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticd4.html"
-REM YOUTUBE_ID SyntheticD4
+REM SOURCE "youtube"
+REM SOURCE_ID "SyntheticD4"
+REM TRACKLIST_URL "https://www.1001tracklists.com/tracklist/synthetic/syntheticd4.html"
 PERFORMER "DJ Zoë Ångström"
 TITLE "Live at 'Plaza Ñandú' — Ørsted Hall 東京"
 FILE "Synthetic_Set [SyntheticD4].m4a" WAVE

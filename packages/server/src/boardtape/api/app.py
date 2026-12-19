@@ -33,6 +33,7 @@ from ..jobs import (
 )
 from ..jobs.events import EventBus
 from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
+from ..pipeline.runner import Pipeline
 from ..plugins import load_plugins
 from ..plugins.instances import PluginInstances
 from ..secrets import load_or_create_key
@@ -105,6 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _discover_plugins(app, settings)
             await _open_plugin_instances(app, settings, stack)
             backend = _create_job_backend(app, engine)
+            _create_pipeline(app, settings, engine, backend)
             await _start_worker(app, settings, engine, backend, stack)
             await _start_scheduler(app, engine, backend, stack)
             await _start_job_retention(app, engine, stack)
@@ -133,8 +135,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     add_error_handlers(app)
     #: Every plugin found at startup, loaded or quarantined: filled in by lifespan.
     app.state.plugins = []
-    #: The job kinds the worker runs, and what runs each. None yet: the plugins'
-    #: handlers come with work package 4.5. A test adds its own before startup.
+    #: Job kinds the worker runs besides the pipeline's, and what runs each: the
+    #: fake job's, when it is on. A test adds its own before startup.
     app.state.job_handlers = {}
     _add_fake_jobs(app, settings)
     server = settings.server
@@ -266,6 +268,25 @@ def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend
     return backend
 
 
+def _create_pipeline(
+    app: FastAPI, settings: Settings, engine: AsyncEngine, backend: DatabaseJobBackend
+) -> Pipeline:
+    """The pipeline, on ``app.state.pipeline``: its jobs run in the worker (work package 4.5).
+
+    Its tools are the ``tools.ffmpeg`` and ``tools.ffprobe`` settings, and its
+    files live in ``work_dir`` beside the jobs' own directories.
+    """
+    pipeline = Pipeline(
+        engine,
+        backend,
+        app.state.plugin_instances,
+        work_dir=settings.work_dir,
+        tools=settings.tools,
+    )
+    app.state.pipeline = pipeline
+    return pipeline
+
+
 async def _start_worker(
     app: FastAPI,
     settings: Settings,
@@ -273,14 +294,15 @@ async def _start_worker(
     backend: DatabaseJobBackend,
     stack: AsyncExitStack,
 ) -> Worker:
-    """The worker, on ``app.state.worker``, running the kinds in ``app.state.job_handlers``.
+    """The worker, on ``app.state.worker``, running the pipeline's job kinds and
+    those in ``app.state.job_handlers``.
 
     Stopped after the scheduler: running jobs get ``WORKER_GRACE`` to finish,
     then are cancelled and released.
     """
     worker = Worker(
         backend,
-        app.state.job_handlers,
+        {**app.state.pipeline.handlers(), **app.state.job_handlers},
         work_dir=settings.work_dir,
         write_log=job_log_writer(engine),
     )

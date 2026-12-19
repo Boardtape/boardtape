@@ -145,10 +145,13 @@ def failure_detail(proc: subprocess.CompletedProcess[str]) -> str:
     return f"({describe_exit(proc.returncode)})" + (f": {detail}" if detail else "")
 
 
-def probe(path: Path, *, timeout: float = 60) -> ProbeResult:
-    """ffprobe ``path`` (blocking: call from a worker thread, not the event loop)."""
+def probe(path: Path, *, timeout: float = 60, ffprobe: str | None = None) -> ProbeResult:
+    """ffprobe ``path`` (blocking: call from a worker thread, not the event loop).
+
+    ``ffprobe`` is the program to run; the ``tools.ffprobe`` setting when None.
+    """
     cmd = [
-        ffprobe_bin(),
+        ffprobe or ffprobe_bin(),
         "-v",
         "error",
         "-show_entries",

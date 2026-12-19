@@ -1,7 +1,8 @@
 REM GENRE "DJ Set"
 REM COMMENT "boardtape"
-REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticc3.html"
-REM YOUTUBE_ID SyntheticC3
+REM SOURCE "youtube"
+REM SOURCE_ID "SyntheticC3"
+REM TRACKLIST_URL "https://www.1001tracklists.com/tracklist/synthetic/syntheticc3.html"
 PERFORMER "DJ Gaps"
 TITLE "Synthetic Gappy Set"
 FILE "Synthetic_Set [SyntheticC3].m4a" WAVE

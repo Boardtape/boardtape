@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,6 +19,11 @@ from boardtape.auth import setup as setup_module
 from boardtape.config import settings as settings_module
 from boardtape.media import probe as probe_module
 from boardtape.media.probe import ProbeResult
+
+#: Plain helper modules here, such as ``pipeline_harness``, are imported by name:
+#: with ``--import-mode=importlib`` pytest puts no test folder on ``sys.path``.
+if str(Path(__file__).parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).parent))
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 

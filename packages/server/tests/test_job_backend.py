@@ -297,6 +297,28 @@ async def test_lease_order_priority_then_run_after_then_id(
     assert taken is not None and taken.job.id == later
 
 
+async def test_a_lease_with_nothing_to_do_never_waits_for_the_lock(
+    engine: AsyncEngine, clock: FakeClock, backend: DatabaseJobBackend
+):
+    """An idle worker's poll takes no lock, so it never makes a request's write fail.
+
+    On SQLite, a request that has read in a deferred transaction and then
+    writes fails at once with ``database is locked`` while another connection
+    holds the write lock. Here the job that is running, the job that waits for
+    it and a job of another kind give a lease nothing to do: it must answer at
+    once, even while another connection holds the lock. Once the running job's
+    lease runs out, there is work again, and the lease takes it.
+    """
+    running = await leased(backend)
+    await backend.enqueue(JobSpec(kind="after", depends_on=running.job_id))
+    await backend.enqueue(JobSpec(kind="other"))
+    async with holding_the_lock(engine, running.job_id):
+        assert await asyncio.wait_for(backend.lease("B", kinds=["synthetic", "after"]), 1) is None
+    clock.advance(LEASE.total_seconds() + 1)
+    taken = await backend.lease("B", kinds=["synthetic", "after"])
+    assert taken is not None and taken.job.id == running.job_id
+
+
 async def test_lease_only_the_kinds_asked_for(backend: DatabaseJobBackend):
     await backend.enqueue(JobSpec(kind="download"))
     assert await backend.lease("A", kinds=[]) is None

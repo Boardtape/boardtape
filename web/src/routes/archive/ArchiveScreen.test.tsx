@@ -71,7 +71,7 @@ test("the list shows each performance's title, performer, date, duration, state 
         performed_on: null,
         duration_ms: null,
         state: "needs_attention",
-        attention: { job_id: 77, kind: "pipeline.download" },
+        attention: { job_id: 77, kind: "pipeline.download", status: "failed" },
       }),
     ],
   });
@@ -89,6 +89,32 @@ test("the list shows each performance's title, performer, date, duration, state 
   expect(job.getAttribute("href")).toBe(url("/activity/77"));
   // The title opens the performance's own page.
   expect(byText<HTMLAnchorElement>(".archive-list a", "Synthetic Set 1").getAttribute("href")).toBe(url("/archive/1"));
+  expect(await violations()).toEqual([]);
+});
+
+test("a performance held by a cancel names the step as cancelled, in the list and on its page (PIPE-1)", async () => {
+  await open("/archive", {
+    performances: [
+      performance(3, {
+        state: "needs_attention",
+        attention: { job_id: 91, kind: "pipeline.download", status: "cancelled" },
+      }),
+    ],
+  });
+  expect(rows()[0][4]).toBe("Needs attentionDownload was cancelled: job 91");
+  expect(byText<HTMLAnchorElement>(".archive-list a", "job 91").getAttribute("href")).toBe(url("/activity/91"));
+
+  await open("/archive/3", {
+    details: [
+      detail(3, {
+        state: "needs_attention",
+        attention: { job_id: 91, kind: "pipeline.download", status: "cancelled" },
+      }),
+    ],
+  });
+  const note = document.querySelector(".archive-performance .archive-state-note")!;
+  expect(note.textContent).toBe("Download was cancelled. See job 91 to retry it.");
+  expect(byText<HTMLAnchorElement>("a", "job 91").getAttribute("href")).toBe(url("/activity/91"));
   expect(await violations()).toEqual([]);
 });
 
@@ -253,7 +279,7 @@ test("the five problems of ARC-5 are each named, with what they concern and thei
     details: [
       detail(5, {
         state: "needs_attention",
-        attention: { job_id: 88, kind: "pipeline.render" },
+        attention: { job_id: 88, kind: "pipeline.render", status: "failed" },
         problems: [
           { code: "files_missing", items: ["Synthetic Artist A/a.cue"], message: null },
           { code: "files_changed", items: ["Synthetic Artist A/cover.jpg"], message: null },
@@ -283,7 +309,9 @@ test("the five problems of ARC-5 are each named, with what they concern and thei
   expect(problems[4].textContent).toContain("Synthetic Player");
   // PIPE-1: the failed step and its job.
   expect(byText<HTMLAnchorElement>("a", "job 88").getAttribute("href")).toBe(url("/activity/88"));
-  expect(document.querySelector(".archive-performance")!.textContent).toContain("Make files failed.");
+  expect(document.querySelector(".archive-performance .archive-state-note")!.textContent).toBe(
+    "Make files failed. See job 88 for why, and to retry it.",
+  );
   expect(await violations()).toEqual([]);
 });
 

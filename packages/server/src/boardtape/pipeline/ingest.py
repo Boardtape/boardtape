@@ -18,6 +18,10 @@ the metadata only when ``add_item`` was not given it, so a route that already
 fetched it to show it (ING-3) does not fetch it twice (ADR-0012). An item the
 metadata says is live or upcoming stops there, and nothing is downloaded
 (ING-5): a playlist's item can be one that was not when it was listed.
+Otherwise the tracklists in the metadata, the recording's chapters and the
+timestamps in its description, are stored before the chain is queued
+(``boardtape.pipeline.tracklists.import_source_tracklists``, SET-3), so the
+operator sees them while the recording downloads.
 """
 
 from __future__ import annotations
@@ -245,6 +249,13 @@ async def run_ingest(services: Services, job: JobRecord, ctx: JobContext) -> dic
         title = loaded.performance.title
     if metadata is not None and metadata.live_status in REFUSED_LIVE_STATUSES:
         raise live_refusal(metadata.live_status)
+    # Imported here: the tracklist import job adds recordings through this module.
+    from .tracklists import import_source_tracklists
+
+    # Before the chain is queued: its plan reads them (SET-3).
+    await import_source_tracklists(
+        services, performance_id=performance_id, ctx=ctx, created_by=job.created_by
+    )
     jobs = await enqueue_chain(
         services.backend,
         performance_id=performance_id,

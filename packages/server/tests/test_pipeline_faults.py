@@ -22,8 +22,9 @@ would then run its step a second time.
 A kill during a job's last attempt (bug #167) leaves no attempt to re-run:
 the restart fails the job with ``job.lease_expired`` once its lease has run
 out, and the performance must then need attention, naming that step. A kill
-while the job is being cancelled ends it cancelled, as an operator's cancel
-would.
+while the job is being cancelled ends it cancelled, and the performance needs
+attention, naming it as cancelled, as an operator's cancel leaves it (work
+package 6.9).
 
 A temporary file that a kill in the middle of a write leaves is hidden
 (``.<name>.<random>.<owner>.boardtape-tmp``), so nobody sees it, and the
@@ -73,9 +74,9 @@ from pipeline_harness import (
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from boardtape.api.v1.performances import FailedStep
+from boardtape.api.v1.performances import AttentionStep
 from boardtape.api.v1.performances import (
-    _failed_steps as failed_steps,  # pyright: ignore[reportPrivateUsage]
+    _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
 )
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
@@ -332,8 +333,10 @@ async def test_a_server_killed_in_a_step_s_last_attempt_leaves_it_needing_attent
     assert after and {job.status for job in after} == {JobStatus.QUEUED}
     # What the Archive and the performance page show: the step, linked to its job (PIPE-1).
     async with AsyncSession(engine) as db:
-        attention = await failed_steps(db, [performance_id])
-    assert attention == {performance_id: FailedStep(job_id=killed.id, kind=kind)}
+        attention = await attention_of(db, [performance_id])
+    assert attention == {
+        performance_id: AttentionStep(job_id=killed.id, kind=kind, status="failed")
+    }
 
 
 async def test_a_server_killed_while_its_step_is_cancelling_ends_it_cancelled(
@@ -347,16 +350,20 @@ async def test_a_server_killed_while_its_step_is_cancelling_ends_it_cancelled(
     cancelling = await world.backend.cancel(download.id)
     assert cancelling is not None and cancelling.status == JobStatus.CANCELLING
 
-    # As an operator's cancel leaves it (test_pipeline.py): the step's state, nothing failed.
+    # As an operator's cancel leaves it (test_pipeline.py): needs attention, naming the
+    # cancelled step (PIPE-1, work package 6.9), in the transaction that cancelled it.
     performance = await restart_until(
-        engine, world, database_url, tmp_path, performance_id, PerformanceState.DOWNLOADING
+        engine, world, database_url, tmp_path, performance_id, PerformanceState.NEEDS_ATTENTION
     )
-    assert performance.state == PerformanceState.DOWNLOADING
+    assert performance.state == PerformanceState.NEEDS_ATTENTION
     jobs = {job.kind: job for job in await jobs_of(engine, performance_id)}
     assert jobs[DOWNLOAD].status == JobStatus.CANCELLED and jobs[DOWNLOAD].attempts == 1
     assert {jobs[kind].status for kind in CHAIN[2:]} == {JobStatus.CANCELLED}
     async with AsyncSession(engine) as db:
-        assert await failed_steps(db, [performance_id]) == {}
+        attention = await attention_of(db, [performance_id])
+    assert attention == {
+        performance_id: AttentionStep(job_id=download.id, kind=DOWNLOAD, status="cancelled")
+    }
 
 
 # ---------------------------------------------------------------- the notify step (6.1)
@@ -386,7 +393,7 @@ async def assert_still_published(engine: AsyncEngine, performance_id: int, at: o
     async with AsyncSession(engine) as db:
         performance = await db.get(Performance, performance_id)
         assert performance is not None and performance.state == PerformanceState.PUBLISHED
-        assert await failed_steps(db, [performance_id]) == {}
+        assert await attention_of(db, [performance_id]) == {}
     assert await published_at(engine, performance_id) == at
     jobs = await jobs_of(engine, performance_id)
     assert [job.kind for job in jobs] == list(CHAIN)

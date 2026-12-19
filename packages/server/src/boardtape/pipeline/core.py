@@ -34,16 +34,36 @@ reads the plan job's, publish the render job's (``upstream_result``).
 **The performance's state** (PIPE-1) follows its jobs: *queued* until the
 download starts, *downloading* during it, *processing* from probe to publish,
 *published* once publish has written every file. A step that fails for good
-(an error not worth retrying, or its last attempt) makes it *needs attention*;
-the failed step is the performance's latest failed job (``jobs.performance_id``).
-A deleted performance's jobs do nothing and succeed.
+(an error not worth retrying, or its last attempt) makes it *needs attention*,
+and so does a step that is cancelled (PRD-0001 PIPE-1, revision 12). The API
+names the step from the performance's jobs (``jobs.performance_id``): its
+latest failed or cancelled step, leaving out the steps a cancel took with it.
+A deleted performance's jobs do nothing and succeed, and its
+state stays *deleted*.
 
 A step whose worker dies during its last attempt has no handler left to say
 so: the job backend fails the job with ``job.lease_expired`` once its lease
 has run out, and calls ``after_lease_expired``, which makes the performance
-*needs attention* in the same transaction (bug #167). A cancelled step, by an
-operator's cancel or by a cancelling job whose lease ran out, leaves the
-performance's state as it was.
+*needs attention* in the same transaction (bug #167).
+
+**A cancel** (PIPE-1, work package 6.9) makes the performance *needs
+attention* wherever it ends a step, and holds until the operator retries:
+
+- a queued step, cancelled with the steps queued behind it: the cancel route
+  calls ``after_cancel`` once the job backend has cancelled it;
+- a running step: the job is *cancelling* until its worker stops the handler,
+  which marks the performance as it stops (``pipeline_step``), before the
+  worker records the job as cancelled;
+- a cancelling step whose worker went away: the job backend cancels it once
+  its lease has run out, and ``after_lease_expired`` marks the performance in
+  that transaction. ``on_lease_expired`` stays the pipeline's only hook in the
+  job backend (the product owner, on #169).
+
+A clean shutdown's release (REL-3) is not a cancel: the job is queued again
+and the performance keeps its state. While a later step's cancel holds, an
+earlier step that is still running keeps the performance *needs attention*
+when it starts and when it succeeds (``held_by``): the steps after it do not
+run, even when it succeeds.
 
 **Retry** (ACT-6). A cancel also cancels the steps queued behind the step,
 and the job backend's retry queues only the job it is given. So the retry
@@ -51,6 +71,13 @@ route calls ``after_retry``, which queues again the steps after a retried
 step (bug #178): the performance then carries on to *published*, whether the
 step had failed (its followers still queued, and found again by their dedupe
 keys) or been cancelled (its followers cancelled with it, and queued anew).
+The route's two writes are two transactions, so a step that succeeds and was
+itself retried (``jobs.retried_at``, which the job backend's retry sets) also
+queues the steps after it, as ``after_retry`` would: a crash between the
+retry and ``after_retry`` cannot leave the performance stopped behind it
+(the window accepted on #182). A step that was not retried queues nothing,
+so an operator's cancel of a later waiting step holds; so does one made after
+the retry, which ``held_by`` tells by its time.
 A cancelled step that waits on a step that was cancelled or failed would wait
 for good once queued, as a job runs only once the job it waits on has
 succeeded. So the route first asks ``retry_target`` which job to retry: the
@@ -66,6 +93,7 @@ new name and renames them into place, and records them last.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -82,6 +110,7 @@ from boardtape_sdk import JobContext, SourceItem, SourcePlugin, SourceRef
 from ..config.settings import ToolsSettings
 from ..db.engine import immediate
 from ..db.models import (
+    Job,
     JobStatus,
     Library,
     Performance,
@@ -111,10 +140,12 @@ __all__ = [
     "STATE_DURING",
     "Loaded",
     "Services",
+    "after_cancel",
     "after_lease_expired",
     "after_retry",
     "dedupe_key",
     "enqueue_chain",
+    "held_by",
     "load",
     "pipeline_step",
     "retry_target",
@@ -260,22 +291,79 @@ async def set_state(engine: AsyncEngine, performance_id: int, state: str) -> Non
         await db.execute(_set_state_statement(performance_id, state))
 
 
+#: How a step ends that makes its performance *needs attention* (PIPE-1).
+_UNFINISHED: Final = (JobStatus.FAILED, JobStatus.CANCELLED)
+
+
 async def after_lease_expired(conn: AsyncConnection, job: JobRecord) -> None:
-    """The job backend's lease-expiry hook: mark a pipeline step that failed so (PIPE-1).
+    """The job backend's lease-expiry hook: mark a pipeline step that ended so (PIPE-1).
 
     ``DatabaseJobBackend`` calls it, inside the transaction that ended
     ``job``, for each job whose lease ran out when it had no attempt left
-    (``job.lease_expired``) or was being cancelled. A failed pipeline step
-    makes its performance *needs attention*, unless it was deleted, as a
-    handler's final failure would. A cancelled one changes nothing, as an
-    operator's cancel changes nothing. Any other kind of job is not the
-    pipeline's.
+    (``job.lease_expired``) or was being cancelled. A failed or cancelled
+    pipeline step makes its performance *needs attention*, unless it was
+    deleted, as a handler's final failure or an operator's cancel would (bug
+    #167, work package 6.9). Any other kind of job is not the pipeline's.
     """
     if job.kind not in STATE_DURING or job.performance_id is None:
         return
-    if job.status != JobStatus.FAILED:
+    if job.status not in _UNFINISHED:
         return
     await conn.execute(_set_state_statement(job.performance_id, PerformanceState.NEEDS_ATTENTION))
+
+
+async def after_cancel(engine: AsyncEngine, job: JobRecord) -> None:
+    """Mark the performance of a pipeline step an operator cancelled (PIPE-1, work package 6.9).
+
+    ``job`` is what ``JobBackend.cancel`` answered. A queued step is cancelled
+    at once, with the steps queued behind it, so its performance becomes
+    *needs attention* now, unless it was deleted. A running step is only
+    *cancelling*: its handler marks the performance when the worker stops it,
+    and ``after_lease_expired`` does if the worker went away first. Any other
+    kind of job, or a job the cancel did not end, changes nothing.
+
+    The cancel route calls it after the cancel has committed. A crash between
+    the two leaves the performance in its state; the step before the cancelled
+    one, if it still runs, marks it when it starts or succeeds (``held_by``).
+    """
+    if job.kind not in STATE_DURING or job.performance_id is None:
+        return
+    if job.status != JobStatus.CANCELLED:
+        return
+    await set_state(engine, job.performance_id, PerformanceState.NEEDS_ATTENTION)
+
+
+async def held_by(db: AsyncSession, job: JobRecord) -> list[str]:
+    """The steps after ``job``'s whose cancel holds its performance, in ``CHAIN``'s order.
+
+    A step holds when its latest job for the performance was cancelled: it
+    does not run until the operator retries it (PIPE-1). When ``job`` was
+    itself retried (``retried_at``), only a cancel made after that retry
+    holds: one made before it, such as the steps cancelled with ``job``, is
+    what the retry resumes. Empty for a job that is not a pipeline step.
+    """
+    if job.kind not in CHAIN or job.performance_id is None:
+        return []
+    later = CHAIN[CHAIN.index(job.kind) + 1 :]
+    if not later:
+        return []
+    rows = await db.execute(
+        select(Job.kind, Job.status, Job.finished_at)
+        .where(Job.performance_id == job.performance_id, Job.kind.in_(later))
+        .order_by(Job.id)
+    )
+    latest: dict[str, tuple[str, dt.datetime | None]] = {}
+    for kind, status, finished_at in rows:
+        latest[kind] = (status, finished_at)
+    held: list[str] = []
+    for kind in later:
+        status, finished_at = latest.get(kind, (None, None))
+        if status != JobStatus.CANCELLED:
+            continue
+        if job.retried_at is not None and (finished_at is None or finished_at <= job.retried_at):
+            continue
+        held.append(kind)
+    return held
 
 
 async def after_retry(backend: JobBackend, job: JobRecord) -> None:
@@ -304,10 +392,6 @@ async def after_retry(backend: JobBackend, job: JobRecord) -> None:
         after=job.id,
         created_by=job.created_by,
     )
-
-
-#: A step that ended without succeeding: a step waiting on it would never run.
-_UNFINISHED: Final = (JobStatus.FAILED, JobStatus.CANCELLED)
 
 
 async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
@@ -358,26 +442,104 @@ def _final(exc: BaseException, job: JobRecord) -> bool:
 StepFunction = Callable[[Services, JobRecord, JobContext], Awaitable[Mapping[str, Any] | None]]
 
 
+async def _start(engine: AsyncEngine, job: JobRecord, kind: str) -> None:
+    """Set the performance's state for a step that starts: its step's, or held (PIPE-1)."""
+    assert job.performance_id is not None
+    async with write_session(engine) as db:
+        held = await held_by(db, job)
+        state = PerformanceState.NEEDS_ATTENTION if held else STATE_DURING[kind]
+        await db.execute(_set_state_statement(job.performance_id, state))
+
+
+async def _carry_on(services: Services, job: JobRecord, kind: str) -> None:
+    """What a step does once ``run`` has succeeded, before the worker records it.
+
+    A step that was retried queues the steps after it, up to the first whose
+    cancel holds; ``after_retry`` has usually queued them already, and their
+    dedupe keys find them. A step held by a later cancel leaves the
+    performance *needs attention* (``held_by``).
+    """
+    assert job.performance_id is not None
+    async with AsyncSession(services.engine) as db:
+        held = await held_by(db, job)
+    later = CHAIN[CHAIN.index(kind) + 1 :]
+    if job.retried_at is not None and job.library_id is not None:
+        resumed = later[: later.index(held[0])] if held else later
+        if resumed:
+            await enqueue_chain(
+                services.backend,
+                performance_id=job.performance_id,
+                library_id=job.library_id,
+                kinds=resumed,
+                after=job.id,
+                created_by=job.created_by,
+            )
+    if held:
+        await set_state(services.engine, job.performance_id, PerformanceState.NEEDS_ATTENTION)
+
+
+async def _is_cancelling(backend: JobBackend, job: JobRecord) -> bool:
+    """Whether an operator's cancel is stopping ``job``, rather than a shutdown (REL-3)."""
+    current = await backend.get(job.id)
+    return current is not None and current.status == JobStatus.CANCELLING
+
+
+async def _mark_if_cancelling(services: Services, job: JobRecord) -> None:
+    assert job.performance_id is not None
+    try:
+        if await _is_cancelling(services.backend, job):
+            await set_state(services.engine, job.performance_id, PerformanceState.NEEDS_ATTENTION)
+    except Exception:
+        log.exception("job %s: could not mark its performance", job.id)
+
+
+#: Writes a stopped handler started, kept until they end (``_shielded``).
+_PENDING_WRITES: set[asyncio.Task[None]] = set()
+
+
+async def _shielded(write: Awaitable[None]) -> None:
+    """Await ``write`` in a task of its own, which a second cancel of the handler cannot stop.
+
+    The worker may cancel a stopping handler more than once; the write then
+    goes on without it.
+    """
+    task = asyncio.ensure_future(write)
+    _PENDING_WRITES.add(task)
+    task.add_done_callback(_PENDING_WRITES.discard)
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.shield(task)
+
+
 def pipeline_step(kind: str, services: Services, run: StepFunction) -> JobHandler:
-    """The job handler for ``kind``: ``run``, with the performance's state kept (PIPE-1)."""
+    """The job handler for ``kind``: ``run``, with the performance's state kept (PIPE-1).
+
+    The state is the step's when it starts, unless a later step's cancel
+    holds the performance. A final failure, or an operator's cancel that
+    stops it, makes the performance *needs attention*; a shutdown's stop
+    does not (REL-3). Once ``run`` has succeeded, ``_carry_on``.
+    """
 
     async def handler(job: JobRecord, context: JobContext) -> Mapping[str, Any] | None:
         if await is_deleted(services.engine, job.performance_id):
             return {"skipped": "deleted"}
-        if job.performance_id is not None:
-            await set_state(services.engine, job.performance_id, STATE_DURING[kind])
-        try:
+        if job.performance_id is None:
             return await run(services, job, context)
+        try:
+            await _start(services.engine, job, kind)
+            result = await run(services, job, context)
+            await _carry_on(services, job, kind)
+            return result
         except asyncio.CancelledError:
+            await _shielded(_mark_if_cancelling(services, job))
             raise
         except Exception as exc:
-            if job.performance_id is not None and _final(exc, job):
-                try:
+            try:
+                if _final(exc, job) or await _is_cancelling(services.backend, job):
                     await set_state(
                         services.engine, job.performance_id, PerformanceState.NEEDS_ATTENTION
                     )
-                except Exception:
-                    log.exception("job %s: could not mark its performance", job.id)
+            except Exception:
+                log.exception("job %s: could not mark its performance", job.id)
             raise
 
     handler.__name__ = handler.__qualname__ = f"pipeline_{kind.rsplit('.', 1)[-1]}"

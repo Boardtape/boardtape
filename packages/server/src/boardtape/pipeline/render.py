@@ -10,6 +10,11 @@ hash it was stored with (PUB-11), and works in its own work directory:
   ``tools.ffmpeg`` (checked with ``tools.ffprobe``) when there are any, then
   the plan's tags (``PublicationTags``). The working copy itself is never
   changed, so every render starts from the same file and makes the same bytes.
+  The copy keeps nothing of the working copy's own metadata (PUB-1, #188): its
+  chapters are the plan's only, and it has none when the plan has none, even
+  if the working copy came with some, as one downloaded before Boardtape
+  stopped embedding the source's chapters does, or a file imported from a
+  folder. Its tags are the plan's only, written ``exclusive``.
 - **cue**: the plan's CUE sheet, as UTF-8.
 - **cover**: the source's thumbnail, normalised to a square JPEG (PUB-3). An
   image that cannot be read leaves the performance without a cover, with a
@@ -39,7 +44,7 @@ from ..jobs.backend import JobRecord
 from ..media.probe import Chapter, printable
 from ..private_files import make_private_dir
 from ..renditions.artwork import ArtworkError, normalize_artwork
-from ..renditions.mp4_chapters import ChapterError, write_chapters
+from ..renditions.mp4_chapters import ChapterError, remove_chapters, write_chapters
 from ..renditions.tags import PublicationTags, TagError, write_publication_tags
 from .core import PLAN, Services, load, upstream_result
 from .errors import PipelineInputMissing, RenderFailed
@@ -73,16 +78,16 @@ def _tags(plan: Mapping[str, Any]) -> PublicationTags:
 def _audio(source: Path, out: Path, plan: Mapping[str, Any], services: Services) -> None:
     shutil.copyfile(source, out, follow_symlinks=False)
     chapters = [Chapter(c["start"], c["end"], c["title"]) for c in plan.get("chapters") or ()]
+    duration = plan["duration_ms"] / 1000
+    ffmpeg, ffprobe = services.tools.ffmpeg, services.tools.ffprobe
     try:
         if chapters:
             write_chapters(
-                out,
-                chapters,
-                expected_duration=plan["duration_ms"] / 1000,
-                ffmpeg=services.tools.ffmpeg,
-                ffprobe=services.tools.ffprobe,
+                out, chapters, expected_duration=duration, ffmpeg=ffmpeg, ffprobe=ffprobe
             )
-        write_publication_tags(out, _tags(plan))
+        else:
+            remove_chapters(out, expected_duration=duration, ffmpeg=ffmpeg, ffprobe=ffprobe)
+        write_publication_tags(out, _tags(plan), exclusive=True)
     except (ChapterError, TagError) as exc:
         raise RenderFailed(
             f"The file to publish could not be made: {printable(str(exc))}",

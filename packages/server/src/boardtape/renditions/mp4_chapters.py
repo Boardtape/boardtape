@@ -14,6 +14,11 @@ original MP4 tag (incl. cover art, which ``-map 0:a`` drops) with mutagen ->
 sanity-check duration/chapter count with ffprobe -> fsync -> ``os.replace``.
 Every failure is a :class:`ChapterError` and leaves the original untouched.
 
+:func:`remove_chapters` takes a file's chapters away the same way, with
+``-map_chapters -1`` and no ffmetadata, and does nothing to a file that has
+none. The render uses it when the plan has no chapters, so chapters the
+working copy carries never reach a publication (PUB-1).
+
 Titles go through :func:`chapter_title` both when writing and when comparing,
 so what ffmpeg stores (one line, at most 255 UTF-8 bytes in the Nero ``chpl``
 atom) is exactly what the next run expects, and an unchanged file is never
@@ -170,18 +175,70 @@ def write_chapters(
     return replaced
 
 
+def remove_chapters(
+    audio: Path,
+    *,
+    expected_duration: float | None = None,
+    timeout: float = 900,
+    ffmpeg: str | None = None,
+    ffprobe: str | None = None,
+) -> bool:
+    """Take every chapter out of ``audio``. Returns False if it had none.
+
+    ``ffmpeg`` and ``ffprobe`` are the programs to run; the ``tools`` settings when None.
+    """
+    try:
+        found = probe(audio, ffprobe=ffprobe)
+    except ProbeError as exc:
+        raise ChapterError(f"cannot read {audio.name!r}: {exc}") from exc
+    if not found.chapters:
+        return False
+    try:
+        original_tags = dict(MP4(audio).tags or {})
+    except Exception as exc:  # mutagen raises a variety of errors on bad files
+        raise ChapterError(
+            f"cannot read MP4 tags from {audio.name!r}: {printable(str(exc))}"
+        ) from exc
+    out: Path | None = None
+    try:
+        try:
+            out = make_tmp_sibling(audio)
+        except OSError as exc:
+            raise ChapterError(f"cannot create a temp file: {_os_detail(exc)}") from exc
+        return _remux(
+            audio,
+            out,
+            None,
+            (),
+            original_tags,
+            expected_duration,
+            timeout,
+            (ffmpeg or ffmpeg_bin(), ffprobe),
+        )
+    finally:
+        if out is not None:
+            with contextlib.suppress(FileNotFoundError):
+                out.unlink()
+
+
 def _remux(
     audio: Path,
     out: Path,
-    meta_path: Path,
+    meta_path: Path | None,
     chapters: Sequence[Chapter],
     original_tags: dict[str, Any],
     expected_duration: float | None,
     timeout: float,
     tools: tuple[str, str | None],
 ) -> bool:
-    """ffmpeg ``audio`` + ``meta_path`` into ``out``, verify, then replace ``audio``."""
+    """ffmpeg ``audio`` + ``meta_path`` into ``out``, verify, then replace ``audio``.
+
+    With no ``meta_path``, ``out`` has no chapters at all.
+    """
     ffmpeg, ffprobe = tools
+    inputs = ["-i", f"file:{audio.absolute()}"]  # never an option or a protocol, whatever the name
+    if meta_path is not None:
+        inputs += ["-i", f"file:{meta_path.absolute()}"]
     cmd = [
         ffmpeg,
         "-nostdin",
@@ -189,16 +246,13 @@ def _remux(
         "-loglevel",
         "error",
         "-y",
-        "-i",
-        f"file:{audio.absolute()}",  # never an option or a protocol, whatever the name
-        "-i",
-        f"file:{meta_path.absolute()}",
+        *inputs,
         "-map",
         "0:a",
         "-map_metadata",
         "0",
         "-map_chapters",
-        "1",
+        "1" if meta_path is not None else "-1",
         "-codec",
         "copy",
         "-f",

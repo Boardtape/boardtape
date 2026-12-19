@@ -16,7 +16,13 @@ next attempt downloads again; one after it finds the copy in place.
 
 The source's thumbnail, when the download fetched one, is kept beside it as
 ``thumbnail``, for the cover (PUB-3). The metadata the download learned
-replaces what was fetched before (ADR-0012).
+replaces what was fetched before (ADR-0012). Then the tracklists in that
+metadata, the recording's chapters and the timestamps in its description,
+are read again (``boardtape.pipeline.tracklists.import_source_tracklists``,
+SET-3), as the ingest read them, before the plan that follows reads the
+active one; the same ones are not stored twice. A download that
+finds the working copy in place does this too, from the metadata already
+stored, since an earlier attempt may have stopped before it.
 
 **Probe** reads the working copy's duration with ``tools.ffprobe``, for the
 chapter plan, and records it on the recording.
@@ -48,6 +54,7 @@ from .files import (
     sha256_file,
 )
 from .ingest import apply_metadata
+from .tracklists import import_source_tracklists
 
 __all__ = ["THUMBNAIL_NAME", "run_download", "run_probe", "thumbnail_of", "working_copy"]
 
@@ -116,14 +123,26 @@ def _store(
     return relative(work_dir, final), digest
 
 
+async def _source_tracklists(services: Services, job: JobRecord, ctx: JobContext) -> None:
+    if job.performance_id is None:
+        return
+    ctx.progress(stage="download", message="Reading the recording's chapters and description.")
+    await import_source_tracklists(
+        services, performance_id=job.performance_id, ctx=ctx, created_by=job.created_by
+    )
+
+
 async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
     """The download job. See the module docstring."""
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
         recording = (await load(db, job.performance_id)).recording
-        if await asyncio.to_thread(_in_place, services.work_dir, recording, verify=True):
-            ctx.progress(1.0, stage="download", message="The recording is already downloaded.")
-            return {"downloaded": False, "content_hash": recording.working_copy_hash}
-        instance_id, source = await source_for(services, db, recording)
+        in_place = await asyncio.to_thread(_in_place, services.work_dir, recording, verify=True)
+        found = None if in_place else await source_for(services, db, recording)
+    if found is None:
+        await _source_tracklists(services, job, ctx)
+        ctx.progress(1.0, stage="download", message="The recording is already downloaded.")
+        return {"downloaded": False, "content_hash": recording.working_copy_hash}
+    instance_id, source = found
     # PUB-11: never build on what an earlier attempt left behind.
     await asyncio.to_thread(empty_dir, ctx.workdir)
     ctx.progress(0.0, stage="download", message="Downloading the recording.")
@@ -145,6 +164,7 @@ async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> d
         loaded.recording.working_copy_hash = digest
         if media.metadata is not None:
             apply_metadata(loaded.performance, loaded.recording, media.metadata)
+    await _source_tracklists(services, job, ctx)
     ctx.progress(1.0, stage="download", message="Downloaded.")
     return {"downloaded": True, "content_hash": digest}
 

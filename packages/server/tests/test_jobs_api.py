@@ -23,7 +23,7 @@ from typing import Any, cast
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from sqlalchemy import Table, delete, insert, select
+from sqlalchemy import Table, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
@@ -634,6 +634,87 @@ async def test_cancel_a_cancelled_job_changes_nothing(
     job_id = await add_job(engine, status=JobStatus.CANCELLED)
     r = await client.post(f"/api/v1/jobs/{job_id}/cancel")
     assert (r.status_code, r.json()["status"]) == (200, "cancelled")
+
+
+async def state_of(engine: AsyncEngine, performance_id: int) -> str:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                select(performances.c.state).where(performances.c.id == performance_id)
+            )
+        ).scalar_one()
+
+
+async def performance_of(engine: AsyncEngine, job_id: int) -> int:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(select(jobs.c.performance_id).where(jobs.c.id == job_id))
+        ).scalar_one()
+
+
+async def test_cancel_of_a_queued_pipeline_step_makes_its_performance_need_attention(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """PIPE-1 (work package 6.9): at once, with the steps after it cancelled."""
+    ids = await add_chain(engine, library, JobStatus.QUEUED, after=JobStatus.QUEUED)
+    performance = await performance_of(engine, ids[1])
+    r = await client.post(f"/api/v1/jobs/{ids[2]}/cancel")
+    assert (r.status_code, r.json()["status"]) == (200, "cancelled")
+    assert await state_of(engine, performance) == "needs_attention"
+    assert await status_of(engine, ids[1]) == "queued"  # the step before it still runs
+    assert [await status_of(engine, job_id) for job_id in ids[3:]] == ["cancelled"] * 3
+
+    listed = (await client.get("/api/v1/performances")).json()["items"]
+    assert [item["attention"] for item in listed if item["id"] == performance] == [
+        {"job_id": ids[2], "kind": PROBE, "status": "cancelled"}
+    ]
+
+
+async def test_cancel_of_a_running_pipeline_step_waits_for_its_worker(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """The job is only cancelling: its handler marks the performance as it stops."""
+    ids = await add_chain(engine, library, JobStatus.QUEUED, after=JobStatus.QUEUED)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(jobs)
+            .where(jobs.c.id == ids[1])
+            .values(
+                status=JobStatus.RUNNING,
+                lease_owner="host-a:4242:0123456789abcdef",
+                lease_expires_at=NOW + dt.timedelta(minutes=5),
+                attempts=1,
+            )
+        )
+    performance = await performance_of(engine, ids[1])
+    r = await client.post(f"/api/v1/jobs/{ids[1]}/cancel")
+    assert (r.status_code, r.json()["status"]) == (200, "cancelling")
+    assert await state_of(engine, performance) == "downloading"
+
+
+async def test_cancel_of_a_job_that_is_not_a_step_changes_no_performance(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    ids = await add_chain(engine, library, JobStatus.SUCCEEDED, after=JobStatus.SUCCEEDED)
+    performance = await performance_of(engine, ids[1])
+    other = await add_job(engine, kind="tracklist.import", performance_id=performance)
+    r = await client.post(f"/api/v1/jobs/{other}/cancel")
+    assert (r.status_code, r.json()["status"]) == (200, "cancelled")
+    assert await state_of(engine, performance) == "downloading"
+
+
+async def test_retry_records_when_the_job_was_retried(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    """Work package 6.9: a step that succeeds queues the steps after it only if retried."""
+    job_id = await add_job(engine, status=JobStatus.FAILED, error=FAILURE)
+    async with engine.connect() as conn:
+        retried_at = select(jobs.c.retried_at).where(jobs.c.id == job_id)
+        assert (await conn.execute(retried_at)).scalar_one() is None
+    r = await client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert r.status_code == 200, r.text
+    async with engine.connect() as conn:
+        assert (await conn.execute(retried_at)).scalar_one() is not None
 
 
 @pytest.mark.parametrize("status", [JobStatus.SUCCEEDED, JobStatus.FAILED])

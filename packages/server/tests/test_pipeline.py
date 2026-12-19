@@ -43,6 +43,11 @@ from pipeline_harness import (
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.api.v1.performances import AttentionStep
+from boardtape.api.v1.performances import (
+    _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
+)
+from boardtape.builtin.setlist_youtube import YouTubeChapters
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config.settings import ToolsSettings
 from boardtape.db import migrate
@@ -59,13 +64,15 @@ from boardtape.db.models import (
     TracklistOrigin,
 )
 from boardtape.jobs import Worker
-from boardtape.media.probe import probe
+from boardtape.media.probe import Chapter, probe
 from boardtape.pipeline import core
+from boardtape.pipeline import tracklists as tracklists_module
 from boardtape.pipeline.core import (
     CHAIN,
     DOWNLOAD,
     INGEST,
     PLAN,
+    PROBE,
     PUBLISH,
     RENDER,
     enqueue_chain,
@@ -74,6 +81,7 @@ from boardtape.pipeline.limits import SourceLimiter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.renditions import tags as tagging
+from boardtape.renditions.mp4_chapters import write_chapters
 from boardtape_sdk import (
     DownloadedMedia,
     EntryTime,
@@ -404,6 +412,177 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
     assert set(await published_files(world.engine, performance_id)) == {"audio", "cue", "cover"}
 
 
+# ---------------------------------------------------------------- source tracklists (SET-3)
+
+#: The provider of a recording's own chapters and description, as the server registers it.
+YOUTUBE_CHAPTERS = LoadedPlugin(
+    "boardtape.setlists", "youtube", YouTubeChapters, "boardtape", first_party=True
+)
+#: The harness's plugins, with that provider.
+WITH_SOURCE_TRACKLISTS = [*PLUGINS, YOUTUBE_CHAPTERS]
+
+
+@pytest.fixture
+def fake_source_reads_as_youtube(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the provider read the fake source's recordings, as it reads YouTube's."""
+    monkeypatch.setattr(
+        tracklists_module, "SOURCE_TRACKLIST_SOURCES", frozenset({"youtube", "fake"})
+    )
+
+
+async def tracklists_of(engine: AsyncEngine, performance_id: int) -> list[Tracklist]:
+    async with AsyncSession(engine) as db:
+        return list(
+            await db.scalars(
+                select(Tracklist)
+                .where(Tracklist.performance_id == performance_id)
+                .order_by(Tracklist.id)
+            )
+        )
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_recording_s_chapters_and_description_become_tracklists(world: World, worker):
+    """SET-2, SET-3: both are stored, the chapters are active, and they are published."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+
+    tracklists = await tracklists_of(world.engine, performance_id)
+    assert [(t.origin, t.provider, t.is_active, t.timed) for t in tracklists] == [
+        (TracklistOrigin.SOURCE_CHAPTERS, "youtube", True, True),
+        (TracklistOrigin.SOURCE_DESCRIPTION, "youtube", False, True),
+    ]
+    assert {t.row_count for t in tracklists} == {2}
+
+    files = library_files(world.root)
+    (audio,) = [k for k in files if k.endswith(".m4a")]
+    assert audio.removesuffix(".m4a") + ".cue" in files
+    chapters = probe(world.root / audio).chapters
+    # The fake source's chapters name no artist: each keeps its title alone.
+    assert [(round(c.start), c.title) for c in chapters] == [(0, "Intro"), (4, "Second Track")]
+    tags = MP4(world.root / audio).tags
+    assert tags is not None
+    assert tagging.TRACKLIST_URL not in tags  # the chapters did not come from a page
+
+    # The plan still to come read them: the chain ran once, with no republish after it.
+    jobs = await jobs_of(world.engine, performance_id)
+    assert [(j.kind, j.status, j.attempts) for j in jobs] == [
+        (kind, JobStatus.SUCCEEDED, 1) for kind in CHAIN
+    ]
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_recording_without_chapters_or_timestamps_gets_no_tracklist(world: World, worker):
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await tracklists_of(world.engine, performance_id) == []
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_a_second_download_stores_no_second_tracklist(world: World, worker):
+    """PIPE-5: the same chapters, read again, are the same tracklists."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    first = [t.id for t in await tracklists_of(world.engine, performance_id)]
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(DOWNLOAD, PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert [t.id for t in await tracklists_of(world.engine, performance_id)] == first
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+async def test_only_a_youtube_recording_s_metadata_is_read(world: World, worker):
+    """SET-3 is about YouTube's: another source's chapters are not made a tracklist."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await tracklists_of(world.engine, performance_id) == []
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
+
+
+# ---------------------------------------------------------------- working copy metadata (#188)
+
+
+class ChapteredSource(ThumbnailSource):
+    """Its downloads carry chapters and tags of their own, as yt-dlp's did before #188."""
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        media = await super().download(item, ctx)
+        embedded = [Chapter(0, 2, "Embedded One"), Chapter(2, 4, "Embedded Two")]
+        await asyncio.to_thread(write_chapters, media.path, embedded)
+        mp4 = MP4(media.path)
+        if mp4.tags is None:
+            mp4.add_tags()
+        assert mp4.tags is not None
+        mp4.tags["desc"] = ["0:00 Embedded One\n0:02 Embedded Two"]
+        mp4.tags["ldes"] = ["A synthetic synopsis"]
+        mp4.tags["\xa9cmt"] = ["https://fake.invalid/watch/synthetic"]
+        mp4.tags["\xa9ART"] = ["Synthetic Uploader"]
+        mp4.save()
+        return media
+
+
+#: The tags a published file without a tracklist carries, and no others.
+CORE_TAGS = {
+    tagging.ARTIST,
+    tagging.ALBUM_ARTIST,
+    tagging.ALBUM,
+    tagging.TITLE,
+    tagging.GENRE_KEY,
+    tagging.DATE,
+    tagging.SOURCE,
+    tagging.SOURCE_ID,
+}
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", ChapteredSource, "x"), PLUGINS[1]]]
+)
+async def test_a_working_copy_s_own_chapters_and_tags_are_never_published(world: World, worker):
+    """PUB-1, #188: no tracklist, no chapters; with one, the plan's only; the core's tags only."""
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    recording = await recording_of(world.engine, performance_id)
+    assert len(probe(world.work_dir / str(recording.working_copy)).chapters) == 2  # the setup
+
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    assert probe(world.root / WARM_UP_AUDIO).chapters == ()
+    tags = MP4(world.root / WARM_UP_AUDIO).tags
+    assert tags is not None
+    assert set(tags.keys()) == CORE_TAGS
+    assert tags[tagging.ARTIST] == ["Synthetic Channel"]
+
+    async with AsyncSession(world.engine) as db:
+        db.add(
+            Tracklist(
+                library_id=world.library_id, performance_id=performance_id,
+                provider="synthetic", origin=TracklistOrigin.IMPORT, is_active=True,
+                row_count=2, timed=True, candidate=candidate(),
+            )
+        )  # fmt: skip
+        await db.commit()
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    chapters = probe(world.root / WARM_UP_AUDIO).chapters
+    assert [(round(c.start), c.title) for c in chapters] == [
+        (0, "Synthetic One - First Tune"),
+        (4, "Synthetic Two - Second Tune"),
+    ]
+    tags = MP4(world.root / WARM_UP_AUDIO).tags
+    assert tags is not None
+    assert set(tags.keys()) == CORE_TAGS | {tagging.TRACKLIST_URL}
+
+
 # ---------------------------------------------------------------- failures (PIPE-1, PIPE-2)
 
 
@@ -419,6 +598,32 @@ async def retry(world: World, job_id: int) -> int:
     assert job is not None
     await core.after_retry(world.backend, job)
     return job.id
+
+
+async def cancel(world: World, job_id: int) -> Job | None:
+    """Cancel ``job_id`` as Activity's *Cancel* does (``POST /api/v1/jobs/{id}/cancel``)."""
+    job = await world.backend.cancel(job_id)
+    assert job is not None
+    await core.after_cancel(world.engine, job)
+    return await job_row(world.engine, job_id)
+
+
+async def job_row(engine: AsyncEngine, job_id: int) -> Job | None:
+    async with AsyncSession(engine) as db:
+        return await db.get(Job, job_id)
+
+
+async def attention(engine: AsyncEngine, performance_id: int) -> AttentionStep | None:
+    """What the Archive and the performance page name for ``performance_id`` (PIPE-1)."""
+    async with AsyncSession(engine) as db:
+        return (await attention_of(db, [performance_id])).get(performance_id)
+
+
+async def state_of(engine: AsyncEngine, performance_id: int) -> str:
+    async with AsyncSession(engine) as db:
+        performance = await db.get(Performance, performance_id)
+    assert performance is not None
+    return performance.state
 
 
 class FlakySource(ThumbnailSource):
@@ -473,6 +678,34 @@ class FlakyStorage(LocalStorage):
             FlakyStorage.failed = True
             raise PluginError("synthetic.full", "The synthetic library refused the write.")
         return await super().put(key, src, meta)
+
+
+@pytest.mark.parametrize(
+    "plugins",
+    [[LoadedPlugin("boardtape.sources", "fake", FlakySource, "x"), PLUGINS[1], YOUTUBE_CHAPTERS]],
+)
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_the_ingest_stores_the_source_s_tracklists_before_any_download(world: World, worker):
+    """SET-3: they are there once the ingest has run, even while the download fails."""
+    FlakySource.failed = set()
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs["pipeline.download"].status == JobStatus.FAILED
+    tracklists = await tracklists_of(world.engine, performance_id)
+    assert [(t.origin, t.is_active) for t in tracklists] == [
+        (TracklistOrigin.SOURCE_CHAPTERS, True),
+        (TracklistOrigin.SOURCE_DESCRIPTION, False),
+    ]
+
+    # The retried download reads the same metadata again, and stores nothing new.
+    await retry(world, jobs["pipeline.download"].id)
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert [t.id for t in await tracklists_of(world.engine, performance_id)] == [
+        t.id for t in tracklists
+    ]
+    assert any(k.endswith(".cue") for k in library_files(world.root))
 
 
 @pytest.mark.parametrize(
@@ -568,23 +801,192 @@ class StuckSource(ThumbnailSource):
 @pytest.mark.parametrize(
     "plugins", [[LoadedPlugin("boardtape.sources", "fake", StuckSource, "x"), PLUGINS[1]]]
 )
-async def test_an_operator_s_cancel_leaves_the_performance_in_its_step_s_state(
+async def test_an_operator_s_cancel_of_a_running_step_makes_the_performance_need_attention(
     world: World, worker
 ):
-    """What a cancelled step leaves; a cancelling job whose lease runs out leaves the same
+    """PIPE-1 (work package 6.9): it names the step as cancelled and links its job.
 
-    (``test_pipeline_faults.py``).
+    A cancelling job whose lease runs out leaves the same (``test_pipeline_faults.py``).
     """
     StuckSource.started = asyncio.Event()
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(StuckSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    performance = await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    cancelling = await cancel(world, download.id)
+    assert cancelling is not None and cancelling.status == JobStatus.CANCELLING
+    performance = await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
     assert jobs[DOWNLOAD].status == JobStatus.CANCELLED
     assert {jobs[k].status for k in CHAIN[2:]} == {JobStatus.CANCELLED}
-    assert performance.state == PerformanceState.DOWNLOADING
+    assert performance.state == PerformanceState.NEEDS_ATTENTION
+    # The download, not the steps its cancel took with it.
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=download.id, kind=DOWNLOAD, status="cancelled"
+    )
+
+
+class GatedSource(ThumbnailSource):
+    """Each download waits for ``gate``; with ``stuck_first``, an item's first waits for good."""
+
+    started: ClassVar[asyncio.Event]
+    gate: ClassVar[asyncio.Event]
+    stuck_first: ClassVar[bool] = False
+    calls: ClassVar[int] = 0
+
+    @classmethod
+    def reset(cls, *, stuck_first: bool = False) -> None:
+        cls.started, cls.gate = asyncio.Event(), asyncio.Event()
+        cls.stuck_first, cls.calls = stuck_first, 0
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        type(self).calls += 1
+        self.started.set()
+        if self.stuck_first and self.calls == 1:
+            await asyncio.Event().wait()
+        await self.gate.wait()
+        return await super().download(item, ctx)
+
+
+GATED = [LoadedPlugin("boardtape.sources", "fake", GatedSource, "x"), PLUGINS[1]]
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_cancelled_waiting_step_holds_after_the_step_before_it_succeeds(
+    world: World, worker
+):
+    """PIPE-1: cancelling a queued step stops the performance there until it is retried.
+
+    The plan is cancelled while the download runs: the probe still runs once
+    the download has succeeded, and the performance needs attention throughout.
+    """
+    GatedSource.reset()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    plan = jobs[PLAN]
+    cancelled = await cancel(world, plan.id)
+    assert cancelled is not None and cancelled.status == JobStatus.CANCELLED
+    # At once, while the download still runs.
+    assert await state_of(world.engine, performance_id) == PerformanceState.NEEDS_ATTENTION
+    before = [j.id for j in await jobs_of(world.engine, performance_id)]
+
+    GatedSource.gate.set()
+    await wait_for_status(world.engine, jobs[PROBE].id, JobStatus.SUCCEEDED)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    after = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert [j.id for j in await jobs_of(world.engine, performance_id)] == before  # none queued
+    assert {after[k].status for k in CHAIN[:3]} == {JobStatus.SUCCEEDED}
+    assert {after[k].status for k in CHAIN[3:]} == {JobStatus.CANCELLED}
+    # The plan, not the render and publish its cancel took with it.
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=plan.id, kind=PLAN, status="cancelled"
+    )
+    assert library_files(world.root) == {}
+
+    # Retrying the cancelled step carries the performance on.
+    assert await retry(world, plan.id) == plan.id
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await attention(world.engine, performance_id) is None
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+async def wait_for_status(engine: AsyncEngine, job_id: int, status: str, within: float = 60):
+    deadline = asyncio.get_running_loop().time() + within
+    while (job := await job_row(engine, job_id)) is None or job.status != status:
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"job {job_id} is {job and job.status}, not {status}")
+        await asyncio.sleep(0.05)
+    return job
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: World, worker):
+    """Work package 6.9 closes #182's window: the retry's second write never happened.
+
+    The retry queues the cancelled download again, but the steps cancelled
+    with it are not queued behind it, as after a crash between the two writes
+    of the retry route. The download, which was retried, queues them when it
+    succeeds.
+    """
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+
+    retried = await world.backend.retry(download.id)  # and no after_retry
+    assert retried is not None and retried.retried_at is not None
+    GatedSource.gate.set()
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    by_kind: dict[str, list[Job]] = {}
+    for job in await jobs_of(world.engine, performance_id):
+        by_kind.setdefault(job.kind, []).append(job)
+    previous = download.id
+    for kind in CHAIN[2:]:
+        old, new = by_kind[kind]
+        assert (old.id, old.status) == (cancelled[kind].id, JobStatus.CANCELLED)
+        assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
+        previous = new.id
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_cancel_made_after_a_retry_holds_when_the_retried_step_succeeds(
+    world: World, worker
+):
+    """PIPE-1: a retried step queues only the steps cancelled before its retry."""
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+
+    GatedSource.started.clear()
+    await retry(world, download.id)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    probe = next(
+        j
+        for j in await jobs_of(world.engine, performance_id)
+        if j.kind == PROBE and j.status == JobStatus.QUEUED
+    )
+    await cancel(world, probe.id)
+    before = [j.id for j in await jobs_of(world.engine, performance_id)]
+    GatedSource.gate.set()
+    await wait_for_status(world.engine, download.id, JobStatus.SUCCEEDED)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    assert [j.id for j in await jobs_of(world.engine, performance_id)] == before
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=probe.id, kind=PROBE, status="cancelled"
+    )
+    assert library_files(world.root) == {}
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_clean_shutdown_leaves_a_running_step_s_performance_as_it_was(world: World):
+    """REL-3: the step is released to run again on the next start, and is not a cancel."""
+    GatedSource.reset()
+    worker = make_worker(world)
+    await worker.start()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    await worker.stop(dt.timedelta(milliseconds=50))
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    assert download.status == JobStatus.QUEUED and download.attempts == 0
+    assert await state_of(world.engine, performance_id) == PerformanceState.DOWNLOADING
+    assert await attention(world.engine, performance_id) is None
+
+    GatedSource.gate.set()
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
 
 
 class CancelledOnceSource(ThumbnailSource):
@@ -613,8 +1015,8 @@ async def test_a_retried_cancelled_step_carries_the_performance_on_to_published(
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
     assert {cancelled[k].status for k in CHAIN[1:]} == {JobStatus.CANCELLED}
 
@@ -652,8 +1054,8 @@ async def test_a_retried_step_waiting_on_a_cancelled_one_retries_from_the_earlie
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
 
     answered = await retry(world, cancelled[PUBLISH].id)

@@ -13,7 +13,10 @@
 // (address, library, preview) is kept in the tab's session storage, so that a
 // submission refused because the session ended, or one the server never
 // answered, leaves it on screen, and signing in again brings it back (ING-13).
-// The tracklist half of the screen comes with work package 5.5.
+// A playlist or a channel also offers Subscribe, ING-4's second action
+// (SubscribeForm, work package 6.4), with its schedule, how far back it goes
+// and its count before confirmation. The tracklist half of the screen comes
+// with work package 5.5.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -24,6 +27,7 @@ import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useLibraries, type LibraryOut } from "../../lib/libraries";
 import { Link } from "../../router/router";
 import { activityJobPath, archivePerformancePath, SETUP_LIBRARY } from "../../router/routes";
+import { Time } from "../activity/format";
 import { fieldError, useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { JobStatus } from "../activity/format";
@@ -39,8 +43,11 @@ import {
   type IngestAdded,
   type IngestPreview,
   type Recognition,
+  type SubscriptionOut,
 } from "./calls";
 import { clearDraft, readDraft, writeDraft, type Draft } from "./draft";
+import { SubscribeForm } from "./SubscribeForm";
+import { scheduleWhen } from "./subscription";
 
 import "./ingest.css";
 
@@ -74,6 +81,8 @@ export function IngestScreen() {
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
   const [busy, setBusy] = useState<"preview" | "confirm" | "cancel" | null>(null);
   const [added, setAdded] = useState<{ result: IngestAdded; preview: IngestPreview } | null>(null);
+  const [subscribing, setSubscribing] = useState(false);
+  const [subscribed, setSubscribed] = useState<SubscriptionOut | null>(null);
   const urlField = useRef<HTMLInputElement>(null);
 
   const list = libraries.kind === "loaded" ? libraries.libraries : [];
@@ -131,6 +140,16 @@ export function IngestScreen() {
     setPreview(null);
     setFailure(null);
     setAdded(null);
+    setSubscribing(false);
+    setSubscribed(null);
+  };
+
+  const onSubscribed = (subscription: SubscriptionOut) => {
+    setSubscribed(subscription);
+    setSubscribing(false);
+    setPreview(null);
+    clearDraft();
+    setDraft((d) => ({ ...d, url: "", previewId: null }));
   };
 
   const chooseLibrary = useCallback((id: number | null) => {
@@ -157,6 +176,8 @@ export function IngestScreen() {
     if (result.ok) {
       setPreview(result.data);
       setAdded(null);
+      setSubscribed(null);
+      setSubscribing(false);
       setDraft((d) => ({ ...d, previewId: result.data.id }));
     } else if (result.denied) {
       onDenied();
@@ -260,10 +281,15 @@ export function IngestScreen() {
           onCancel={() => void cancel()}
           onRetry={() => void fetchPreview()}
           onConfirm={() => void confirm()}
+          subscribing={subscribing}
+          onSubscribe={() => setSubscribing(true)}
+          onSubscribed={onSubscribed}
+          onCancelSubscribe={() => setSubscribing(false)}
         />
       )}
 
       {added && <AddedView added={added.result} preview={added.preview} library={library} />}
+      {subscribed && <SubscribedView subscription={subscribed} library={library} />}
     </Page>
   );
 }
@@ -324,9 +350,24 @@ interface PreviewViewProps {
   onCancel(): void;
   onRetry(): void;
   onConfirm(): void;
+  subscribing: boolean;
+  onSubscribe(): void;
+  onSubscribed(subscription: SubscriptionOut): void;
+  onCancelSubscribe(): void;
 }
 
-function PreviewView({ preview, library, busy, onCancel, onRetry, onConfirm }: PreviewViewProps) {
+function PreviewView({
+  preview,
+  library,
+  busy,
+  onCancel,
+  onRetry,
+  onConfirm,
+  subscribing,
+  onSubscribe,
+  onSubscribed,
+  onCancelSubscribe,
+}: PreviewViewProps) {
   const { job } = preview;
   const active = isActive(job.status);
   return (
@@ -365,11 +406,19 @@ function PreviewView({ preview, library, busy, onCancel, onRetry, onConfirm }: P
         </p>
       )}
       {job.status === "succeeded" && (
-        <p>
+        <p className="ingest-actions">
           <button type="button" className="primary" onClick={onConfirm} disabled={!preview.can_confirm || busy === "confirm"}>
             {confirmLabel(preview, library)}
           </button>
+          {preview.listing && !subscribing && (
+            <button type="button" onClick={onSubscribe} disabled={preview.source === null}>
+              Subscribe
+            </button>
+          )}
         </p>
+      )}
+      {job.status === "succeeded" && preview.listing && subscribing && (
+        <SubscribeForm preview={preview} library={library} onSubscribed={onSubscribed} onCancel={onCancelSubscribe} />
       )}
     </section>
   );
@@ -500,5 +549,31 @@ function SingleAdded({ added, into, title }: { added: IngestAdded; into: string;
         <Link to="activity">Follow them in Activity</Link>
       </p>
     </div>
+  );
+}
+
+// What subscribing did: the subscription, its schedule and its first run.
+function SubscribedView({ subscription, library }: { subscription: SubscriptionOut; library: LibraryOut | null }) {
+  const into = library?.name ?? "the library";
+  const what = kindText(subscription.kind);
+  return (
+    <section className="ingest-added" aria-labelledby="ingest-subscribed-heading">
+      <h2 id="ingest-subscribed-heading">Subscribed</h2>
+      <div role="status">
+        <p>
+          {into} is subscribed to {what}
+          {subscription.url ? `, ${subscription.url}` : ""}. Its first check runs now.
+        </p>
+        {subscription.schedule && <p>Then it is checked {scheduleWhen(subscription.schedule)}.</p>}
+        {subscription.next_run_at && (
+          <p>
+            Next check: <Time value={subscription.next_run_at} />
+          </p>
+        )}
+        <p>
+          <Link to="settings">Manage subscriptions in Settings</Link>
+        </p>
+      </div>
+    </section>
   );
 }

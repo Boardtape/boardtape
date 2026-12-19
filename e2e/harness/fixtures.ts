@@ -15,6 +15,9 @@
 //   (packages/server/src/boardtape/jobs/fake.py) through the API, as the
 //   browser's own session. The instance must run with FAKE_JOBS_ENV:
 //   test.use({ instanceOptions: { env: FAKE_JOBS_ENV } }).
+// - `webhookReceiver`: a receiver for the webhook player's signed JSON on
+//   127.0.0.1 (harness/webhook-receiver.ts), which the test's server can send
+//   to; it keeps the deliveries it accepted and why it rejected any other.
 //
 // Every test's browser reaches only its instance: any other request is
 // aborted, so a test never uses the network.
@@ -22,6 +25,7 @@
 import { test as base, expect, type APIRequestContext } from "@playwright/test";
 
 import { startInstance, type Instance, type InstanceOptions } from "./instance";
+import { startWebhookReceiver, type WebhookReceiver } from "./webhook-receiver";
 
 export interface Administrator {
   username: string;
@@ -68,6 +72,7 @@ interface Fixtures {
   administrator: Administrator;
   signedIn: Administrator;
   fakeJobs: FakeJobs;
+  webhookReceiver: WebhookReceiver;
 }
 
 // POST /api/v1/setup with the token from the log (work package 2.3). It also
@@ -140,6 +145,17 @@ export const test = base.extend<Fixtures>({
         return (await response.json()) as QueuedJob & Record<string, unknown>;
       },
     });
+  },
+
+  webhookReceiver: async ({}, use, testInfo) => {
+    const receiver = await startWebhookReceiver();
+    try {
+      await use(receiver);
+    } finally {
+      await receiver.close();
+      const record = JSON.stringify({ accepted: receiver.accepted, rejected: receiver.rejected }, null, 2);
+      await testInfo.attach("webhook-deliveries.json", { body: record, contentType: "application/json" });
+    }
   },
 });
 

@@ -14,6 +14,7 @@ longer active. Tests run on SQLite, and on PostgreSQL when
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -51,11 +52,13 @@ from boardtape.db.models import (
     JobLog,
     JobStatus,
     Library,
+    Performance,
     PluginInstance,
     Role,
 )
 from boardtape.jobs import DatabaseJobBackend, JobRecord
 from boardtape.jobs.events import JobChanged
+from boardtape.pipeline.core import CHAIN, DOWNLOAD, dedupe_key
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 NOW = dt.datetime.now(dt.UTC).replace(microsecond=0)
@@ -65,6 +68,7 @@ FINISHED = {JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}
 jobs = cast(Table, Job.__table__)
 job_logs = cast(Table, JobLog.__table__)
 libraries = cast(Table, Library.__table__)
+performances = cast(Table, Performance.__table__)
 plugin_instances = cast(Table, PluginInstance.__table__)
 
 
@@ -98,6 +102,7 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
         async with engine.begin() as conn:  # PostgreSQL: a shared database
             await conn.execute(delete(job_logs))
             await conn.execute(delete(jobs))
+            await conn.execute(delete(performances))
             await conn.execute(delete(libraries))
             await conn.execute(delete(plugin_instances))
         yield engine
@@ -462,6 +467,78 @@ async def test_retry_answers_with_the_active_job_doing_the_same_work(
     assert r.status_code == 200
     assert (r.json()["id"], r.json()["status"]) == (active, "queued")
     assert await status_of(engine, failed) == "failed"
+
+
+async def add_chain(engine: AsyncEngine, library: int, status: str, after: str) -> list[int]:
+    """A performance's pipeline jobs: ingest succeeded, the download ``status``, then ``after``."""
+    async with engine.begin() as conn:
+        performance = (
+            await conn.execute(
+                insert(performances)
+                .values(library_id=library, state="downloading", created_at=NOW, updated_at=NOW)
+                .returning(performances.c.id)
+            )
+        ).scalar_one()
+    ids: list[int] = []
+    for kind in CHAIN:
+        state = {CHAIN[0]: JobStatus.SUCCEEDED, DOWNLOAD: status}.get(kind, after)
+        ids.append(
+            await add_job(
+                engine,
+                kind=kind,
+                status=state,
+                library_id=library,
+                performance_id=performance,
+                dedupe_key=dedupe_key(kind, performance),
+                depends_on_id=ids[-1] if ids else None,
+                payload={},
+            )
+        )
+    return ids
+
+
+async def active_jobs(engine: AsyncEngine) -> list[tuple[int, str, int | None]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            select(jobs.c.id, jobs.c.kind, jobs.c.depends_on_id)
+            .where(jobs.c.finished_at.is_(None))
+            .order_by(jobs.c.id)
+        )
+        return [tuple(row) for row in rows]
+
+
+async def test_retry_of_a_cancelled_pipeline_step_queues_the_steps_after_it_again(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """ACT-6, bug #178: a cancel cancelled them with the step; the retry carries it on."""
+    ids = await add_chain(engine, library, JobStatus.CANCELLED, after=JobStatus.CANCELLED)
+    r = await client.post(f"/api/v1/jobs/{ids[1]}/retry")
+    assert r.status_code == 200, r.text
+    assert (r.json()["id"], r.json()["status"]) == (ids[1], "queued")
+    active = await active_jobs(engine)
+    assert active[0] == (ids[1], DOWNLOAD, ids[0])
+    assert [kind for _, kind, _ in active[1:]] == list(CHAIN[2:])
+    for (previous, _, _), (job_id, _, depends_on) in itertools.pairwise(active):
+        assert job_id > ids[-1] and depends_on == previous
+    for job_id in ids[2:]:
+        assert await status_of(engine, job_id) == "cancelled"
+
+    again = await client.post(f"/api/v1/jobs/{ids[1]}/retry")
+    assert again.status_code == 200
+    assert await active_jobs(engine) == active  # idempotent: nothing queued twice
+
+
+async def test_retry_of_a_failed_pipeline_step_queues_nothing_twice(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """A failure leaves the steps after it queued, waiting on it: the retry finds them."""
+    ids = await add_chain(engine, library, JobStatus.FAILED, after=JobStatus.QUEUED)
+    r = await client.post(f"/api/v1/jobs/{ids[1]}/retry")
+    assert r.status_code == 200, r.text
+    assert await active_jobs(engine) == [
+        (job_id, kind, previous)
+        for job_id, kind, previous in zip(ids[1:], CHAIN[1:], ids[:-1], strict=True)
+    ]
 
 
 # ---------------------------------------------------------------- cancel

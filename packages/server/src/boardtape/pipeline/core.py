@@ -38,6 +38,13 @@ has run out, and calls ``after_lease_expired``, which makes the performance
 operator's cancel or by a cancelling job whose lease ran out, leaves the
 performance's state as it was.
 
+**Retry** (ACT-6). A cancel also cancels the steps queued behind the step,
+and the job backend's retry queues only the job it is given. So the retry
+route calls ``after_retry``, which queues again the steps after a retried
+step (bug #178): the performance then carries on to *published*, whether the
+step had failed (its followers still queued, and found again by their dedupe
+keys) or been cancelled (its followers cancelled with it, and queued anew).
+
 **Restarts** (PIPE-5, S4). Every step can run again from its start, after a
 crash at any point, and end as an uninterrupted run would: each reads its
 inputs from the database and the work directory, writes its outputs under a
@@ -91,6 +98,7 @@ __all__ = [
     "Loaded",
     "Services",
     "after_lease_expired",
+    "after_retry",
     "dedupe_key",
     "enqueue_chain",
     "load",
@@ -244,6 +252,34 @@ async def after_lease_expired(conn: AsyncConnection, job: JobRecord) -> None:
     if job.status != JobStatus.FAILED:
         return
     await conn.execute(_set_state_statement(job.performance_id, PerformanceState.NEEDS_ATTENTION))
+
+
+async def after_retry(backend: JobBackend, job: JobRecord) -> None:
+    """Queue the steps after a pipeline step that an operator retried (ACT-6, bug #178).
+
+    ``job`` is what ``JobBackend.retry`` answered: the job queued again, or the
+    active job already doing its work. Each step after it is queued to wait on
+    it, as ``enqueue_chain`` queues them: a step whose job is still queued or
+    running (as after a failure, which leaves them waiting) is found by its
+    dedupe key and not queued twice; a step that was cancelled with ``job``
+    is queued anew. Ingest queues the steps after it itself, when it succeeds.
+
+    Any other kind of job, and a job that is not active (one that succeeded,
+    which cannot be retried), are not the pipeline's to carry on. A deleted
+    performance's steps are queued all the same, and do nothing.
+    """
+    if job.kind not in CHAIN or job.kind == INGEST or job.performance_id is None:
+        return
+    if job.library_id is None or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
+        return
+    await enqueue_chain(
+        backend,
+        performance_id=job.performance_id,
+        library_id=job.library_id,
+        kinds=CHAIN[CHAIN.index(job.kind) + 1 :],
+        after=job.id,
+        created_by=job.created_by,
+    )
 
 
 async def is_deleted(engine: AsyncEngine, performance_id: int | None) -> bool:

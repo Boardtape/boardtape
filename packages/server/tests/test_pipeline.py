@@ -393,6 +393,13 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
 # ---------------------------------------------------------------- failures (PIPE-1, PIPE-2)
 
 
+async def retry(world: World, job_id: int) -> None:
+    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``)."""
+    job = await world.backend.retry(job_id)
+    assert job is not None
+    await core.after_retry(world.backend, job)
+
+
 class FlakySource(ThumbnailSource):
     """Its first download of each item fails for good; the next ones work."""
 
@@ -421,10 +428,15 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     assert library_files(world.root) == {}
     assert performance.state == PerformanceState.NEEDS_ATTENTION
 
-    await world.backend.retry(download.id)
+    before = [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)]
+    await retry(world, download.id)
+    # The steps after it were still queued, waiting on it: none is queued twice (#178).
+    assert [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)] == before
     await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
-    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    all_jobs = await jobs_of(world.engine, performance_id)
+    assert [(j.id, j.kind) for j in all_jobs] == before
+    jobs = {j.kind: j for j in all_jobs}
     assert jobs["pipeline.ingest"].attempts == 1  # not repeated
     assert all(j.status == JobStatus.SUCCEEDED for j in jobs.values())
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
@@ -512,6 +524,59 @@ async def test_an_operator_s_cancel_leaves_the_performance_in_its_step_s_state(
     assert jobs[DOWNLOAD].status == JobStatus.CANCELLED
     assert {jobs[k].status for k in CHAIN[2:]} == {JobStatus.CANCELLED}
     assert performance.state == PerformanceState.DOWNLOADING
+
+
+class CancelledOnceSource(ThumbnailSource):
+    """Its first download of each item waits to be cancelled; the next ones work."""
+
+    started: ClassVar[asyncio.Event]
+    waited: ClassVar[set[str]] = set()
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        if item.ref.id not in self.waited:
+            self.waited.add(item.ref.id)
+            self.started.set()
+            await asyncio.Event().wait()
+        return await super().download(item, ctx)
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", CancelledOnceSource, "x"), PLUGINS[1]]]
+)
+async def test_a_retried_cancelled_step_carries_the_performance_on_to_published(
+    world: World, worker
+):
+    """ACT-6, bug #178: the steps cancelled with it are queued again behind it."""
+    CancelledOnceSource.started = asyncio.Event()
+    CancelledOnceSource.waited = set()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await world.backend.cancel(download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert {cancelled[k].status for k in CHAIN[1:]} == {JobStatus.CANCELLED}
+
+    await retry(world, download.id)
+    await asyncio.sleep(0.2)
+    performance = await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert performance.state == PerformanceState.PUBLISHED
+    all_jobs = await jobs_of(world.engine, performance_id)
+    by_kind: dict[str, list[Job]] = {}
+    for job in all_jobs:
+        by_kind.setdefault(job.kind, []).append(job)
+    # Ingest and the download ran once each; the download's row was queued again.
+    assert [j.id for j in by_kind[INGEST]] == [cancelled[INGEST].id]
+    assert [j.id for j in by_kind[DOWNLOAD]] == [download.id]
+    assert by_kind[DOWNLOAD][0].status == JobStatus.SUCCEEDED
+    # Each later step: its cancelled job, then one new job that succeeded.
+    previous = download.id
+    for kind in CHAIN[2:]:
+        old, new = by_kind[kind]
+        assert old.id == cancelled[kind].id and old.status == JobStatus.CANCELLED
+        assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
+        previous = new.id
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
 
 
 @pytest.mark.parametrize("layout", ["{performer}.m4a"])

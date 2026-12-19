@@ -31,6 +31,13 @@ download starts, *downloading* during it, *processing* from probe to publish,
 the failed step is the performance's latest failed job (``jobs.performance_id``).
 A deleted performance's jobs do nothing and succeed.
 
+A step whose worker dies during its last attempt has no handler left to say
+so: the job backend fails the job with ``job.lease_expired`` once its lease
+has run out, and calls ``after_lease_expired``, which makes the performance
+*needs attention* in the same transaction (bug #167). A cancelled step, by an
+operator's cancel or by a cancelling job whose lease ran out, leaves the
+performance's state as it was.
+
 **Restarts** (PIPE-5, S4). Every step can run again from its start, after a
 crash at any point, and end as an uninterrupted run would: each reads its
 inputs from the database and the work directory, writes its outputs under a
@@ -48,7 +55,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from boardtape_sdk import JobContext, SourceItem, SourcePlugin, SourceRef
 
@@ -83,6 +90,7 @@ __all__ = [
     "STATE_DURING",
     "Loaded",
     "Services",
+    "after_lease_expired",
     "dedupe_key",
     "enqueue_chain",
     "load",
@@ -202,18 +210,40 @@ async def source_for(
     return row.id, cast(SourcePlugin, live)
 
 
+def _set_state_statement(performance_id: int, state: str) -> Any:
+    return (
+        update(Performance)
+        .where(
+            Performance.id == performance_id,
+            Performance.state != PerformanceState.DELETED,
+            Performance.state != state,
+        )
+        .values(state=state)
+    )
+
+
 async def set_state(engine: AsyncEngine, performance_id: int, state: str) -> None:
     """Set a performance's visible state, unless it was deleted meanwhile."""
     async with write_session(engine) as db:
-        await db.execute(
-            update(Performance)
-            .where(
-                Performance.id == performance_id,
-                Performance.state != PerformanceState.DELETED,
-                Performance.state != state,
-            )
-            .values(state=state)
-        )
+        await db.execute(_set_state_statement(performance_id, state))
+
+
+async def after_lease_expired(conn: AsyncConnection, job: JobRecord) -> None:
+    """The job backend's lease-expiry hook: mark a pipeline step that failed so (PIPE-1).
+
+    ``DatabaseJobBackend`` calls it, inside the transaction that ended
+    ``job``, for each job whose lease ran out when it had no attempt left
+    (``job.lease_expired``) or was being cancelled. A failed pipeline step
+    makes its performance *needs attention*, unless it was deleted, as a
+    handler's final failure would. A cancelled one changes nothing, as an
+    operator's cancel changes nothing. Any other kind of job is not the
+    pipeline's.
+    """
+    if job.kind not in STATE_DURING or job.performance_id is None:
+        return
+    if job.status != JobStatus.FAILED:
+        return
+    await conn.execute(_set_state_statement(job.performance_id, PerformanceState.NEEDS_ATTENTION))
 
 
 async def is_deleted(engine: AsyncEngine, performance_id: int | None) -> bool:

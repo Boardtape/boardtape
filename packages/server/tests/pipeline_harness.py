@@ -39,6 +39,8 @@ from boardtape.db.models import (
     PluginKind,
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
+from boardtape.jobs.backend import DEFAULT_LEASE
+from boardtape.pipeline.core import after_lease_expired
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
 from boardtape.plugins.instances import PluginInstances
@@ -179,8 +181,11 @@ def reopen(
     tools: ToolsSettings | None = None,
     lease_for: dt.timedelta | None = None,
 ) -> World:
-    backend = DatabaseJobBackend(engine, lease_for=lease_for) if lease_for else None
-    backend = backend or DatabaseJobBackend(engine)
+    backend = DatabaseJobBackend(
+        engine,
+        lease_for=lease_for or DEFAULT_LEASE,
+        on_lease_expired=after_lease_expired,  # as the server wires it
+    )
     pipeline = Pipeline(
         engine, backend, instances, work_dir=work_dir, tools=tools or ToolsSettings()
     )

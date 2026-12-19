@@ -37,7 +37,8 @@ cross-origin fetch can send without a preflight, are refused (415).
 
 Body size. A request body larger than ``MAX_BODY_BYTES`` is refused with 413,
 up front from ``Content-Length`` and otherwise once the bytes received pass the
-limit. Routes that take uploads raise it with ``BodyLimit(larger=...)``.
+limit. Routes that take more raise it with ``BodyLimit(larger=...)``: the
+tracklist routes allow 3 MiB (SEC-4).
 
 HEAD. Wherever GET is served, HEAD is too (uptime checkers use it): a route
 without its own HEAD handler answers 405, and the request is then run again as
@@ -50,6 +51,7 @@ from __future__ import annotations
 import html
 import ipaddress
 import logging
+import re
 from collections.abc import Iterable, Mapping
 from urllib.parse import urlsplit
 
@@ -76,8 +78,8 @@ from .ui import route_path
 
 log = logging.getLogger(__name__)
 
-#: Largest request body the API accepts by default (1 MiB). Upload routes get
-#: their own, larger limit through ``BodyLimit(larger={path_prefix: bytes})``.
+#: Largest request body the API accepts by default (1 MiB). Routes that take
+#: more get their own, larger limit through ``BodyLimit(larger={path_prefix: bytes})``.
 MAX_BODY_BYTES = 1024 * 1024
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -375,11 +377,25 @@ class BodyTooLarge(HTTPException):
         super().__init__(status_code=413, detail=RequestTooLarge.default_message)
 
 
+def _prefix_pattern(prefix: str) -> re.Pattern[str]:
+    """A path prefix as a pattern: a ``{name}`` segment stands for any one segment."""
+    segments = prefix.rstrip("/").split("/")
+    parts = [
+        "[^/]+" if len(seg) > 2 and seg.startswith("{") and seg.endswith("}") else re.escape(seg)
+        for seg in segments
+    ]
+    return re.compile("/".join(parts) + "(?:/.*)?", re.DOTALL)
+
+
 class BodyLimit:
     """Refuse request bodies over a size limit with 413.
 
     ``larger`` maps route path prefixes (below ``root_path``, e.g.
-    ``/api/v1/uploads``) to their own limit, for upload routes.
+    ``/api/v1/uploads``) to their own limit, for routes that take more. A
+    prefix may name a path parameter as a whole segment, ``{library_id}``,
+    which stands for any one segment:
+    ``/api/v1/libraries/{library_id}/ingest/tracklists`` covers that path in
+    every library, and the paths below it.
     """
 
     def __init__(
@@ -388,11 +404,12 @@ class BodyLimit:
         self.app = app
         self.max_bytes = max_bytes
         self.larger = dict(larger or {})
+        self._patterns = [(_prefix_pattern(p), limit) for p, limit in self.larger.items()]
 
     def limit_for(self, scope: Scope) -> int:
         path = route_path(scope)
-        for prefix, limit in self.larger.items():
-            if path == prefix or path.startswith(prefix.rstrip("/") + "/"):
+        for pattern, limit in self._patterns:
+            if pattern.fullmatch(path):
                 return limit
         return self.max_bytes
 

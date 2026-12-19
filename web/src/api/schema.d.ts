@@ -714,6 +714,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/libraries/{library_id}/ingest/tracklists/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Tracklist
+         * @description What a draft holds and the chapters it gives (ING-8). Stores and queues nothing.
+         */
+        post: operations["ingest_tracklists_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/tracklists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Tracklist
+         * @description Check a draft again and queue its import (ING-11, ING-12).
+         *
+         *     Idempotent: the same draft sent again returns the same job and queues
+         *     nothing while that job is queued, running or has succeeded (API-5).
+         */
+        post: operations["ingest_tracklists_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/subscriptions/schedule-check": {
         parameters: {
             query?: never;
@@ -1118,6 +1161,125 @@ export interface components {
             created_at: string;
             /** Attempted At */
             attempted_at: string | null;
+        };
+        /**
+         * DraftPlan
+         * @description The chapters a draft's tracklist gives the recording.
+         */
+        DraftPlan: {
+            /** Available */
+            available: boolean;
+            /**
+             * Reason
+             * @description Why it gives no chapters; null when it does.
+             */
+            reason: string | null;
+            /**
+             * Duration Ms
+             * @description The recording's length the plan was checked against. Null when it is not known yet: rows past the recording's end are then not found until it is.
+             */
+            duration_ms: number | null;
+            /** Chapters */
+            chapters: components["schemas"]["PlannedChapter"][];
+        };
+        /**
+         * DraftRow
+         * @description One row of a draft's tracklist, and what the chapter plan does with it (ING-8).
+         */
+        DraftRow: {
+            /** Position */
+            position: number;
+            /**
+             * Number
+             * @description The row's number as the tracklist gives it.
+             */
+            number: string | null;
+            /**
+             * Kind
+             * @description track, id, mashup, speech or interlude. More may be added.
+             */
+            kind: string;
+            /** Artist */
+            artist: string | null;
+            /** Title */
+            title: string | null;
+            /** Version */
+            version: string | null;
+            /** Label */
+            label: string | null;
+            /**
+             * Timecode
+             * @description The timecode as the tracklist gives it.
+             */
+            timecode: string | null;
+            /**
+             * Start Ms
+             * @description Where the timecode puts it; null if it has none.
+             */
+            start_ms: number | null;
+            /**
+             * Status
+             * @description chapter: it starts a chapter; merged: it is part of another row's chapter; skipped: it is in no chapter, and skip_reason says why. More values may be added within v1.
+             */
+            status: string;
+            /**
+             * Chapter
+             * @description The chapter it starts or is part of.
+             */
+            chapter: number | null;
+            /**
+             * Merged Into
+             * @description The position of the row whose chapter it is in.
+             */
+            merged_into: number | null;
+            /**
+             * Merged Because
+             * @description with: it is a w/ row; same_time: it has the same timecode. More may be added.
+             */
+            merged_because: string | null;
+            /** Skip Reason */
+            skip_reason: string | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        /**
+         * DraftTracklist
+         * @description One tracklist a draft holds (ING-8).
+         */
+        DraftTracklist: {
+            /** Provider */
+            provider: string;
+            /** Provider Ref */
+            provider_ref: string | null;
+            /**
+             * Title
+             * @description The set's title.
+             */
+            title: string | null;
+            /** Performer */
+            performer: string | null;
+            /**
+             * Source Url
+             * @description Where the tracklist was exported from.
+             */
+            source_url: string | null;
+            /**
+             * Extracted At
+             * @description When it was exported.
+             */
+            extracted_at: string | null;
+            /** @description The recording it names; null if none. */
+            recording: components["schemas"]["NamedRecording"] | null;
+            /** Row Count */
+            row_count: number;
+            /**
+             * Timed
+             * @description Whether any row has a timecode.
+             */
+            timed: boolean;
+            /** Rows */
+            rows: components["schemas"]["DraftRow"][];
+            plan: components["schemas"]["DraftPlan"];
         };
         /**
          * EndedSessions
@@ -1721,6 +1883,29 @@ export interface components {
              * @description Whether it holds more items than a preview lists.
              */
             truncated: boolean;
+        };
+        /**
+         * NamedRecording
+         * @description A recording, as a tracklist or an address names it.
+         */
+        NamedRecording: {
+            /**
+             * Source
+             * @description The source plugin, such as youtube.
+             */
+            source: string;
+            /**
+             * Kind
+             * @description item, playlist, channel or feed. More values may be added.
+             */
+            kind: string;
+            /**
+             * Id
+             * @description Its id at the source.
+             */
+            id: string;
+            /** Url */
+            url: string | null;
         };
         /**
          * NewApiKey
@@ -2670,6 +2855,55 @@ export interface components {
             republish: components["schemas"]["JobSummary"] | null;
         };
         /**
+         * TracklistDraft
+         * @description A tracklist handed in on the Ingest screen, and the performance it is for (ING-9).
+         *
+         *     The document is ``content``, its bytes in base64, or ``data``, a JSON
+         *     value, or both; at most 2 MiB in all.
+         */
+        TracklistDraft: {
+            /**
+             * Content
+             * @description The document's bytes, in base64: a file as dropped, or text as pasted, in UTF-8.
+             */
+            content?: string | null;
+            /**
+             * Data
+             * @description The document as a JSON value.
+             */
+            data?: unknown;
+            /**
+             * Filename
+             * @description The dropped file's name, if it was a file.
+             */
+            filename?: string | null;
+            /**
+             * Media Type
+             * @description The dropped file's type, if the browser gave one.
+             */
+            media_type?: string | null;
+            /**
+             * Importer
+             * @description The setlist plugin to read it with; null for any that reads it.
+             */
+            importer?: string | null;
+            /**
+             * Instance Id
+             * @description The setlist instance to read it with, if one was chosen.
+             */
+            instance_id?: number | null;
+            /**
+             * Performance Id
+             * @description The performance the operator picked for it (ING-9).
+             */
+            performance_id?: number | null;
+            /**
+             * Url
+             * @description The address the operator entered for its recording (ING-9).
+             */
+            url?: string | null;
+        };
+        /**
          * TracklistOut
          * @description One of the performance's tracklists (SET-1).
          */
@@ -2709,6 +2943,61 @@ export interface components {
             created_at: string;
         };
         /**
+         * TracklistPreview
+         * @description What a draft holds, the chapters it gives, and the performance it is for (ING-8).
+         *
+         *     Stores nothing and queues nothing (ING-11).
+         */
+        TracklistPreview: {
+            /** Library Id */
+            library_id: number;
+            /**
+             * Importer
+             * @description The setlist plugin that read it.
+             */
+            importer: string;
+            target: components["schemas"]["TracklistTarget"];
+            /**
+             * Tracklists
+             * @description In the importer's order. The first is the one the import makes active, unless the operator chose another; most documents hold one.
+             */
+            tracklists: components["schemas"]["DraftTracklist"][];
+        };
+        /**
+         * TracklistSubmitted
+         * @description A submitted draft: its import job, and the performance it is for (ING-12).
+         */
+        TracklistSubmitted: {
+            /** Library Id */
+            library_id: number;
+            /** @description The import job: its status, progress and error. */
+            job: components["schemas"]["JobSummary"];
+            /**
+             * Queued
+             * @description False when the same draft's import was already queued, running or done.
+             */
+            queued: boolean;
+            target: components["schemas"]["TracklistTarget"];
+        };
+        /**
+         * TracklistTarget
+         * @description The performance a draft is for (ING-9, PD-5).
+         *
+         *     One of three: ``performance`` is in the library; or ``adds_recording`` is
+         *     the recording the import adds to the library, and the tracklist waits for
+         *     it; or neither, and ``reason`` says why, and the operator picks a
+         *     performance or enters its recording's address before submitting.
+         */
+        TracklistTarget: {
+            performance: components["schemas"]["PerformanceRef"] | null;
+            adds_recording: components["schemas"]["NamedRecording"] | null;
+            /**
+             * Reason
+             * @description Why there is no performance; null when there is.
+             */
+            reason: string | null;
+        };
+        /**
          * Tracklists
          * @description A performance's tracklists (SET-1).
          */
@@ -2743,6 +3032,9 @@ export type ChapterPlan = components['schemas']['ChapterPlan'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type CreatedApiKey = components['schemas']['CreatedApiKey'];
 export type DeliveryOut = components['schemas']['DeliveryOut'];
+export type DraftPlan = components['schemas']['DraftPlan'];
+export type DraftRow = components['schemas']['DraftRow'];
+export type DraftTracklist = components['schemas']['DraftTracklist'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
@@ -2770,6 +3062,7 @@ export type LibraryOut = components['schemas']['LibraryOut'];
 export type LibraryRef = components['schemas']['LibraryRef'];
 export type LibraryUpdate = components['schemas']['LibraryUpdate'];
 export type ListingPreview = components['schemas']['ListingPreview'];
+export type NamedRecording = components['schemas']['NamedRecording'];
 export type NewApiKey = components['schemas']['NewApiKey'];
 export type NotificationResult = components['schemas']['NotificationResult'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
@@ -2817,7 +3110,11 @@ export type SubscriptionRun = components['schemas']['SubscriptionRun'];
 export type TitleFilterIn = components['schemas']['TitleFilterIn'];
 export type TitleFilterOut = components['schemas']['TitleFilterOut'];
 export type TracklistActivated = components['schemas']['TracklistActivated'];
+export type TracklistDraft = components['schemas']['TracklistDraft'];
 export type TracklistOut = components['schemas']['TracklistOut'];
+export type TracklistPreview = components['schemas']['TracklistPreview'];
+export type TracklistSubmitted = components['schemas']['TracklistSubmitted'];
+export type TracklistTarget = components['schemas']['TracklistTarget'];
 export type Tracklists = components['schemas']['Tracklists'];
 export type $defs = Record<string, never>;
 export interface operations {
@@ -4083,6 +4380,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestAdded"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_tracklists_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TracklistDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracklistPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_tracklists_submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TracklistDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracklistSubmitted"];
                 };
             };
             /** @description Error */

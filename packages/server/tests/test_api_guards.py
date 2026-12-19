@@ -498,6 +498,31 @@ async def test_upload_routes_can_have_a_larger_limit():
         assert got == status, path
 
 
+async def test_a_larger_limit_can_name_a_path_parameter():
+    """``{name}`` stands for one whole segment, so the tracklist routes of every library match."""
+
+    async def reader(scope, receive, send):
+        while (await receive()).get("more_body"):
+            pass
+        await JSONResponse({"read": True})(scope, receive, send)
+
+    limited = guards.BodyLimit(
+        reader, max_bytes=10, larger={"/api/v1/libraries/{library_id}/ingest/tracklists": 100}
+    )
+    for path, status in [
+        ("/api/v1/libraries/1/ingest/tracklists", 200),
+        ("/api/v1/libraries/42/ingest/tracklists/preview", 200),
+        ("/api/v1/libraries/1/ingest/tracklistsx", 413),
+        ("/api/v1/libraries/1/ingest/previews", 413),
+        ("/api/v1/libraries//ingest/tracklists", 413),
+        ("/api/v1/libraries/1/2/ingest/tracklists", 413),
+        ("/api/v1/libraries/{library_id}x/ingest/tracklists", 200),  # any one segment
+        ("/api/v1/libraries", 413),
+    ]:
+        got, _ = await call(limited, path=path, headers=[], chunks=(b"x" * 50,))
+        assert got == status, path
+
+
 # ---- HEAD ------------------------------------------------------------------------
 
 

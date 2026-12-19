@@ -67,7 +67,7 @@ import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 test.use({ instanceOptions: { prepare: installStandInSource } });
 ```
 
-The test then creates a source instance of it, through `POST /api/v1/plugins/instances` with `kind: "source"` and `plugin: STAND_IN.plugin`. The pipeline probes and renders with `ffmpeg` and `ffprobe`, which must be on `PATH`. `tests/s2-url-to-published-file.spec.ts` is S2 up to the published file.
+The test then creates a source instance of it, through `POST /api/v1/plugins/instances` with `kind: "source"` and `plugin: STAND_IN.plugin`: a third-party plugin never gets an instance by itself. The server's own YouTube source instance, which every fresh install has (PRD-0001 SRC-9), is there too; the tests check it and its offline recognition of a YouTube address, but never ask it to fetch, since that would reach YouTube. The pipeline probes and renders with `ffmpeg` and `ffprobe`, which must be on `PATH`. `tests/s2-url-to-published-file.spec.ts` is S2 up to the published file.
 
 ### Jobs, and restarting the server
 

@@ -38,6 +38,7 @@ from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import ApiKey, AuditEntry, Role, Session, User
+from boardtape.plugins.defaults import CREATE_DEFAULT
 
 USERNAME = "synthetic-admin"
 PASSWORD = "synthetic-password-0123"
@@ -117,8 +118,11 @@ def signed_in(client: TestClient) -> TestClient:
 
 
 def entries(app: FastAPI) -> list[AuditEntry]:
+    """The app's audit entries, oldest first, but the default source instance's (SRC-9)."""
+
     async def load(db: AsyncSession) -> list[AuditEntry]:
-        return list(await db.scalars(select(AuditEntry).order_by(AuditEntry.id)))
+        statement = select(AuditEntry).where(AuditEntry.action != CREATE_DEFAULT)
+        return list(await db.scalars(statement.order_by(AuditEntry.id)))
 
     return in_db(app, load)
 
@@ -504,8 +508,15 @@ def test_the_audit_log_is_newest_first_and_pages(app: FastAPI, signed_in: TestCl
     assert (newest["actor_api_key_id"], newest["actor_api_key_name"]) == (None, None)
     assert (newest["target_type"], newest["target_id"]) == ("api_key", str(created["id"]))
     rest = signed_in.get("/api/v1/audit-log", params={"cursor": page["next_cursor"]}).json()
-    assert [item["action"] for item in rest["items"]] == ["account.sign_in", "users.create_admin"]
-    assert rest["items"][1]["actor_kind"] == "cli"
+    # Between them, the default source instance the server makes when it starts (SRC-9),
+    # by the system; on the shared PostgreSQL database another test may have made one before.
+    defaults = [item for item in rest["items"] if item["action"] == CREATE_DEFAULT]
+    assert [item["actor_kind"] for item in defaults] in ([], ["system"])
+    assert [item["action"] for item in rest["items"] if item not in defaults] == [
+        "account.sign_in",
+        "users.create_admin",
+    ]
+    assert rest["items"][-1]["actor_kind"] == "cli"
     assert rest["next_cursor"] is None
 
 

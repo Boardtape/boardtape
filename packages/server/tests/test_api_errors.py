@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
+from at_head import at_head
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -96,6 +97,7 @@ def client(tmp_path: Path, **kw) -> TestClient:
     settings = Settings(
         data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}"), **kw
     )
+    at_head(settings)
     app = add_test_routes(create_app(settings))
     return TestClient(app, base_url="http://localhost", raise_server_exceptions=False)
 

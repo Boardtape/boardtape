@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pytest
+from at_head import at_head
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi import routing as fastapi_routing
 from fastapi.dependencies.models import Dependant
@@ -74,9 +75,11 @@ PUBLIC_ROUTES: dict[tuple[str, str], Public] = {
 
 def make_settings(tmp_path: Path, **kw) -> Settings:
     db = tmp_path / "data" / "boardtape.db"
-    return Settings(
+    settings = Settings(
         data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}"), **kw
     )
+    at_head(settings)
+    return settings
 
 
 def local_client(app: FastAPI) -> TestClient:

@@ -15,7 +15,7 @@ real local storage driver, against temporary folders:
 - a folder that holds another library is refused with the driver's code and
   hint, saves no library, and a retry on the same instance with another folder
   succeeds, as the wizard retries (there is no adopt step in v0.1);
-- skipping the step leaves no library and no instance behind;
+- skipping the step leaves no library and no storage instance behind;
 - inside Home Assistant (app mode) there is no wizard (ADR-0023 decision 17),
   and the same two routes create a library for an administrator signed in
   through Home Assistant.
@@ -99,6 +99,11 @@ def rows(app: FastAPI, model: type[Any]) -> list[Any]:
             await engine.dispose()
 
     return asyncio.run(load())
+
+
+def storage_instances(app: FastAPI) -> list[Any]:
+    """The storage instances: the step's, not the default source instance (SRC-9)."""
+    return [row for row in rows(app, PluginInstance) if row.kind == "storage"]
 
 
 def set_up(client: TestClient, app: FastAPI) -> None:
@@ -186,7 +191,7 @@ def test_a_folder_of_another_library_is_refused_and_the_retry_reuses_the_instanc
         made = client.post(LIBRARIES, json=body)
         assert made.status_code == 201, made.text
 
-    assert len(rows(app, PluginInstance)) == 1
+    assert len(storage_instances(app)) == 1
     assert len(rows(app, Library)) == 1
     # The other library's marker is left as it was: no adopt step in v0.1.
     assert json.loads((taken / MARKER_NAME).read_text())["instance"] == "999"
@@ -198,8 +203,10 @@ def test_skipping_the_step_leaves_nothing_behind(tmp_path: Path):
     with TestClient(app, base_url="http://localhost") as client:
         set_up(client, app)
         assert client.get(LIBRARIES).json()["items"] == []
-    assert rows(app, PluginInstance) == []
+    assert storage_instances(app) == []
     assert rows(app, Library) == []
+    # The one instance is the default source, which startup makes either way (SRC-9).
+    assert [(r.kind, r.plugin) for r in rows(app, PluginInstance)] == [("source", "youtube")]
 
 
 # ---- inside Home Assistant (HA-8, ADR-0023 decision 17) ---------------------------

@@ -67,8 +67,7 @@ from boardtape.pipeline.subscriptions import (
 )
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
-from boardtape_sdk import JobContext, LiveStatus, SourceKind, SourceRef
-from boardtape_sdk.errors import ServiceUnavailableError
+from boardtape_sdk import JobContext, LiveStatus, ServiceUnavailableError, SourceKind, SourceRef
 from boardtape_sdk.testing import FakeSourceConfig
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")

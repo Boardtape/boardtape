@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The plugin routes and plugin instances (work package 4.2; CFG-3, CFG-5, CFG-6).
+"""The plugin routes and plugin instances (work packages 4.2 and 6.2; CFG-3, CFG-5, CFG-6, PLY-7).
 
 The app is driven over ASGI with ``httpx``, with a fake actor source in place
-of a session and a ``PluginInstances`` holding synthetic plugins in place of
-the lifespan's. Every response a test's client receives is kept, and each
-test ends by searching them all for every secret value it used: a secret
-value never appears in any response. Tests run on SQLite, and on PostgreSQL
-when ``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
+of a session and a ``PluginInstances`` holding synthetic plugins, and the
+webhook player, in place of the lifespan's. The plugins' HTTP client is an
+``httpx.MockTransport`` that hands each request to the test receiver for its
+host, and refuses any other: nothing reaches the network. Every response a
+test's client receives is kept, and each test ends by searching them all for
+every secret value it used: a secret value never appears in any response.
+Tests run on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL``
+names one. All data is synthetic.
 """
 
 from __future__ import annotations
@@ -28,10 +31,12 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import Table, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from webhook_receiver import Receiver
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin.player_webhook import TYPE_TEST, Webhook
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
@@ -55,7 +60,7 @@ from boardtape.plugins.instances import (
 )
 from boardtape.plugins.registry import LoadedPlugin, QuarantinedPlugin
 from boardtape.secrets import KEY_FILE, SecretsKey, load_secrets
-from boardtape_sdk import HealthStatus, PluginContext, PluginError, PluginHealth
+from boardtape_sdk import HealthStatus, NotifyResult, PluginContext, PluginError, PluginHealth
 from boardtape_sdk.testing import FakeSource
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
@@ -141,6 +146,17 @@ class SyntheticPlayer:
         return False
 
     async def notify(self, *_: object) -> Any:
+        token = self.context.secrets.get("token")
+        match self.behaviour:
+            case "raise":
+                raise RuntimeError(f"cannot reach the service with {token}")
+            case "hang":
+                await asyncio.sleep(60)
+            case "probe":
+                SyntheticPlayer.lock_was_free = _write_lock_is_free(SyntheticPlayer.probe_database)
+                return NotifyResult(delivered=True)
+            case "deliver":
+                return NotifyResult(delivered=True, detail=f"told {token}")
         return None
 
 
@@ -176,6 +192,7 @@ PLUGINS = [
     LoadedPlugin("boardtape.players", "synthetic", SyntheticPlayer, "synthetic-dist"),
     LoadedPlugin("boardtape.players", "nested", NestedPlayer, "synthetic-dist"),
     LoadedPlugin("boardtape.sources", "fake", FakeSource, "boardtape-sdk"),
+    LoadedPlugin("boardtape.players", "webhook", Webhook, "boardtape"),
     QuarantinedPlugin("boardtape.players", "broken", "synthetic:Broken", "ImportError: x"),
 ]
 
@@ -226,9 +243,24 @@ def reset_synthetic_player() -> Iterator[None]:
     SyntheticPlayer.probe_database = SyntheticPlayer.lock_was_free = None
 
 
+type Receivers = dict[str, Any]
+
+
 @pytest.fixture
-async def instances() -> AsyncIterator[PluginInstances]:
-    async with httpx.AsyncClient() as http:
+def receivers() -> Receivers:
+    """The test receiver for each host the plugins may reach; any other host is refused."""
+    return {}
+
+
+@pytest.fixture
+async def instances(receivers: Receivers) -> AsyncIterator[PluginInstances]:
+    def route(request: httpx.Request) -> httpx.Response:
+        receiver = receivers.get(request.url.host)
+        if receiver is None:
+            raise httpx.ConnectError("connection refused", request=request)
+        return receiver(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(route)) as http:
         manager = PluginInstances(PLUGINS, SecretsKey.generate(), http, health_timeout=0.2)
         yield manager
         await manager.aclose()
@@ -347,7 +379,12 @@ async def test_the_plugin_list_describes_each_loaded_plugin(client: httpx.AsyncC
     r = await client.get("/api/v1/plugins")
     assert r.status_code == 200, r.text
     items = {(p["kind"], p["id"]): p for p in r.json()["items"]}
-    assert set(items) == {("player", "synthetic"), ("player", "nested"), ("source", "fake")}
+    assert set(items) == {
+        ("player", "synthetic"),
+        ("player", "nested"),
+        ("player", "webhook"),
+        ("source", "fake"),
+    }
     player = items[("player", "synthetic")]
     assert player["version"] == "1.0" and player["first_party"] is False
     assert player["secret_fields"] == ["token", "password"]
@@ -747,10 +784,181 @@ async def test_only_administrators_reach_the_plugins(client: httpx.AsyncClient):
         ("GET", f"{INSTANCES}/1"),
         ("PATCH", f"{INSTANCES}/1"),
         ("POST", f"{INSTANCES}/1/health"),
+        ("POST", f"{INSTANCES}/1/test-notification"),
     ]:
         body = {"kind": "player", "plugin": "synthetic", "name": "x"} if method != "GET" else None
         r = await client.request(method, path, json=body)
         assert r.status_code == 403, (method, path, r.text)
+
+
+# ---------------------------------------------------------------- test notification (PLY-7)
+
+PLAYER_HOST = "player.example.test"
+
+
+async def create_webhook(
+    client: httpx.AsyncClient, secret: str, url: str = f"http://{PLAYER_HOST}/hooks/boardtape"
+) -> dict[str, Any]:
+    r = await client.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "webhook",
+            "name": "Synthetic Webhook",
+            "config": {"url": url},
+            "secrets": {"secret": secret},
+        },
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def test_a_test_notification_reaches_the_receiver(
+    client: httpx.AsyncClient, seen: Seen, receivers: Receivers
+):
+    secret = seen.secret("signing")
+    receivers[PLAYER_HOST] = receiver = Receiver(secret)
+    created = await create_webhook(client, secret)
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["delivered"] is True
+    assert result["detail"] == f"http://{PLAYER_HOST} answered HTTP 204."
+    assert result["hint"] is None and result["retryable"] is False
+    assert result["sent_at"]
+    (document,) = receiver.accepted
+    assert document["type"] == TYPE_TEST and document["changes"] == []
+    assert receiver.rejected == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "detail", "retryable", "retry_after_ms"),
+    [
+        ("unreachable", f"http://{PLAYER_HOST} could not be reached (ConnectError).", True, None),
+        ("busy", f"http://{PLAYER_HOST} answered HTTP 503.", True, 30_000),
+        ("other_secret", f"http://{PLAYER_HOST} answered HTTP 401: check the secret.", False, None),
+    ],
+)
+async def test_a_test_notification_that_fails_says_why(
+    client: httpx.AsyncClient,
+    seen: Seen,
+    receivers: Receivers,
+    answer: str,
+    detail: str,
+    retryable: bool,
+    retry_after_ms: int | None,
+):
+    secret = seen.secret("signing")
+    if answer == "busy":
+        receivers[PLAYER_HOST] = Receiver(
+            secret, status=503, response_headers={"retry-after": "30"}
+        )
+    elif answer == "other_secret":
+        receivers[PLAYER_HOST] = Receiver(seen.secret("receivers"))
+    created = await create_webhook(client, secret)
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["delivered"] is False
+    assert result["detail"] == detail
+    assert result["retryable"] is retryable
+    assert result["retry_after_ms"] == retry_after_ms
+
+
+async def test_a_webhook_address_is_validated_on_save(client: httpx.AsyncClient, seen: Seen):
+    """SEC-5: an address the player could not keep to is refused, and nothing is saved."""
+    r = await client.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "webhook",
+            "name": "Synthetic Webhook",
+            "config": {"mode": "template", "url": "http://${secret}.example.test/"},
+        },
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "plugin_instance.config_invalid"
+    assert [f["field"] for f in r.json()["fields"]] == ["config.url"]
+    created = await create_webhook(client, seen.secret("signing"))
+    r = await client.patch(
+        f"{INSTANCES}/{created['id']}", json={"config": {"url": "http://user:pw@elsewhere.test/"}}
+    )
+    assert r.status_code == 422, r.text
+    assert (await client.get(f"{INSTANCES}/{created['id']}")).json()["config"] == created["config"]
+
+
+async def test_only_a_player_is_sent_a_test_notification(client: httpx.AsyncClient):
+    r = await client.post(
+        INSTANCES, json={"kind": "source", "plugin": "fake", "name": "Synthetic Source"}
+    )
+    assert r.status_code == 201, r.text
+    r = await client.post(f"{INSTANCES}/{r.json()['id']}/test-notification")
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.not_a_player"
+    r = await client.post(f"{INSTANCES}/999999/test-notification")
+    assert r.status_code == 404
+
+
+async def test_a_disabled_player_is_tested_then_closed(client: httpx.AsyncClient, seen: Seen):
+    created = await create(client, seen.secret("token"), enabled=False)
+    SyntheticPlayer.behaviour = "deliver"
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    assert r.json()["delivered"] is True
+    assert r.json()["detail"] == "told [redacted]"  # what the plugin says is redacted
+    (plugin,) = SyntheticPlayer.built
+    assert plugin.closed
+
+
+async def test_a_test_notification_holds_no_lock_while_the_plugin_answers(
+    client: httpx.AsyncClient, database_url: str, tmp_path: Path, seen: Seen
+):
+    if not database_url.startswith("sqlite"):
+        pytest.skip("PostgreSQL has no database-wide write lock")
+    created = await create(client, seen.secret("token"))
+    SyntheticPlayer.behaviour = "probe"
+    SyntheticPlayer.probe_database = tmp_path / "plugins.db"
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    assert SyntheticPlayer.lock_was_free is True
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "detail", "hint"),
+    [
+        ("raise", "RuntimeError: cannot reach the service with [redacted]", None),
+        ("hang", "did not answer within 0.2 seconds", "reachable"),
+        ("ok", "answered with a NoneType, not a NotifyResult", "bug in the plugin"),
+        ("refuse", "could not be started: refused [redacted]", "Synthetic hint."),
+    ],
+)
+async def test_a_test_notification_that_goes_wrong_is_not_delivered(
+    client: httpx.AsyncClient, seen: Seen, behaviour: str, detail: str, hint: str | None
+):
+    created = await create(client, seen.secret("token"))
+    SyntheticPlayer.behaviour = behaviour
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["delivered"] is False
+    assert detail in result["detail"]
+    if hint is None:
+        assert result["hint"] is None
+    else:
+        assert hint in result["hint"]
+
+
+async def test_a_player_whose_plugin_is_gone_is_not_tested(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    created = await create(client, seen.secret("token"))
+    async with engine.begin() as conn:
+        await conn.execute(update(cast(Table, PluginInstance.__table__)).values(plugin="broken"))
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    assert r.json()["delivered"] is False
+    assert "failed to load" in r.json()["detail"]
+    assert r.json()["hint"]
+    assert SyntheticPlayer.built == []
 
 
 # ---------------------------------------------------------------- the lifespan

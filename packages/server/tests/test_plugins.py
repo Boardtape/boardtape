@@ -184,6 +184,10 @@ def plugin_class(
         ({"config_model": None}, "pydantic model class"),
         ({"config_model": dict}, "pydantic model class"),
         ({"rate_limit": None}, "RateLimitPolicy"),
+        ({"thumbnail_hosts": None}, "'thumbnail_hosts': hosts must be a frozenset"),
+        ({"thumbnail_hosts": ("img.example.invalid",)}, "'thumbnail_hosts'"),
+        ({"thumbnail_hosts": frozenset({"https://img.example.invalid"})}, "'thumbnail_hosts'"),
+        ({"thumbnail_hosts": frozenset({"*"})}, "'thumbnail_hosts'"),
         ({"health": _sync}, "health: not async def"),
         ({"claims": _async}, "claims: async"),
         ({"claims": _iterator}, "claims: async"),  # an async generator is async too
@@ -414,6 +418,13 @@ def raises(exc: BaseException):
 
 def test_valid_fake_plugin_loads(monkeypatch: pytest.MonkeyPatch):
     cls = plugin_class("fake")
+    (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
+    assert result == LoadedPlugin("boardtape.sources", "fake", cls, "third-party")
+
+
+def test_a_source_may_declare_thumbnail_hosts(monkeypatch: pytest.MonkeyPatch):
+    hosts = frozenset({"img.example.invalid", "*.cdn.example.invalid"})
+    cls = plugin_class("fake", attributes={"thumbnail_hosts": hosts})
     (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
     assert result == LoadedPlugin("boardtape.sources", "fake", cls, "third-party")
 

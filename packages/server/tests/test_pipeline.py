@@ -393,11 +393,18 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
 # ---------------------------------------------------------------- failures (PIPE-1, PIPE-2)
 
 
-async def retry(world: World, job_id: int) -> None:
-    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``)."""
-    job = await world.backend.retry(job_id)
+async def retry(world: World, job_id: int) -> int:
+    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``).
+
+    Returns the id of the job the route would answer with.
+    """
+    current = await world.backend.get(job_id)
+    assert current is not None
+    target = await core.retry_target(world.backend, current)
+    job = await world.backend.retry(target.id)
     assert job is not None
     await core.after_retry(world.backend, job)
+    return job.id
 
 
 class FlakySource(ThumbnailSource):
@@ -576,6 +583,37 @@ async def test_a_retried_cancelled_step_carries_the_performance_on_to_published(
         assert old.id == cancelled[kind].id and old.status == JobStatus.CANCELLED
         assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
         previous = new.id
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", CancelledOnceSource, "x"), PLUGINS[1]]]
+)
+async def test_a_retried_step_waiting_on_a_cancelled_one_retries_from_the_earliest(
+    world: World, worker
+):
+    """ACT-6, bug #184: retrying publish after a cancelled download retries the download."""
+    CancelledOnceSource.started = asyncio.Event()
+    CancelledOnceSource.waited = set()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await world.backend.cancel(download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+
+    answered = await retry(world, cancelled[PUBLISH].id)
+    assert answered == download.id
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    by_kind: dict[str, list[Job]] = {}
+    for job in await jobs_of(world.engine, performance_id):
+        by_kind.setdefault(job.kind, []).append(job)
+    assert [(j.id, j.status) for j in by_kind[DOWNLOAD]] == [(download.id, JobStatus.SUCCEEDED)]
+    for kind in CHAIN[2:]:
+        old, new = by_kind[kind]
+        assert (old.id, old.status) == (cancelled[kind].id, JobStatus.CANCELLED)
+        assert new.status == JobStatus.SUCCEEDED
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
 
 

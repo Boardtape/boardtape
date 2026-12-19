@@ -8,7 +8,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 > **Status: Phase 1, in progress. The second pre-release, `0.1.0a2`, is an alpha for trying out, not for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
-> - Not there yet: tracklists and the chapter editor, telling a media server such as Music Assistant, subscriptions, importing existing files, the Settings screens and the Home Assistant app.
+> - Since `0.1.0a2`, on `main`: a publish tells the library's players what changed. The webhook player works, configured through the API until the Settings screen has a section for players; see [Players](#players).
+> - Not there yet: importing tracklists and the chapter editor, the Music Assistant player, subscriptions, importing existing files, the Settings screens and the Home Assistant app.
 > - Alpha databases aren't kept: a later alpha may need a fresh data directory.
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
@@ -17,7 +18,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 ## What it will do
 
 - **Ingest.** Subscribe to YouTube playlists and channels, or add single URLs.
-  - YouTube is the first source, planned for Phase 1. It will be cookie-free by default, with the bgutil provider sidecar ready to supply PO tokens when YouTube asks for them. The sidecar's Compose profile is already there, but nothing uses it yet.
+  - YouTube is the first source, and works today for single URLs, cookie-free. A fresh install has a YouTube source instance already. Subscriptions to playlists and channels come later in Phase 1.
+  - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. The YouTube source does not use it by default ([#202](https://github.com/Boardtape/boardtape/issues/202)): to use it, set the instance's `pot_base_url` to `http://pot:4416` with `PATCH /api/v1/plugins/instances/{id}`. Downloads worked without it in the `0.1.0a2` release checks.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
   - `w/` mashup rows are merged into one chapter.

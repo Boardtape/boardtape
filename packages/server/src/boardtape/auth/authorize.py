@@ -50,6 +50,11 @@ __all__ = [
     "JOBS_LIST",
     "JOBS_READ",
     "JOBS_RETRY",
+    "LIBRARIES_CREATE",
+    "LIBRARIES_LIST",
+    "LIBRARIES_PREVIEW_LAYOUT",
+    "LIBRARIES_READ",
+    "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
@@ -197,6 +202,20 @@ PLUGIN_INSTANCES_CREATE = Action("plugin_instances.create", Instance)
 PLUGIN_INSTANCES_UPDATE = Action("plugin_instances.update", Instance)
 #: Run a plugin instance's health check now (CFG-5).
 PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance)
+
+#: List the libraries (``GET /api/v1/libraries``, work package 4.3). Instance-wide
+#: in Phase 1, like the job list; Phase 2 filters the list by membership.
+LIBRARIES_LIST = Action("libraries.list", Instance)
+#: Read one library and its settings.
+LIBRARIES_READ = Action("libraries.read", InLibrary)
+#: Create a library on a storage instance (LIB-1, LIB-3). Instance-wide: it uses
+#: a storage instance, which no library role reaches (ADR-0003).
+LIBRARIES_CREATE = Action("libraries.create", Instance)
+#: Rename a library, or change its layout, genre or player targets (LIB-2, LIB-5, PUB-6).
+LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
+#: Render a path layout for a sample performance (PUB-6). Touches no library, so
+#: instance-wide; Phase 2 may open it to whoever may update a library.
+LIBRARIES_PREVIEW_LAYOUT = Action("libraries.preview_layout", Instance)
 
 #: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
 #: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).

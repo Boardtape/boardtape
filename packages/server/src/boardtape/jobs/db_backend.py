@@ -39,6 +39,20 @@ found its dedupe key taken, and a write that changed nothing do not. A write
 that raises, ``LeaseLostError`` included, rolled back and calls nothing. The
 hook runs on the caller's event loop, so it must not block; an exception from
 it is logged and does not undo the write.
+
+**Lease-expiry hook.** A job whose lease runs out and that must not run again
+ends without its handler: no attempt is left to report the outcome. Whoever
+the job is for may need to know. ``on_lease_expired``, when given, is called
+with each job that a lease expiry ended (failed with ``job.lease_expired``, or
+cancelled), as the job now is. It runs inside the transaction that ended the
+job, with its connection, so what it writes commits with the job's ending or
+not at all: a crash between the two cannot leave one without the other. On
+SQLite that transaction holds the write lock (``BEGIN IMMEDIATE``); on
+PostgreSQL it holds the job's row lock. The hook writes only its own rows and
+never a job's. It runs in a savepoint: if it raises, only what it wrote is
+rolled back, the error is logged, and the job still ends, so a broken hook
+cannot stop leasing. The backend knows nothing of what the hook does;
+``boardtape.pipeline.core.after_lease_expired`` is the pipeline's (bug #167).
 """
 
 from __future__ import annotations
@@ -46,7 +60,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import secrets
-from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any, cast
@@ -82,6 +96,10 @@ jobs = _table.c
 
 #: How often ``enqueue`` and ``retry`` look again after losing a race for a dedupe key.
 _DEDUPE_TRIES = 3
+
+
+#: ``on_lease_expired``: given the transaction's connection and the job as it now is.
+LeaseExpiredHook = Callable[[AsyncConnection, JobRecord], Awaitable[None]]
 
 
 def _utcnow() -> dt.datetime:
@@ -126,7 +144,8 @@ class DatabaseJobBackend:
 
     ``clock`` returns the current time, aware; tests pass a fake one. ``lease_for``
     is the lease length when ``lease`` or ``heartbeat`` is not given one.
-    ``on_change`` is the change hook the module docstring describes.
+    ``on_change`` and ``on_lease_expired`` are the hooks the module docstring
+    describes.
     """
 
     def __init__(
@@ -136,6 +155,7 @@ class DatabaseJobBackend:
         clock: Callable[[], dt.datetime] = _utcnow,
         lease_for: dt.timedelta = DEFAULT_LEASE,
         on_change: Callable[[JobRecord], object] | None = None,
+        on_lease_expired: LeaseExpiredHook | None = None,
     ) -> None:
         if lease_for <= dt.timedelta(0):
             raise ValueError("lease_for must be positive")
@@ -143,6 +163,7 @@ class DatabaseJobBackend:
         self._clock = clock
         self._lease_for = lease_for
         self._on_change = on_change
+        self._on_lease_expired = on_lease_expired
 
     # ------------------------------------------------------------- transactions
 
@@ -236,7 +257,8 @@ class DatabaseJobBackend:
 
         A cancelling job whose worker went away is cancelled. A running job on
         its last attempt fails with ``job.lease_expired``. Rows another
-        transaction holds are skipped: the next lease settles them.
+        transaction holds are skipped: the next lease settles them. Each job
+        ended here then goes to the lease-expiry hook.
         """
         stmt = (
             select(jobs.id, jobs.status)
@@ -248,9 +270,10 @@ class DatabaseJobBackend:
             .with_for_update(skip_locked=True)
         )
         cancelled: list[int] = []
+        ended: list[Row[Any]] = []
         for job_id, status in (await conn.execute(stmt)).all():
             if status == JobStatus.CANCELLING:
-                changed.append(await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now)))
+                ended.append(await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now)))
                 cancelled.append(job_id)
             else:
                 error = LeaseExpiredError(
@@ -258,8 +281,21 @@ class DatabaseJobBackend:
                     hint="Retry the job. If it stops again, check the server's log for a crash.",
                 )
                 failed = _finished(JobStatus.FAILED, now, error=error_fields(error))
-                changed.append(await self._set(conn, job_id, failed))
+                ended.append(await self._set(conn, job_id, failed))
+        changed.extend(ended)
         await self._cancel_waiting(conn, cancelled, now, changed)
+        for row in ended:
+            await self._lease_expired(conn, row)
+
+    async def _lease_expired(self, conn: AsyncConnection, row: Row[Any]) -> None:
+        """Call the lease-expiry hook for ``row``, in a savepoint of this transaction."""
+        if self._on_lease_expired is None:
+            return
+        try:
+            async with conn.begin_nested():
+                await self._on_lease_expired(conn, _record(row))
+        except Exception:
+            _log.exception("the lease-expiry hook failed for job %s", row.id)
 
     # ------------------------------------------------------------- queueing
 
@@ -554,4 +590,4 @@ class DatabaseJobBackend:
         raise AssertionError("unreachable")  # pragma: no cover
 
 
-__all__ = ["DatabaseJobBackend"]
+__all__ = ["DatabaseJobBackend", "LeaseExpiredHook"]

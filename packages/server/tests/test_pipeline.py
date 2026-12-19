@@ -40,7 +40,7 @@ from pipeline_harness import (
     make_world,
     wait_for,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.config.settings import ToolsSettings
@@ -49,6 +49,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     Job,
     JobStatus,
+    Performance,
     PerformanceState,
     Publication,
     PublicationFile,
@@ -59,7 +60,15 @@ from boardtape.db.models import (
 from boardtape.jobs import Worker
 from boardtape.media.probe import probe
 from boardtape.pipeline import core
-from boardtape.pipeline.core import CHAIN, PLAN, PUBLISH, RENDER, enqueue_chain
+from boardtape.pipeline.core import (
+    CHAIN,
+    DOWNLOAD,
+    INGEST,
+    PLAN,
+    PUBLISH,
+    RENDER,
+    enqueue_chain,
+)
 from boardtape.pipeline.limits import SourceLimiter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
@@ -421,6 +430,90 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
 
 
+# ---------------------------------------------------------------- a lease that runs out (#167)
+
+
+async def run_out_last_lease(world: World, performance_id: int) -> Job:
+    """Lease the performance's ingest job for its last attempt, and let the lease run out.
+
+    No handler runs, as none would after a crash. The next lease (a worker's,
+    after a restart) settles it.
+    """
+    async with AsyncSession(world.engine) as db, db.begin():
+        await db.execute(
+            update(Job).where(Job.performance_id == performance_id).values(max_attempts=1)
+        )
+    taken = await world.backend.lease("victim", lease_for=dt.timedelta(milliseconds=1))
+    assert taken is not None and taken.job.kind == INGEST
+    await asyncio.sleep(0.05)
+    assert await world.backend.lease("rescuer") is None  # settles it; nothing else is due
+    jobs = await jobs_of(world.engine, performance_id)
+    assert len(jobs) == 1
+    return jobs[0]
+
+
+async def test_a_pipeline_job_whose_last_lease_runs_out_leaves_its_performance_needing_attention(
+    world: World,
+):
+    performance_id = await world.add(WARM_UP)
+    ingest = await run_out_last_lease(world, performance_id)
+    assert ingest.status == JobStatus.FAILED
+    assert ingest.error is not None and ingest.error["code"] == "job.lease_expired"
+    async with AsyncSession(world.engine) as db:
+        performance = await db.get(Performance, performance_id)
+    assert performance is not None and performance.state == PerformanceState.NEEDS_ATTENTION
+
+
+async def test_a_deleted_performance_stays_deleted_when_its_job_s_last_lease_runs_out(
+    world: World,
+):
+    performance_id = await world.add(WARM_UP)
+    async with AsyncSession(world.engine) as db, db.begin():
+        await db.execute(
+            update(Performance)
+            .where(Performance.id == performance_id)
+            .values(state=PerformanceState.DELETED)
+        )
+    ingest = await run_out_last_lease(world, performance_id)
+    assert ingest.status == JobStatus.FAILED
+    async with AsyncSession(world.engine) as db:
+        performance = await db.get(Performance, performance_id)
+    assert performance is not None and performance.state == PerformanceState.DELETED
+
+
+class StuckSource(ThumbnailSource):
+    """Its downloads never end on their own: they wait to be cancelled."""
+
+    started: ClassVar[asyncio.Event]
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        self.started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", StuckSource, "x"), PLUGINS[1]]]
+)
+async def test_an_operator_s_cancel_leaves_the_performance_in_its_step_s_state(
+    world: World, worker
+):
+    """What a cancelled step leaves; a cancelling job whose lease runs out leaves the same
+
+    (``test_pipeline_faults.py``).
+    """
+    StuckSource.started = asyncio.Event()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(StuckSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await world.backend.cancel(download.id)
+    performance = await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs[DOWNLOAD].status == JobStatus.CANCELLED
+    assert {jobs[k].status for k in CHAIN[2:]} == {JobStatus.CANCELLED}
+    assert performance.state == PerformanceState.DOWNLOADING
+
+
 @pytest.mark.parametrize("layout", ["{performer}.m4a"])
 async def test_a_path_another_performance_publishes_to_is_refused_before_any_write(
     world: World, worker
@@ -675,3 +768,6 @@ def test_the_server_runs_the_pipeline_jobs(tmp_path: Path, monkeypatch: pytest.M
         assert services.tools.ffprobe == "/opt/synthetic/ffprobe"
         assert services.work_dir == settings.work_dir
         assert services.instances is app.state.plugin_instances
+        # A step whose last lease runs out marks its performance (#167).
+        hook = app.state.job_backend._on_lease_expired  # pyright: ignore[reportPrivateUsage]
+        assert hook is core.after_lease_expired

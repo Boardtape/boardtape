@@ -14,6 +14,12 @@ A second server process, the restart, then takes over once the dead one's
 lease has run out, and must end with exactly the reference's files, recorded
 with their hashes, and every job succeeded.
 
+A kill during a job's last attempt (bug #167) leaves no attempt to re-run:
+the restart fails the job with ``job.lease_expired`` once its lease has run
+out, and the performance must then need attention, naming that step. A kill
+while the job is being cancelled ends it cancelled, as an operator's cancel
+would.
+
 A temporary file that a kill in the middle of a write leaves is hidden
 (``.<name>.<random>.<owner>.boardtape-tmp``), so nobody sees it, and the
 staging sweep (work package 4.6) removes it once the restart has taken the
@@ -47,13 +53,24 @@ from pipeline_harness import (
     make_world,
     wait_for,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.api.v1.performances import FailedStep
+from boardtape.api.v1.performances import (
+    _failed_steps as failed_steps,  # pyright: ignore[reportPrivateUsage]
+)
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Job, JobStatus, PerformanceState, Publication, PublicationFile
-from boardtape.pipeline.core import CHAIN
+from boardtape.db.models import (
+    Job,
+    JobStatus,
+    Performance,
+    PerformanceState,
+    Publication,
+    PublicationFile,
+)
+from boardtape.pipeline.core import CHAIN, DOWNLOAD, STATE_DURING
 from boardtape.pipeline.sweep import sweep_staging
 from boardtape.storage.atomic import tmp_owner
 
@@ -211,3 +228,96 @@ async def test_a_server_killed_at_any_point_restarts_to_the_same_published_resul
     assert library_files(world.root) == expected
     assert not any(name.endswith(".boardtape-tmp") for _, _, names in os.walk(world.work_dir)
                    for name in names)  # fmt: skip
+
+
+async def kill_server(world: World, database_url: str, tmp_path: Path, point: str) -> None:
+    victim = await server(world, database_url, tmp_path, kill=point, owner="victim")
+    returncode = await asyncio.wait_for(victim.wait(), 120)
+    assert returncode == -signal.SIGKILL, f"the server exited with {returncode}"
+    assert (tmp_path / "killed-at").read_text() == point
+
+
+async def restart_until(
+    engine: AsyncEngine,
+    world: World,
+    database_url: str,
+    tmp_path: Path,
+    performance_id: int,
+    state: str,
+) -> Performance:
+    """Start a server process again, and wait until the performance is in ``state``."""
+    rescuer = await server(world, database_url, tmp_path, owner="rescuer")
+    try:
+        return await wait_for(engine, performance_id, state, within=120)
+    finally:
+        rescuer.send_signal(signal.SIGTERM)
+        await asyncio.wait_for(rescuer.wait(), 60)
+
+
+async def faulty_world(engine: AsyncEngine, tmp_path: Path) -> World:
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        world = await make_world(
+            engine, instances, tmp_path / "library", tmp_path / "work", name="Faulty"
+        )
+        await instances.aclose()
+    return world
+
+
+@pytest.mark.parametrize(
+    "point", ["pipeline.ingest:after", "pipeline.download:during", "pipeline.render:during"]
+)
+async def test_a_server_killed_in_a_step_s_last_attempt_leaves_it_needing_attention(
+    engine: AsyncEngine, database_url: str, tmp_path: Path, point: str
+):
+    world = await faulty_world(engine, tmp_path)
+    performance_id = await world.add(WARM_UP)
+    kind = point.split(":")[0]
+
+    await kill_server(world, database_url, tmp_path, point)
+    killed = next(job for job in await jobs_of(engine, performance_id) if job.kind == kind)
+    assert killed.status == JobStatus.RUNNING and killed.attempts == 1
+    async with AsyncSession(engine) as db:
+        performance = await db.get(Performance, performance_id)
+    assert performance is not None and performance.state == STATE_DURING[kind]
+    # The attempt that died was its job's last.
+    async with AsyncSession(engine) as db, db.begin():
+        await db.execute(update(Job).where(Job.id == killed.id).values(max_attempts=1))
+
+    performance = await restart_until(
+        engine, world, database_url, tmp_path, performance_id, PerformanceState.NEEDS_ATTENTION
+    )
+    jobs = await jobs_of(engine, performance_id)
+    killed = next(job for job in jobs if job.kind == kind)
+    assert killed.status == JobStatus.FAILED and killed.attempts == 1  # not run again
+    assert killed.error is not None and killed.error["code"] == "job.lease_expired"
+    # The steps after it wait for a retry, as after any failure.
+    after = jobs[jobs.index(killed) + 1 :]
+    assert after and {job.status for job in after} == {JobStatus.QUEUED}
+    # What the Archive and the performance page show: the step, linked to its job (PIPE-1).
+    async with AsyncSession(engine) as db:
+        attention = await failed_steps(db, [performance_id])
+    assert attention == {performance_id: FailedStep(job_id=killed.id, kind=kind)}
+
+
+async def test_a_server_killed_while_its_step_is_cancelling_ends_it_cancelled(
+    engine: AsyncEngine, database_url: str, tmp_path: Path
+):
+    world = await faulty_world(engine, tmp_path)
+    performance_id = await world.add(WARM_UP)
+
+    await kill_server(world, database_url, tmp_path, f"{DOWNLOAD}:during")
+    download = next(j for j in await jobs_of(engine, performance_id) if j.kind == DOWNLOAD)
+    cancelling = await world.backend.cancel(download.id)
+    assert cancelling is not None and cancelling.status == JobStatus.CANCELLING
+
+    # As an operator's cancel leaves it (test_pipeline.py): the step's state, nothing failed.
+    performance = await restart_until(
+        engine, world, database_url, tmp_path, performance_id, PerformanceState.DOWNLOADING
+    )
+    assert performance.state == PerformanceState.DOWNLOADING
+    jobs = {job.kind: job for job in await jobs_of(engine, performance_id)}
+    assert jobs[DOWNLOAD].status == JobStatus.CANCELLED and jobs[DOWNLOAD].attempts == 1
+    assert {jobs[kind].status for kind in CHAIN[2:]} == {JobStatus.CANCELLED}
+    async with AsyncSession(engine) as db:
+        assert await failed_steps(db, [performance_id]) == {}

@@ -33,6 +33,7 @@ from ..jobs import (
 )
 from ..jobs.events import EventBus
 from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
+from ..pipeline.core import after_lease_expired
 from ..pipeline.runner import Pipeline
 from ..pipeline.sweep import StagingSweep
 from ..plugins import load_plugins
@@ -255,6 +256,10 @@ def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend
     backend (by a route or by the scheduler) starts without waiting for the
     worker's next poll.
 
+    A pipeline step whose lease ran out on its last attempt is failed by the
+    backend, not by its handler: ``after_lease_expired`` then marks its
+    performance, in the same transaction (PIPE-1, bug #167).
+
     The event bus is new with each startup: the last shutdown closed the old one.
     """
     bus = app.state.event_bus = EventBus()
@@ -265,7 +270,9 @@ def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend
         if worker is not None and job.status == JobStatus.QUEUED:
             worker.notify()
 
-    backend = DatabaseJobBackend(engine, on_change=job_changed)
+    backend = DatabaseJobBackend(
+        engine, on_change=job_changed, on_lease_expired=after_lease_expired
+    )
     app.state.job_backend = backend
     return backend
 

@@ -370,6 +370,93 @@ async def test_an_expired_lease_on_the_last_attempt_fails_the_job(
     assert job.error["retryable"] is True
 
 
+# ---------------------------------------------------------------- lease-expiry hook
+
+
+class ExpiryHook:
+    """An ``on_lease_expired`` hook that records each call, and logs a line for the job.
+
+    The line stands for whatever its owner writes: it must commit with the
+    job's ending. ``seen`` is the job's status as the transaction reads it.
+    """
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls: list[tuple[int, str, str]] = []
+        self.fail = fail
+
+    async def __call__(self, conn: Any, job: Any) -> None:
+        seen = (await conn.execute(select(jobs.c.status).where(jobs.c.id == job.id))).scalar()
+        self.calls.append((job.id, job.status, seen))
+        await conn.execute(
+            insert(cast(Table, JobLog.__table__)).values(
+                job_id=job.id, attempt=job.attempts, level="info", message="synthetic hook"
+            )
+        )
+        if self.fail:
+            raise RuntimeError("synthetic hook failure")
+
+
+async def hook_lines(engine: AsyncEngine, job_id: int) -> list[str]:
+    log = cast(Table, JobLog.__table__)
+    async with engine.connect() as conn:
+        rows = await conn.execute(select(log.c.message).where(log.c.job_id == job_id))
+        return [row.message for row in rows]
+
+
+async def test_the_lease_expiry_hook_gets_each_job_an_expiry_ended_in_its_transaction(
+    engine: AsyncEngine, clock: FakeClock
+):
+    hook = ExpiryHook()
+    backend = DatabaseJobBackend(engine, clock=clock, lease_for=LEASE, on_lease_expired=hook)
+    last = await leased(backend, max_attempts=1)
+    cancelling = await leased(backend, owner="B")
+    await backend.cancel(cancelling.job_id)
+    retried = await leased(backend, owner="C", max_attempts=2)
+    clock.advance(LEASE.total_seconds() + 1)
+
+    again = await backend.lease("D")
+    # The one with attempts left is leased again, and is no ending.
+    assert again is not None and again.job.id == retried.job_id
+    assert sorted(hook.calls) == sorted(
+        [
+            (last.job_id, JobStatus.FAILED, JobStatus.FAILED),
+            (cancelling.job_id, JobStatus.CANCELLED, JobStatus.CANCELLED),
+        ]
+    )
+    assert await hook_lines(engine, last.job_id) == ["synthetic hook"]
+    assert await hook_lines(engine, cancelling.job_id) == ["synthetic hook"]
+
+
+async def test_the_lease_expiry_hook_is_not_called_for_a_job_its_handler_ended(
+    engine: AsyncEngine, clock: FakeClock
+):
+    hook = ExpiryHook()
+    backend = DatabaseJobBackend(engine, clock=clock, lease_for=LEASE, on_lease_expired=hook)
+    lease = await leased(backend, max_attempts=1)
+    assert await backend.fail(lease, SyntheticError("synthetic failure")) == JobStatus.FAILED
+    clock.advance(LEASE.total_seconds() + 1)
+    assert await backend.lease("B") is None
+    assert hook.calls == []
+
+
+async def test_a_failing_lease_expiry_hook_rolls_back_only_its_own_writes(
+    engine: AsyncEngine, clock: FakeClock, caplog: pytest.LogCaptureFixture
+):
+    hook = ExpiryHook(fail=True)
+    backend = DatabaseJobBackend(engine, clock=clock, lease_for=LEASE, on_lease_expired=hook)
+    lease = await leased(backend, max_attempts=1)
+    clock.advance(LEASE.total_seconds() + 1)
+    queued = await backend.enqueue(JobSpec(kind="next"))
+
+    taken = await backend.lease("B")
+    assert taken is not None and taken.job.id == queued.job.id  # leasing goes on
+    job = await backend.get(lease.job_id)
+    assert job is not None and job.status == JobStatus.FAILED
+    assert job.error is not None and job.error["code"] == "job.lease_expired"
+    assert await hook_lines(engine, lease.job_id) == []
+    assert "the lease-expiry hook failed" in caplog.text
+
+
 async def test_a_naive_clock_is_refused(engine: AsyncEngine):
     backend = DatabaseJobBackend(engine, clock=lambda: dt.datetime(2026, 3, 1))
     with pytest.raises(ValueError, match="naive"):

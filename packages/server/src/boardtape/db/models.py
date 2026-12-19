@@ -515,9 +515,9 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     SDK's ``SourceRef``; ``cursor`` and ``since`` are what discovery stores
     between runs (ADR-0012). ``backfill`` is the choice of SUB-2: ``new``,
     ``recent`` (with ``backfill_count``) or ``all``; ``baseline_at`` is when
-    the first successful run applied it (revision ``0005``). ``title_filter``
+    the first successful run applied it (revision ``0006``). ``title_filter``
     and ``title_filter_mode`` (``include`` or ``exclude``) are SUB-7's filter
-    on the item title, NULL for none (revision ``0005``). The schedule is in
+    on the item title, NULL for none (revision ``0006``). The schedule is in
     ``schedules``. Deleting a subscription keeps its performances (SUB-4).
     """
 

@@ -43,11 +43,15 @@ queues it, with ``import_spec``.
   ``Pipeline.add_item`` does, which queues its ingest. When none of these
   gives a performance, the job fails with ``tracklist.no_performance``, and
   the operator picks one or enters its address.
-- *The source's own tracklists* (SET-2, SET-3). Once the download has stored
-  a recording's metadata, ``import_source_tracklists`` hands it to the
-  ``youtube`` setlist provider (``boardtape.builtin.setlist_youtube``), which
-  reads the recording's chapters and the timestamps in its description from
-  it, with no request. It is run twice, once with the description taken out
+- *The source's own tracklists* (SET-2, SET-3). Once the ingest, and again
+  once the download, has stored a recording's metadata,
+  ``import_source_tracklists`` hands it to the ``youtube`` setlist provider
+  (``boardtape.builtin.setlist_youtube``), which reads the recording's
+  chapters and the timestamps in its description from it, with no request.
+  Only a recording from a source in ``SOURCE_TRACKLIST_SOURCES``, the YouTube
+  source, is read: SET-3 asks for YouTube's, and a tracklist from another
+  source would name YouTube as its provider. Reading the same metadata again
+  stores nothing new. It is run twice, once with the description taken out
   of the metadata and once with the chapters taken out, so each tracklist's
   origin is the part it was read from: ``source_chapters`` or
   ``source_description``. Both are stored; SET-2's order makes the chapters
@@ -111,6 +115,7 @@ __all__ = [
     "ORIGIN_RANK",
     "SOURCE_PROVIDER",
     "SOURCE_TRACKLIST_SKIPPED",
+    "SOURCE_TRACKLIST_SOURCES",
     "ImportRequest",
     "Stored",
     "choose_tracklist",
@@ -129,6 +134,8 @@ IMPORT: Final = "tracklist.import"
 
 #: The setlist provider that reads a recording's own chapters and description (SET-3).
 SOURCE_PROVIDER: Final = "youtube"
+#: The sources whose recordings' metadata that provider reads.
+SOURCE_TRACKLIST_SOURCES: frozenset[str] = frozenset({"youtube"})
 #: A warning's code, when that provider failed on a recording's metadata.
 SOURCE_TRACKLIST_SKIPPED: Final = "tracklist.source_skipped"
 
@@ -657,7 +664,11 @@ async def import_source_tracklists(
             .order_by(Recording.id)
             .limit(1)
         )
-        if recording is None or recording.metadata_ is None:
+        if (
+            recording is None
+            or recording.metadata_ is None
+            or recording.source not in SOURCE_TRACKLIST_SOURCES
+        ):
             return None
         recording_id = recording.id
         metadata = load_stored(SourceMetadata, recording.metadata_)

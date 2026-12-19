@@ -62,6 +62,7 @@ from boardtape.db.models import (
 from boardtape.jobs import Worker
 from boardtape.media.probe import Chapter, probe
 from boardtape.pipeline import core
+from boardtape.pipeline import tracklists as tracklists_module
 from boardtape.pipeline.core import (
     CHAIN,
     DOWNLOAD,
@@ -408,11 +409,20 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
 
 # ---------------------------------------------------------------- source tracklists (SET-3)
 
-#: The harness's plugins, with the provider of a recording's own chapters and description.
-WITH_SOURCE_TRACKLISTS = [
-    *PLUGINS,
-    LoadedPlugin("boardtape.setlists", "youtube", YouTubeChapters, "boardtape", first_party=True),
-]
+#: The provider of a recording's own chapters and description, as the server registers it.
+YOUTUBE_CHAPTERS = LoadedPlugin(
+    "boardtape.setlists", "youtube", YouTubeChapters, "boardtape", first_party=True
+)
+#: The harness's plugins, with that provider.
+WITH_SOURCE_TRACKLISTS = [*PLUGINS, YOUTUBE_CHAPTERS]
+
+
+@pytest.fixture
+def fake_source_reads_as_youtube(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the provider read the fake source's recordings, as it reads YouTube's."""
+    monkeypatch.setattr(
+        tracklists_module, "SOURCE_TRACKLIST_SOURCES", frozenset({"youtube", "fake"})
+    )
 
 
 async def tracklists_of(engine: AsyncEngine, performance_id: int) -> list[Tracklist]:
@@ -427,6 +437,7 @@ async def tracklists_of(engine: AsyncEngine, performance_id: int) -> list[Trackl
 
 
 @pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
 async def test_a_recording_s_chapters_and_description_become_tracklists(world: World, worker):
     """SET-2, SET-3: both are stored, the chapters are active, and they are published."""
     performance_id = await world.add(CLOSING)
@@ -443,11 +454,8 @@ async def test_a_recording_s_chapters_and_description_become_tracklists(world: W
     (audio,) = [k for k in files if k.endswith(".m4a")]
     assert audio.removesuffix(".m4a") + ".cue" in files
     chapters = probe(world.root / audio).chapters
-    # The fake source's chapters name no artist; the chapter planner fills one in.
-    assert [(round(c.start), c.title) for c in chapters] == [
-        (0, "Unknown Artist - Intro"),
-        (4, "Unknown Artist - Second Track"),
-    ]
+    # The fake source's chapters name no artist: each keeps its title alone.
+    assert [(round(c.start), c.title) for c in chapters] == [(0, "Intro"), (4, "Second Track")]
     tags = MP4(world.root / audio).tags
     assert tags is not None
     assert tagging.TRACKLIST_URL not in tags  # the chapters did not come from a page
@@ -460,6 +468,7 @@ async def test_a_recording_s_chapters_and_description_become_tracklists(world: W
 
 
 @pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
 async def test_a_recording_without_chapters_or_timestamps_gets_no_tracklist(world: World, worker):
     performance_id = await world.add(WARM_UP)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
@@ -468,6 +477,7 @@ async def test_a_recording_without_chapters_or_timestamps_gets_no_tracklist(worl
 
 
 @pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
 async def test_a_second_download_stores_no_second_tracklist(world: World, worker):
     """PIPE-5: the same chapters, read again, are the same tracklists."""
     performance_id = await world.add(CLOSING)
@@ -480,6 +490,15 @@ async def test_a_second_download_stores_no_second_tracklist(world: World, worker
     await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert [t.id for t in await tracklists_of(world.engine, performance_id)] == first
+
+
+@pytest.mark.parametrize("plugins", [WITH_SOURCE_TRACKLISTS])
+async def test_only_a_youtube_recording_s_metadata_is_read(world: World, worker):
+    """SET-3 is about YouTube's: another source's chapters are not made a tracklist."""
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await tracklists_of(world.engine, performance_id) == []
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
 
 
 # ---------------------------------------------------------------- working copy metadata (#188)
@@ -628,6 +647,34 @@ class FlakyStorage(LocalStorage):
             FlakyStorage.failed = True
             raise PluginError("synthetic.full", "The synthetic library refused the write.")
         return await super().put(key, src, meta)
+
+
+@pytest.mark.parametrize(
+    "plugins",
+    [[LoadedPlugin("boardtape.sources", "fake", FlakySource, "x"), PLUGINS[1], YOUTUBE_CHAPTERS]],
+)
+@pytest.mark.usefixtures("fake_source_reads_as_youtube")
+async def test_the_ingest_stores_the_source_s_tracklists_before_any_download(world: World, worker):
+    """SET-3: they are there once the ingest has run, even while the download fails."""
+    FlakySource.failed = set()
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs["pipeline.download"].status == JobStatus.FAILED
+    tracklists = await tracklists_of(world.engine, performance_id)
+    assert [(t.origin, t.is_active) for t in tracklists] == [
+        (TracklistOrigin.SOURCE_CHAPTERS, True),
+        (TracklistOrigin.SOURCE_DESCRIPTION, False),
+    ]
+
+    # The retried download reads the same metadata again, and stores nothing new.
+    await retry(world, jobs["pipeline.download"].id)
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert [t.id for t in await tracklists_of(world.engine, performance_id)] == [
+        t.id for t in tracklists
+    ]
+    assert any(k.endswith(".cue") for k in library_files(world.root))
 
 
 @pytest.mark.parametrize(

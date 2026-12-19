@@ -18,8 +18,9 @@ The source's thumbnail, when the download fetched one, is kept beside it as
 ``thumbnail``, for the cover (PUB-3). The metadata the download learned
 replaces what was fetched before (ADR-0012). Then the tracklists in that
 metadata, the recording's chapters and the timestamps in its description,
-are stored (``boardtape.pipeline.tracklists.import_source_tracklists``,
-SET-3), before the plan that follows reads the active one. A download that
+are read again (``boardtape.pipeline.tracklists.import_source_tracklists``,
+SET-3), as the ingest read them, before the plan that follows reads the
+active one; the same ones are not stored twice. A download that
 finds the working copy in place does this too, from the metadata already
 stored, since an earlier attempt may have stopped before it.
 

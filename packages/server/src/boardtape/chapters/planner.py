@@ -46,6 +46,11 @@ class Group:
         return self.entries[0].track.artist or "Unknown Artist"
 
     @property
+    def credited(self) -> bool:
+        """Whether the group's first entry names its artist."""
+        return bool(self.entries[0].track.artist)
+
+    @property
     def title(self) -> str:
         head = self.entries[0].track.title or "ID"
         return head + "".join(f" w/ {e.track.display}" for e in self.entries[1:])
@@ -144,6 +149,8 @@ class CueTrack:
     title: str
     start: float
     original: float
+    #: False when no artist was named, and ``performer`` is only a placeholder.
+    credited: bool = True
 
 
 @dataclass(frozen=True)
@@ -166,11 +173,18 @@ class ChapterPlan:
         return [e for e in self.entries if isinstance(e, Skipped)]
 
     def chapters(self) -> list[Chapter]:
+        """The MP4 chapters: ``Performer - Title``, or the title alone when no artist is named.
+
+        A chapter of the source's that names no artist, such as ``Intro``, is
+        published as it was, not as ``Unknown Artist - Intro``. The CUE sheet
+        keeps its placeholder ``PERFORMER``.
+        """
         tracks = self.tracks
         out = []
         for i, t in enumerate(tracks):
             end = tracks[i + 1].start if i + 1 < len(tracks) else self.duration
-            out.append(Chapter(start=t.start, end=end, title=f"{t.performer} - {t.title}"))
+            title = f"{t.performer} - {t.title}" if t.credited else t.title
+            out.append(Chapter(start=t.start, end=end, title=title))
         return out
 
 
@@ -231,7 +245,7 @@ def plan_chapters(
             continue
         start = 0.0 if count == 0 else g.seconds
         count += 1
-        plan.entries.append(CueTrack(count, g.performer, g.title, start, g.seconds))
+        plan.entries.append(CueTrack(count, g.performer, g.title, start, g.seconds, g.credited))
         last_frames = frames
     if not count:
         raise PlanError("no usable timestamps in setlist")

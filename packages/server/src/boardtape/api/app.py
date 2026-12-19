@@ -37,6 +37,7 @@ from ..pipeline.core import after_lease_expired
 from ..pipeline.runner import Pipeline
 from ..pipeline.sweep import StagingSweep
 from ..plugins import load_plugins
+from ..plugins.defaults import create_default_instances
 from ..plugins.instances import PluginInstances
 from ..secrets import load_or_create_key
 from . import v1
@@ -107,6 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             engine = _open_database(app, settings, stack)
             _discover_plugins(app, settings)
             await _open_plugin_instances(app, settings, stack)
+            await _create_default_instances(app, engine)
             backend = _create_job_backend(app, engine)
             _create_pipeline(app, settings, engine, backend)
             await _start_worker(app, settings, engine, backend, stack)
@@ -246,6 +248,18 @@ async def _open_plugin_instances(
     stack.push_async_callback(instances.aclose)
     app.state.plugin_instances = instances
     return instances
+
+
+async def _create_default_instances(app: FastAPI, engine: AsyncEngine) -> list[int]:
+    """The default source instances of a fresh install (work package 4.11, SRC-9).
+
+    An instance of the built-in YouTube source, named *YouTube*, with default
+    settings, unless that source has ever had one (``boardtape.plugins.defaults``).
+    The same in Home Assistant app mode. It contacts nothing: no plugin object
+    is built and no health check runs (SEC-6). Before the worker starts, so
+    nothing else is writing yet.
+    """
+    return await create_default_instances(engine, app.state.plugin_instances)
 
 
 def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend:

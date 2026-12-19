@@ -8,9 +8,13 @@
 // as a job (ING-3), and after one confirmation shows the performance and its
 // jobs (ING-12); the server's pipeline does the rest. The library is the one
 // S1 creates, 'Synthetic Sets' in <data_dir>/library, here made through the
-// same routes the setup wizard calls. The source is the stand-in
-// (harness/stand-in-source.ts), so nothing reaches the network. All data is
-// synthetic.
+// same routes the setup wizard calls. A fresh install has its YouTube source
+// already (SRC-9): the tests find it, and it recognises a YouTube address
+// offline, but nothing here asks it to fetch, since it would reach YouTube.
+// The recording comes from the stand-in source (harness/stand-in-source.ts),
+// so nothing reaches the network. The stand-in is a third-party plugin, which
+// never gets an instance without the operator (SRC-9), so the tests create
+// its instance as the operator would. All data is synthetic.
 
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -33,6 +37,18 @@ async function created(request: APIRequestContext, path: string, data: unknown):
   const response = await request.post(path, { data });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as { id: number };
+}
+
+// The default source instance a fresh install has (SRC-9).
+const DEFAULT_SOURCE = { kind: "source", plugin: "youtube", name: "YouTube", enabled: true, config: {} };
+
+// A synthetic YouTube address: recognised offline, never fetched.
+const YOUTUBE_ADDRESS = "https://www.youtube.com/watch?v=BTsynth0001";
+
+async function sourceInstances(request: APIRequestContext): Promise<Record<string, unknown>[]> {
+  const response = await request.get("/api/v1/plugins/instances?kind=source");
+  expect(response.status(), await response.text()).toBe(200);
+  return ((await response.json()) as { items: Record<string, unknown>[] }).items;
 }
 
 // Every visible file below `root`, by its path there.
@@ -69,6 +85,8 @@ test("a pasted URL becomes a published .m4a with tags and artwork after one conf
     config: { root: folder },
   });
   await created(page.request, "/api/v1/libraries", { name: "Synthetic Sets", storage_instance_id: storage.id });
+  // The only source instance is the default one, made at startup.
+  expect(await sourceInstances(page.request)).toEqual([expect.objectContaining(DEFAULT_SOURCE)]);
   await created(page.request, "/api/v1/plugins/instances", {
     kind: "source",
     plugin: STAND_IN.plugin,
@@ -167,9 +185,38 @@ test("an address no source recognises says which sources there are, and nothing 
   await page.goto("/ingest");
   await page.getByLabel("Address", { exact: true }).fill("https://elsewhere.invalid/watch/1");
   await expect(page.getByText("No source recognises this address.")).toBeVisible();
-  await expect(page.getByText("fake (item, playlist, channel)")).toBeVisible();
+  await expect(page.getByText("fake (item, playlist, channel); youtube (item, playlist, channel)")).toBeVisible();
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByLabel("Address", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  const jobs = await page.request.get("/api/v1/jobs");
+  expect(((await jobs.json()) as { items: unknown[] }).items).toEqual([]);
+});
+
+test("a fresh install has the YouTube source, which recognises a YouTube address with no request", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  // SRC-9: made at startup, after setup and with no library yet, by no one's request.
+  const found = await sourceInstances(page.request);
+  expect(found).toEqual([expect.objectContaining(DEFAULT_SOURCE)]);
+  expect(found[0]).toMatchObject({ state: "ready", health: null });
+
+  const folder = join(instance.dataDir, "library");
+  await mkdir(folder);
+  const storage = await created(page.request, "/api/v1/plugins/instances", {
+    kind: "storage",
+    plugin: "local",
+    name: "Synthetic Sets",
+    config: { root: folder },
+  });
+  await created(page.request, "/api/v1/libraries", { name: "Synthetic Sets", storage_instance_id: storage.id });
+
+  // ING-2: recognised at once, offline. Preview is not asked for: it would reach YouTube.
+  await page.goto("/ingest");
+  await page.getByLabel("Address", { exact: true }).fill(YOUTUBE_ADDRESS);
+  await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
   const jobs = await page.request.get("/api/v1/jobs");
   expect(((await jobs.json()) as { items: unknown[] }).items).toEqual([]);
 });

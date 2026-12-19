@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from at_head import at_head
 from fastapi.testclient import TestClient
 
 from boardtape.api import ui
@@ -131,7 +132,9 @@ def data_dir(tmp_path: Path) -> Path:
 
 def make_settings(data_dir: Path) -> Settings:
     database = DatabaseSettings(url=f"sqlite+aiosqlite:///{data_dir / 'boardtape.db'}")
-    return Settings(data_dir=data_dir, database=database)
+    settings = Settings(data_dir=data_dir, database=database)
+    at_head(settings)
+    return settings
 
 
 def by_name(

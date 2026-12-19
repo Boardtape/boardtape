@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from at_head import at_head
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -28,7 +29,6 @@ from boardtape.api.ingress import SUPERVISOR_ADDRESS, is_stripped
 from boardtape.api.security import with_frame_ancestors
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
-from boardtape.db import migrate
 
 TOKEN = "Synthetic_Token-0123456789"
 PREFIX = f"/api/hassio_ingress/{TOKEN}"
@@ -66,12 +66,14 @@ BUILT_INDEX = """<!-- SPDX-FileCopyrightText: 2026 The Boardtape contributors --
 
 def make_settings(tmp_path: Path, enabled: bool, **kw) -> Settings:
     db = tmp_path / "data" / "boardtape.db"
-    return Settings(
+    settings = Settings(
         data_dir=tmp_path / "data",
         database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}"),
         home_assistant=HomeAssistantSettings(enabled=enabled),
         **kw,
     )
+    at_head(settings)
+    return settings
 
 
 @pytest.fixture
@@ -273,10 +275,7 @@ def test_valid_headers_from_any_other_peer_get_the_standalone_treatment(
 
 def test_standalone_never_honours_ingress_headers(tmp_path: Path, caplog: pytest.LogCaptureFixture):
     """App mode off: even the Supervisor's address with valid headers is standalone."""
-    app = app_for(tmp_path, enabled=False)
-    # As serve leaves it, so that the scheduler's first tick has its tables and logs nothing.
-    (tmp_path / "data").mkdir()
-    migrate.upgrade("head", app.state.settings)
+    app = app_for(tmp_path, enabled=False)  # migrated, so the scheduler's first tick logs nothing
     with (
         caplog.at_level(logging.WARNING, logger="boardtape.api.ingress"),
         client(app) as c,

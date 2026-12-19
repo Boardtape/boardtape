@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 
 import pytest
+from at_head import at_head
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -44,9 +45,11 @@ WRITES = ["POST", "PUT", "PATCH", "DELETE"]
 
 def make_settings(tmp_path: Path, **kw) -> Settings:
     db = tmp_path / "data" / "boardtape.db"
-    return Settings(
+    settings = Settings(
         data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}"), **kw
     )
+    at_head(settings)
+    return settings
 
 
 @pytest.fixture(autouse=True)

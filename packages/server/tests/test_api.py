@@ -10,10 +10,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from at_head import at_head
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException
 
 from boardtape import __version__
+from boardtape.api import app as app_module
 from boardtape.api import docs as api_docs
 from boardtape.api import ui
 from boardtape.api.app import create_app
@@ -52,7 +54,9 @@ def local_client(app, **kw) -> TestClient:
 def make_settings(tmp_path: Path, **kw) -> Settings:
     db = tmp_path / "data" / "boardtape.db"
     database = DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
-    return Settings(data_dir=tmp_path / "data", database=database, **kw)
+    settings = Settings(data_dir=tmp_path / "data", database=database, **kw)
+    at_head(settings)
+    return settings
 
 
 @pytest.fixture
@@ -298,8 +302,13 @@ def test_openapi_lives_under_v1(settings: Settings):
     assert "/api/v1/system/health" in spec["paths"]
 
 
-def test_lifespan_creates_parent_of_explicit_sqlite_url(tmp_path: Path):
+def test_lifespan_creates_parent_of_explicit_sqlite_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     db = tmp_path / "elsewhere" / "nested" / "bt.db"
+    # The database stays unmigrated, so that nothing but the lifespan makes its folder;
+    # the one startup step that needs its tables is left out (test_default_instances).
+    monkeypatch.setattr(app_module, "create_default_instances", _no_defaults)
     app = create_app(
         Settings(
             data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
@@ -309,6 +318,10 @@ def test_lifespan_creates_parent_of_explicit_sqlite_url(tmp_path: Path):
         assert db.parent.is_dir()
     # data_dir itself now exists, as the worker's work_dir is inside it; the database is not.
     assert not os.path.exists(tmp_path / "data" / "boardtape.db")
+
+
+async def _no_defaults(*args: object) -> list[int]:
+    return []
 
 
 def csp(response) -> dict[str, str]:

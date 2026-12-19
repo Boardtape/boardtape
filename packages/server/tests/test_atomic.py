@@ -11,12 +11,17 @@ from boardtape.storage import atomic
 from boardtape.storage.atomic import (
     DEFAULT_MODE,
     TMP_SUFFIX,
+    StagedFile,
     UnsafePathError,
     atomic_write_bytes,
+    find_staged,
     make_tmp_sibling,
     move_into,
+    remove_staged,
     stage_copy,
+    staging_as,
     sweep_stale_tmp,
+    tmp_owner,
     write_if_changed,
 )
 
@@ -160,6 +165,80 @@ def test_sweep_stale_tmp_removes_only_old_temp_files(tmp_path: Path):
     os.utime(keep, (0, 0))
     assert sweep_stale_tmp(tmp_path) == [old]
     assert fresh.exists() and keep.exists()
+
+
+def test_a_temp_file_made_inside_staging_as_names_its_owner(tmp_path: Path):
+    """PUB-10: ``.<name>.<random>.<owner>.boardtape-tmp``; outside the block, no owner."""
+    with staging_as("12-0123456789ab"):
+        owned = make_tmp_sibling(tmp_path / "Set.v2.m4a")
+        atomic_write_bytes(tmp_path / "x.cue", b"x", root=tmp_path)  # leaves nothing
+    plain = make_tmp_sibling(tmp_path / "Set.v2.m4a")
+    assert owned.name.startswith(".Set.v2.m4a.")
+    assert owned.name.endswith(f".12-0123456789ab{TMP_SUFFIX}")
+    assert tmp_owner(owned.name) == "12-0123456789ab"
+    assert tmp_owner(plain.name) is None
+    assert tmp_owner("Set.m4a") is None
+    assert sorted(f.name for f in tmp_path.iterdir()) == sorted([owned.name, plain.name, "x.cue"])
+
+
+def test_a_long_name_with_an_owner_still_fits(tmp_path: Path):
+    with staging_as(f"{10**19}-0123456789ab"):
+        tmp = make_tmp_sibling(tmp_path / ("Ж" * 127 + ".m4a"))
+    assert len(tmp.name.encode()) <= 255
+    assert tmp_owner(tmp.name) == f"{10**19}-0123456789ab"
+
+
+@pytest.mark.parametrize("owner", ["", "abc-1", "1_2", "1", "1-A", "1-" + "a" * 40, "../1-a"])
+def test_staging_as_refuses_an_owner_that_could_not_be_read_back(owner: str):
+    with pytest.raises(ValueError), staging_as(owner):
+        pass
+
+
+def test_staging_as_reaches_only_its_own_context(tmp_path: Path):
+    import asyncio
+
+    async def main() -> tuple[str | None, str | None]:
+        async def inside() -> str | None:
+            with staging_as("3-0123456789ab"):
+                path = await asyncio.to_thread(make_tmp_sibling, tmp_path / "a.m4a")
+                return tmp_owner(path.name)
+
+        mine = await asyncio.create_task(inside())
+        after = tmp_owner(make_tmp_sibling(tmp_path / "b.m4a").name)
+        return mine, after
+
+    assert asyncio.run(main()) == ("3-0123456789ab", None)
+
+
+def test_find_staged_lists_owners_and_remove_staged_removes_only_what_matches(tmp_path: Path):
+    (tmp_path / "a").mkdir()
+    with staging_as("5-0123456789ab"):
+        owned = make_tmp_sibling(tmp_path / "a" / "Set.m4a")
+    plain = make_tmp_sibling(tmp_path / "b.cue")
+    keep = tmp_path / "Set.m4a"
+    keep.write_bytes(b"x")
+    found = find_staged(tmp_path)
+    assert {f.path: f.owner for f in found} == {owned: "5-0123456789ab", plain: None}
+    # Another owner than the name's, a file that is not a temp file, or one
+    # outside the root: nothing goes.
+    wrong = [
+        StagedFile(owned, "6-0123456789ab", 0.0),
+        StagedFile(keep, None, 0.0),
+        StagedFile(tmp_path.parent / plain.name, None, 0.0),
+    ]
+    assert remove_staged(tmp_path, wrong) == []
+    assert owned.exists() and plain.exists() and keep.exists()
+    assert sorted(remove_staged(tmp_path, found)) == sorted([owned, plain])
+    assert not owned.exists() and not plain.exists() and keep.exists()
+    assert remove_staged(tmp_path, found) == []  # gone already
+
+
+def test_sweep_stale_tmp_leaves_a_file_with_an_owner(tmp_path: Path):
+    with staging_as("8-0123456789ab"):
+        owned = make_tmp_sibling(tmp_path / "Set.m4a")
+    os.utime(owned, (0, 0))
+    assert sweep_stale_tmp(tmp_path) == []
+    assert owned.exists()
 
 
 # ---- write_if_changed never reads anything but a regular file -------------------

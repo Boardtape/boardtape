@@ -4,7 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- **Operators:** `boardtape reset-password` no longer fails now and then with `database is locked (another process is writing to it; try again)` when run beside a running server on SQLite. It read the user and then wrote in a transaction that could not wait for the write lock the server's job worker takes; it now takes that lock before it reads, and waits for it (ADR-0002).
+
 ### Internal
+
+- Four intermittent server test failures in CI, from three causes, are fixed: a job worker test moved its fake clock before the worker was waiting on it; test helpers read and then wrote on SQLite beside a running app without taking the write lock first; and the pipeline fault tests gave the restarted server a one-second lease, which a runner stall could outlast.
 
 - `main` carries the development version `0.1.0a3.dev0` after the `0.1.0a2` release. `BT_VERSION` in `.env.example` stays `0.1.0a2`.
 - Release workflow runs are listed as *Release v<version>*, whatever the tagged commit's title. `docs/releasing.md` gives the titles of the release and post-release pull requests, and says what to expect when a maintainer deletes a tag after a failed `check`.

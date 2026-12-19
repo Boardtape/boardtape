@@ -26,6 +26,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - Files only ever appear by atomic rename.
   - Unchanged files are never rewritten.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
+  - The webhook player works today: signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
+  - Music Assistant comes later in Phase 1.
 
 ## How it's built
 

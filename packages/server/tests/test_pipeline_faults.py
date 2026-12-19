@@ -15,8 +15,9 @@ lease has run out, and must end with exactly the reference's files, recorded
 with their hashes, and every job succeeded.
 
 A temporary file that a kill in the middle of a write leaves is hidden
-(``.<name>.<random>.boardtape-tmp``), so nobody sees it; work package 4.6
-sweeps it away (PUB-10).
+(``.<name>.<random>.<owner>.boardtape-tmp``), so nobody sees it, and the
+staging sweep (work package 4.6) removes it once the restart has taken the
+killed attempt's lease over (PUB-10).
 
 Runs on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL`` names
 one. Needs ffmpeg and ffprobe. All data is synthetic.
@@ -53,6 +54,8 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import Job, JobStatus, PerformanceState, Publication, PublicationFile
 from boardtape.pipeline.core import CHAIN
+from boardtape.pipeline.sweep import sweep_staging
+from boardtape.storage.atomic import tmp_owner
 
 pytestmark = pytest.mark.ffmpeg
 
@@ -164,7 +167,10 @@ async def test_a_server_killed_at_any_point_restarts_to_the_same_published_resul
     # Nothing visible in the library is partial: each file is complete or absent.
     seen = library_files(world.root)
     assert {key: expected.get(key) for key in seen} == seen
-    assert all(name.endswith(".boardtape-tmp") for name in hidden_files(world.root))
+    left = hidden_files(world.root)
+    assert all(name.endswith(".boardtape-tmp") for name in left)
+    if point == "pipeline.publish:during":  # half the audio, staged under the attempt's lease
+        assert len(left) == 1 and tmp_owner(Path(left[0]).name) is not None
 
     # The restart ends where an uninterrupted run would.
     rescuer = await server(world, database_url, tmp_path, owner="rescuer")
@@ -189,3 +195,19 @@ async def test_a_server_killed_at_any_point_restarts_to_the_same_published_resul
     assert all(job.status == JobStatus.SUCCEEDED for job in jobs)
     killed = next(job for job in jobs if job.kind == point.split(":")[0])
     assert killed.attempts == 2  # the killed attempt, then the restart's
+
+    # PUB-10: the staging sweep, which every start runs, removes what the kill
+    # left: the killed attempt's lease is gone. The published files stay.
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        try:
+            swept = await sweep_staging(
+                engine, instances, world.work_dir, now=dt.datetime.now(dt.UTC)
+            )
+        finally:
+            await instances.aclose()
+    assert {world.root / name for name in left} <= set(swept.files)
+    assert hidden_files(world.root) == []
+    assert library_files(world.root) == expected
+    assert not any(name.endswith(".boardtape-tmp") for _, _, names in os.walk(world.work_dir)
+                   for name in names)  # fmt: skip

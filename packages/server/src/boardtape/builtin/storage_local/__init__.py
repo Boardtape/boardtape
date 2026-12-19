@@ -22,6 +22,10 @@ symlinked folder. On top of the helpers, the driver keeps three rules:
   volume, to ``.boardtape-trash/<trash id>/`` at the root; ``restore`` renames it
   back and ``purge`` removes it. Boardtape's own names are never listed.
 
+For the staging sweep (PUB-10), :meth:`LocalStorage.staged_files` lists the
+hidden temp files in the library and :meth:`LocalStorage.remove_staged` removes
+the ones the sweep chose; both check the marker first, like every other call.
+
 Content hashes are SHA-256, read from the file. They are kept in memory per
 file (device, inode, size and change times), so a file is read once per process
 unless it changes; the first listing of a large library reads all of it.
@@ -37,7 +41,7 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
@@ -64,15 +68,18 @@ from ...storage.atomic import (
     DigestMismatchError,
     LibraryWriteError,
     NameConflictError,
+    StagedFile,
     UnsafePathError,
     atomic_write_bytes,
     check_place,
+    find_staged,
     list_library_dir,
     list_library_files,
     make_tmp_sibling,
     move_noreplace,
     open_library_file,
     remove_library_tree,
+    remove_staged,
     sha256_fd,
     stage_copy_fd,
     unlink_library_file,
@@ -419,6 +426,29 @@ class LocalStorage(BuiltinPlugin):
             except PluginError:
                 self.context.log.debug("not listing %r: not a valid storage key", key)
         return keys
+
+    # ---- the staging sweep ----------------------------------------------------------
+
+    def _staged_files(self) -> list[StagedFile]:
+        self._require_marker()
+        return find_staged(self.root)
+
+    def _remove_staged(self, files: list[StagedFile]) -> list[Path]:
+        self._require_marker()
+        return remove_staged(self.root, files)
+
+    async def staged_files(self) -> list[StagedFile]:
+        """Every hidden temp file in the library, with the owner its name carries.
+
+        Not part of the SDK's storage protocol: the core's staging sweep calls it
+        (``boardtape.pipeline.sweep``). Raises ``local.not_a_library`` or
+        ``local.other_library`` as every call does.
+        """
+        return await _run(self._staged_files)
+
+    async def remove_staged(self, files: Iterable[StagedFile]) -> list[Path]:
+        """Remove those of ``files`` (from :meth:`staged_files`) still there; return them."""
+        return await _run(self._remove_staged, list(files))
 
     # ---- the protocol ---------------------------------------------------------------
 

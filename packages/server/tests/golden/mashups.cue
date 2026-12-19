@@ -1,7 +1,8 @@
 REM GENRE "DJ Set"
 REM COMMENT "boardtape"
-REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticb2.html"
-REM YOUTUBE_ID SyntheticB2
+REM SOURCE "youtube"
+REM SOURCE_ID "SyntheticB2"
+REM TRACKLIST_URL "https://www.1001tracklists.com/tracklist/synthetic/syntheticb2.html"
 PERFORMER "DJ Mashup Placeholder"
 TITLE "Synthetic Mashup Hour"
 FILE "Synthetic_Set [SyntheticB2].m4a" WAVE

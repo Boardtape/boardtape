@@ -1,7 +1,8 @@
 REM GENRE "DJ Set"
 REM COMMENT "boardtape"
-REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/synthetica1.html"
-REM YOUTUBE_ID SyntheticA1
+REM SOURCE "youtube"
+REM SOURCE_ID "SyntheticA1"
+REM TRACKLIST_URL "https://www.1001tracklists.com/tracklist/synthetic/synthetica1.html"
 PERFORMER "DJ Placeholder"
 TITLE "Synthetic Marathon Session"
 FILE "Synthetic_Set [SyntheticA1].m4a" WAVE

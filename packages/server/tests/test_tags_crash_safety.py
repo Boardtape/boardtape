@@ -152,12 +152,15 @@ def test_the_temp_copy_is_hidden_and_next_to_the_file(work, monkeypatch):
 
 def test_album_artist_is_the_aart_atom(work):
     """Players read the album artist from ``aART``; the constant must not drift."""
-    tagging.set_tags_from_setlist(
+    tagging.write_publication_tags(
         work,
-        performer="DJ Synthetic - Topic",
-        title="Synthetic Live",
-        youtube_id="SyntheticE5",
-        source_url="https://tracklists.example.invalid/x.html",
+        tagging.PublicationTags(
+            source="synthetic",
+            source_id="SyntheticE5",
+            performer="DJ Synthetic - Topic",
+            title="Synthetic Live",
+            tracklist_url="https://tracklists.example.invalid/x.html",
+        ),
     )
     raw = MP4(work).tags
     assert raw is not None
@@ -165,7 +168,8 @@ def test_album_artist_is_the_aart_atom(work):
     assert raw["\xa9ART"] == ["DJ Synthetic"]
     assert raw["\xa9alb"] == ["Synthetic Live"]
     assert raw["\xa9gen"] == ["DJ Set"]
-    assert bytes(raw["----:com.apple.iTunes:YOUTUBE_ID"][0]) == b"SyntheticE5"
+    assert bytes(raw["----:com.apple.iTunes:SOURCE"][0]) == b"synthetic"
+    assert bytes(raw["----:com.apple.iTunes:SOURCE_ID"][0]) == b"SyntheticE5"
 
 
 def test_a_failed_directory_fsync_is_a_tag_error(work, monkeypatch):

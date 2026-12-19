@@ -56,6 +56,8 @@ __all__ = [
     "LIBRARIES_READ",
     "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
+    "PERFORMANCES_LIST",
+    "PERFORMANCES_READ",
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
@@ -216,6 +218,14 @@ LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
 #: Render a path layout for a sample performance (PUB-6). Touches no library, so
 #: instance-wide; Phase 2 may open it to whoever may update a library.
 LIBRARIES_PREVIEW_LAYOUT = Action("libraries.preview_layout", Instance)
+
+#: List the performances of every library (``GET /api/v1/performances``, work
+#: package 4.8). Instance-wide in Phase 1, like the job list; Phase 2 filters the
+#: list by membership.
+PERFORMANCES_LIST = Action("performances.list", Instance)
+#: Read one performance, with its recordings, tracklists, chapter plan,
+#: publication and jobs (ARC-3). The resource is its library.
+PERFORMANCES_READ = Action("performances.read", InLibrary)
 
 #: Queue a fake job (``POST /api/v1/development/fake-jobs``), which exists only
 #: while the ``development.fake_jobs`` setting is on (``boardtape.jobs.fake``).

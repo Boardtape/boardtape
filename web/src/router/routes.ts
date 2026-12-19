@@ -56,15 +56,31 @@ export function activityJobPath(id: number): string {
   return `activity/${id}`;
 }
 
+// A performance's own address on the Archive screen: archive/<performance id>.
+const ARCHIVE_PERFORMANCE = /^archive\/([1-9][0-9]{0,15})$/;
+
+// The performance a path names on the Archive screen, or null for the list.
+export function archivePerformanceOf(path: string): number | null {
+  const match = ARCHIVE_PERFORMANCE.exec(path);
+  return match ? Number(match[1]) : null;
+}
+
+// The path of a performance's own address on the Archive screen.
+export function archivePerformancePath(id: number): string {
+  return `archive/${id}`;
+}
+
 // The page a path names. A screen has its own path, and some have addresses
-// below it: a job on the Activity screen (activity/<id>). The screens that gain
-// more (an Archive entry, the Ingest bookmarklet hand-off) add them here.
+// below it: a job on the Activity screen (activity/<id>), a performance on the
+// Archive screen (archive/<id>). The screens that gain more (the Ingest
+// bookmarklet hand-off) add them here.
 export function pageOf(path: string): Page {
   if (path === "") return "home";
   if (path === "sign-in" || path === "setup") return path;
   if (path === SETUP_LIBRARY) return "setup-library";
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
+  if (archivePerformanceOf(path) !== null) return "archive";
   return "not-found";
 }
 

@@ -504,6 +504,46 @@ export interface paths {
         patch: operations["libraries_update"];
         trace?: never;
     };
+    "/api/v1/performances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Performances
+         * @description Performances, newest added first (ARC-1).
+         */
+        get: operations["performances_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Performance
+         * @description One performance, with what its page shows (ARC-3, ARC-5).
+         */
+        get: operations["performances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -607,6 +647,27 @@ export interface components {
             new_password: string;
         };
         /**
+         * ChapterPlan
+         * @description The chapters the active tracklist gives the recording (ARC-3).
+         */
+        ChapterPlan: {
+            /** Available */
+            available: boolean;
+            /**
+             * Reason
+             * @description Why there is no plan; null when there is one.
+             */
+            reason: string | null;
+            /** Tracklist Id */
+            tracklist_id: number | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Chapters */
+            chapters: components["schemas"]["PlannedChapter"][];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedRow"][];
+        };
+        /**
          * CreateAdmin
          * @description The setup form.
          */
@@ -654,6 +715,34 @@ export interface components {
             key: string;
         };
         /**
+         * DeliveryOut
+         * @description A player's latest result for the publication (PLY-2).
+         */
+        DeliveryOut: {
+            /** Player Instance Id */
+            player_instance_id: number;
+            /** Player Name */
+            player_name: string;
+            /** Event */
+            event: string;
+            /**
+             * Status
+             * @description pending, delivered or failed.
+             */
+            status: string;
+            /** Detail */
+            detail: string | null;
+            /** Retryable */
+            retryable: boolean | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Attempted At */
+            attempted_at: string | null;
+        };
+        /**
          * EndedSessions
          * @description How many sessions ended.
          */
@@ -693,6 +782,22 @@ export interface components {
             fields: components["schemas"]["FieldError"][];
         };
         EventData: components["schemas"]["StreamReady"] | components["schemas"]["JobSummary"] | components["schemas"]["StreamReconnect"];
+        /**
+         * FailedStep
+         * @description The step that failed, for a performance that needs attention (PIPE-1).
+         */
+        FailedStep: {
+            /**
+             * Job Id
+             * @description The failed job: its page in Activity says why.
+             */
+            job_id: number;
+            /**
+             * Kind
+             * @description The job's kind: the pipeline step that failed.
+             */
+            kind: string;
+        };
         /**
          * FieldError
          * @description One field a validation error is about.
@@ -894,6 +999,25 @@ export interface components {
             hint: string | null;
         };
         /**
+         * JobRef
+         * @description The performance's latest job of one kind (ACT-7).
+         */
+        JobRef: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /**
          * JobStatus
          * @description ``jobs.status`` (ADR-0002). A job waiting on ``depends_on_id`` is still queued.
          * @enum {string}
@@ -1079,6 +1203,16 @@ export interface components {
             updated_at: string;
         };
         /**
+         * LibraryRef
+         * @description The library a performance is in.
+         */
+        LibraryRef: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
+        /**
          * LibraryUpdate
          * @description What to change. A field left out keeps its value; the storage instance never changes.
          */
@@ -1153,6 +1287,16 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /** Page[PerformanceSummary] */
+        Page_PerformanceSummary_: {
+            /** Items */
+            items: components["schemas"]["PerformanceSummary"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
         /** Page[PluginInstanceOut] */
         Page_PluginInstanceOut_: {
             /** Items */
@@ -1162,6 +1306,128 @@ export interface components {
              * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
              */
             next_cursor: string | null;
+        };
+        /**
+         * PerformanceDetail
+         * @description A performance as its page shows it (ARC-3, ARC-5).
+         */
+        PerformanceDetail: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string | null;
+            /** Performer */
+            performer: string | null;
+            /**
+             * Performed On
+             * @description The date it was performed.
+             */
+            performed_on: string | null;
+            /**
+             * Duration Ms
+             * @description The recording's length; null until known.
+             */
+            duration_ms: number | null;
+            /**
+             * State
+             * @description queued, downloading, processing, published, needs_attention or deleted.
+             */
+            state: string;
+            library: components["schemas"]["LibraryRef"];
+            /** @description For a performance that needs attention, the step that failed; else null. */
+            attention: components["schemas"]["FailedStep"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was added.
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Subscription Id */
+            subscription_id: number | null;
+            /** Tracklist Chosen */
+            tracklist_chosen: boolean;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Recordings */
+            recordings: components["schemas"]["RecordingOut"][];
+            /**
+             * Tracklists
+             * @description The active one first, then newest first.
+             */
+            tracklists: components["schemas"]["TracklistOut"][];
+            chapter_plan: components["schemas"]["ChapterPlan"];
+            /** @description Null until it is published. */
+            publication: components["schemas"]["PublicationOut"] | null;
+            /**
+             * Jobs
+             * @description The latest job of each kind, newest first.
+             */
+            jobs: components["schemas"]["JobRef"][];
+            /** Problems */
+            problems: components["schemas"]["Problem"][];
+        };
+        /**
+         * PerformanceState
+         * @description ``performances.state``: the one visible state of PIPE-1.
+         * @enum {string}
+         */
+        PerformanceState: "queued" | "downloading" | "processing" | "published" | "needs_attention" | "deleted";
+        /**
+         * PerformanceSummary
+         * @description A performance as the Archive lists it (ARC-1).
+         */
+        PerformanceSummary: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string | null;
+            /** Performer */
+            performer: string | null;
+            /**
+             * Performed On
+             * @description The date it was performed.
+             */
+            performed_on: string | null;
+            /**
+             * Duration Ms
+             * @description The recording's length; null until known.
+             */
+            duration_ms: number | null;
+            /**
+             * State
+             * @description queued, downloading, processing, published, needs_attention or deleted.
+             */
+            state: string;
+            library: components["schemas"]["LibraryRef"];
+            /** @description For a performance that needs attention, the step that failed; else null. */
+            attention: components["schemas"]["FailedStep"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was added.
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** PlannedChapter */
+        PlannedChapter: {
+            /** Number */
+            number: number;
+            /** Performer */
+            performer: string;
+            /** Title */
+            title: string;
+            /** Start Ms */
+            start_ms: number;
         };
         /**
          * PluginInfo
@@ -1318,6 +1584,107 @@ export interface components {
             items: components["schemas"]["PluginInfo"][];
         };
         /**
+         * Problem
+         * @description Something wrong with the performance's files or their delivery (ARC-5).
+         */
+        Problem: {
+            /**
+             * Code
+             * @description files_missing, files_changed, path_conflict, storage_unreachable or notification_failed.
+             */
+            code: string;
+            /**
+             * Items
+             * @description The files' paths, or the players' names, it concerns.
+             */
+            items: string[];
+            /**
+             * Message
+             * @description What the storage or the player said, if anything.
+             */
+            message: string | null;
+        };
+        /**
+         * PublicationFileOut
+         * @description One published file (ARC-3).
+         */
+        PublicationFileOut: {
+            /** Id */
+            id: number;
+            /**
+             * Rendition
+             * @description Which rendition: the audio, the CUE sidecar, the cover.
+             */
+            rendition: string;
+            /**
+             * Key
+             * @description Its path relative to the library.
+             */
+            key: string;
+            /** Size */
+            size: number;
+            /**
+             * Status
+             * @description What the last check found: unchecked, unchanged, missing, changed, conflicting or trashed.
+             */
+            status: string;
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /** PublicationOut */
+        PublicationOut: {
+            /** Published At */
+            published_at: string | null;
+            /**
+             * Checked At
+             * @description When it was last checked.
+             */
+            checked_at: string | null;
+            /** Files */
+            files: components["schemas"]["PublicationFileOut"][];
+            /**
+             * Deliveries
+             * @description Each player's latest result.
+             */
+            deliveries: components["schemas"]["DeliveryOut"][];
+        };
+        /**
+         * RecordingOut
+         * @description A recording of the performance, and the source item it came from (ARC-3).
+         */
+        RecordingOut: {
+            /** Id */
+            id: number;
+            /**
+             * Origin
+             * @description download or import.
+             */
+            origin: string;
+            /**
+             * Source
+             * @description The source plugin, such as youtube.
+             */
+            source: string;
+            /** Source Kind */
+            source_kind: string;
+            /**
+             * External Id
+             * @description The source's identifier for the item.
+             */
+            external_id: string;
+            /** Source Url */
+            source_url: string | null;
+            /** Import Path */
+            import_path: string | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
          * SamplePerformance
          * @description The values a layout is previewed with. A field left out or null is absent.
          */
@@ -1408,6 +1775,16 @@ export interface components {
             password: string;
         };
         /**
+         * SkippedRow
+         * @description A tracklist row the plan leaves out, and why.
+         */
+        SkippedRow: {
+            /** Display */
+            display: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * StorageRef
          * @description The storage plugin instance that holds a library.
          */
@@ -1441,6 +1818,45 @@ export interface components {
              */
             reason: string;
         };
+        /**
+         * TracklistOut
+         * @description One of the performance's tracklists (SET-1).
+         */
+        TracklistOut: {
+            /** Id */
+            id: number;
+            /** Provider */
+            provider: string;
+            /** Provider Ref */
+            provider_ref: string | null;
+            /**
+             * Origin
+             * @description import, edit, source_chapters or source_description.
+             */
+            origin: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Row Count */
+            row_count: number;
+            /**
+             * Timed
+             * @description Whether its rows have times.
+             */
+            timed: boolean;
+            /** Recording Id */
+            recording_id: number | null;
+            /**
+             * Edited From Id
+             * @description The tracklist this one is an edit of.
+             */
+            edited_from_id: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was imported.
+             */
+            created_at: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1452,11 +1868,14 @@ export type Administrator = components['schemas']['Administrator'];
 export type ApiKeyInfo = components['schemas']['ApiKeyInfo'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
 export type ChangePassword = components['schemas']['ChangePassword'];
+export type ChapterPlan = components['schemas']['ChapterPlan'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type CreatedApiKey = components['schemas']['CreatedApiKey'];
+export type DeliveryOut = components['schemas']['DeliveryOut'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
+export type FailedStep = components['schemas']['FailedStep'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
@@ -1464,6 +1883,7 @@ export type JobAction = components['schemas']['JobAction'];
 export type JobDetail = components['schemas']['JobDetail'];
 export type JobError = components['schemas']['JobError'];
 export type JobLogLine = components['schemas']['JobLogLine'];
+export type JobRef = components['schemas']['JobRef'];
 export type JobStatus = components['schemas']['JobStatus'];
 export type JobSummary = components['schemas']['JobSummary'];
 export type JobWaitsOn = components['schemas']['JobWaitsOn'];
@@ -1472,6 +1892,7 @@ export type LayoutPreview = components['schemas']['LayoutPreview'];
 export type LayoutPreviewRequest = components['schemas']['LayoutPreviewRequest'];
 export type LibraryCreate = components['schemas']['LibraryCreate'];
 export type LibraryOut = components['schemas']['LibraryOut'];
+export type LibraryRef = components['schemas']['LibraryRef'];
 export type LibraryUpdate = components['schemas']['LibraryUpdate'];
 export type NewApiKey = components['schemas']['NewApiKey'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
@@ -1479,21 +1900,32 @@ export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
 export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
 export type PageJobSummary = components['schemas']['Page_JobSummary_'];
 export type PageLibraryOut = components['schemas']['Page_LibraryOut_'];
+export type PagePerformanceSummary = components['schemas']['Page_PerformanceSummary_'];
 export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
+export type PerformanceDetail = components['schemas']['PerformanceDetail'];
+export type PerformanceState = components['schemas']['PerformanceState'];
+export type PerformanceSummary = components['schemas']['PerformanceSummary'];
+export type PlannedChapter = components['schemas']['PlannedChapter'];
 export type PluginInfo = components['schemas']['PluginInfo'];
 export type PluginInstanceCreate = components['schemas']['PluginInstanceCreate'];
 export type PluginInstanceOut = components['schemas']['PluginInstanceOut'];
 export type PluginInstanceUpdate = components['schemas']['PluginInstanceUpdate'];
 export type PluginList = components['schemas']['PluginList'];
+export type Problem = components['schemas']['Problem'];
+export type PublicationFileOut = components['schemas']['PublicationFileOut'];
+export type PublicationOut = components['schemas']['PublicationOut'];
+export type RecordingOut = components['schemas']['RecordingOut'];
 export type SamplePerformance = components['schemas']['SamplePerformance'];
 export type SecretFieldState = components['schemas']['SecretFieldState'];
 export type SessionInfo = components['schemas']['SessionInfo'];
 export type SettingProblem = components['schemas']['SettingProblem'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
+export type SkippedRow = components['schemas']['SkippedRow'];
 export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
+export type TracklistOut = components['schemas']['TracklistOut'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -2421,6 +2853,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_list: {
+        parameters: {
+            query?: {
+                /** @description Only performances whose title or performer contains this, ignoring letter case. */
+                q?: string | null;
+                /** @description Only performances in these states. Repeat it for more than one. Left out: every state but deleted. */
+                state?: components["schemas"]["PerformanceState"][] | null;
+                /** @description Only this library's performances. */
+                library_id?: number | null;
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PerformanceSummary_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceDetail"];
                 };
             };
             /** @description Error */

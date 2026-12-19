@@ -42,7 +42,8 @@ test("the root opens the Archive once signed in, and each screen has its own add
   expect(window.location.pathname).toBe(url("/archive"));
   expect(heading()).toBe("Archive");
   expect(document.title).toBe("Archive - Boardtape");
-  expect(server.requests).toEqual(["GET api/v1/auth/session"]);
+  // The session, then the Archive's libraries and its list.
+  expect(server.requests).toEqual(["GET api/v1/auth/session", "GET api/v1/libraries", "GET api/v1/performances"]);
 
   const nav = document.querySelector('nav[aria-label="Screens"]')!;
   const links = [...nav.querySelectorAll("a")];
@@ -212,7 +213,13 @@ test("the first library is created in the folder offered, through the plugin and
 
   await type(field("Name"), "Synthetic Sets");
   await click(byText("button", "Create the library"));
-  expect(server.requests).toEqual(["POST api/v1/plugins/instances", "POST api/v1/libraries"]);
+  // Then the Archive opens, and reads its libraries and performances.
+  expect(server.requests).toEqual([
+    "POST api/v1/plugins/instances",
+    "POST api/v1/libraries",
+    "GET api/v1/libraries",
+    "GET api/v1/performances",
+  ]);
   expect(server.state.instances).toEqual([
     { id: 1, kind: "storage", plugin: "local", name: "Synthetic Sets", config: { root: "/library" } },
   ]);
@@ -264,7 +271,12 @@ test("a folder the server refuses shows its reason by the field, and the retry r
   server.requests.length = 0;
   await type(field("Folder"), "/srv/free");
   await click(byText("button", "Create the library"));
-  expect(server.requests).toEqual(["PATCH api/v1/plugins/instances/1", "POST api/v1/libraries"]);
+  expect(server.requests).toEqual([
+    "PATCH api/v1/plugins/instances/1",
+    "POST api/v1/libraries",
+    "GET api/v1/libraries",
+    "GET api/v1/performances",
+  ]);
   expect(server.state.instances).toHaveLength(1);
   expect(server.state.instances[0].config).toEqual({ root: "/srv/free" });
   expect(server.state.libraries).toEqual([{ id: 1, name: "Library", storage_instance_id: 1 }]);
@@ -288,6 +300,8 @@ test("after a reload, the step finds the storage instance it made before by its 
     "GET api/v1/plugins/instances",
     "PATCH api/v1/plugins/instances/1",
     "POST api/v1/libraries",
+    "GET api/v1/libraries",
+    "GET api/v1/performances",
   ]);
   expect(server.state.instances).toHaveLength(1);
   expect(server.state.libraries).toHaveLength(1);

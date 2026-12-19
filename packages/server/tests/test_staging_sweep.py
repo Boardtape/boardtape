@@ -36,6 +36,7 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import Job, PluginInstance
 from boardtape.jobs import (
+    DEFAULT_LEASE,
     DatabaseJobBackend,
     JobRecord,
     JobSpec,
@@ -44,7 +45,7 @@ from boardtape.jobs import (
     job_log_writer,
     staging_tag,
 )
-from boardtape.pipeline.sweep import StagingSweep, sweep_staging
+from boardtape.pipeline.sweep import AFTER_START, RUN_EVERY, StagingSweep, sweep_staging
 from boardtape.plugins.instances import PluginInstances
 from boardtape.storage.atomic import TMP_SUFFIX, make_tmp_sibling, staging_as, tmp_owner
 from boardtape_sdk import JobContext, PluginError
@@ -318,37 +319,57 @@ async def test_a_running_jobs_files_are_named_for_its_lease_and_kept(
 
 
 class _Clock:
-    """The real time; ``sleep`` waits until the test lets it go on."""
+    """A clock the test sets; ``sleep`` records how long and waits until the test lets it go on."""
 
     def __init__(self) -> None:
+        self.at = now()
+        self.waits: list[float] = []
         self.slept = asyncio.Event()
         self.wake = asyncio.Event()
 
     def __call__(self) -> dt.datetime:
-        return now()
+        return self.at
 
     async def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
         self.slept.set()
         await self.wake.wait()
         self.wake.clear()
 
+    async def next_sleep(self) -> None:
+        await asyncio.wait_for(self.slept.wait(), 10)
+        self.slept.clear()
 
-async def test_the_sweep_runs_at_start_then_on_its_timer(world: World, instances: PluginInstances):
+    async def go_on(self, by: dt.timedelta) -> None:
+        self.at += by
+        self.wake.set()
+        await self.next_sleep()
+
+
+async def test_the_sweep_runs_at_start_again_once_leases_ran_out_then_every_6_hours(
+    world: World, instances: PluginInstances
+):
+    """A server killed and restarted within a lease: the second run removes what the first kept."""
     clock = _Clock()
     sweep = StagingSweep(world.engine, instances, world.work_dir, clock=clock)
-    first = stage(world.root / "a" / "First.m4a", staging_tag(1001, "synthetic:1"))
+    # The killed server's attempt: its lease still holds when the restart begins.
+    killed = await leased(world.backend, "synthetic-host:1")
+    left = stage(world.root / "a" / "Left.m4a", killed.staging_tag)
+    gone = stage(world.root / "a" / "Gone.m4a", staging_tag(1001, "synthetic:1"))
     await sweep.start()
     try:
-        await asyncio.wait_for(clock.slept.wait(), 10)
-        assert not first.exists()  # the startup sweep
-        clock.slept.clear()
-        second = stage(world.root / "a" / "Second.m4a", staging_tag(1002, "synthetic:2"))
-        clock.wake.set()
-        await asyncio.wait_for(clock.slept.wait(), 10)
-        assert not second.exists()  # the timer's
+        await clock.next_sleep()
+        assert not gone.exists() and left.exists()  # the startup sweep
+        await clock.go_on(AFTER_START)
+        assert not left.exists()  # the lease ran out (DEFAULT_LEASE): the second run
+        later = stage(world.root / "a" / "Later.m4a", staging_tag(1002, "synthetic:2"))
+        await clock.go_on(RUN_EVERY)
+        assert not later.exists()  # the timer's
         assert sweep.running
     finally:
         await sweep.stop()
+    assert clock.waits == [AFTER_START.total_seconds()] + [RUN_EVERY.total_seconds()] * 2
+    assert AFTER_START > DEFAULT_LEASE and dt.timedelta(hours=6) == RUN_EVERY
     assert not sweep.running
     with pytest.raises(RuntimeError):
         await sweep.start()

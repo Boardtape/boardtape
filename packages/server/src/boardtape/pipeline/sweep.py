@@ -33,8 +33,14 @@ removed after the transaction ends. Working copies (``work_dir/media``) are not
 touched: nothing in v0.1 decides when one may go.
 
 ``StagingSweep`` runs it in the background: once when started, which is the
-startup sweep, then every ``RUN_EVERY``. ``create_app``'s lifespan starts it
-as its own step (``_start_staging_sweep``).
+startup sweep; again ``AFTER_START`` later; then every ``RUN_EVERY``. The second
+run is for the common case, a server killed and restarted within a lease: the
+startup sweep still sees the killed attempts' leases as holding, and keeps their
+files, but by the second run those leases have run out and the worker has taken
+the jobs over. What is left for the timer is rarer (a second server process on
+PostgreSQL, an attempt that lost its lease without a crash), and each run walks
+every library's folders, which can wake a NAS's disks, so it runs seldom.
+``create_app``'s lifespan starts it as its own step (``_start_staging_sweep``).
 """
 
 from __future__ import annotations
@@ -61,12 +67,13 @@ from boardtape_sdk import PluginError
 
 from ..db.engine import immediate
 from ..db.models import Job, Library, PluginInstance
-from ..jobs.backend import ACTIVE_STATUSES, LEASED_STATUSES, staging_tag
+from ..jobs.backend import ACTIVE_STATUSES, DEFAULT_LEASE, LEASED_STATUSES, staging_tag
 from ..jobs.worker import SYSTEM_CLOCK, Clock
 from ..plugins.instances import InstanceUnavailable, PluginInstances
 from ..storage.atomic import StagedFile, find_staged, remove_staged
 
 __all__ = [
+    "AFTER_START",
     "RUN_EVERY",
     "SWEEP_DIR",
     "UNOWNED_AFTER",
@@ -78,8 +85,12 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-#: How often ``StagingSweep`` runs after its first run at startup.
-RUN_EVERY: Final = dt.timedelta(hours=1)
+#: When ``StagingSweep`` runs the second time, after the startup sweep: once the
+#: leases a killed server held have run out (``DEFAULT_LEASE``), with room for the
+#: worker to take their jobs over.
+AFTER_START: Final = 2 * DEFAULT_LEASE
+#: How often ``StagingSweep`` runs after its second run.
+RUN_EVERY: Final = dt.timedelta(hours=6)
 #: How old a temp file with no owner must be before it goes.
 UNOWNED_AFTER: Final = dt.timedelta(hours=1)
 #: The folder in ``work_dir`` where job directories wait to be removed.
@@ -324,7 +335,7 @@ async def _sweep_job_dirs(engine: AsyncEngine, work_dir: Path) -> list[Path]:
 
 
 class StagingSweep:
-    """Runs ``sweep_staging`` once when started, then every ``every``.
+    """Runs ``sweep_staging`` once when started, again ``after_start`` later, then every ``every``.
 
     A failed run is logged and tried again at the next interval; it never
     stops the loop.
@@ -337,15 +348,17 @@ class StagingSweep:
         work_dir: Path,
         *,
         clock: Clock = SYSTEM_CLOCK,
+        after_start: dt.timedelta = AFTER_START,
         every: dt.timedelta = RUN_EVERY,
         unowned_after: dt.timedelta = UNOWNED_AFTER,
     ) -> None:
-        if every <= dt.timedelta(0):
-            raise ValueError("every must be positive")
+        if every <= dt.timedelta(0) or after_start <= dt.timedelta(0):
+            raise ValueError("after_start and every must be positive")
         self._engine = engine
         self._instances = instances
         self._work_dir = work_dir
         self._clock = clock
+        self._after_start = after_start
         self._every = every
         self._unowned_after = unowned_after
         self._task: asyncio.Task[None] | None = None
@@ -389,9 +402,11 @@ class StagingSweep:
             await task
 
     async def _loop(self) -> None:
+        wait = self._after_start
         while True:
             try:
                 await self.run_once()
             except Exception:
                 log.exception("The staging sweep failed; trying again later.")
-            await self._clock.sleep(self._every.total_seconds())
+            await self._clock.sleep(wait.total_seconds())
+            wait = self._every

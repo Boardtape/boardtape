@@ -353,7 +353,8 @@ async def _start_staging_sweep(
     Its first run, at once and in the background, is the startup sweep: the
     temp files and job folders that jobs killed with the last server left in
     the libraries and in ``work_dir`` go, and a running job's stay. It runs
-    again every hour, and is stopped first on shutdown.
+    again 2 minutes later, once a killed server's leases have run out, then
+    every 6 hours, and is stopped first on shutdown.
     """
     sweep = StagingSweep(engine, app.state.plugin_instances, settings.work_dir)
     app.state.staging_sweep = sweep

@@ -29,26 +29,28 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 ## How it's built
 
-Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. Nothing shows the plugin list yet.
+Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. `GET /api/v1/plugins` lists the plugins that loaded; the Settings screen does not show them yet.
 
 ```mermaid
 flowchart LR
-    api["Web UI · API · CLI"]:::planned --> jobs["Jobs and<br/>scheduler"]:::planned --> core
+    api["Web UI · API · CLI"] --> jobs["Jobs and<br/>scheduler"] --> core
 
     subgraph core["Core pipeline"]
         direction TB
         probe["Probe (ffprobe)"] --> plan["Chapter planner"] --> rend["Renditions<br/>MP4 chapters · CUE<br/>tags · artwork"]
     end
 
-    src{{"Source plugins<br/>YouTube"}}:::planned --> jobs
-    set{{"Setlist plugins<br/>1001tracklists ·<br/>YouTube · manual"}}:::planned --> core
-    core --> sto{{"Storage plugin<br/>local"}}:::planned --> lib[("Your library")]
-    sto --> ply{{"Player plugins<br/>Music Assistant ·<br/>webhook"}}:::planned --> srv["Your media<br/>server"]
+    src{{"Source plugin<br/>YouTube"}} --> jobs
+    set{{"Setlist plugin<br/>1001tracklists"}} --> core
+    setp{{"Setlist plugins<br/>YouTube · manual"}}:::planned --> core
+    core --> sto{{"Storage plugin<br/>local"}} --> lib[("Your library")]
+    sto --> ply{{"Player plugin<br/>webhook"}} --> srv["Your media<br/>server"]
+    sto --> plyp{{"Player plugin<br/>Music Assistant"}}:::planned --> srv
 
     classDef planned stroke-dasharray: 6 4
 ```
 
-Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but only the 1001tracklists importer works and is registered, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today. Dashed ones are planned for Phase 1 and not built yet: the YouTube and manual setlist importers, and the Music Assistant player. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 

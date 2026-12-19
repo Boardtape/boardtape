@@ -84,7 +84,7 @@ GitHub keeps at most one *pending* job per concurrency group. If a third `:lates
 
 What a failed run leaves behind depends on where it stopped:
 
-- **`check`, `web` or `dist` failed, or an `image` build leg failed:** nothing is on PyPI and no GHCR tag moved. A leg may have pushed its architecture's image by digest; untagged, it's harmless and can be deleted from the package's versions. If the cause was transient, use **Re-run failed jobs**. If the tagged commit is wrong, a maintainer may delete the tag and tag a fixed commit with the same version, because nothing under that version was published.
+- **`check`, `web` or `dist` failed, or an `image` build leg failed:** nothing is on PyPI and no GHCR tag moved. A leg may have pushed its architecture's image by digest; untagged, it's harmless and can be deleted from the package's versions. If the cause was transient, use **Re-run failed jobs**. If the tagged commit is wrong, a maintainer may delete the tag and tag a fixed commit with the same version, because nothing under that version was published. GitHub runs `release.yml` as it is in the tagged commit, so a fix to the workflow itself also needs the new tag, not a re-run. The tag ruleset lets only its bypass list delete a `v*` tag, and GitHub answers a maintainer's delete with "Bypassed rule violations… Cannot delete this tag" followed by `[deleted]`: the tag is gone.
 - **`image` merge failed:** as above, but both architectures' images are on GHCR by digest, untagged. Fix the cause and use **Re-run failed jobs**; the publish jobs follow once `image` passes.
 - **`publish-sdk` or `publish-server` failed:** GHCR already has `:<version>` (and perhaps `:latest`), PyPI has nothing or only the SDK. Fix the cause and use **Re-run failed jobs**, not *Re-run all jobs*.
 - **`latest` failed or was cancelled:** `:<version>` and PyPI are unaffected. If GitHub cancelled the pending `latest` job (see above), the whole run shows as *cancelled* even though both publish jobs succeeded: check the jobs, not the run's status. Re-run the `latest` job, or wait for the next weekly rebuild.
@@ -111,7 +111,7 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 
 2. In `CHANGELOG.md`, turn the version's heading into `## [<version>] - <YYYY-MM-DD>` with the release date, and check that its first lines summarise the release and its known limitations. That section becomes the GitHub Release notes.
 3. Update the status notes in `README.md`, `packages/sdk/README.md` and `packages/server/README.md` if they changed. The package READMEs are the PyPI pages.
-4. Run the [local checks](../CONTRIBUTING.md#local-checks), then merge to `main` with green CI.
+4. Run the [local checks](../CONTRIBUTING.md#local-checks), then merge to `main` with green CI. Title the pull request `chore(release): <version>`, for example `chore(release): 0.1.0a2`: a squash merge makes it the title of the commit that is tagged.
 
 ### Before you push the tag
 
@@ -123,7 +123,7 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 
 ### Tag and approve
 
-1. Tag the commit and push the tag (signed if you can):
+1. Tag the commit and push the tag, signed if you have a signing key set up for Git (`-s`), otherwise annotated (`-a`):
 
    ```bash
    git tag -s v0.1.0a1 -m "v0.1.0a1"
@@ -136,4 +136,4 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 
 - Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
 - Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.
-- In a pull request, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BT_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.
+- In a pull request titled `chore(release): move main to the development version <next>.dev0`, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BT_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pytest
+from at_head import at_head
 from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -372,6 +373,7 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     settings = Settings(
         data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
     )
+    at_head(settings)
     app = create_app(settings)
 
     @app.get("/api/v1/test-sign-in")

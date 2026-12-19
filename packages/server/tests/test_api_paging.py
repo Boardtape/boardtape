@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from at_head import at_head
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -202,11 +203,11 @@ def no_bundled_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def client(tmp_path: Path) -> TestClient:
     db = tmp_path / "data" / "boardtape.db"
-    app: FastAPI = create_app(
-        Settings(
-            data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
-        )
+    settings = Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
     )
+    at_head(settings)
+    app: FastAPI = create_app(settings)
 
     @app.get("/api/v1/test-items", operation_id="test_items")
     async def items(page: PageQuery) -> Page[Item]:

@@ -50,6 +50,7 @@ from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import AuditEntry, Role, Session, User
+from boardtape.plugins.defaults import CREATE_DEFAULT
 
 TOKEN = "Synthetic_Token-0123456789"
 PREFIX = f"/api/hassio_ingress/{TOKEN}"
@@ -207,8 +208,11 @@ def test_a_first_visit_creates_the_boardtape_user(app: FastAPI):
 
 
 def audit_entries(app: FastAPI) -> list[AuditEntry]:
+    """The app's audit entries, oldest first, but the default source instance's (SRC-9)."""
+
     async def work(db: AsyncSession) -> list[AuditEntry]:
-        return list((await db.scalars(select(AuditEntry).order_by(AuditEntry.id))).all())
+        statement = select(AuditEntry).where(AuditEntry.action != CREATE_DEFAULT)
+        return list((await db.scalars(statement.order_by(AuditEntry.id))).all())
 
     return in_db(app, work)
 

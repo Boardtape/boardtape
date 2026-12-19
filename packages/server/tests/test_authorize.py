@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 import pytest
+from at_head import at_head
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -101,11 +102,11 @@ def recorded_library(library: Annotated[InLibrary, Depends(library_in_path)]) ->
 def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
     db = tmp_path / "data" / "boardtape.db"
-    app = create_app(
-        Settings(
-            data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
-        )
+    settings = Settings(
+        data_dir=tmp_path / "data", database=DatabaseSettings(url=f"sqlite+aiosqlite:///{db}")
     )
+    at_head(settings)
+    app = create_app(settings)
 
     @app.get("/api/v1/configure", dependencies=[require(INSTANCE_ACTION)])
     async def configure() -> dict[str, str]:

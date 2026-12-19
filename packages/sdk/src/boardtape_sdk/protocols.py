@@ -81,6 +81,17 @@ class SourcePlugin(PluginBase, Protocol):
     class (``rate_limit: RateLimitPolicy = RateLimitPolicy(...)``, which the
     registry checks) and, if the plugin's configuration tunes it, set
     ``self.rate_limit`` in the constructor. The core reads it after construction.
+
+    ``thumbnail_hosts`` is optional: the hosts the source's
+    :attr:`SourceMetadata.thumbnails` are on, as a ``frozenset`` of lowercase
+    host names (``"i.example.org"``), wildcards for their subdomains
+    (``"*.example.org"``, which does not match ``example.org`` itself) or IP
+    addresses. The core fetches a thumbnail only over ``https`` and only from
+    one of these hosts, on the first URL and on every redirect (PRD-0001 SEC-5);
+    a source that declares none gets no thumbnail fetched. Declare a default on
+    the class (``thumbnail_hosts: frozenset[str] = frozenset({...})``, which the
+    registry checks) and, if the plugin's configuration points it at another
+    host, set ``self.thumbnail_hosts`` in the constructor, as for ``rate_limit``.
     """
 
     @property

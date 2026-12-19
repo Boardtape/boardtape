@@ -221,6 +221,11 @@ function actions(status: string): Pick<JobDetail, "retry" | "cancel"> {
   }
 }
 
+export interface HeldRequest {
+  request: string;
+  release(): void;
+}
+
 export interface JobServer {
   fetch: Fetch;
   jobs: Map<number, JobSummary>;
@@ -229,6 +234,11 @@ export interface JobServer {
   requests: string[];
   // Set, and every job route answers this status (401, 403, 500).
   refuse: number | null;
+  // Set, and each job request that matches it ("METHOD path?query") is answered
+  // as the server is when it arrives, but the answer is delivered only when the
+  // test releases it: answers that cross on the way back.
+  holding: RegExp | null;
+  held: HeldRequest[];
   // A job's state changed on the server: its updated_at moves on.
   change(id: number, fields: Partial<JobSummary>): JobSummary;
   addLog(id: number, message: string, fields?: Partial<JobLogLine>): JobLogLine;
@@ -258,6 +268,8 @@ export function jobServer(initial: JobSummary[], fallback: Fetch, prefix = ""): 
     logs,
     requests,
     refuse: null,
+    holding: null,
+    held: [],
     change(id, fields) {
       clock += 1000;
       const next = { ...jobs.get(id)!, ...fields, updated_at: new Date(clock).toISOString() };
@@ -323,6 +335,17 @@ export function jobServer(initial: JobSummary[], fallback: Fetch, prefix = ""): 
       }
       return problem(405, "http.method_not_allowed", "Method not allowed.");
     },
+  };
+
+  const answer = server.fetch;
+  server.fetch = async (input, init) => {
+    // A job route records its request before it first waits; other routes record none.
+    const before = server.requests.length;
+    const answered = answer(input, init);
+    const request = server.requests.length > before ? server.requests.at(-1) : undefined;
+    const response = await answered;
+    if (server.holding === null || request === undefined || !server.holding.test(request)) return response;
+    return new Promise<Response>((resolve) => server.held.push({ request, release: () => resolve(response) }));
   };
   return server;
 }

@@ -96,7 +96,9 @@ def info_document(video_id: str, format_id: str) -> dict[str, object]:
             {"start_time": 0, "end_time": 300, "title": "Opening"},
             {"start_time": 300, "end_time": 600, "title": "Closing"},
         ],
-        "thumbnails": [{"url": "https://i.ytimg.invalid/synthetic.jpg", "width": 1280}],
+        "thumbnails": [
+            {"url": f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg", "width": 1280}
+        ],
         "format_id": format_id,
         "acodec": "mp4a.40.2",
         "abr": 129.5,

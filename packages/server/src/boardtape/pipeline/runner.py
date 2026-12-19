@@ -7,8 +7,10 @@
 ``app.state.pipeline``, and the worker runs its ``handlers()``: the steps of
 the chain, the ingest preview (``boardtape.pipeline.preview``), the
 tracklist import (``boardtape.pipeline.tracklists``), the republish that
-follows a running chain (``boardtape.pipeline.republish``) and the notify job
-(``boardtape.pipeline.notify``). A route that adds a recording calls
+follows a running chain (``boardtape.pipeline.republish``), the notify job
+(``boardtape.pipeline.notify``) and a subscription's discovery job
+(``boardtape.pipeline.subscriptions``), which adds its new items with
+``add_item``. A route that adds a recording calls
 ``add_item``; one that changes what a performance publishes calls
 ``republish`` once its change is committed.
 """
@@ -38,6 +40,7 @@ from .preview import PREVIEW, run_preview
 from .publish import run_publish
 from .render import run_render
 from .republish import REPUBLISH, request_republish, run_republish
+from .subscriptions import DISCOVER, run_discover
 from .tracklists import IMPORT, run_import
 
 __all__ = ["Pipeline"]
@@ -82,7 +85,11 @@ class Pipeline:
         handlers[IMPORT] = self._import
         handlers[REPUBLISH] = self._republish
         handlers[NOTIFY] = self._notify
+        handlers[DISCOVER] = self._discover
         return handlers
+
+    async def _discover(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_discover(self.services, self.add_item, job, context)
 
     async def _notify(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_notify(self.services.engine, self.services.instances, job, context)

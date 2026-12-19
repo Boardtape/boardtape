@@ -68,6 +68,7 @@ const KIND_LABELS: Record<string, string> = {
   "pipeline.republish": "Republish",
   "tracklist.import": "Import tracklist",
   "player.notify": "Notify players",
+  "subscription.discover": "Check subscription",
 };
 
 export function kindLabel(kind: string): string {

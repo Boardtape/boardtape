@@ -16,6 +16,7 @@ from . import (
     performances,
     plugins,
     setup,
+    subscriptions,
     system,
     tracklists,
 )
@@ -32,6 +33,7 @@ router.include_router(libraries.router)
 router.include_router(performances.router)
 router.include_router(tracklists.router)
 router.include_router(ingest.router)
+router.include_router(subscriptions.router)
 router.include_router(development.router)
 
 __all__ = ["router"]

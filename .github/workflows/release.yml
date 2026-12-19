@@ -37,6 +37,8 @@
 # No empty placeholder packages are published.
 
 name: Release
+# Each run is listed by its tag, whatever the tagged commit's title is.
+run-name: Release ${{ github.ref_name }}
 
 on:
   push:

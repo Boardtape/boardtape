@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0a3.dev0` after the `0.1.0a2` release. `BT_VERSION` in `.env.example` stays `0.1.0a2`.
+- Release workflow runs are listed as *Release v<version>*, whatever the tagged commit's title. `docs/releasing.md` gives the titles of the release and post-release pull requests, and says what to expect when a maintainer deletes a tag after a failed `check`.
+
 ## [0.1.0a2] - 2026-12-19
 
 The first alpha that does something: paste a YouTube address, and Boardtape downloads the recording, tags it, adds its cover and publishes it to a folder on your server. It is for trying out on a network you trust, not for real use: tracklists, telling your media server, and the Home Assistant app come in later alphas.

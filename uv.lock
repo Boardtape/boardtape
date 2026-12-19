@@ -159,7 +159,7 @@ wheels = [
 
 [[package]]
 name = "boardtape"
-version = "0.1.0a2"
+version = "0.1.0a3.dev0"
 source = { editable = "packages/server" }
 dependencies = [
     { name = "aiosqlite" },
@@ -217,7 +217,7 @@ provides-extras = ["postgres"]
 
 [[package]]
 name = "boardtape-sdk"
-version = "0.1.0a2"
+version = "0.1.0a3.dev0"
 source = { editable = "packages/sdk" }
 dependencies = [
     { name = "httpx" },

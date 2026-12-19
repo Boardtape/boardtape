@@ -19,8 +19,8 @@ from pathlib import Path
 from .. import __version__
 from ..chapters.planner import ChapterPlan, CueTrack
 from ..chapters.timecode import format_cue_time, format_hms, to_frames
+from . import DEFAULT_GENRE
 
-DEFAULT_GENRE = "DJ Set"
 _REM_KEY_RE = re.compile(r"[A-Z0-9_]+")
 
 

@@ -434,6 +434,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/libraries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Libraries
+         * @description The libraries, by id (LIB-4).
+         */
+        get: operations["libraries_list"];
+        put?: never;
+        /**
+         * Create Library
+         * @description Create a library on a storage instance, which first writes its marker (LIB-1, LIB-3).
+         */
+        post: operations["libraries_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/layout-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Library Layout
+         * @description The paths a layout gives a sample performance, before it is saved (PUB-6).
+         */
+        post: operations["libraries_preview_layout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library
+         * @description One library.
+         */
+        get: operations["libraries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Library
+         * @description Rename a library, or change its layout, genre or player targets (LIB-2, LIB-5, PUB-6).
+         *
+         *     A new layout applies to what is published from then on (PUB-12).
+         */
+        patch: operations["libraries_update"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -903,6 +973,126 @@ export interface components {
             status: string;
         };
         /**
+         * LayoutField
+         * @description A field a layout may use.
+         */
+        LayoutField: {
+            /** Name */
+            name: string;
+            /**
+             * Absent
+             * @description What stands in for the field when it has no value.
+             */
+            absent: string;
+        };
+        /**
+         * LayoutPreview
+         * @description The paths a layout gives the sample performance, in the library (PUB-6).
+         */
+        LayoutPreview: {
+            /** Path Layout */
+            path_layout: string;
+            sample: components["schemas"]["SamplePerformance"];
+            /**
+             * Audio
+             * @description The audio file's path.
+             */
+            audio: string;
+            /**
+             * Cue
+             * @description The CUE sidecar's path.
+             */
+            cue: string;
+            /**
+             * Cover
+             * @description The cover image's path.
+             */
+            cover: string;
+            /** Fields */
+            fields: components["schemas"]["LayoutField"][];
+        };
+        /** LayoutPreviewRequest */
+        LayoutPreviewRequest: {
+            /**
+             * Path Layout
+             * @description Where each performance's files go: a relative path ending in .m4a, with the fields {performer}, {title}, {date} and {source_id} (PUB-6).
+             */
+            path_layout: string;
+            /** @description The performance to preview with; Boardtape's own when left out. */
+            sample?: components["schemas"]["SamplePerformance"] | null;
+        };
+        /** LibraryCreate */
+        LibraryCreate: {
+            /**
+             * Name
+             * @description A name for people, unique among the libraries.
+             */
+            name: string;
+            /**
+             * Storage Instance Id
+             * @description The storage plugin instance that holds the library. One library each.
+             */
+            storage_instance_id: number;
+            /**
+             * Path Layout
+             * @description Where each performance's files go: a relative path ending in .m4a, with the fields {performer}, {title}, {date} and {source_id} (PUB-6).
+             * @default {performer}/{date} {title}/{performer} - {title}.m4a
+             */
+            path_layout: string;
+            /**
+             * Genre
+             * @description The genre written to tags and CUE files (LIB-2).
+             * @default DJ Set
+             */
+            genre: string;
+            /**
+             * Player Instance Ids
+             * @description The player plugin instances told of what this library publishes.
+             */
+            player_instance_ids?: number[];
+        };
+        /**
+         * LibraryOut
+         * @description A library and its settings (LIB-1).
+         */
+        LibraryOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            storage: components["schemas"]["StorageRef"];
+            /** Path Layout */
+            path_layout: string;
+            /** Genre */
+            genre: string;
+            /** Player Instance Ids */
+            player_instance_ids: number[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * LibraryUpdate
+         * @description What to change. A field left out keeps its value; the storage instance never changes.
+         */
+        LibraryUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Path Layout */
+            path_layout?: string | null;
+            /** Genre */
+            genre?: string | null;
+            /** Player Instance Ids */
+            player_instance_ids?: number[] | null;
+        };
+        /**
          * NewApiKey
          * @description What to call a new key.
          */
@@ -947,6 +1137,16 @@ export interface components {
         Page_JobSummary_: {
             /** Items */
             items: components["schemas"]["JobSummary"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
+        /** Page[LibraryOut] */
+        Page_LibraryOut_: {
+            /** Items */
+            items: components["schemas"]["LibraryOut"][];
             /**
              * Next Cursor
              * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
@@ -1118,6 +1318,20 @@ export interface components {
             items: components["schemas"]["PluginInfo"][];
         };
         /**
+         * SamplePerformance
+         * @description The values a layout is previewed with. A field left out or null is absent.
+         */
+        SamplePerformance: {
+            /** Performer */
+            performer?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+        };
+        /**
          * SecretFieldState
          * @description A secret field of an instance: whether it has a value, never the value (CFG-6).
          */
@@ -1194,6 +1408,18 @@ export interface components {
             password: string;
         };
         /**
+         * StorageRef
+         * @description The storage plugin instance that holds a library.
+         */
+        StorageRef: {
+            /** Id */
+            id: number;
+            /** Plugin */
+            plugin: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * StreamReady
          * @description The ``ready`` event's data: the stream is subscribed; fetch the snapshot now.
          */
@@ -1241,22 +1467,31 @@ export type JobLogLine = components['schemas']['JobLogLine'];
 export type JobStatus = components['schemas']['JobStatus'];
 export type JobSummary = components['schemas']['JobSummary'];
 export type JobWaitsOn = components['schemas']['JobWaitsOn'];
+export type LayoutField = components['schemas']['LayoutField'];
+export type LayoutPreview = components['schemas']['LayoutPreview'];
+export type LayoutPreviewRequest = components['schemas']['LayoutPreviewRequest'];
+export type LibraryCreate = components['schemas']['LibraryCreate'];
+export type LibraryOut = components['schemas']['LibraryOut'];
+export type LibraryUpdate = components['schemas']['LibraryUpdate'];
 export type NewApiKey = components['schemas']['NewApiKey'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
 export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
 export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
 export type PageJobSummary = components['schemas']['Page_JobSummary_'];
+export type PageLibraryOut = components['schemas']['Page_LibraryOut_'];
 export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
 export type PluginInfo = components['schemas']['PluginInfo'];
 export type PluginInstanceCreate = components['schemas']['PluginInstanceCreate'];
 export type PluginInstanceOut = components['schemas']['PluginInstanceOut'];
 export type PluginInstanceUpdate = components['schemas']['PluginInstanceUpdate'];
 export type PluginList = components['schemas']['PluginList'];
+export type SamplePerformance = components['schemas']['SamplePerformance'];
 export type SecretFieldState = components['schemas']['SecretFieldState'];
 export type SessionInfo = components['schemas']['SessionInfo'];
 export type SettingProblem = components['schemas']['SettingProblem'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
+export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
 export type $defs = Record<string, never>;
@@ -2020,6 +2255,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginInstanceOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_list: {
+        parameters: {
+            query?: {
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LibraryOut_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_preview_layout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LayoutPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LayoutPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryOut"];
                 };
             };
             /** @description Error */

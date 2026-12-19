@@ -61,6 +61,26 @@ def test_baseline_uses_source_metadata(tiny_m4a, tmp_path):
 
 
 @pytest.mark.ffmpeg
+def test_the_genre_is_the_library_s(tiny_m4a, tmp_path):
+    """LIB-2: the genre is a library setting, "DJ Set" when the library keeps the default."""
+    audio = _copy(tiny_m4a, tmp_path)
+    assert baseline_normalize(audio, None, youtube_id="SyntheticE5", genre="Synthetic Concert")
+    assert mp4_tags(audio)[tagging.GENRE_KEY] == ["Synthetic Concert"]
+    set_tags_from_setlist(
+        audio,
+        performer="Synthetic Performer",
+        title="Synthetic Set",
+        youtube_id="SyntheticE5",
+        source_url="https://setlists.example.test/synthetic",
+        genre="Synthetic Festival",
+    )
+    assert mp4_tags(audio)[tagging.GENRE_KEY] == ["Synthetic Festival"]
+    # Once a tracklist is known, the baseline still enforces the library's genre.
+    assert baseline_normalize(audio, None, youtube_id="SyntheticE5", genre="Synthetic Concert")
+    assert mp4_tags(audio)[tagging.GENRE_KEY] == ["Synthetic Concert"]
+
+
+@pytest.mark.ffmpeg
 def test_baseline_falls_back_to_existing_tags_and_is_idempotent(tiny_m4a, tmp_path):
     audio = _copy(tiny_m4a, tmp_path)
     assert baseline_normalize(audio, None, youtube_id="SyntheticE5") is True

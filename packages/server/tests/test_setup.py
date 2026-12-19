@@ -313,9 +313,9 @@ def test_setup_creates_the_administrator_signs_them_in_and_closes(app: FastAPI):
         assert client.get("/api/v1/setup").status_code == 404
         again = client.post("/api/v1/setup", json=form(token, username="synthetic-second"))
         assert (again.status_code, again.json()["code"]) == (404, "http.not_found")
-        # And nothing redirects to setup any more.
+        # And nothing redirects to setup any more: the API answers the new administrator.
         assert client.get("/").status_code == 200
-        assert client.get("/api/v1/libraries").status_code == 404
+        assert client.get("/api/v1/libraries").status_code == 200
 
     [user] = users(app)
     assert (user.username, user.role) == (USERNAME, Role.ADMIN)
@@ -455,7 +455,8 @@ def test_in_app_mode_there_is_no_setup(tmp_path: Path):
         page = client.get("/")
     assert (status.status_code, status.json()["code"]) == (404, "http.not_found")
     assert (create.status_code, create.json()["code"]) == (404, "http.not_found")
-    assert other.status_code == 404  # no 503: nothing waits for setup
+    # No 503: nothing waits for setup. The route asks for a sign-in, as any would.
+    assert (other.status_code, other.json()["code"]) == (401, "auth.unauthenticated")
     assert page.status_code == 200
     assert users(app) == []
 

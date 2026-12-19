@@ -33,11 +33,10 @@ from boardtape_sdk import clean_text
 
 from ..media.probe import printable
 from ..storage.atomic import make_tmp_sibling
+from . import DEFAULT_GENRE
 from ._replace import replace_durably
 
 log = logging.getLogger(__name__)
-
-GENRE = "DJ Set"
 
 ARTIST = "\xa9ART"
 ALBUM_ARTIST = "aART"
@@ -142,9 +141,13 @@ def set_tags_from_setlist(
     title: str,
     youtube_id: str,
     source_url: str,
+    genre: str = DEFAULT_GENRE,
     dry_run: bool = False,
 ) -> bool:
-    """Normalised tags once a setlist is known (the performer beats the channel name)."""
+    """Normalised tags once a setlist is known (the performer beats the channel name).
+
+    ``genre`` is the library's (LIB-2).
+    """
     artist = normalize_artist(performer) or normalize_artist(read_text_tag(path, ARTIST) or "")
     album = clean_text(title) or read_text_tag(path, ALBUM) or read_text_tag(path, TITLE)
     return apply_tags(
@@ -153,7 +156,7 @@ def set_tags_from_setlist(
             ARTIST: artist,
             ALBUM_ARTIST: artist,
             ALBUM: album,
-            GENRE_KEY: GENRE,
+            GENRE_KEY: genre,
             YOUTUBE_ID: youtube_id,
             TRACKLIST_URL: source_url,
         },

@@ -12,6 +12,10 @@
 - ``https://fake.invalid/s/<id>``: a short link, which :meth:`FakeSource.resolve`
   turns into the item URL.
 
+Its thumbnails, if a subclass reports any, are on that host too: it is the one
+host :attr:`FakeSource.thumbnail_hosts` declares, unless the configuration
+names others.
+
 Its recordings come from :class:`FakeSourceConfig`; the defaults are three
 synthetic ones. A download writes :func:`~boardtape_sdk.testing.synthetic_m4a`
 of the recording's duration into the job's ``workdir``.
@@ -29,6 +33,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from ..capabilities import SourceCapability
 from ..context import JobContext, PluginContext
 from ..errors import MediaUnavailableError
+from ..hosts import check_hosts
 from ..models import (
     MAX_DURATION_MS,
     DownloadedMedia,
@@ -108,9 +113,13 @@ class FakeSourceConfig(BaseModel):
     )
     #: Replaces the class's default rate limit for this instance.
     rate_limit: RateLimitPolicy | None = None
+    #: Replaces the class's default thumbnail hosts for this instance.
+    thumbnail_hosts: frozenset[str] | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> FakeSourceConfig:
+        if self.thumbnail_hosts is not None:
+            check_hosts(self.thumbnail_hosts)
         ids = [r.id for r in self.recordings]
         if len(set(ids)) != len(ids):
             raise ValueError("two recordings have the same id")
@@ -144,6 +153,8 @@ class FakeSource:
     rate_limit: RateLimitPolicy = RateLimitPolicy(
         requests_per_minute=6000, min_interval_ms=0, max_concurrent_downloads=4
     )
+    #: Where its thumbnails may be fetched from (PRD-0001 SEC-5).
+    thumbnail_hosts: frozenset[str] = frozenset({FAKE_HOST})
 
     def __init__(
         self, config: FakeSourceConfig | None = None, context: PluginContext | None = None
@@ -152,6 +163,8 @@ class FakeSource:
         self.context: PluginContext = context or FakePluginContext()
         if self.config.rate_limit is not None:
             self.rate_limit = self.config.rate_limit
+        if self.config.thumbnail_hosts is not None:
+            self.thumbnail_hosts = self.config.thumbnail_hosts
         self._recordings = {r.id: r for r in self.config.recordings}
         #: The ids of the items :meth:`download` was asked for, in order.
         self.downloads: list[str] = []

@@ -116,9 +116,11 @@ PUBLIC = {
     "TimingSource",
     "TrackRef",
     "__version__",
+    "check_hosts",
     "check_key",
     "check_prefix",
     "clean_text",
+    "host_declared",
     "load_stored",
     "sanitize_segment",
 }

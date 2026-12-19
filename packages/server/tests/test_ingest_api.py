@@ -82,6 +82,8 @@ CHANNEL_URL = "https://fake.invalid/channel/synthetic-channel"
 class ThumbnailedSource(ThumbnailSource):
     """The pipeline's fake source, whose metadata also offers a thumbnail, as YouTube's does."""
 
+    thumbnail_hosts: frozenset[str] = frozenset({"thumbnails.invalid"})
+
     async def metadata(self, item: SourceItem, ctx: JobContext) -> SourceMetadata:
         metadata = await super().metadata(item, ctx)
         return metadata.model_copy(
@@ -475,6 +477,18 @@ async def test_a_thumbnail_that_cannot_be_fetched_leaves_none(
     assert preview["can_confirm"] is True
     r = await client.get(f"{previews(world)}/{preview['id']}/thumbnail")
     assert r.status_code == 404
+
+
+@pytest.mark.usefixtures("worker")
+async def test_a_thumbnail_on_an_undeclared_host_is_not_fetched(
+    client: httpx.AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """SEC-5: the preview fetches only from the hosts the source instance declares."""
+    monkeypatch.setattr(ThumbnailedSource, "thumbnail_hosts", frozenset({"other.invalid"}))
+    preview = await fetched(client, world, item_url(CLOSING))
+    assert preview["job"]["status"] == JobStatus.SUCCEEDED
+    assert preview["item"]["thumbnail"] is False
+    assert preview["can_confirm"] is True
 
 
 @pytest.mark.usefixtures("worker")

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Stand-ins for the Ingest screen's tests only; never part of a build: an
-// in-memory server for the ingest routes of work package 4.7 (#143), the job
-// cancel route and the library list, answered as the real ones are, and
-// builders for their bodies. All data is synthetic.
+// in-memory server for the ingest routes of work package 4.7 (#143), the
+// subscribe routes of 6.4 (#217), the job cancel route and the library list,
+// answered as the real ones are, and builders for their bodies. All data is
+// synthetic.
 
 import type {
   IngestAdded,
@@ -14,6 +15,11 @@ import type {
   LibraryOut,
   ListingPreview,
   Recognition,
+  ScheduleChoice,
+  ScheduleOut,
+  SubscriptionChoice,
+  SubscriptionEstimate,
+  SubscriptionOut,
 } from "../../api/schema";
 import type { Fetch } from "../../session/http";
 
@@ -96,6 +102,83 @@ export interface IngestServer {
   refuse: number | null;
   // What confirming answers, by preview id; a single item's default otherwise.
   added: Map<number, IngestAdded>;
+  // The bodies of the subscribe routes' requests, as "METHOD /path" to body.
+  sent: { request: string; body: Record<string, unknown> }[];
+  // The subscriptions created.
+  subscriptions: SubscriptionOut[];
+}
+
+// A listing of twelve items, newest first, the fourth and the ninth in the
+// library already, as subscription-estimate counts it.
+export const LISTED = 12;
+const IN_LIBRARY = [3, 8];
+// The words the listing's even items have in their titles.
+export const TITLE_WORDS = "closing set";
+
+// The next three runs of each preset, from 2026-11-01 12:00 UTC, and of any
+// cron expression: 02:30 on each of the next three days.
+const UPCOMING: Record<string, string[]> = {
+  hourly: ["2026-11-01T13:00:00Z", "2026-11-01T14:00:00Z", "2026-11-01T15:00:00Z"],
+  every_6_hours: ["2026-11-01T18:00:00Z", "2026-11-02T00:00:00Z", "2026-11-02T06:00:00Z"],
+  daily: ["2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z", "2026-11-04T00:00:00Z"],
+  cron: ["2026-11-02T02:30:00Z", "2026-11-03T02:30:00Z", "2026-11-04T02:30:00Z"],
+};
+const EXPRESSIONS: Record<string, string> = {
+  hourly: "0 * * * *",
+  every_6_hours: "0 */6 * * *",
+  daily: "0 0 * * *",
+};
+
+// The schedule check: five fields read; anything else is refused on `field`.
+function checked(choice: ScheduleChoice, field: string): ScheduleOut | Response {
+  if (choice.cron != null && choice.cron.trim().split(/\s+/).length !== 5) {
+    return json(422, {
+      code: "schedule.invalid",
+      message: "The cron expression needs five fields.",
+      hint: "Write minute, hour, day of month, month and day of week.",
+      retryable: false,
+      fields: [{ location: "body", field, message: "The cron expression needs five fields.", code: "schedule.invalid" }],
+    });
+  }
+  const preset = choice.preset ?? null;
+  return {
+    preset,
+    cron: preset ? EXPRESSIONS[preset] : String(choice.cron).trim(),
+    timezone: choice.timezone ?? "UTC",
+    upcoming: UPCOMING[preset ?? "cron"],
+  };
+}
+
+// What a subscription with `choice` would queue now from the listing.
+function estimated(choice: SubscriptionChoice, schedule: ScheduleOut): SubscriptionEstimate {
+  const filter = choice.title_filter ?? null;
+  let queued = 0;
+  let inLibrary = 0;
+  let filtered = 0;
+  let before = 0;
+  for (let i = 0; i < LISTED; i++) {
+    const titled = i % 2 === 0;
+    if (filter && (filter.mode === "include") !== titled) {
+      filtered++;
+      continue;
+    }
+    const library = IN_LIBRARY.includes(i);
+    const within =
+      choice.backfill === "all" || (choice.backfill === "recent" && i < (choice.backfill_count ?? 0));
+    if (library) inLibrary++;
+    else if (within) queued++;
+    else before++;
+  }
+  return {
+    listed: LISTED,
+    would_queue: queued,
+    in_library: inLibrary,
+    live_or_upcoming: 0,
+    filtered,
+    before_backfill: before,
+    truncated: false,
+    schedule,
+  };
 }
 
 function recognition(address: string): Recognition {
@@ -137,6 +220,8 @@ export function ingestServer({
     requests: [],
     refuse: null,
     added: new Map(),
+    sent: [],
+    subscriptions: [],
     finish(id, outcome) {
       const current = server.previews.get(id);
       if (!current) throw new Error(`no preview ${id}`);
@@ -149,13 +234,21 @@ export function ingestServer({
       if (method === "GET" && path === "api/v1/libraries") {
         return json(200, { items: server.libraries, next_cursor: null });
       }
-      const ingest = path.startsWith("api/v1/ingest") || /^api\/v1\/libraries\/\d+\/ingest/.test(path);
+      const ingest =
+        path.startsWith("api/v1/ingest") ||
+        path === "api/v1/subscriptions/schedule-check" ||
+        /^api\/v1\/libraries\/\d+\/ingest/.test(path);
       const cancel = /^api\/v1\/jobs\/(\d+)\/cancel$/.exec(path);
       if (!ingest && !cancel) return fallback(input, init);
       server.requests.push(`${method} /${path}`);
       if (server.refuse === 0) throw new TypeError("Failed to fetch");
       if (server.refuse !== null) return problem(server.refuse, "synthetic.refused", "Refused.");
       const body = typeof init?.body === "string" && init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      if (path.includes("subscri")) server.sent.push({ request: `${method} /${path}`, body });
+      if (method === "POST" && path === "api/v1/subscriptions/schedule-check") {
+        const answer = checked(body as unknown as ScheduleChoice, "cron");
+        return answer instanceof Response ? answer : json(200, answer);
+      }
       if (method === "POST" && path === "api/v1/ingest/recognise") {
         return json(200, recognition(String(body.url).trim()));
       }
@@ -201,13 +294,43 @@ export function ingestServer({
         server.previews.set(id, preview);
         return json(202, preview);
       }
-      const one = /^api\/v1\/libraries\/(\d+)\/ingest\/previews\/(\d+)(\/confirm)?$/.exec(path);
+      const one =
+        /^api\/v1\/libraries\/(\d+)\/ingest\/previews\/(\d+)(?:\/(confirm|subscription-estimate|subscribe))?$/.exec(path);
       const found = one ? server.previews.get(Number(one[2])) : undefined;
       if (!one || !found || found.library_id !== Number(one[1])) {
         return problem(404, "http.not_found", "There is no preview in this library.");
       }
       if (method === "GET" && !one[3]) return json(200, found);
-      if (method === "POST" && one[3]) {
+      if (method === "POST" && (one[3] === "subscription-estimate" || one[3] === "subscribe")) {
+        if (!found.listing) return problem(409, "subscription.not_a_listing", "Only a playlist or a channel can be subscribed to.");
+        const choice = body as unknown as SubscriptionChoice;
+        const schedule = checked(choice.schedule, "schedule.cron");
+        if (schedule instanceof Response) return schedule;
+        if (one[3] === "subscription-estimate") return json(200, estimated(choice, schedule));
+        const id = 70 + server.subscriptions.length;
+        const subscription: SubscriptionOut = {
+          id,
+          library_id: found.library_id,
+          source: SOURCE,
+          kind: found.kind,
+          external_id: "synthetic-playlist",
+          url: found.canonical_url,
+          title: "Synthetic Playlist",
+          backfill: choice.backfill,
+          backfill_count: choice.backfill_count ?? null,
+          title_filter: choice.title_filter ?? null,
+          paused: false,
+          schedule,
+          next_run_at: schedule.upcoming[0],
+          last_run: null,
+          active_run: job(950, { kind: "subscription.discover", subscription_id: id, library_id: found.library_id }),
+          needs_attention: false,
+          created_at: "2026-11-01T12:00:00Z",
+        };
+        server.subscriptions.push(subscription);
+        return json(201, subscription);
+      }
+      if (method === "POST" && one[3] === "confirm") {
         if (!found.can_confirm) {
           const live = found.item && ["live", "upcoming"].includes(found.item.live_status);
           return live

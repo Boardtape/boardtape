@@ -129,6 +129,9 @@ test("signed out, any screen opens sign-in, and signing in returns to it", async
     "POST api/v1/auth/sign-in",
     "POST api/v1/auth/sign-in",
     "GET api/v1/auth/session",
+    // The Settings screen's libraries and subscriptions.
+    "GET api/v1/libraries",
+    "GET api/v1/subscriptions",
   ]);
 });
 

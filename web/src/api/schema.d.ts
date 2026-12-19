@@ -713,6 +713,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/subscriptions/schedule-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Schedule
+         * @description A schedule, checked, with its next three run times (SUB-1). Touches nothing.
+         */
+        post: operations["subscriptions_check_schedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscription-estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate Subscription
+         * @description What subscribing with these choices would queue on the first run (SUB-2, ING-4).
+         */
+        post: operations["ingest_previews_subscription_estimate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe
+         * @description Subscribe the library to the preview's playlist or channel, and queue its first run.
+         *
+         *     The first run applies the backfill choice (SUB-2). ``409
+         *     subscription.exists`` if the library already subscribes to it.
+         */
+        post: operations["ingest_previews_subscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Subscriptions
+         * @description Every subscription, by id, with its schedule, its last and next runs (SUB-5).
+         */
+        get: operations["subscriptions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/{subscription_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Subscription
+         * @description One subscription (SUB-5).
+         */
+        get: operations["subscriptions_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Subscription
+         * @description Delete the subscription and its schedule; its performances are kept (SUB-4).
+         */
+        delete: operations["subscriptions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/{subscription_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Subscription
+         * @description Pause the subscription's schedule (SUB-4). Idempotent.
+         */
+        post: operations["subscriptions_pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/{subscription_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Subscription
+         * @description Resume the subscription's schedule, from now (SUB-4). Idempotent.
+         */
+        post: operations["subscriptions_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/subscriptions/{subscription_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Subscription
+         * @description Queue a run now, or find the one queued or running (SUB-4).
+         */
+        post: operations["subscriptions_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1665,6 +1832,16 @@ export interface components {
              */
             next_cursor: string | null;
         };
+        /** Page[SubscriptionOut] */
+        Page_SubscriptionOut_: {
+            /** Items */
+            items: components["schemas"]["SubscriptionOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as ?cursor= for the next page; null on the last page. Opaque.
+             */
+            next_cursor: string | null;
+        };
         /**
          * PerformanceDetail
          * @description A performance as its page shows it (ARC-3, ARC-5).
@@ -2100,6 +2277,26 @@ export interface components {
             created_at: string;
         };
         /**
+         * RunCounts
+         * @description A run's counts (SUB-5).
+         */
+        RunCounts: {
+            /** Found */
+            found: number;
+            /** Queued */
+            queued: number;
+            /** Skipped */
+            skipped: number;
+            /** In Library */
+            in_library: number;
+            /** Live Or Upcoming */
+            live_or_upcoming: number;
+            /** Filtered */
+            filtered: number;
+            /** Before Backfill */
+            before_backfill: number;
+        };
+        /**
          * SamplePerformance
          * @description The values a layout is previewed with. A field left out or null is absent.
          */
@@ -2112,6 +2309,48 @@ export interface components {
             date?: string | null;
             /** Source Id */
             source_id?: string | null;
+        };
+        /**
+         * ScheduleChoice
+         * @description When a subscription runs: a preset, or a cron expression of five fields (SUB-1).
+         */
+        ScheduleChoice: {
+            /**
+             * Preset
+             * @description hourly, every_6_hours or daily; null for ``cron``.
+             */
+            preset?: ("hourly" | "every_6_hours" | "daily") | null;
+            /**
+             * Cron
+             * @description Minute, hour, day of month, month, day of week.
+             */
+            cron?: string | null;
+            /**
+             * Timezone
+             * @description The IANA time zone the schedule is read in.
+             * @default UTC
+             */
+            timezone: string;
+        };
+        /**
+         * ScheduleOut
+         * @description A schedule, and its next three run times (SUB-1).
+         */
+        ScheduleOut: {
+            /**
+             * Preset
+             * @description The preset it is, or null for a cron expression.
+             */
+            preset: string | null;
+            /** Cron */
+            cron: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Upcoming
+             * @description The next three run times, in UTC.
+             */
+            upcoming: string[];
         };
         /**
          * SecretFieldState
@@ -2246,6 +2485,154 @@ export interface components {
             reason: string;
         };
         /**
+         * SubscriptionChoice
+         * @description What the operator chooses when subscribing (SUB-1, SUB-2, SUB-7).
+         */
+        SubscriptionChoice: {
+            schedule: components["schemas"]["ScheduleChoice"];
+            /**
+             * Backfill
+             * @description How far back the first run goes: new items only, the most recent ``backfill_count``, or everything.
+             * @default new
+             * @enum {string}
+             */
+            backfill: "new" | "recent" | "all";
+            /**
+             * Backfill Count
+             * @description For ``recent``: how many of the most recent items.
+             */
+            backfill_count?: number | null;
+            title_filter?: components["schemas"]["TitleFilterIn"] | null;
+        };
+        /**
+         * SubscriptionEstimate
+         * @description What a subscription with these choices would do on its first run (SUB-2, ING-4).
+         */
+        SubscriptionEstimate: {
+            /**
+             * Listed
+             * @description How many items the preview lists.
+             */
+            listed: number;
+            /**
+             * Would Queue
+             * @description How many the first run would add to the library.
+             */
+            would_queue: number;
+            /** In Library */
+            in_library: number;
+            /**
+             * Live Or Upcoming
+             * @description Left out until they have ended.
+             */
+            live_or_upcoming: number;
+            /**
+             * Filtered
+             * @description Left out by the title filter.
+             */
+            filtered: number;
+            /**
+             * Before Backfill
+             * @description Older than the backfill choice reaches.
+             */
+            before_backfill: number;
+            /**
+             * Truncated
+             * @description Whether it holds more items than a preview lists.
+             */
+            truncated: boolean;
+            schedule: components["schemas"]["ScheduleOut"];
+        };
+        /**
+         * SubscriptionOut
+         * @description A subscription, as the Settings screen lists it (SUB-1, SUB-4, SUB-5, SUB-7).
+         */
+        SubscriptionOut: {
+            /** Id */
+            id: number;
+            /** Library Id */
+            library_id: number;
+            /** @description Null if it was deleted. */
+            source: components["schemas"]["SourceInstanceRef"] | null;
+            /**
+             * Kind
+             * @description playlist or channel. More values may be added within v1.
+             */
+            kind: string;
+            /** External Id */
+            external_id: string;
+            /** Url */
+            url: string | null;
+            /** Title */
+            title: string | null;
+            /**
+             * Backfill
+             * @description new, recent or all.
+             */
+            backfill: string;
+            /** Backfill Count */
+            backfill_count: number | null;
+            title_filter: components["schemas"]["TitleFilterOut"] | null;
+            /** Paused */
+            paused: boolean;
+            /** @description Null if its schedule cannot be read. */
+            schedule: components["schemas"]["ScheduleOut"] | null;
+            /**
+             * Next Run At
+             * @description Null while it is paused.
+             */
+            next_run_at: string | null;
+            /** @description Its latest finished run; null before the first one. */
+            last_run: components["schemas"]["SubscriptionRun"] | null;
+            /** @description Its run queued or in progress. */
+            active_run: components["schemas"]["JobSummary"] | null;
+            /**
+             * Needs Attention
+             * @description True when its last three runs failed.
+             */
+            needs_attention: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * SubscriptionRun
+         * @description One run of a subscription: its job, and once it has succeeded, its counts.
+         */
+        SubscriptionRun: {
+            job: components["schemas"]["JobSummary"];
+            counts: components["schemas"]["RunCounts"] | null;
+        };
+        /**
+         * TitleFilterIn
+         * @description SUB-7's filter on the item title: text looked for anywhere in it, ignoring case.
+         */
+        TitleFilterIn: {
+            /** Text */
+            text: string;
+            /**
+             * Mode
+             * @description include: only items whose title contains it; exclude: never those.
+             * @enum {string}
+             */
+            mode: "include" | "exclude";
+        };
+        /**
+         * TitleFilterOut
+         * @description A subscription's title filter (SUB-7).
+         */
+        TitleFilterOut: {
+            /** Text */
+            text: string;
+            /**
+             * Mode
+             * @description include or exclude. More values may be added within v1.
+             */
+            mode: string;
+        };
+        /**
          * TracklistActivated
          * @description The tracklists once one was made active, and the republish it requested.
          */
@@ -2375,6 +2762,7 @@ export type PageJobSummary = components['schemas']['Page_JobSummary_'];
 export type PageLibraryOut = components['schemas']['Page_LibraryOut_'];
 export type PagePerformanceSummary = components['schemas']['Page_PerformanceSummary_'];
 export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
+export type PageSubscriptionOut = components['schemas']['Page_SubscriptionOut_'];
 export type PerformanceDetail = components['schemas']['PerformanceDetail'];
 export type PerformanceRef = components['schemas']['PerformanceRef'];
 export type PerformanceState = components['schemas']['PerformanceState'];
@@ -2391,7 +2779,10 @@ export type PublicationOut = components['schemas']['PublicationOut'];
 export type Recognised = components['schemas']['Recognised'];
 export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
+export type RunCounts = components['schemas']['RunCounts'];
 export type SamplePerformance = components['schemas']['SamplePerformance'];
+export type ScheduleChoice = components['schemas']['ScheduleChoice'];
+export type ScheduleOut = components['schemas']['ScheduleOut'];
 export type SecretFieldState = components['schemas']['SecretFieldState'];
 export type SessionInfo = components['schemas']['SessionInfo'];
 export type SettingProblem = components['schemas']['SettingProblem'];
@@ -2402,6 +2793,12 @@ export type SourceInstanceRef = components['schemas']['SourceInstanceRef'];
 export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
+export type SubscriptionChoice = components['schemas']['SubscriptionChoice'];
+export type SubscriptionEstimate = components['schemas']['SubscriptionEstimate'];
+export type SubscriptionOut = components['schemas']['SubscriptionOut'];
+export type SubscriptionRun = components['schemas']['SubscriptionRun'];
+export type TitleFilterIn = components['schemas']['TitleFilterIn'];
+export type TitleFilterOut = components['schemas']['TitleFilterOut'];
 export type TracklistActivated = components['schemas']['TracklistActivated'];
 export type TracklistOut = components['schemas']['TracklistOut'];
 export type Tracklists = components['schemas']['Tracklists'];
@@ -3669,6 +4066,305 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestAdded"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_check_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_subscription_estimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+                /** @description The preview's id: its job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionEstimate"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_subscribe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+                /** @description The preview's id: its job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_list: {
+        parameters: {
+            query?: {
+                /** @description How many items to return at most. */
+                limit?: number;
+                /** @description A previous page's next_cursor; leave out for the first page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SubscriptionOut_"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subscription's id. */
+                subscription_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subscription's id. */
+                subscription_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_pause: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subscription's id. */
+                subscription_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subscription's id. */
+                subscription_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    subscriptions_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The subscription's id. */
+                subscription_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionOut"];
                 };
             };
             /** @description Error */

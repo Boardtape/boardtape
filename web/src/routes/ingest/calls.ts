@@ -6,11 +6,22 @@
 // tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in
 // Home Assistant, its sign-in has. Cancelling a preview is cancelling its job.
 
-import type { ErrorResponse, IngestAdded, IngestPreview, JobDetail, Recognition } from "../../api/schema";
+import type {
+  ErrorResponse,
+  IngestAdded,
+  IngestPreview,
+  JobDetail,
+  Recognition,
+  ScheduleChoice,
+  ScheduleOut,
+  SubscriptionChoice,
+  SubscriptionEstimate,
+  SubscriptionOut,
+} from "../../api/schema";
 import { url } from "../../lib/prefix";
 import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../session/http";
 
-export type { IngestAdded, IngestPreview, Recognition };
+export type { IngestAdded, IngestPreview, Recognition, ScheduleOut, SubscriptionEstimate, SubscriptionOut };
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; denied: boolean; error: ErrorResponse };
 
@@ -66,4 +77,39 @@ export function cancelPreview(fetchFn: Fetch, id: number): Promise<Result<JobDet
 // fetched it, so the browser never contacts the source.
 export function thumbnailUrl(libraryId: number, id: number): string {
   return url(`/api/v1/libraries/${libraryId}/ingest/previews/${id}/thumbnail`);
+}
+
+// A schedule, checked, with its next three run times (SUB-1).
+export function checkSchedule(fetchFn: Fetch, schedule: ScheduleChoice): Promise<Result<ScheduleOut>> {
+  return attempt(() => clientFor(fetchFn).POST("/api/v1/subscriptions/schedule-check", { body: schedule }));
+}
+
+// What subscribing with these choices would queue at once (SUB-2, ING-4). Queues nothing.
+export function estimateSubscription(
+  fetchFn: Fetch,
+  libraryId: number,
+  id: number,
+  choice: SubscriptionChoice,
+): Promise<Result<SubscriptionEstimate>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscription-estimate", {
+      params: { path: { library_id: libraryId, job_id: id } },
+      body: choice,
+    }),
+  );
+}
+
+// Subscribe the library to the preview's playlist or channel (ING-4, SUB-1).
+export function subscribe(
+  fetchFn: Fetch,
+  libraryId: number,
+  id: number,
+  choice: SubscriptionChoice,
+): Promise<Result<SubscriptionOut>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscribe", {
+      params: { path: { library_id: libraryId, job_id: id } },
+      body: choice,
+    }),
+  );
 }

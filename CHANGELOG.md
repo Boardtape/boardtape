@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The browser tab icon is the boardtape.org app tile.
+- A cancelled step now makes its performance *needs attention*, naming the step as cancelled and linking its job, whether it was cancelled while it ran or while it waited, and whether the cancel came through Activity or was finished after a restart (PRD-0001 PIPE-1). The cancel holds until you retry that step: the steps after it do not run, even when the step before it succeeds. A clean shutdown is not a cancel, and leaves the performance as it was. The API's `attention` has a new field, `status`, which says whether the step `failed` or was `cancelled`; it names the step that was cancelled, never the steps queued behind it that its cancel took with it, and only pipeline steps.
+- A step that you retried queues the steps after it when it succeeds, so a server stopped in the middle of a retry no longer leaves a performance waiting behind that step. **Operators:** schema revision `0005` adds `jobs.retried_at`, when a job was last retried.
 - **Operators:** once a publish succeeds, Boardtape removes the files it rendered for it from `work_dir/media/recording-<id>/render/`. Each recording's folder keeps only the downloaded audio and the source's thumbnail, and a republish renders again from that audio (PRD-0001 REC-6). A publish that fails keeps its render for the retry.
 
 ### Fixed

@@ -65,6 +65,7 @@ __all__ = [
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
     "PLUGIN_INSTANCES_UPDATE",
+    "TRACKLISTS_ACTIVATE",
     "Action",
     "Actor",
     "InLibrary",
@@ -229,6 +230,10 @@ PERFORMANCES_LIST = Action("performances.list", Instance)
 #: Read one performance, with its recordings, tracklists, chapter plan,
 #: publication and jobs (ARC-3). The resource is its library.
 PERFORMANCES_READ = Action("performances.read", InLibrary)
+#: Make one of a performance's tracklists the active one, as the operator's
+#: choice, which queues a republish (SET-2, PD-6, PIPE-4; work package 5.2).
+#: The resource is its library. Listing them is ``PERFORMANCES_READ``.
+TRACKLISTS_ACTIVATE = Action("tracklists.activate", InLibrary)
 
 #: Recognise a pasted URL: which source claims it, offline (``POST
 #: /api/v1/ingest/recognise``, work package 4.7, ING-2). Touches no library.

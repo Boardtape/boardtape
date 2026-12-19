@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The web UI takes boardtape.org's design system (ADR-0025): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
 - Inside Home Assistant the UI takes Home Assistant's design (ADR-0026): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
+- A performance stores its tracklists, with exactly one active (SET-1, SET-2): until the operator chooses one, a tracklist they imported is preferred, then the source's chapters, then timestamps in its description, and the newest of each. `GET /api/v1/performances/{id}/tracklists` lists them; `POST /api/v1/performances/{id}/tracklists/{tracklist_id}/activate` makes one active, and it then stays active whatever is imported later (PD-6). Changing the active tracklist republishes the performance (PIPE-4).
+- A new job kind, `tracklist.import` (*Import tracklist* in Activity), reads a tracklist with a setlist importer and stores it on its performance. A tracklist for a recording not yet in the library adds the recording, and is published once the recording has downloaded (PD-5). A built-in importer runs without a plugin instance; a third-party one needs an instance.
+- Another, `pipeline.republish` (*Republish*), follows a performance's running plan, render and publish when its tracklist changes while they run, so that the change is published too.
+- **Plugin authors:** nothing in the SDK changes. The core hands a setlist importer's results to `store_tracklists`, which keeps one tracklist per provider and content: an importer may stamp each run with `extracted_at` without making a new tracklist.
 
 ### Changed
 

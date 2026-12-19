@@ -50,6 +50,14 @@ answering is a ``fail`` result, never an error: an instance that cannot be
 built, a plugin that raises or does not answer in time, or an answer that is
 not a ``PluginHealth``. The plugin's message and hint are redacted before they
 are returned, since a plugin may put a secret in them.
+
+**Without an instance.** ``without_instance`` builds a plugin object with
+default settings and no secrets, for a plugin that ships with Boardtape
+(``LoadedPlugin.first_party``) and whose every setting has a default
+(``accepts_defaults``). The pipeline uses it for a built-in setlist importer,
+since a fresh install has no setlist instance (work package 5.2, the product
+owner's answer 1 on #200). A third-party plugin always needs an instance. The
+object is kept, as an instance's is, and closed by ``aclose``.
 """
 
 from __future__ import annotations
@@ -87,6 +95,7 @@ __all__ = [
     "InstanceState",
     "InstanceUnavailable",
     "PluginInstances",
+    "accepts_defaults",
     "secret_fields",
     "stored_config",
     "unsupported_secrets",
@@ -261,6 +270,15 @@ def stored_config(validated: BaseModel) -> dict[str, Any]:
         ) from None
 
 
+def accepts_defaults(model: type[BaseModel]) -> bool:
+    """Whether ``model`` takes empty settings and no secrets: every setting has a default."""
+    try:
+        stored_config(validate_config(model, {}, {}))
+    except ConfigInvalid:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------- the instances
 
 
@@ -341,6 +359,8 @@ class PluginInstances:
                 self._quarantined[(kind, plugin.name)] = plugin
         self._live: dict[int, object] = {}
         self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._builtin: dict[tuple[str, str], object] = {}
+        self._builtin_lock = asyncio.Lock()
 
     # ------------------------------------------------------------ the plugins
 
@@ -433,6 +453,44 @@ class PluginInstances:
             self._live[row.id] = live
             return live
 
+    def runs_without_instance(self, kind: str, name: str) -> bool:
+        """Whether ``without_instance`` can build ``kind``'s plugin ``name``."""
+        plugin = self.plugin(kind, name)
+        return (
+            plugin is not None and plugin.first_party and accepts_defaults(plugin.cls.config_model)
+        )
+
+    async def without_instance(self, kind: str, name: str) -> object:
+        """The live object of a built-in plugin with default settings, built once (see above).
+
+        Raises ``InstanceUnavailable`` for a plugin that is not installed, is
+        not first-party, or has a setting without a default.
+        """
+        async with self._builtin_lock:
+            live = self._builtin.get((kind, name))
+            if live is not None:
+                return live
+            plugin = self.plugin(kind, name)
+            if plugin is None:
+                raise InstanceUnavailable(
+                    f"The {kind} plugin {name!r} is not installed.",
+                    hint="Install the plugin again and restart.",
+                )
+            if not self.runs_without_instance(kind, name):
+                raise InstanceUnavailable(
+                    f"The {kind} plugin {name!r} needs an instance of its own.",
+                    hint=f"Add an instance of {name} in the plugin settings, then try again.",
+                )
+            logger = logging.Logger(f"{PLUGIN_LOGGER.name}.{kind}.{name}.builtin")
+            logger.parent = PLUGIN_LOGGER
+            logger.addFilter(RedactingFilter())
+            context = InstanceContext(
+                instance_id=f"builtin:{name}", log=logger, http=self.http, secrets=StoredSecrets()
+            )
+            live = plugin.cls(validate_config(plugin.cls.config_model, {}, {}), context)
+            self._builtin[(kind, name)] = live
+            return live
+
     async def forget(self, instance_id: int) -> None:
         """Close ``instance_id``'s live object, if it has one: it was reconfigured or disabled."""
         async with self._locks[instance_id]:
@@ -444,8 +502,12 @@ class PluginInstances:
         """Close every live object: the server is stopping."""
         for instance_id in list(self._live):
             await self.forget(instance_id)
+        async with self._builtin_lock:
+            builtin, self._builtin = self._builtin, {}
+        for (_kind, name), live in builtin.items():
+            await self._close(f"builtin:{name}", live)
 
-    async def _close(self, instance_id: int, live: object) -> None:
+    async def _close(self, instance_id: int | str, live: object) -> None:
         try:
             async with asyncio.timeout(CLOSE_TIMEOUT):
                 await live.aclose()  # type: ignore[attr-defined]  # the registry checked it

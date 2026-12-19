@@ -547,6 +547,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/performances/{performance_id}/tracklists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tracklists
+         * @description A performance's tracklists, the active one first (SET-1).
+         */
+        get: operations["tracklists_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/tracklists/{tracklist_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Tracklist
+         * @description Make a tracklist the active one, as the operator's choice (SET-2, PD-6, PIPE-4).
+         */
+        post: operations["tracklists_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingest/recognise": {
         parameters: {
             query?: never;
@@ -2150,6 +2190,26 @@ export interface components {
             reason: string;
         };
         /**
+         * TracklistActivated
+         * @description The tracklists once one was made active, and the republish it requested.
+         */
+        TracklistActivated: {
+            /** Performance Id */
+            performance_id: number;
+            /**
+             * Tracklist Chosen
+             * @description Whether the operator chose the active tracklist; if not, SET-2's order did.
+             */
+            tracklist_chosen: boolean;
+            /**
+             * Tracklists
+             * @description The active one first, then newest first.
+             */
+            tracklists: components["schemas"]["TracklistOut"][];
+            /** @description The job that will publish the change: a plan, or a republish waiting on the performance's running chain. Null when no job had to be queued: nothing changed, the chain is not queued yet or is held by a cancel, or the performance is deleted. */
+            republish: components["schemas"]["JobSummary"] | null;
+        };
+        /**
          * TracklistOut
          * @description One of the performance's tracklists (SET-1).
          */
@@ -2187,6 +2247,24 @@ export interface components {
              * @description When it was imported.
              */
             created_at: string;
+        };
+        /**
+         * Tracklists
+         * @description A performance's tracklists (SET-1).
+         */
+        Tracklists: {
+            /** Performance Id */
+            performance_id: number;
+            /**
+             * Tracklist Chosen
+             * @description Whether the operator chose the active tracklist; if not, SET-2's order did.
+             */
+            tracklist_chosen: boolean;
+            /**
+             * Tracklists
+             * @description The active one first, then newest first.
+             */
+            tracklists: components["schemas"]["TracklistOut"][];
         };
     };
     responses: never;
@@ -2267,7 +2345,9 @@ export type SourceInstanceRef = components['schemas']['SourceInstanceRef'];
 export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
+export type TracklistActivated = components['schemas']['TracklistActivated'];
 export type TracklistOut = components['schemas']['TracklistOut'];
+export type Tracklists = components['schemas']['Tracklists'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -3267,6 +3347,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tracklists_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tracklists"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tracklists_activate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+                /** @description The tracklist's id. */
+                tracklist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracklistActivated"];
                 };
             };
             /** @description Error */

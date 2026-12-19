@@ -122,7 +122,7 @@ def find_ytdlp(base_path: str | None = None) -> Path | None:
 BYTES_PER_SECOND = 40_000
 #: A download can hold two copies at once (the Opus source and its m4a).
 COPIES = 2
-#: Room for the thumbnail, the info.json, and Deno's per-job cache (85 MB).
+#: Room for the thumbnail, the info.json, and the per-job caches.
 HEADROOM_BYTES = 256 * 1024 * 1024
 #: Assumed when the duration is not known yet: three hours.
 DEFAULT_DURATION_SECONDS = 3 * 3600

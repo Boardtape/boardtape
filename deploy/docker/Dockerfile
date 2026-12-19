@@ -195,15 +195,19 @@ COPY --from=build /opt/boardtape /opt/boardtape
 RUN groupadd --system --gid 1000 boardtape \
  && useradd --system --uid 1000 --gid 1000 --home-dir /data --no-create-home boardtape \
  && mkdir -p /data /library \
- && chown boardtape:boardtape /data /library
+ && chown boardtape:boardtape /data /library \
+ && install -d -m 0555 /opt/boardtape/deno
 # HOME and the caches point into /data, the only writable state on the
-# read-only root filesystem, whatever uid the container runs as.
+# read-only root filesystem, whatever uid the container runs as. DENO_DIR is
+# the exception: an empty, read-only directory, which download jobs share
+# because no job can write it (ADR-0016). Deno, as yt-dlp runs it, needs
+# nothing in it.
 ENV PATH=/opt/boardtape/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data \
     XDG_CACHE_HOME=/data/.cache \
-    DENO_DIR=/data/.cache/deno \
+    DENO_DIR=/opt/boardtape/deno \
     BOARDTAPE__DATA_DIR=/data \
     BOARDTAPE__SERVER__HOST=0.0.0.0 \
     BOARDTAPE__SERVER__PORT=8000

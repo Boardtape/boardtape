@@ -20,6 +20,7 @@ from boardtape.builtin.source_youtube.argv import (
     DownloadOptions,
     StdoutMarkers,
     download_argv,
+    read_only_deno_dir,
     subprocess_env,
 )
 
@@ -62,6 +63,35 @@ def test_only_the_minimal_variables_are_passed(tmp_path: Path):
         "XDG_DATA_HOME": str(home / ".local" / "share"),
     }
     assert not any("s3cret" in value or "/data" in value for value in env.values())
+
+
+needs_non_root = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write a 0555 directory"
+)
+
+
+@needs_non_root
+def test_a_read_only_deno_dir_is_passed(tmp_path: Path):
+    deno = tmp_path / "deno"
+    deno.mkdir(mode=0o555)
+    try:
+        env = subprocess_env(tmp_path / "job", {**SERVER_ENV, "DENO_DIR": str(deno)})
+        assert env["DENO_DIR"] == str(deno)
+        assert read_only_deno_dir({"DENO_DIR": str(deno)}) == str(deno)
+    finally:
+        deno.chmod(0o755)
+
+
+def test_a_writable_missing_or_relative_deno_dir_is_not_passed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    writable = tmp_path / "deno"
+    writable.mkdir()
+    monkeypatch.chdir(tmp_path)
+    for value in (str(writable), str(tmp_path / "missing"), "deno", ""):
+        env = subprocess_env(tmp_path / "job", {**SERVER_ENV, "DENO_DIR": value})
+        assert "DENO_DIR" not in env, value
+    assert read_only_deno_dir({}) is None
 
 
 def test_path_keeps_only_absolute_entries():

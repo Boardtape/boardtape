@@ -247,8 +247,9 @@ def _fold(name: str, pattern: re.Pattern[str]) -> str | None:
 
 #: Where ``download`` runs yt-dlp, inside ``ctx.workdir``.
 DOWNLOAD_DIR = "download"
-#: What ``download`` removes after the run: the subprocess's HOME (Deno's cache,
-#: 85 MB), the partial files, and the job's cookie copy.
+#: What ``download`` removes after the run: the subprocess's HOME (yt-dlp's
+#: cache, and Deno's when the server has no read-only ``DENO_DIR``), the
+#: partial files, and the job's cookie copy.
 _AFTER_DOWNLOAD = (".home", ".partial", ".cookies.txt")
 #: An info.json larger than this is not read.
 _MAX_INFO_BYTES = 64 * 1024 * 1024

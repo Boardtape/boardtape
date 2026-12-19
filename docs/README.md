@@ -41,8 +41,8 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild |
   | [0023](adr/0023-serving-inside-home-assistant.md) | Serving Boardtape inside Home Assistant |
   | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory |
-  | [0025](adr/0025-design-system.md) | The web UI's design system comes from boardtape.org (proposed) |
-  | [0026](adr/0026-following-home-assistant-design.md) | Inside Home Assistant, the UI takes Home Assistant's design (proposed) |
+  | [0025](adr/0025-design-system.md) | The web UI's design system comes from boardtape.org |
+  | [0026](adr/0026-following-home-assistant-design.md) | Inside Home Assistant, the UI takes Home Assistant's design |
 
 ## Phase 0 spikes
 

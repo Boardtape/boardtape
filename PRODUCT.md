@@ -50,13 +50,13 @@ A self-hosted, open-source archive for live sets that treats the tracklist as fi
 - No outside services: fonts and assets are served by Boardtape itself.
 - English only in v0.1.
 - Terminology: *performance* (one set or show), *recording*, *tracklist*, *chapter*, *library*, *publication*, *job*, *subscription*, *source*, *player*. Home Assistant's add-ons are *apps* since 2026.
-- **Undecided:** the change requests raised on 2026-12-19 against UI-1 (adopt the boardtape.org brand) and HA-7 (inside Home Assistant, match Home Assistant's design in place of Boardtape's). Until they are accepted, PRD-0001 as written holds.
+- **Decided on 2026-12-19** (PRD-0001 revision 13): outside Home Assistant the UI uses the boardtape.org brand (UI-1, #192); inside Home Assistant it uses Home Assistant's design (HA-7, HA-13, #193). Inside Home Assistant, UI-3, UI-6 and British spelling still apply.
 
 ## Brand Commitments
 
 - The name is **Boardtape**: one word, capital B only, never plural.
 - The brand is defined by the [boardtape.org](https://github.com/Boardtape/boardtape.org) design system (its `DESIGN.md`): the 16 by 20 pixel "B" mark, Overused Grotesk and Commit Mono, Broadcast Cobalt on putty neutrals, square geometry and no shadows. The app's standalone UI derives from it; see this repository's `DESIGN.md`.
-- Inside Home Assistant, the product owner's goal (2026-12-19, pending the HA-7 change request) is that Boardtape sets its own tokens aside and matches Home Assistant's design and guidelines exactly, and keeps matching as they change.
+- Inside Home Assistant, Boardtape sets its own tokens aside and takes Home Assistant's design: its theme, typeface, shapes, spacing and type on Boardtape's own components, and it keeps matching as they change (HA-7, HA-13).
 - Voice: plain, exact and calm. British spelling. No emojis anywhere.
 
 ## Evidence on Hand

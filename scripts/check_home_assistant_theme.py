@@ -6,7 +6,7 @@
 Inside Home Assistant the UI takes Home Assistant's own theme, read from a fixed
 list of its CSS variables (ADR-0026). web/src/theme/home-assistant/variables.json
 holds that list and names the Home Assistant frontend release it follows
-(PRD-0001 HA-13, as change request #193 proposes). Home Assistant makes no
+(PRD-0001 HA-13). Home Assistant makes no
 promise that a variable stays, so this fails when a listed variable is no longer
 defined in that release's theme sources.
 

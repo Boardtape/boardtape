@@ -6,8 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- The web UI takes boardtape.org's design system (ADR-0025, proposed): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
-- Inside Home Assistant the UI takes Home Assistant's design (ADR-0026, proposed): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
+- The web UI takes boardtape.org's design system (ADR-0025): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
+- Inside Home Assistant the UI takes Home Assistant's design (ADR-0026): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
 
 ### Changed
 

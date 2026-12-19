@@ -5,9 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ADR-0026: Inside Home Assistant, the UI takes Home Assistant's design
 
-- **Status:** proposed (2026-12-19). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users see, which needs the change request [#193](https://github.com/Boardtape/boardtape/issues/193) against HA-7, and it widens what the UI reads from Home Assistant's page, a security boundary that [ADR-0023](0023-serving-inside-home-assistant.md) set.
+- **Status:** accepted (2026-12-19). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users see, which needs the change request [#193](https://github.com/Boardtape/boardtape/issues/193) against HA-7, and it widens what the UI reads from Home Assistant's page, a security boundary that [ADR-0023](0023-serving-inside-home-assistant.md) set.
 - **Deciders:** the Boardtape maintainers.
-- **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-7 and HA-13 as #193 proposes them, with UI-3.
+- **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-7 and HA-13 (revision 13, from [#193](https://github.com/Boardtape/boardtape/issues/193)), with UI-3 and UI-6.
 - **Supersedes:** the fourth use in [ADR-0023](0023-serving-inside-home-assistant.md) decision 25 (read `hass.themes.darkMode` "and keep its own accent"). The rest of decision 25 stands: one module names `window.top` and `window.parent`, and a test fails on any other.
 - **Builds on:** [ADR-0025](0025-design-system.md), whose `--bt-*` token layer this decision swaps.
 
@@ -33,12 +33,23 @@ On 2026-12-19 the product owner set the goal: when Boardtape is installed in Hom
 
 ## Decision
 
+Accepted on 2026-12-19 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #193](https://github.com/Boardtape/boardtape/issues/193#issuecomment-7870881821). The parts on this ADR:
+
+> - HA-7: accepted, with "the components and patterns of Home Assistant's published design guidelines" read as Home Assistant's shapes, spacing and type on Boardtape's own components. Boardtape does not embed Home Assistant's web components (ADR-0026, option 4). Revisit if Home Assistant publishes its tokens or components as a package.
+> - HA-13: accepted as proposed.
+> - Decision 1, Music Assistant: as recommended. Inside Home Assistant, follow Home Assistant.
+> - Decision 2, UI text: as recommended. British spelling everywhere.
+> - Decision 3, confirmations: as recommended. Keep UI-6, using Home Assistant's dialog pattern.
+> - Decision 4, contrast: UI-3 wins, and applies to touch targets too (44 px minimum). Where a pair in the user's theme falls below WCAG AA, Boardtape keeps that colour's hue and moves only its lightness, as far as AA needs. This replaces "use the nearest of its tokens that passes", which a custom theme may not have.
+> - ADR-0026 is accepted, including its widening of ADR-0023 decision 25: the UI may read the listed theme variables from Home Assistant's page, values only and checked before use, with the Content Security Policy unchanged.
+> - Before #196 merges, the UI is checked inside Home Assistant on the development VM, in light, dark and one custom theme.
+
 1. **What is read.** `web/src/theme/home-assistant/variables.json` lists the variables the UI reads, each with its kind (colour, length, font, number), and names the Home Assistant frontend release they are checked against. The UI reads them from `getComputedStyle` on Home Assistant's `<html>`, and nothing else from Home Assistant's page beyond ADR-0023's other uses: not its `hass` object, storage, tokens or cookies.
 2. **What is used.** A value is copied only if it is valid for its kind (`CSS.supports`) and contains nothing that could load a resource, refer to another variable or end a declaration (`url(`, `image`, `var(`, `attr(`, `env(`, a comment, `;`, `{`, `}`, `<`, `>`, `\`, `@` or `!`), and is at most 120 characters. The Content Security Policy is unchanged (ADR-0023 decision 11): values are set through the CSSOM, with `style.setProperty`, which it allows, and `img-src` and `font-src` stay `'self'`.
 3. **Where it goes.** `theme.tsx` sets `data-host="home-assistant"` on the frame's `<html>` and copies each value there under Home Assistant's own name. `web/src/theme/home-assistant.css` maps every `--bt-*` token to a Home Assistant variable, with Boardtape's own value as the fallback for one that could not be read. Components keep using only `--bt-*` tokens (ADR-0025 decision 3); the shapes, type and spacing that differ between the two designs are tokens too (button, control, card and dialog radii, rule widths, label case and face, content width).
 4. **When it is read.** Before the first paint; when a mutation observer sees Home Assistant rewrite its `<html>` style or its colour-scheme `<meta>`; when the page is shown again; and every 2 seconds while it is shown, as for dark mode today. A theme change applies without a reload.
 5. **The typeface.** Boardtape serves Roboto from the same package and version as Home Assistant, `roboto-fontface` 0.10.0 (Apache-2.0), declared in `home-assistant.css`. A browser fetches it only inside Home Assistant.
-6. **Where PRD-0001 and Home Assistant's guidelines differ, PRD-0001 wins** until #193 decides otherwise: pointer targets stay at least 44 by 44 pixels (UI-3), destructive actions confirm (UI-6) in Home Assistant's dialog style, and the UI's text keeps British spelling. Text and focus pairs meet WCAG AA: where a theme's pair does not, the colour keeps its hue and chroma and moves only in OKLCH lightness, with CSS relative colour, as far as AA needs. Home Assistant's own defaults need it today: white on its primary blue measures 3.26:1, its error red on its light background 4.11:1, and its focus ring 2.76:1.
+6. **Where PRD-0001 and Home Assistant's guidelines differ, PRD-0001 wins**, as #193 decided: pointer targets stay at least 44 by 44 pixels (UI-3), destructive actions confirm (UI-6) in Home Assistant's dialog style, and the UI's text keeps British spelling. Text and focus pairs meet WCAG AA: where a theme's pair does not, the colour keeps its hue and chroma and moves only in OKLCH lightness, with CSS relative colour, as far as AA needs. Home Assistant's own defaults need it today: white on its primary blue measures 3.26:1, its error red on its light background 4.11:1, and its focus ring 2.76:1.
 7. **Keeping up (HA-13).** CI's lint job checks out `home-assistant/frontend` at the listed release (`src/resources/theme` only) and runs `scripts/check_home_assistant_theme.py`, which fails when a listed variable is no longer defined there. Renovate opens a pull request for each new frontend release, so a rename shows up as a failing check on that pull request, before any Boardtape release ships with it. Whoever moves the release also opens the UI in the development VM's Home Assistant ([development VM](../development/home-assistant-dev-vm.md)) in light, dark and one custom theme.
 8. **Music Assistant.** Inside Home Assistant the UI follows Home Assistant, not Music Assistant, whose frontend keeps its own design. Music Assistant's design concerns how published sets appear there, which PRD-0001's publication requirements already cover.
 

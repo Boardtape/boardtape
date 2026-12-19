@@ -322,6 +322,8 @@ class DatabaseJobBackend:
     ) -> LeasedJob | None:
         if kinds is not None and not kinds:
             return None
+        if not await self._may_lease(kinds):
+            return None
         lease_for = lease_for or self._lease_for
         async with self._write() as (conn, now, changed):
             await self._settle_expired(conn, now, changed)
@@ -371,6 +373,36 @@ class DatabaseJobBackend:
             job_id=job.id, token=token, attempt=job.attempts, expires_at=job.lease_expires_at
         )
         return LeasedJob(lease=lease, job=job)
+
+    async def _may_lease(self, kinds: Collection[str] | None) -> bool:
+        """Whether a lease could do anything: a job of ``kinds`` is due, or a lease ran out.
+
+        A plain read, which never takes or waits for the write lock, so an idle
+        worker polling for work does not take SQLite's write lock once a poll.
+        A request that has read in a deferred transaction and then writes fails
+        at once with ``database is locked``, without waiting for the busy timeout,
+        when another connection holds that lock. The lease itself still selects
+        under the lock (ADR-0002); this only skips it when it would find nothing.
+        """
+        now = self._now()
+        dependency = _table.alias("dependency")
+        queued = and_(
+            jobs.status == JobStatus.QUEUED,
+            jobs.run_after <= now,
+            or_(
+                jobs.depends_on_id.is_(None),
+                exists().where(
+                    dependency.c.id == jobs.depends_on_id,
+                    dependency.c.status == JobStatus.SUCCEEDED,
+                ),
+            ),
+        )
+        if kinds is not None:
+            queued = and_(queued, jobs.kind.in_(list(kinds)))
+        # Every kind's: the lease settles expired leases whatever their kind.
+        expired = and_(jobs.status.in_(LEASED_STATUSES), jobs.lease_expires_at < now)
+        async with self._engine.connect() as conn:
+            return bool((await conn.execute(select(exists().where(or_(queued, expired))))).scalar())
 
     async def heartbeat(self, lease: Lease, *, lease_for: dt.timedelta | None = None) -> Lease:
         lease_for = lease_for or self._lease_for

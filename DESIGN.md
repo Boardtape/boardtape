@@ -191,7 +191,7 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 
 ## Typography
 
-**Body font:** Overused Grotesk, a variable grotesque (300 to 900), self-hosted. **Figures and stamps:** Commit Mono, 400 and 700, with tabular numerals. Both are SIL OFL 1.1 and ship with their licences at `licenses/fonts/`.
+**Body font:** Overused Grotesk, a variable grotesque (300 to 900), self-hosted. **Figures and stamps:** Commit Mono, 400 and 700, with tabular numerals. Both are SIL OFL 1.1, and their licences ship with the UI from `web/public/licenses/fonts/`.
 
 ### Hierarchy
 - **Page title** (800, 1.75rem, 1.2, -0.02em): one per screen, the `h1`.

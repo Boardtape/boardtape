@@ -42,7 +42,8 @@ test("the root opens the Archive once signed in, and each screen has its own add
   expect(window.location.pathname).toBe(url("/archive"));
   expect(heading()).toBe("Archive");
   expect(document.title).toBe("Archive - Boardtape");
-  expect(server.requests).toEqual(["GET api/v1/auth/session"]);
+  // The session, then the Archive's libraries and its list.
+  expect(server.requests).toEqual(["GET api/v1/auth/session", "GET api/v1/libraries", "GET api/v1/performances"]);
 
   const nav = document.querySelector('nav[aria-label="Screens"]')!;
   const links = [...nav.querySelectorAll("a")];

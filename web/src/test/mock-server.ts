@@ -3,7 +3,8 @@
 
 // An in-memory stand-in, as a fetch, for the setup routes of work package 2.3
 // (#121) and the session, sign-in and sign-out routes of 2.4 (#128), answered
-// as the real ones are. For the tests only; it is never part of a build. The
+// as the real ones are, and for the lists the Archive opens with (4.3, 4.8),
+// which are empty here. For the tests only; it is never part of a build. The
 // browser end-to-end tests in e2e/ run the same flows against a real server.
 
 import type { ErrorResponse } from "../api";
@@ -77,6 +78,8 @@ export function mockServer(options: MockOptions = {}): MockServer {
       state.signedIn = null;
       return new Response(null, { status: 204 });
     },
+    "GET api/v1/libraries": () => json(200, { items: [], next_cursor: null }),
+    "GET api/v1/performances": () => json(200, { items: [], next_cursor: null }),
     "POST api/v1/setup": (body) => {
       if (state.administrator || state.homeAssistantUser) return error(404, "http.not_found", "Not found.");
       if (body.token !== state.setupToken) {

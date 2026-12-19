@@ -14,6 +14,7 @@ from __future__ import annotations
 from ..errors import BoardtapeError
 
 __all__ = [
+    "ItemIsLive",
     "PerformanceGone",
     "PipelineInputMissing",
     "PlanInvalid",
@@ -74,3 +75,9 @@ class PipelineInputMissing(BoardtapeError):
     """A step's input, which the step before it made, is gone or has changed."""
 
     code = "pipeline.input_missing"
+
+
+class ItemIsLive(BoardtapeError):
+    """The item is a live stream or an upcoming premiere: it is never queued (ING-5)."""
+
+    code = "ingest.live_or_upcoming"

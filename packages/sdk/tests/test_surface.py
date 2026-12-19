@@ -209,6 +209,7 @@ REF = SourceRef(source="synthetic", id="SyntheticA1")
 STORED_FIELDS = [
     (SourceRef, {"source": "s", "id": "i"}, "kind", SourceKind),
     (SourceItem, {"ref": REF}, "live_status", LiveStatus),
+    (SourceMetadata, {"id": "i"}, "live_status", LiveStatus),
     (SetlistEntry, {"position": 0}, "kind", EntryKind),
     (EntryTime, {"position": 0, "start_ms": 0}, "source", TimingSource),
     (DeliveryConventions, {}, "tag_schema", TagSchema),
@@ -305,6 +306,17 @@ def test_provider_data_is_stored_json():
     assert load_stored(SourceMetadata, meta.model_dump_json()) == meta
     with pytest.raises(ValidationError):
         SourceItem(ref=REF, provider_data={"not json": object()})  # type: ignore[dict-item]
+
+
+def test_metadata_carries_the_live_status():
+    """A source says whether an item is live or upcoming, so the core can refuse it (ING-5)."""
+    assert SourceMetadata(id="x").live_status == LiveStatus.UNKNOWN
+    live = SourceMetadata(id="x", live_status=LiveStatus.LIVE)
+    assert load_stored(SourceMetadata, live.model_dump_json()).live_status == "live"
+    # A stored value a later release adds loads as it is (ADR-0007).
+    assert load_stored(SourceMetadata, {"id": "x", "live_status": "later"}).live_status == "later"
+    # A row stored before the field existed loads as unknown.
+    assert load_stored(SourceMetadata, {"id": "x"}).live_status == LiveStatus.UNKNOWN
 
 
 def test_downloaded_media_carries_metadata_not_an_info_path():

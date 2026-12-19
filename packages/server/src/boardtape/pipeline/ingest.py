@@ -15,7 +15,9 @@ The **ingest job** fills in the performance from the source's metadata (its
 title, performer and date, PUB-5, where nobody has set them yet), then queues
 the rest of the chain (``boardtape.pipeline.core``). It asks the source for
 the metadata only when ``add_item`` was not given it, so a route that already
-fetched it to show it (ING-3) does not fetch it twice (ADR-0012).
+fetched it to show it (ING-3) does not fetch it twice (ADR-0012). An item the
+metadata says is live or upcoming stops there, and nothing is downloaded
+(ING-5): a playlist's item can be one that was not when it was listed.
 """
 
 from __future__ import annotations
@@ -27,7 +29,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from boardtape_sdk import JobContext, SourceKind, SourceMetadata, SourceRef, clean_text, load_stored
+from boardtape_sdk import (
+    JobContext,
+    LiveStatus,
+    SourceKind,
+    SourceMetadata,
+    SourceRef,
+    clean_text,
+    load_stored,
+)
 
 from ..db.models import Job, Performance, PerformanceState, Recording
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
@@ -43,11 +53,35 @@ from .core import (
     source_item,
     write_session,
 )
+from .errors import ItemIsLive
 
-__all__ = ["Added", "add_item", "apply_metadata", "run_ingest"]
+__all__ = [
+    "REFUSED_LIVE_STATUSES",
+    "Added",
+    "add_item",
+    "apply_metadata",
+    "live_refusal",
+    "run_ingest",
+]
 
 #: How a downloaded recording came into the library (``recordings.origin``).
 ORIGIN_DOWNLOAD = "download"
+
+#: The live statuses of an item that is never queued (ING-5).
+REFUSED_LIVE_STATUSES = frozenset({LiveStatus.LIVE, LiveStatus.UPCOMING})
+
+
+def live_refusal(live_status: str) -> ItemIsLive:
+    """The refusal of an item that is a live stream or an upcoming premiere (ING-5)."""
+    if live_status == LiveStatus.UPCOMING:
+        return ItemIsLive(
+            "This is an upcoming premiere or stream: there is nothing to download yet.",
+            hint="Add it again once it has been published and has ended.",
+        )
+    return ItemIsLive(
+        "This is a live stream: it can be added only once it has ended.",
+        hint="Add it again once the stream has ended.",
+    )
 
 
 @dataclass(frozen=True)
@@ -209,6 +243,8 @@ async def run_ingest(services: Services, job: JobRecord, ctx: JobContext) -> dic
             apply_metadata(loaded.performance, loaded.recording, metadata)
         performance_id, library_id = loaded.performance.id, loaded.library.id
         title = loaded.performance.title
+    if metadata is not None and metadata.live_status in REFUSED_LIVE_STATUSES:
+        raise live_refusal(metadata.live_status)
     jobs = await enqueue_chain(
         services.backend,
         performance_id=performance_id,

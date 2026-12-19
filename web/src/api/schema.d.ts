@@ -544,10 +544,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingest/recognise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recognise
+         * @description Which source claims a URL, offline and at once (ING-2). Queues nothing.
+         */
+        post: operations["ingest_recognise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Preview
+         * @description Queue the preview of a URL for a library: a job that asks its source (ING-3, ING-4).
+         *
+         *     Asking again while that job is queued or running returns the same job.
+         */
+        post: operations["ingest_previews_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preview
+         * @description A preview: its job, and once that has succeeded, what confirming it would add.
+         */
+        get: operations["ingest_previews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews/{job_id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preview Thumbnail
+         * @description The item's thumbnail, which the preview job fetched; ``404`` if it has none.
+         */
+        get: operations["ingest_previews_thumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/previews/{job_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Preview
+         * @description Add a preview's recordings to the library and queue their jobs (ING-12, PIPE-3).
+         *
+         *     Idempotent: confirming again returns the same performances and jobs, and
+         *     queues nothing (API-5). A live or upcoming item is refused and never
+         *     queued (ING-5).
+         */
+        post: operations["ingest_previews_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AddedPerformance
+         * @description A performance in the library for a confirmed preview, and its jobs.
+         */
+        AddedPerformance: {
+            /** Performance Id */
+            performance_id: number;
+            /**
+             * Created
+             * @description False when the item was in the library already.
+             */
+            created: boolean;
+            /**
+             * Jobs
+             * @description The performance's jobs, oldest first.
+             */
+            jobs: components["schemas"]["JobSummary"][];
+        };
         /**
          * Administrator
          * @description The administrator setup created, now signed in.
@@ -868,6 +992,110 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+        };
+        /**
+         * IngestAdded
+         * @description What confirming a preview did (ING-12).
+         */
+        IngestAdded: {
+            /** Library Id */
+            library_id: number;
+            /** Performances */
+            performances: components["schemas"]["AddedPerformance"][];
+            /**
+             * Skipped Live Or Upcoming
+             * @description A listing's items left out because they are live or upcoming (ING-5).
+             */
+            skipped_live_or_upcoming: number;
+        };
+        /**
+         * IngestPreview
+         * @description The preview of a URL for one library (ING-3, ING-4).
+         *
+         *     ``item`` or ``listing`` is set once the job has succeeded, by ``kind``.
+         */
+        IngestPreview: {
+            /**
+             * Id
+             * @description The preview's id, which is its job's id.
+             */
+            id: number;
+            /** Library Id */
+            library_id: number;
+            /** Url */
+            url: string;
+            /** Kind */
+            kind: string;
+            /** @description The source instance that recognised the URL; null if it was deleted. */
+            source: components["schemas"]["SourceInstanceRef"] | null;
+            /** Canonical Url */
+            canonical_url: string | null;
+            /** @description The preview job: its status, progress and error. */
+            job: components["schemas"]["JobSummary"];
+            item: components["schemas"]["ItemPreview"] | null;
+            listing: components["schemas"]["ListingPreview"] | null;
+            /** Can Confirm */
+            can_confirm: boolean;
+            /**
+             * Reason
+             * @description Why it cannot be confirmed now; null when it can.
+             */
+            reason: string | null;
+        };
+        /**
+         * IngestUrl
+         * @description A URL pasted into the Ingest screen.
+         */
+        IngestUrl: {
+            /**
+             * Url
+             * @description The address as pasted; spaces around it are ignored.
+             */
+            url: string;
+        };
+        /**
+         * InstalledSource
+         * @description An installed source plugin: what it accepts, and its instances that can run.
+         */
+        InstalledSource: {
+            /** Plugin */
+            plugin: string;
+            /**
+             * Accepts
+             * @description The kinds of address it accepts: item, playlist, ...
+             */
+            accepts: string[];
+            /** Instances */
+            instances: components["schemas"]["SourceInstanceRef"][];
+        };
+        /**
+         * ItemPreview
+         * @description A single item, as its source describes it (ING-3).
+         */
+        ItemPreview: {
+            /** Title */
+            title: string | null;
+            /**
+             * Uploader
+             * @description Who published it: the uploader, else the channel.
+             */
+            uploader: string | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Upload Date */
+            upload_date: string | null;
+            /**
+             * Live Status
+             * @description none, live, upcoming, post_live or unknown. More values may be added.
+             */
+            live_status: string;
+            /**
+             * Thumbnail
+             * @description Whether ``.../thumbnail`` has an image to show.
+             */
+            thumbnail: boolean;
+            /** @description The performance it already is in this library; null when it is not. */
+            in_library: components["schemas"]["PerformanceRef"] | null;
         };
         /**
          * JobAction
@@ -1227,6 +1455,37 @@ export interface components {
             player_instance_ids?: number[] | null;
         };
         /**
+         * ListingPreview
+         * @description A playlist or a channel: what confirming it would queue (ING-4).
+         */
+        ListingPreview: {
+            /**
+             * Total
+             * @description How many items it lists.
+             */
+            total: number;
+            /**
+             * Live Or Upcoming
+             * @description How many are live or upcoming: never queued.
+             */
+            live_or_upcoming: number;
+            /**
+             * In Library
+             * @description How many are in this library already.
+             */
+            in_library: number;
+            /**
+             * To Queue
+             * @description How many confirming would add to the library.
+             */
+            to_queue: number;
+            /**
+             * Truncated
+             * @description Whether it holds more items than a preview lists.
+             */
+            truncated: boolean;
+        };
+        /**
          * NewApiKey
          * @description What to call a new key.
          */
@@ -1370,6 +1629,18 @@ export interface components {
             jobs: components["schemas"]["JobRef"][];
             /** Problems */
             problems: components["schemas"]["Problem"][];
+        };
+        /**
+         * PerformanceRef
+         * @description A performance a preview's item already is in the library (PIPE-3).
+         */
+        PerformanceRef: {
+            /** Id */
+            id: number;
+            /** State */
+            state: string;
+            /** Title */
+            title: string | null;
         };
         /**
          * PerformanceState
@@ -1649,6 +1920,51 @@ export interface components {
             deliveries: components["schemas"]["DeliveryOut"][];
         };
         /**
+         * Recognised
+         * @description What a source made of a URL (ING-2).
+         */
+        Recognised: {
+            /** @description The source instance that claimed it. */
+            source: components["schemas"]["SourceInstanceRef"];
+            /**
+             * Kind
+             * @description item, playlist, channel or feed. More values may be added within v1.
+             */
+            kind: string;
+            /**
+             * Id
+             * @description The item's, playlist's or channel's id at the source.
+             */
+            id: string;
+            /**
+             * Canonical Url
+             * @description Its canonical form, as the source writes it.
+             */
+            canonical_url: string | null;
+        };
+        /**
+         * Recognition
+         * @description Which source claims a URL, offline (ING-2).
+         */
+        Recognition: {
+            /** Url */
+            url: string;
+            /** @description Null when no source claims the URL. */
+            recognised: components["schemas"]["Recognised"] | null;
+            /**
+             * Message
+             * @description Why the URL is not recognised; null when it is.
+             */
+            message: string | null;
+            /** Hint */
+            hint: string | null;
+            /**
+             * Sources
+             * @description Every installed source plugin.
+             */
+            sources: components["schemas"]["InstalledSource"][];
+        };
+        /**
          * RecordingOut
          * @description A recording of the performance, and the source item it came from (ARC-3).
          */
@@ -1785,6 +2101,18 @@ export interface components {
             reason: string;
         };
         /**
+         * SourceInstanceRef
+         * @description A source plugin instance.
+         */
+        SourceInstanceRef: {
+            /** Id */
+            id: number;
+            /** Plugin */
+            plugin: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * StorageRef
          * @description The storage plugin instance that holds a library.
          */
@@ -1864,6 +2192,7 @@ export interface components {
     headers: never;
     pathItems: never;
 }
+export type AddedPerformance = components['schemas']['AddedPerformance'];
 export type Administrator = components['schemas']['Administrator'];
 export type ApiKeyInfo = components['schemas']['ApiKeyInfo'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
@@ -1879,6 +2208,11 @@ export type FailedStep = components['schemas']['FailedStep'];
 export type FieldError = components['schemas']['FieldError'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
+export type IngestAdded = components['schemas']['IngestAdded'];
+export type IngestPreview = components['schemas']['IngestPreview'];
+export type IngestUrl = components['schemas']['IngestUrl'];
+export type InstalledSource = components['schemas']['InstalledSource'];
+export type ItemPreview = components['schemas']['ItemPreview'];
 export type JobAction = components['schemas']['JobAction'];
 export type JobDetail = components['schemas']['JobDetail'];
 export type JobError = components['schemas']['JobError'];
@@ -1894,6 +2228,7 @@ export type LibraryCreate = components['schemas']['LibraryCreate'];
 export type LibraryOut = components['schemas']['LibraryOut'];
 export type LibraryRef = components['schemas']['LibraryRef'];
 export type LibraryUpdate = components['schemas']['LibraryUpdate'];
+export type ListingPreview = components['schemas']['ListingPreview'];
 export type NewApiKey = components['schemas']['NewApiKey'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
 export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
@@ -1903,6 +2238,7 @@ export type PageLibraryOut = components['schemas']['Page_LibraryOut_'];
 export type PagePerformanceSummary = components['schemas']['Page_PerformanceSummary_'];
 export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
 export type PerformanceDetail = components['schemas']['PerformanceDetail'];
+export type PerformanceRef = components['schemas']['PerformanceRef'];
 export type PerformanceState = components['schemas']['PerformanceState'];
 export type PerformanceSummary = components['schemas']['PerformanceSummary'];
 export type PlannedChapter = components['schemas']['PlannedChapter'];
@@ -1914,6 +2250,8 @@ export type PluginList = components['schemas']['PluginList'];
 export type Problem = components['schemas']['Problem'];
 export type PublicationFileOut = components['schemas']['PublicationFileOut'];
 export type PublicationOut = components['schemas']['PublicationOut'];
+export type Recognised = components['schemas']['Recognised'];
+export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
 export type SamplePerformance = components['schemas']['SamplePerformance'];
 export type SecretFieldState = components['schemas']['SecretFieldState'];
@@ -1922,6 +2260,7 @@ export type SettingProblem = components['schemas']['SettingProblem'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
 export type SkippedRow = components['schemas']['SkippedRow'];
+export type SourceInstanceRef = components['schemas']['SourceInstanceRef'];
 export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
 export type StreamReconnect = components['schemas']['StreamReconnect'];
@@ -2925,6 +3264,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_recognise: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recognition"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+                /** @description The preview's id: its job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_thumbnail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+                /** @description The preview's id: its job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item's thumbnail, a JPEG. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_previews_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+                /** @description The preview's id: its job's id. */
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestAdded"];
                 };
             };
             /** @description Error */

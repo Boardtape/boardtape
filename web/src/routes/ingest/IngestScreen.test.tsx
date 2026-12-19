@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+
+import type { LibraryOut } from "../../api/schema";
+import { App } from "../../App";
+import { url } from "../../lib/prefix";
+import { byText, choose, click, field, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { mockServer } from "../../test/mock-server";
+import { DRAFT_KEY } from "./draft";
+import { POLL_MS, RECOGNISE_DELAY_MS } from "./IngestScreen";
+import {
+  ingestServer,
+  item,
+  ITEM_URL,
+  library,
+  listing,
+  PLAYLIST_URL,
+  succeeded,
+  type IngestServer,
+} from "./test-support";
+
+// The Ingest screen's URL half against an in-memory server (ING-1 to ING-5,
+// ING-12, ING-13): recognising an address at once, the preview as a job with
+// its progress, cancel and failure, an item's details and a playlist's count,
+// a live item refused, confirming, and a draft that survives a session that
+// ended or a server that did not answer. All data is synthetic.
+
+const PREFIX = "/boardtape";
+const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
+
+let server: IngestServer;
+let session: ReturnType<typeof mockServer>;
+
+beforeAll(() => servePage(PREFIX));
+beforeEach(() => window.sessionStorage.clear());
+afterEach(() => unmount());
+
+async function open({ libraries = [library(1)] }: { libraries?: LibraryOut[] } = {}) {
+  session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  server = ingestServer({ libraries, fallback: session.fetch, prefix: PREFIX });
+  window.history.replaceState(null, "", url("/ingest"));
+  await render(<App fetch={server.fetch} />);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Wait, letting timers and fetches run, until `check` holds.
+async function until(check: () => boolean, within = 3000) {
+  const deadline = Date.now() + within;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`not so within ${within} ms:\n${document.body.textContent}`);
+    await sleep(25);
+    await settle(1);
+  }
+}
+
+function text(): string {
+  return document.querySelector("main")?.textContent ?? "";
+}
+
+function button(name: string): HTMLButtonElement {
+  return byText<HTMLButtonElement>("button", name);
+}
+
+async function paste(address: string) {
+  await type(field("Address"), address);
+  await sleep(RECOGNISE_DELAY_MS + 25);
+  await settle();
+}
+
+async function preview(address = ITEM_URL): Promise<number> {
+  await paste(address);
+  await click(button("Preview"));
+  await until(() => text().includes("Preview address") || text().includes("Queued"));
+  return [...server.previews.keys()].at(-1)!;
+}
+
+function detail(label: string): string | undefined {
+  const row = [...document.querySelectorAll(".ingest-row")].find((r) => r.querySelector("dt")?.textContent === label);
+  return row?.querySelector("dd")?.textContent ?? undefined;
+}
+
+test("the screen opens on an address field, with the only library chosen and named, and queues nothing", async () => {
+  await open();
+  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(field("Address").value).toBe("");
+  expect(text()).toContain("Library: Synthetic Library 1");
+  await paste(ITEM_URL);
+  expect(server.requests).toEqual(["POST /api/v1/ingest/recognise"]);
+  expect(await violations()).toEqual([]);
+});
+
+test("a recognised address says which source claims it, what it is and its canonical form (ING-2)", async () => {
+  await open();
+  await paste(`  ${ITEM_URL}  `);
+  expect(text()).toContain("Synthetic Source (fake) recognises a single recording.");
+  expect(text()).toContain(`Canonical address: ${ITEM_URL}`);
+  await paste(PLAYLIST_URL);
+  expect(text()).toContain("recognises a playlist.");
+});
+
+test("an unsupported address says which sources there are and what they accept (ING-2)", async () => {
+  await open();
+  await paste("https://elsewhere.invalid/watch/1");
+  expect(text()).toContain("No source recognises this address.");
+  expect(text()).toContain("fake (item, playlist, channel)");
+  await click(button("Preview"));
+  expect(field("Address").getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(field("Address"));
+  expect(server.previews.size).toBe(0);
+});
+
+test("an empty address is refused on its field", async () => {
+  await open();
+  await click(button("Preview"));
+  expect(field("Address").getAttribute("aria-invalid")).toBe("true");
+  expect(text()).toContain("Paste the address of a recording, a playlist or a channel.");
+  expect(server.requests).toEqual([]);
+});
+
+test("the preview is a job with its progress and a link to it, and shows the item once fetched (ING-3)", async () => {
+  await open();
+  const id = await preview();
+  expect(text()).toContain("Queued");
+  expect(button("Cancel")).toBeTruthy();
+  expect(byText("a", "The preview in Activity").getAttribute("href")).toBe(`${PREFIX}/activity/${id}`);
+
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => detail("Title") !== undefined, POLL_MS * 3);
+  expect(detail("Title")).toBe("Synthetic Artist - Closing Set");
+  expect(detail("Uploader")).toBe("Synthetic Channel");
+  expect(detail("Duration")).toBe("0:09");
+  expect(detail("Library")).toBe("Synthetic Library 1");
+  expect(detail("In this library")).toBe("Not yet");
+  const thumbnail = document.querySelector<HTMLImageElement>(".ingest-thumbnail")!;
+  expect(thumbnail.getAttribute("src")).toBe(`${PREFIX}/api/v1/libraries/1/ingest/previews/${id}/thumbnail`);
+  expect(thumbnail.alt).toBe("Thumbnail of Synthetic Artist - Closing Set");
+  expect(queryText("button", "Cancel")).toBeUndefined();
+  // Nothing is queued until the operator confirms (ING-1).
+  expect(server.requests.some((r) => r.endsWith("/confirm"))).toBe(false);
+  expect(await violations()).toEqual([]);
+});
+
+test("confirming shows the performance and its jobs, with links (ING-12)", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => text().includes("Add to Synthetic Library 1"), POLL_MS * 3);
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => text().includes("Added to Synthetic Library 1"));
+  expect(byText("a", "Synthetic Artist - Closing Set").getAttribute("href")).toBe(`${PREFIX}/archive/41`);
+  expect(byText("a", "Add recording").getAttribute("href")).toBe(`${PREFIX}/activity/900`);
+  expect(byText("a", "Follow them in Activity").getAttribute("href")).toBe(`${PREFIX}/activity`);
+  // The draft is done with: the address is cleared, for the next one.
+  expect(field("Address").value).toBe("");
+  expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+  expect(await violations()).toEqual([]);
+});
+
+test("an item already in the library says so, and adding it again returns it", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, {
+    job: succeeded(id),
+    item: item({ in_library: { id: 41, state: "published", title: "Synthetic Artist - Closing Set" } }),
+    can_confirm: true,
+    reason: null,
+  });
+  server.added.set(id, {
+    library_id: 1,
+    performances: [{ performance_id: 41, created: false, jobs: [] }],
+    skipped_live_or_upcoming: 0,
+  });
+  await until(() => detail("In this library") !== undefined, POLL_MS * 3);
+  expect(detail("In this library")).toBe("Already, as Synthetic Artist - Closing Set");
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => text().includes("Already in Synthetic Library 1"));
+});
+
+test("the preview can be cancelled while it is fetched (ING-3)", async () => {
+  await open();
+  const id = await preview();
+  await click(button("Cancel"));
+  expect(server.requests).toContain(`POST /api/v1/jobs/${id}/cancel`);
+  await until(() => text().includes("The preview was cancelled."));
+  expect(text()).toContain("Cancelled");
+  expect(button("Fetch the preview again")).toBeTruthy();
+});
+
+test("a failed preview is explained as a job's failure is, and can be fetched again (ING-3)", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, {
+    job: {
+      ...succeeded(id),
+      status: "failed",
+      error: {
+        code: "fake.unavailable",
+        message: "The recording is unavailable.",
+        hint: "The recording was removed.",
+        retryable: false,
+      },
+    },
+    reason: "The preview could not be fetched.",
+  });
+  await until(() => text().includes("The recording is unavailable."), POLL_MS * 3);
+  const alert = document.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain("The recording was removed.");
+  expect(alert.textContent).toContain("Code: fake.unavailable");
+  await click(button("Fetch the preview again"));
+  await until(() => server.previews.size === 2);
+});
+
+test("a live item is refused with that reason, and cannot be added (ING-5)", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, {
+    job: succeeded(id),
+    item: item({ live_status: "live" }),
+    can_confirm: false,
+    reason: "This is a live stream: it can be added only once it has ended.",
+  });
+  await until(() => text().includes("Not added: This is a live stream"), POLL_MS * 3);
+  expect(button("Add to Synthetic Library 1").disabled).toBe(true);
+});
+
+test("a playlist says how many items adding it would queue (ING-4)", async () => {
+  await open();
+  const id = await preview(PLAYLIST_URL);
+  server.finish(id, { job: succeeded(id), listing: listing(), can_confirm: true, reason: null });
+  server.added.set(id, {
+    library_id: 1,
+    performances: [
+      { performance_id: 41, created: false, jobs: [] },
+      { performance_id: 42, created: true, jobs: [] },
+    ],
+    skipped_live_or_upcoming: 0,
+  });
+  await until(() => detail("Adding it queues") !== undefined, POLL_MS * 3);
+  expect(detail("Items listed")).toBe("2");
+  expect(detail("In this library already")).toBe("1");
+  expect(detail("Live or upcoming, left out")).toBe("0");
+  expect(detail("Adding it queues")).toBe("1");
+  await click(button("Add 1 recording to Synthetic Library 1"));
+  await until(() => text().includes("Queued 1 recording for Synthetic Library 1. 1 was in the library already."));
+});
+
+test("with two libraries, one must be chosen, and the preview is for it (LIB-4)", async () => {
+  await open({ libraries: [library(1), library(2)] });
+  await paste(ITEM_URL);
+  await click(button("Preview"));
+  expect(text()).toContain("Choose the library to add it to.");
+  expect(server.previews.size).toBe(0);
+  await choose(document.querySelector<HTMLSelectElement>("#ingest-library")!, "2");
+  await click(button("Preview"));
+  await until(() => server.previews.size === 1);
+  expect([...server.previews.values()][0].library_id).toBe(2);
+});
+
+test("with no library, the screen says so and where to create one", async () => {
+  await open({ libraries: [] });
+  expect(text()).toContain("There is no library to add recordings to yet.");
+  expect(byText("a", "Create a library").getAttribute("href")).toBe(`${PREFIX}/setup/library`);
+  expect(document.querySelector("form.ingest-form")).toBeNull();
+});
+
+test("a server that does not answer keeps the draft on screen (ING-13)", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => text().includes("Add to Synthetic Library 1"), POLL_MS * 3);
+  server.refuse = 0;
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => text().includes("Nothing was added."));
+  expect(text()).toContain("Boardtape did not answer.");
+  expect(field("Address").value).toBe(ITEM_URL);
+  expect(detail("Title")).toBe("Synthetic Artist - Closing Set");
+});
+
+test("a session that ended keeps the draft, and signing in again brings it back (ING-13)", async () => {
+  await open();
+  const id = await preview();
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => text().includes("Add to Synthetic Library 1"), POLL_MS * 3);
+
+  // The session expires; the confirmation is refused, and the shell asks to sign in.
+  server.refuse = 401;
+  session.state.signedIn = null;
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => document.querySelector("h1")?.textContent === "Sign in");
+
+  server.refuse = null;
+  await type(field("Username"), ADMIN.username);
+  await type(field("Password"), ADMIN.password);
+  await click(button("Sign in"));
+  await until(() => document.querySelector("h1")?.textContent === "Ingest");
+  expect(field("Address").value).toBe(ITEM_URL);
+  await until(() => detail("Title") === "Synthetic Artist - Closing Set");
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => text().includes("Added to Synthetic Library 1"));
+});
+
+test("a draft that cannot be read is no draft", async () => {
+  window.sessionStorage.setItem(DRAFT_KEY, "{not json");
+  await open();
+  expect(field("Address").value).toBe("");
+});

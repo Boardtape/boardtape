@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The Ingest screen's calls to the ingest routes (work package 4.7, #143),
+// through the generated client with the page's fetch (clientFor), so that the
+// tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in
+// Home Assistant, its sign-in has. Cancelling a preview is cancelling its job.
+
+import type { ErrorResponse, IngestAdded, IngestPreview, JobDetail, Recognition } from "../../api/schema";
+import { url } from "../../lib/prefix";
+import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../session/http";
+
+export type { IngestAdded, IngestPreview, Recognition };
+
+export type Result<T> = { ok: true; data: T } | { ok: false; status: number; denied: boolean; error: ErrorResponse };
+
+async function attempt<T>(call: () => Promise<{ data?: T; error?: unknown; response: Response }>): Promise<Result<T>> {
+  try {
+    const { data, error, response } = await call();
+    if (response.ok && data !== undefined) return { ok: true, data };
+    const status = response.status;
+    return { ok: false, status, denied: status === 401 || status === 403, error: errorOf(error) };
+  } catch {
+    return { ok: false, status: 0, denied: false, error: UNREACHABLE };
+  }
+}
+
+// Which source claims a URL, offline (ING-2).
+export function recognise(fetchFn: Fetch, address: string): Promise<Result<Recognition>> {
+  return attempt(() => clientFor(fetchFn).POST("/api/v1/ingest/recognise", { body: { url: address } }));
+}
+
+// Queue the preview of a URL for a library (ING-3, ING-4).
+export function createPreview(fetchFn: Fetch, libraryId: number, address: string): Promise<Result<IngestPreview>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/previews", {
+      params: { path: { library_id: libraryId } },
+      body: { url: address },
+    }),
+  );
+}
+
+export function getPreview(fetchFn: Fetch, libraryId: number, id: number): Promise<Result<IngestPreview>> {
+  return attempt(() =>
+    clientFor(fetchFn).GET("/api/v1/libraries/{library_id}/ingest/previews/{job_id}", {
+      params: { path: { library_id: libraryId, job_id: id } },
+    }),
+  );
+}
+
+// Add what the preview found to the library (ING-12). Idempotent.
+export function confirmPreview(fetchFn: Fetch, libraryId: number, id: number): Promise<Result<IngestAdded>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/previews/{job_id}/confirm", {
+      params: { path: { library_id: libraryId, job_id: id } },
+    }),
+  );
+}
+
+// Stop fetching a preview: cancel its job (ING-3).
+export function cancelPreview(fetchFn: Fetch, id: number): Promise<Result<JobDetail>> {
+  return attempt(() => clientFor(fetchFn).POST("/api/v1/jobs/{job_id}/cancel", { params: { path: { job_id: id } } }));
+}
+
+// Where the preview's thumbnail is, under the page's prefix: the server
+// fetched it, so the browser never contacts the source.
+export function thumbnailUrl(libraryId: number, id: number): string {
+  return url(`/api/v1/libraries/${libraryId}/ingest/previews/${id}/thumbnail`);
+}

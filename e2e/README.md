@@ -1,6 +1,6 @@
 # Browser end-to-end tests
 
-These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2 up to the published file, from a pasted URL to a published `.m4a` with tags and artwork. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
+These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2, from a pasted URL to a published `.m4a` with tags and artwork and a notified player. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
 
 Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted.
 
@@ -67,7 +67,11 @@ import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 test.use({ instanceOptions: { prepare: installStandInSource } });
 ```
 
-The test then creates a source instance of it, through `POST /api/v1/plugins/instances` with `kind: "source"` and `plugin: STAND_IN.plugin`: a third-party plugin never gets an instance by itself. The server's own YouTube source instance, which every fresh install has (PRD-0001 SRC-9), is there too; the tests check it and its offline recognition of a YouTube address, but never ask it to fetch, since that would reach YouTube. The pipeline probes and renders with `ffmpeg` and `ffprobe`, which must be on `PATH`. `tests/s2-url-to-published-file.spec.ts` is S2 up to the published file.
+The test then creates a source instance of it, through `POST /api/v1/plugins/instances` with `kind: "source"` and `plugin: STAND_IN.plugin`: a third-party plugin never gets an instance by itself. The server's own YouTube source instance, which every fresh install has (PRD-0001 SRC-9), is there too; the tests check it and its offline recognition of a YouTube address, but never ask it to fetch, since that would reach YouTube. The pipeline probes and renders with `ffmpeg` and `ffprobe`, which must be on `PATH`. `tests/s2-url-to-published-file.spec.ts` is S2.
+
+### The webhook player, with a test receiver
+
+The `webhookReceiver` fixture is a receiver for the webhook player's signed JSON on a free port of `127.0.0.1` (`harness/webhook-receiver.ts`). It checks each delivery as the README's *Players* section tells a receiver to: the signature over the raw body, the timestamp, a replayed id, and that the body matches the headers. A test creates a `webhook` player instance with `config: { url: webhookReceiver.url }` and `secrets: { secret: WEBHOOK_SECRET }`, names it in its library's `player_instance_ids`, and reads `webhookReceiver.accepted` (and `rejected`, the reasons). The notify job waits 15 seconds after the first published change before it sends, so wait for a delivery with `expect.poll`, not a fixed sleep. A test that uses it attaches what its receiver got, `webhook-deliveries.json`.
 
 ### Jobs, and restarting the server
 

@@ -338,9 +338,52 @@ async def test_a_performance_that_needs_attention_links_to_its_latest_failed_job
 
     items = {i["id"]: i for i in (await client.get("/api/v1/performances")).json()["items"]}
 
-    assert items[stuck]["attention"] == {"job_id": latest, "kind": "pipeline.render"}
+    assert items[stuck]["attention"] == {
+        "job_id": latest,
+        "kind": "pipeline.render",
+        "status": "failed",
+    }
     # Only a performance that needs attention names a failed step.
     assert items[fine]["attention"] is None
+
+
+async def test_a_performance_held_by_a_cancel_names_the_step_cancelled(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+) -> None:
+    """PIPE-1 (work package 6.9): the cancelled step, not the steps its cancel took with it."""
+    held = await add_performance(engine, library, state="needs_attention")
+    ingest = await add_job(engine, held, kind="pipeline.ingest", status="succeeded")
+    download = await add_job(
+        engine, held, kind="pipeline.download", status="cancelled", depends_on_id=ingest
+    )
+    previous = download
+    for kind in ("pipeline.probe", "pipeline.plan", "pipeline.render", "pipeline.publish"):
+        previous = await add_job(
+            engine, held, kind=kind, status="cancelled", depends_on_id=previous
+        )
+    # Not a pipeline step: it never holds a performance.
+    await add_job(engine, held, kind="tracklist.import", status="failed")
+
+    r = await client.get(f"/api/v1/performances/{held}")
+    assert r.status_code == 200, r.text
+    assert r.json()["attention"] == {
+        "job_id": download,
+        "kind": "pipeline.download",
+        "status": "cancelled",
+    }
+
+
+async def test_a_step_queued_again_since_it_was_cancelled_is_no_longer_named(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+) -> None:
+    """Only each step's latest job counts: the retry queued the probe anew."""
+    held = await add_performance(engine, library, state="needs_attention")
+    download = await add_job(engine, held, kind="pipeline.download", status="queued")
+    await add_job(engine, held, kind="pipeline.probe", status="cancelled", depends_on_id=download)
+    await add_job(engine, held, kind="pipeline.probe", status="queued", depends_on_id=download)
+
+    r = await client.get(f"/api/v1/performances/{held}")
+    assert r.json()["attention"] is None
 
 
 async def test_deleted_performances_are_listed_only_when_asked_for(

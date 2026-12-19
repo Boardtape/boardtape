@@ -40,7 +40,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api.v1.performances import (
-    _failed_steps as failed_steps,  # pyright: ignore[reportPrivateUsage]
+    _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
 )
 from boardtape.api.v1.performances import (
     _publication as publication_out,  # pyright: ignore[reportPrivateUsage]
@@ -285,7 +285,7 @@ async def test_a_failing_player_leaves_its_publications_published(world: World):
     async with AsyncSession(world.engine) as db:
         performance = await db.get(Performance, performance_id)
         assert performance is not None and performance.state == PerformanceState.PUBLISHED
-        assert await failed_steps(db, [performance_id]) == {}
+        assert await attention_of(db, [performance_id]) == {}
         out, problems = await publication_out(db, performance_id)
     assert out is not None and out.published_at == published
     # The result is recorded on the publication (PLY-2), as the page shows it (ARC-5).

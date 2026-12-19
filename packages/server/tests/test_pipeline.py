@@ -43,6 +43,10 @@ from pipeline_harness import (
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.api.v1.performances import AttentionStep
+from boardtape.api.v1.performances import (
+    _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
+)
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config.settings import ToolsSettings
 from boardtape.db import migrate
@@ -66,6 +70,7 @@ from boardtape.pipeline.core import (
     DOWNLOAD,
     INGEST,
     PLAN,
+    PROBE,
     PUBLISH,
     RENDER,
     enqueue_chain,
@@ -421,6 +426,32 @@ async def retry(world: World, job_id: int) -> int:
     return job.id
 
 
+async def cancel(world: World, job_id: int) -> Job | None:
+    """Cancel ``job_id`` as Activity's *Cancel* does (``POST /api/v1/jobs/{id}/cancel``)."""
+    job = await world.backend.cancel(job_id)
+    assert job is not None
+    await core.after_cancel(world.engine, job)
+    return await job_row(world.engine, job_id)
+
+
+async def job_row(engine: AsyncEngine, job_id: int) -> Job | None:
+    async with AsyncSession(engine) as db:
+        return await db.get(Job, job_id)
+
+
+async def attention(engine: AsyncEngine, performance_id: int) -> AttentionStep | None:
+    """What the Archive and the performance page name for ``performance_id`` (PIPE-1)."""
+    async with AsyncSession(engine) as db:
+        return (await attention_of(db, [performance_id])).get(performance_id)
+
+
+async def state_of(engine: AsyncEngine, performance_id: int) -> str:
+    async with AsyncSession(engine) as db:
+        performance = await db.get(Performance, performance_id)
+    assert performance is not None
+    return performance.state
+
+
 class FlakySource(ThumbnailSource):
     """Its first download of each item fails for good; the next ones work."""
 
@@ -568,23 +599,192 @@ class StuckSource(ThumbnailSource):
 @pytest.mark.parametrize(
     "plugins", [[LoadedPlugin("boardtape.sources", "fake", StuckSource, "x"), PLUGINS[1]]]
 )
-async def test_an_operator_s_cancel_leaves_the_performance_in_its_step_s_state(
+async def test_an_operator_s_cancel_of_a_running_step_makes_the_performance_need_attention(
     world: World, worker
 ):
-    """What a cancelled step leaves; a cancelling job whose lease runs out leaves the same
+    """PIPE-1 (work package 6.9): it names the step as cancelled and links its job.
 
-    (``test_pipeline_faults.py``).
+    A cancelling job whose lease runs out leaves the same (``test_pipeline_faults.py``).
     """
     StuckSource.started = asyncio.Event()
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(StuckSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    performance = await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    cancelling = await cancel(world, download.id)
+    assert cancelling is not None and cancelling.status == JobStatus.CANCELLING
+    performance = await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
     assert jobs[DOWNLOAD].status == JobStatus.CANCELLED
     assert {jobs[k].status for k in CHAIN[2:]} == {JobStatus.CANCELLED}
-    assert performance.state == PerformanceState.DOWNLOADING
+    assert performance.state == PerformanceState.NEEDS_ATTENTION
+    # The download, not the steps its cancel took with it.
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=download.id, kind=DOWNLOAD, status="cancelled"
+    )
+
+
+class GatedSource(ThumbnailSource):
+    """Each download waits for ``gate``; with ``stuck_first``, an item's first waits for good."""
+
+    started: ClassVar[asyncio.Event]
+    gate: ClassVar[asyncio.Event]
+    stuck_first: ClassVar[bool] = False
+    calls: ClassVar[int] = 0
+
+    @classmethod
+    def reset(cls, *, stuck_first: bool = False) -> None:
+        cls.started, cls.gate = asyncio.Event(), asyncio.Event()
+        cls.stuck_first, cls.calls = stuck_first, 0
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        type(self).calls += 1
+        self.started.set()
+        if self.stuck_first and self.calls == 1:
+            await asyncio.Event().wait()
+        await self.gate.wait()
+        return await super().download(item, ctx)
+
+
+GATED = [LoadedPlugin("boardtape.sources", "fake", GatedSource, "x"), PLUGINS[1]]
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_cancelled_waiting_step_holds_after_the_step_before_it_succeeds(
+    world: World, worker
+):
+    """PIPE-1: cancelling a queued step stops the performance there until it is retried.
+
+    The plan is cancelled while the download runs: the probe still runs once
+    the download has succeeded, and the performance needs attention throughout.
+    """
+    GatedSource.reset()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    plan = jobs[PLAN]
+    cancelled = await cancel(world, plan.id)
+    assert cancelled is not None and cancelled.status == JobStatus.CANCELLED
+    # At once, while the download still runs.
+    assert await state_of(world.engine, performance_id) == PerformanceState.NEEDS_ATTENTION
+    before = [j.id for j in await jobs_of(world.engine, performance_id)]
+
+    GatedSource.gate.set()
+    await wait_for_status(world.engine, jobs[PROBE].id, JobStatus.SUCCEEDED)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    after = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert [j.id for j in await jobs_of(world.engine, performance_id)] == before  # none queued
+    assert {after[k].status for k in CHAIN[:3]} == {JobStatus.SUCCEEDED}
+    assert {after[k].status for k in CHAIN[3:]} == {JobStatus.CANCELLED}
+    # The plan, not the render and publish its cancel took with it.
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=plan.id, kind=PLAN, status="cancelled"
+    )
+    assert library_files(world.root) == {}
+
+    # Retrying the cancelled step carries the performance on.
+    assert await retry(world, plan.id) == plan.id
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert await attention(world.engine, performance_id) is None
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+async def wait_for_status(engine: AsyncEngine, job_id: int, status: str, within: float = 60):
+    deadline = asyncio.get_running_loop().time() + within
+    while (job := await job_row(engine, job_id)) is None or job.status != status:
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"job {job_id} is {job and job.status}, not {status}")
+        await asyncio.sleep(0.05)
+    return job
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: World, worker):
+    """Work package 6.9 closes #182's window: the retry's second write never happened.
+
+    The retry queues the cancelled download again, but the steps cancelled
+    with it are not queued behind it, as after a crash between the two writes
+    of the retry route. The download, which was retried, queues them when it
+    succeeds.
+    """
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+
+    retried = await world.backend.retry(download.id)  # and no after_retry
+    assert retried is not None and retried.retried_at is not None
+    GatedSource.gate.set()
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    by_kind: dict[str, list[Job]] = {}
+    for job in await jobs_of(world.engine, performance_id):
+        by_kind.setdefault(job.kind, []).append(job)
+    previous = download.id
+    for kind in CHAIN[2:]:
+        old, new = by_kind[kind]
+        assert (old.id, old.status) == (cancelled[kind].id, JobStatus.CANCELLED)
+        assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
+        previous = new.id
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_cancel_made_after_a_retry_holds_when_the_retried_step_succeeds(
+    world: World, worker
+):
+    """PIPE-1: a retried step queues only the steps cancelled before its retry."""
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+
+    GatedSource.started.clear()
+    await retry(world, download.id)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    probe = next(
+        j
+        for j in await jobs_of(world.engine, performance_id)
+        if j.kind == PROBE and j.status == JobStatus.QUEUED
+    )
+    await cancel(world, probe.id)
+    before = [j.id for j in await jobs_of(world.engine, performance_id)]
+    GatedSource.gate.set()
+    await wait_for_status(world.engine, download.id, JobStatus.SUCCEEDED)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    assert [j.id for j in await jobs_of(world.engine, performance_id)] == before
+    assert await attention(world.engine, performance_id) == AttentionStep(
+        job_id=probe.id, kind=PROBE, status="cancelled"
+    )
+    assert library_files(world.root) == {}
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_clean_shutdown_leaves_a_running_step_s_performance_as_it_was(world: World):
+    """REL-3: the step is released to run again on the next start, and is not a cancel."""
+    GatedSource.reset()
+    worker = make_worker(world)
+    await worker.start()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    await worker.stop(dt.timedelta(milliseconds=50))
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    assert download.status == JobStatus.QUEUED and download.attempts == 0
+    assert await state_of(world.engine, performance_id) == PerformanceState.DOWNLOADING
+    assert await attention(world.engine, performance_id) is None
+
+    GatedSource.gate.set()
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
 
 
 class CancelledOnceSource(ThumbnailSource):
@@ -613,8 +813,8 @@ async def test_a_retried_cancelled_step_carries_the_performance_on_to_published(
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
     assert {cancelled[k].status for k in CHAIN[1:]} == {JobStatus.CANCELLED}
 
@@ -652,8 +852,8 @@ async def test_a_retried_step_waiting_on_a_cancelled_one_retries_from_the_earlie
     performance_id = await world.add(WARM_UP)
     await asyncio.wait_for(CancelledOnceSource.started.wait(), 30)
     download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
-    await world.backend.cancel(download.id)
-    await wait_for(world.engine, performance_id, PerformanceState.DOWNLOADING)
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
 
     answered = await retry(world, cancelled[PUBLISH].id)

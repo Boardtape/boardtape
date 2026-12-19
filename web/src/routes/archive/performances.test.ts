@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 
 import { archivePerformanceOf, archivePerformancePath, pageOf } from "../../router/routes";
 import {
+  attentionText,
   dateText,
   durationText,
   fileStatusName,
@@ -40,6 +41,11 @@ test("every PIPE-1 state has a name, and one this version does not know is shown
   expect(fileStatusName("missing").label).toBe("Missing");
   expect(renditionName("cue")).toBe("CUE sheet");
   expect(renditionName("synthetic_rendition")).toBe("synthetic_rendition");
+});
+
+test("needs attention says whether its step failed or was cancelled (PIPE-1)", () => {
+  expect(attentionText({ kind: "pipeline.download", status: "failed" })).toBe("Download failed");
+  expect(attentionText({ kind: "pipeline.download", status: "cancelled" })).toBe("Download was cancelled");
 });
 
 test("the five problems of ARC-5 have five names and five next steps", () => {

@@ -442,6 +442,9 @@ class Job(_CreatedBy, Base):
     lease_owner: Mapped[str | None] = mapped_column(Name)
     lease_expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     heartbeat_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    #: When an operator last queued it again after it failed or was cancelled
+    #: (``JobBackend.retry``); NULL if never (revision 0005).
+    retried_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     #: What the job is about, for Activity's links (ACT-1).
     performance_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("performances.id", ondelete="SET NULL")
@@ -511,7 +514,10 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     ``source``, ``source_kind``, ``external_id`` and ``source_url`` are the
     SDK's ``SourceRef``; ``cursor`` and ``since`` are what discovery stores
     between runs (ADR-0012). ``backfill`` is the choice of SUB-2: ``new``,
-    ``recent`` (with ``backfill_count``) or ``all``. The schedule is in
+    ``recent`` (with ``backfill_count``) or ``all``; ``baseline_at`` is when
+    the first successful run applied it (revision ``0006``). ``title_filter``
+    and ``title_filter_mode`` (``include`` or ``exclude``) are SUB-7's filter
+    on the item title, NULL for none (revision ``0006``). The schedule is in
     ``schedules``. Deleting a subscription keeps its performances (SUB-4).
     """
 
@@ -532,6 +538,9 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     backfill_count: Mapped[int | None] = mapped_column(Integer)
     cursor: Mapped[str | None] = mapped_column(Text)
     since: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    title_filter: Mapped[str | None] = mapped_column(Text)
+    title_filter_mode: Mapped[str | None] = mapped_column(Value)
+    baseline_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
 
 
 class Performance(_Library, _Timestamps, _CreatedBy, Base):

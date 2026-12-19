@@ -137,6 +137,8 @@ class JobRecord:
     started_at: dt.datetime | None
     finished_at: dt.datetime | None
     updated_at: dt.datetime
+    #: When ``retry`` last queued it again; None if it never has.
+    retried_at: dt.datetime | None = None
 
     @property
     def active(self) -> bool:
@@ -278,6 +280,8 @@ class JobBackend(Protocol):
 
     async def retry(self, job_id: int) -> JobRecord | None:
         """Queue a failed or cancelled job again, with its attempts reset.
+
+        The job records when: ``retried_at`` is the time of its latest retry.
 
         Returns the job that will run: this one, or, if another active job now
         has its dedupe key, that one, leaving this one as it was. An active job

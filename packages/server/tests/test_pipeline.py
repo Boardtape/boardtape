@@ -1,0 +1,677 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The pipeline jobs (work package 4.5): PIPE-1 to PIPE-5, PUB-1 to PUB-5, SEC-8.
+
+End to end, a source item becomes a published ``.m4a`` in a temporary
+library, through the real worker, the real job backend, the local storage
+driver and ffmpeg's tools, with the SDK's fake source in place of YouTube.
+The restart cases of PIPE-5 and S4, which kill the server, are in
+``test_pipeline_faults.py``.
+
+Tests run on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL``
+names one. They need ffmpeg and ffprobe. All data is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any, ClassVar
+
+import httpx
+import pytest
+from mutagen.mp4 import MP4
+from pipeline_harness import (
+    CLOSING,
+    OPENING,
+    PLUGINS,
+    WARM_UP,
+    ThumbnailSource,
+    World,
+    clear,
+    hidden_files,
+    library_files,
+    make_instances,
+    make_worker,
+    make_world,
+    wait_for,
+)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from boardtape.config.settings import ToolsSettings
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import (
+    Job,
+    JobStatus,
+    PerformanceState,
+    Publication,
+    PublicationFile,
+    Recording,
+    Tracklist,
+    TracklistOrigin,
+)
+from boardtape.jobs import Worker
+from boardtape.media.probe import probe
+from boardtape.pipeline import core
+from boardtape.pipeline.core import CHAIN, PLAN, PUBLISH, RENDER, enqueue_chain
+from boardtape.pipeline.limits import SourceLimiter
+from boardtape.plugins.instances import PluginInstances
+from boardtape.plugins.registry import LoadedPlugin
+from boardtape.renditions import tags as tagging
+from boardtape_sdk import (
+    DownloadedMedia,
+    EntryTime,
+    JobContext,
+    PluginError,
+    RateLimitPolicy,
+    SetlistCandidate,
+    SetlistEntry,
+    SourceItem,
+    TrackRef,
+)
+from boardtape_sdk.testing import FakeJobContext
+
+pytestmark = pytest.mark.ffmpeg
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+
+#: The keys the default layout gives the fake source's warm-up set.
+WARM_UP_FOLDER = "Synthetic Channel/2026-03-02 Synthetic Artist - Warm-up Set"
+WARM_UP_AUDIO = f"{WARM_UP_FOLDER}/Synthetic Channel - Synthetic Artist - Warm-up Set.m4a"
+WARM_UP_COVER = WARM_UP_AUDIO.removesuffix(".m4a") + ".jpg"
+
+
+# ---------------------------------------------------------------- fixtures
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'pipeline.db'}"
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+@pytest.fixture
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(database_url)
+    try:
+        await migrate.upgrade_async(engine)
+        await clear(engine)
+        yield engine
+        await clear(engine)
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def plugins() -> list[LoadedPlugin]:
+    return PLUGINS
+
+
+@pytest.fixture
+async def instances(plugins: list[LoadedPlugin]) -> AsyncIterator[PluginInstances]:
+    async with httpx.AsyncClient() as http:
+        manager = make_instances(http, plugins)
+        yield manager
+        await manager.aclose()
+
+
+@pytest.fixture
+def layout() -> str:
+    return "{performer}/{date} {title}/{performer} - {title}.m4a"
+
+
+@pytest.fixture
+def tools() -> ToolsSettings:
+    return ToolsSettings()
+
+
+@pytest.fixture
+async def world(
+    engine: AsyncEngine,
+    instances: PluginInstances,
+    tmp_path: Path,
+    layout: str,
+    tools: ToolsSettings,
+) -> World:
+    return await make_world(
+        engine, instances, tmp_path / "library", tmp_path / "work", layout=layout, tools=tools
+    )
+
+
+@pytest.fixture
+async def worker(world: World) -> AsyncIterator[Worker]:
+    worker = make_worker(world)
+    await worker.start()
+    yield worker
+    await worker.stop(dt.timedelta(seconds=2))
+
+
+async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:
+    async with AsyncSession(engine) as db:
+        return list(
+            (
+                await db.scalars(
+                    select(Job).where(Job.performance_id == performance_id).order_by(Job.id)
+                )
+            ).all()
+        )
+
+
+async def recording_of(engine: AsyncEngine, performance_id: int) -> Recording:
+    async with AsyncSession(engine) as db:
+        recording = await db.scalar(
+            select(Recording).where(Recording.performance_id == performance_id)
+        )
+    assert recording is not None
+    return recording
+
+
+async def published_files(engine: AsyncEngine, performance_id: int) -> dict[str, PublicationFile]:
+    async with AsyncSession(engine) as db:
+        rows = (
+            await db.scalars(
+                select(PublicationFile)
+                .join(Publication)
+                .where(Publication.performance_id == performance_id)
+            )
+        ).all()
+    return {row.rendition: row for row in rows}
+
+
+def freeform(tags: Any, key: str) -> str:
+    return bytes(tags[key][0]).decode()
+
+
+# ---------------------------------------------------------------- end to end (S2 up to publish)
+
+
+async def test_an_item_becomes_a_published_m4a_with_tags_and_a_cover(world: World, worker):
+    performance_id = await world.add(WARM_UP)
+    performance = await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+
+    # PIPE-1, PUB-5: the performance's fields come from the source's metadata.
+    assert performance.title == "Synthetic Artist - Warm-up Set"
+    assert performance.performer == "Synthetic Channel"
+    assert performance.performed_on == dt.date(2026, 3, 2)
+
+    # PUB-1: the audio and its cover; no tracklist, so no CUE sheet and no chapters.
+    files = library_files(world.root)
+    assert sorted(files) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    assert hidden_files(world.root) == []
+    rows = await published_files(world.engine, performance_id)
+    assert {r: (row.key, row.content_hash) for r, row in rows.items()} == {
+        "audio": (WARM_UP_AUDIO, files[WARM_UP_AUDIO]),
+        "cover": (WARM_UP_COVER, files[WARM_UP_COVER]),
+    }
+    assert {row.key_folded for row in rows.values()} == {k.casefold() for k in files}
+
+    # PUB-4, PUB-5, LIB-2: the core's tags, naming the source neutrally.
+    tags = MP4(world.root / WARM_UP_AUDIO).tags
+    assert tags is not None
+    assert tags[tagging.ARTIST] == ["Synthetic Channel"]
+    assert tags[tagging.ALBUM] == ["Synthetic Artist - Warm-up Set"]
+    assert tags[tagging.TITLE] == ["Synthetic Artist - Warm-up Set"]
+    assert tags[tagging.DATE] == ["2026-03-02"]
+    assert tags[tagging.GENRE_KEY] == ["DJ Set"]
+    assert freeform(tags, tagging.SOURCE) == "fake"
+    assert freeform(tags, tagging.SOURCE_ID) == WARM_UP
+    assert not [key for key in tags if "YOUTUBE" in key.upper()]
+    assert not probe(world.root / WARM_UP_AUDIO).chapters
+
+    # PUB-3: the cover is the thumbnail, made square.
+    from PIL import Image
+
+    with Image.open(world.root / WARM_UP_COVER) as cover:
+        assert cover.format == "JPEG" and cover.width == cover.height == 36
+
+    # PIPE-2: each step was its own job, each succeeded once, in order.
+    jobs = await jobs_of(world.engine, performance_id)
+    assert [(j.kind, j.status, j.attempts) for j in jobs] == [
+        (kind, JobStatus.SUCCEEDED, 1) for kind in CHAIN
+    ]
+    assert all(j.library_id == world.library_id for j in jobs)
+    assert [j.depends_on_id for j in jobs] == [None, *[j.id for j in jobs[:-1]]]
+    assert all(j.progress and j.progress.get("message") for j in jobs)
+
+    # REC-6: the working copy is kept, with its hash, for a republish.
+    recording = await recording_of(world.engine, performance_id)
+    assert recording.working_copy == f"media/recording-{recording.id}/audio.m4a"
+    assert recording.working_copy_hash is not None
+    assert recording.duration_ms == 6000
+    assert (world.work_dir / str(recording.working_copy)).is_file()
+    # Every job's own work directory is gone.
+    assert not list(world.work_dir.glob("job-*"))
+
+
+async def test_adding_the_same_item_twice_returns_the_same_performance_and_jobs(
+    world: World, worker
+):
+    """PIPE-3: one performance, one download, one publication."""
+    first = await world.pipeline.add_item(
+        library_id=world.library_id, source_instance_id=world.source_instance_id,
+        ref=world.ref(WARM_UP),
+    )  # fmt: skip
+    again = await world.pipeline.add_item(
+        library_id=world.library_id, source_instance_id=world.source_instance_id,
+        ref=world.ref(WARM_UP),
+    )  # fmt: skip
+    assert first.created and not again.created
+    assert again.performance_id == first.performance_id
+    assert again.recording_id == first.recording_id
+    assert [j.id for j in again.jobs] == [j.id for j in first.jobs]
+    await wait_for(world.engine, first.performance_id, PerformanceState.PUBLISHED)
+
+    after = await world.pipeline.add_item(
+        library_id=world.library_id, source_instance_id=world.source_instance_id,
+        ref=world.ref(WARM_UP),
+    )  # fmt: skip
+    assert after.performance_id == first.performance_id and not after.created
+    assert [j.kind for j in after.jobs] == list(CHAIN)
+    await asyncio.sleep(0.3)
+    assert len(await jobs_of(world.engine, first.performance_id)) == len(CHAIN)
+    assert (await world.source()).downloads == [WARM_UP]
+
+
+async def test_metadata_given_when_adding_is_not_fetched_again(world: World, worker):
+    """ADR-0012: a route that showed the metadata hands it over; the source is not asked twice."""
+    source = await world.source()
+    metadata = await source.metadata(
+        SourceItem(ref=world.ref(OPENING)), FakeJobContext(workdir=Path("."))
+    )
+    asked: list[str] = []
+    original = source.metadata
+
+    async def counting(item: SourceItem, ctx: JobContext):
+        asked.append(item.ref.id)
+        return await original(item, ctx)
+
+    source.metadata = counting  # type: ignore[method-assign]
+    added = await world.pipeline.add_item(
+        library_id=world.library_id, source_instance_id=world.source_instance_id,
+        ref=world.ref(OPENING), metadata=metadata.model_copy(update={"title": "Given Title"}),
+    )  # fmt: skip
+    performance = await wait_for(world.engine, added.performance_id, PerformanceState.PUBLISHED)
+    assert asked == []
+    assert performance.title == "Given Title"
+
+
+async def test_a_republish_with_nothing_changed_rewrites_nothing(world: World, worker):
+    """PUB-2, PIPE-4: a file whose content did not change is not written again."""
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    audio = world.root / WARM_UP_AUDIO
+    before = audio.stat()
+    files = library_files(world.root)
+
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    jobs = await jobs_of(world.engine, performance_id)
+    assert [j.kind for j in jobs] == [*CHAIN, PLAN, RENDER, PUBLISH]
+    assert all(j.status == JobStatus.SUCCEEDED for j in jobs)
+    assert library_files(world.root) == files
+    after = audio.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert (await world.source()).downloads == [WARM_UP]
+
+
+# ---------------------------------------------------------------- a tracklist (PUB-1)
+
+
+def candidate(source_url: str = "https://setlists.example.invalid/synthetic") -> dict:
+    entries = (
+        SetlistEntry(position=0, track=TrackRef(artist="Synthetic One", title="First Tune")),
+        SetlistEntry(position=1, track=TrackRef(artist="Synthetic Two", title="Second Tune")),
+    )
+    times = (EntryTime(position=0, start_ms=0), EntryTime(position=1, start_ms=4000))
+    return SetlistCandidate(
+        provider="synthetic", source_url=source_url, entries=entries, times=times
+    ).model_dump(mode="json")
+
+
+async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, worker):
+    performance_id = await world.add(CLOSING)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert not [k for k in library_files(world.root) if k.endswith(".cue")]
+
+    async with AsyncSession(world.engine) as db:
+        db.add(
+            Tracklist(
+                library_id=world.library_id, performance_id=performance_id,
+                provider="synthetic", origin=TracklistOrigin.IMPORT, is_active=True,
+                row_count=2, timed=True, candidate=candidate(),
+            )
+        )  # fmt: skip
+        await db.commit()
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+
+    files = library_files(world.root)
+    (audio,) = [k for k in files if k.endswith(".m4a")]
+    (cue,) = [k for k in files if k.endswith(".cue")]
+    assert cue == audio.removesuffix(".m4a") + ".cue"
+    chapters = probe(world.root / audio).chapters
+    assert [(round(c.start), c.title) for c in chapters] == [
+        (0, "Synthetic One - First Tune"),
+        (4, "Synthetic Two - Second Tune"),
+    ]
+    sheet = (world.root / cue).read_text("utf-8")
+    assert 'REM SOURCE "fake"' in sheet and f'REM SOURCE_ID "{CLOSING}"' in sheet
+    assert 'REM TRACKLIST_URL "https://setlists.example.invalid/synthetic"' in sheet
+    assert f'FILE "{audio.rsplit("/", 1)[1]}" WAVE' in sheet
+    tags = MP4(world.root / audio).tags
+    assert tags is not None
+    assert freeform(tags, tagging.TRACKLIST_URL) == "https://setlists.example.invalid/synthetic"
+    assert set(await published_files(world.engine, performance_id)) == {"audio", "cue", "cover"}
+
+
+# ---------------------------------------------------------------- failures (PIPE-1, PIPE-2)
+
+
+class FlakySource(ThumbnailSource):
+    """Its first download of each item fails for good; the next ones work."""
+
+    failed: ClassVar[set[str]] = set()
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        if item.ref.id not in self.failed:
+            self.failed.add(item.ref.id)
+            raise PluginError("synthetic.refused", "The synthetic source refused.")
+        return await super().download(item, ctx)
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", FlakySource, "x"), PLUGINS[1]]]
+)
+async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: World, worker):
+    FlakySource.failed = set()
+    performance_id = await world.add(WARM_UP)
+    performance = await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs["pipeline.ingest"].status == JobStatus.SUCCEEDED
+    download = jobs["pipeline.download"]
+    assert download.status == JobStatus.FAILED
+    assert download.error is not None and download.error["code"] == "synthetic.refused"
+    assert {jobs[k].status for k in CHAIN[2:]} == {JobStatus.QUEUED}
+    assert library_files(world.root) == {}
+    assert performance.state == PerformanceState.NEEDS_ATTENTION
+
+    await world.backend.retry(download.id)
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert jobs["pipeline.ingest"].attempts == 1  # not repeated
+    assert all(j.status == JobStatus.SUCCEEDED for j in jobs.values())
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+@pytest.mark.parametrize("layout", ["{performer}.m4a"])
+async def test_a_path_another_performance_publishes_to_is_refused_before_any_write(
+    world: World, worker
+):
+    """PUB-7: the second is refused, with both named; the first's files are untouched."""
+    first = await world.add(WARM_UP)
+    await wait_for(world.engine, first, PerformanceState.PUBLISHED)
+    files = library_files(world.root)
+    assert sorted(files) == ["Synthetic Channel.jpg", "Synthetic Channel.m4a"]
+
+    second = await world.add(OPENING)
+    await wait_for(world.engine, second, PerformanceState.NEEDS_ATTENTION)
+    plan = next(j for j in await jobs_of(world.engine, second) if j.kind == PLAN)
+    assert plan.status == JobStatus.FAILED and plan.error is not None
+    assert plan.error["code"] == "publish.path_taken"
+    assert f"Performance {second}" in plan.error["message"]
+    assert f"performance {first}" in plan.error["message"]
+    assert library_files(world.root) == files
+    assert await published_files(world.engine, second) == {}
+
+
+async def test_a_working_copy_that_is_gone_is_reported(world: World, worker):
+    """REC-6: a republish whose source audio is gone says so, and how to get it back."""
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    recording = await recording_of(world.engine, performance_id)
+    assert recording.working_copy is not None
+    (world.work_dir / recording.working_copy).unlink()
+
+    await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    render = [j for j in await jobs_of(world.engine, performance_id) if j.kind == RENDER][-1]
+    assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"
+    assert "download" in (render.error["hint"] or "")
+
+
+@pytest.mark.parametrize("tools", [ToolsSettings(ffprobe="synthetic-missing-ffprobe")])
+async def test_the_tools_come_from_the_settings(world: World, worker):
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    probe_job = next(
+        j for j in await jobs_of(world.engine, performance_id) if j.kind == "pipeline.probe"
+    )
+    assert probe_job.error is not None
+    assert probe_job.error["code"] == "pipeline.unreadable_audio"
+    assert "synthetic-missing-ffprobe" in probe_job.error["message"]
+    assert "tools.ffprobe" in probe_job.error["message"]
+
+
+# ---------------------------------------------------------------- SEC-8
+
+
+class EscapingSource(ThumbnailSource):
+    """Returns a file outside the job's directory, directly or through a link in it."""
+
+    target: Path
+    through_link = False
+
+    async def download(self, item: SourceItem, ctx: JobContext) -> DownloadedMedia:
+        media = await super().download(item, ctx)
+        if self.through_link:
+            link = ctx.workdir / "linked.m4a"
+            link.symlink_to(self.target)
+            return media.model_copy(update={"path": link})
+        return media.model_copy(update={"path": ctx.workdir / ".." / ".." / self.target.name})
+
+
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", EscapingSource, "x"), PLUGINS[1]]]
+)
+@pytest.mark.parametrize("through_link", [False, True])
+async def test_a_file_outside_the_job_s_directory_is_never_read(
+    world: World, worker, tmp_path: Path, through_link: bool
+):
+    secret = tmp_path / "outside.m4a"
+    secret.write_bytes(b"not for the library")
+    EscapingSource.target = secret
+    EscapingSource.through_link = through_link
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    download = next(
+        j for j in await jobs_of(world.engine, performance_id) if j.kind == "pipeline.download"
+    )
+    assert download.error is not None and download.error["code"] == "pipeline.unsafe_media_path"
+    assert str(tmp_path) not in download.error["message"]
+    assert library_files(world.root) == {}
+    assert secret.read_bytes() == b"not for the library"
+
+
+@pytest.mark.parametrize("layout", ["{title}/{performer}.m4a"])
+async def test_hostile_metadata_cannot_lead_a_write_out_of_the_library(world: World, worker):
+    source = await world.source()
+    recordings = {r.id: r for r in source.config.recordings}
+    source._recordings[WARM_UP] = recordings[WARM_UP].model_copy(
+        update={"title": "../../../escaped/..\\..\\x"}
+    )
+    source.config = source.config.model_copy(update={"channel_name": "/etc/.."})
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    files = library_files(world.root)
+    assert len(files) == 2
+    for key in files:
+        assert (world.root / key).resolve().is_relative_to(world.root.resolve())
+    assert not (world.root.parent / "escaped").exists()
+
+
+async def test_the_working_copy_s_stored_path_cannot_leave_the_work_directory(world: World):
+    from boardtape.pipeline.errors import UnsafeMediaPath
+    from boardtape.pipeline.files import file_in_work_dir
+
+    for stored in ("../outside", "/etc/passwd", "media/../../x", "a\\..\\b"):
+        with pytest.raises(UnsafeMediaPath):
+            file_in_work_dir(world.work_dir, stored)
+    assert file_in_work_dir(world.work_dir, "media/recording-1/audio.m4a") == (
+        world.work_dir / "media" / "recording-1" / "audio.m4a"
+    )
+
+
+# ---------------------------------------------------------------- PUB-11
+
+
+async def test_a_download_retry_never_builds_on_what_an_attempt_left(world: World, tmp_path: Path):
+    """PUB-11, ADR-0016: the job's directory is emptied before the source is asked."""
+    performance_id = await world.add(WARM_UP)
+    async with AsyncSession(world.engine) as db:
+        ingest = await db.scalar(select(Job).where(Job.performance_id == performance_id))
+    assert ingest is not None
+    job = await world.backend.get(ingest.id)
+    assert job is not None
+    await core.pipeline_step("pipeline.ingest", world.pipeline.services, _ingest)(
+        job, FakeJobContext(workdir=tmp_path / "ingest")
+    )
+    download = next(
+        j for j in await jobs_of(world.engine, performance_id) if j.kind == "pipeline.download"
+    )
+    record = await world.backend.get(download.id)
+    assert record is not None
+    workdir = tmp_path / "download"
+    (workdir / "partial").mkdir(parents=True)
+    (workdir / f"{WARM_UP}.m4a").write_bytes(b"half a file")
+    (workdir / "partial" / "fragment").write_bytes(b"x")
+    result = await world.pipeline.handlers()["pipeline.download"](
+        record, FakeJobContext(workdir=workdir)
+    )
+    assert result is not None and result["downloaded"] is True
+    assert sorted(p.name for p in workdir.iterdir()) == []  # the download was moved out
+    recording = await recording_of(world.engine, performance_id)
+    stored = world.work_dir / str(recording.working_copy)
+    assert stored.read_bytes() != b"half a file"
+    assert recording.working_copy_hash is not None
+
+    # A working copy in place, with its hash, is not downloaded again.
+    again = await world.pipeline.handlers()["pipeline.download"](
+        record, FakeJobContext(workdir=workdir)
+    )
+    assert again is not None and again["downloaded"] is False
+    # One that changed since is downloaded again.
+    stored.write_bytes(b"changed")
+    third = await world.pipeline.handlers()["pipeline.download"](
+        record, FakeJobContext(workdir=workdir)
+    )
+    assert third is not None and third["downloaded"] is True
+    assert (await world.source()).downloads == [WARM_UP, WARM_UP]
+
+
+async def _ingest(services: Any, job: Any, ctx: JobContext) -> Any:
+    from boardtape.pipeline.ingest import run_ingest
+
+    return await run_ingest(services, job, ctx)
+
+
+# ---------------------------------------------------------------- the rate limit (ADR-0011)
+
+
+class FakeTime:
+    def __init__(self) -> None:
+        self.now = 100.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(round(seconds, 3))
+        self.now += seconds
+
+
+async def test_requests_to_one_instance_are_paced_and_others_are_not():
+    time = FakeTime()
+    limiter = SourceLimiter(clock=time, sleep=time.sleep)
+    policy = RateLimitPolicy(requests_per_minute=30, min_interval_ms=500)  # one every 2 s
+    ctx = FakeJobContext(workdir=Path("."))
+    for _ in range(3):
+        await limiter.pace(1, policy, ctx)
+    await limiter.pace(2, policy, ctx)
+    assert time.slept == [2.0, 2.0]
+    assert any(p.stage == "waiting" for p in ctx.progress_events)
+    fast = RateLimitPolicy(requests_per_minute=600, min_interval_ms=3000)  # min interval wins
+    assert SourceLimiter.interval(fast) == 3.0
+
+
+async def test_downloads_from_one_instance_wait_for_a_free_slot():
+    limiter = SourceLimiter()
+    policy = RateLimitPolicy(
+        requests_per_minute=6000, min_interval_ms=0, max_concurrent_downloads=2
+    )
+    running = peak = 0
+    release = asyncio.Event()
+
+    async def download() -> None:
+        nonlocal running, peak
+        async with limiter.download(7, policy, FakeJobContext(workdir=Path("."))):
+            running += 1
+            peak = max(peak, running)
+            await release.wait()
+            running -= 1
+
+    tasks = [asyncio.create_task(download()) for _ in range(5)]
+    await asyncio.sleep(0.05)
+    assert running == 2
+    release.set()
+    await asyncio.gather(*tasks)
+    assert peak == 2
+
+
+# ---------------------------------------------------------------- the server
+
+
+def test_the_server_runs_the_pipeline_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+
+    from boardtape.api import ui
+    from boardtape.api.app import create_app
+    from boardtape.config import Settings
+    from boardtape.config.settings import DatabaseSettings
+
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'server.db'}"),
+        tools=ToolsSettings(ffmpeg="/opt/synthetic/ffmpeg", ffprobe="/opt/synthetic/ffprobe"),
+    )
+    app = create_app(settings)
+    asyncio.run(migrate.upgrade_async(settings.database_url))
+    with TestClient(app):
+        assert set(CHAIN) <= set(app.state.worker._handlers)
+        services = app.state.pipeline.services
+        assert services.tools.ffprobe == "/opt/synthetic/ffprobe"
+        assert services.work_dir == settings.work_dir
+        assert services.instances is app.state.plugin_instances

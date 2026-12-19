@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""A server process for the S4 fault tests: it runs the pipeline's jobs, and may kill itself.
+
+``test_pipeline_faults.py`` starts it as ``python _pipeline_child.py <json>``,
+where the JSON names the database, the library, the work directory and the
+instance ids (``pipeline_harness.World``). With ``kill`` set to
+``<step>:<point>``, the process sends itself SIGKILL at that point, as a crash
+or a power cut would stop the server: no ``finally`` block runs, no lease is
+released, nothing is flushed. It first writes the point's name to
+``killed_at``, so the test knows the kill came where it was meant to.
+
+Points:
+
+- ``<kind>:after``: the step's work is done, but its job is not yet recorded
+  as succeeded.
+- ``pipeline.download:during``: the source has written half its file.
+- ``pipeline.render:during``: one rendered file is in place, the others not.
+- ``pipeline.publish:during``: half of the audio is copied into the library.
+- ``pipeline.publish:between``: the first file is in the library, the next not.
+
+Without ``kill`` it runs until it is stopped. Its leases last ``lease``
+seconds, so a restart takes over a killed process's job soon after.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import os
+import signal
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import httpx
+from pipeline_harness import ThumbnailSource, make_instances, make_worker, reopen
+
+from boardtape.builtin.storage_local import LocalStorage
+from boardtape.db.engine import create_engine
+from boardtape.jobs.backend import JobRecord
+from boardtape.pipeline import files, render
+from boardtape.storage import atomic
+from boardtape_sdk import JobContext
+
+
+def die(point: str, marker: Path) -> None:
+    marker.write_text(point)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def arm(point: str, marker: Path) -> None:
+    """Patch the code under test so that the process dies at ``point``."""
+    if point == "pipeline.download:during":
+        original_download = ThumbnailSource.download
+
+        async def download(self: ThumbnailSource, item: Any, ctx: JobContext) -> Any:
+            (ctx.workdir / f"{item.ref.id}.m4a").write_bytes(b"\x00\x00\x00\x1cftyp" * 8)
+            die(point, marker)
+            return await original_download(self, item, ctx)
+
+        ThumbnailSource.download = download  # type: ignore[method-assign]
+    elif point == "pipeline.render:during":
+        original_move = files.move_into
+        moved = 0
+
+        def move_into(src: Path, dest: Path) -> None:
+            nonlocal moved
+            original_move(src, dest)
+            moved += 1
+            if moved == 1:
+                die(point, marker)
+
+        render.move_into = move_into  # pyright: ignore[reportPrivateImportUsage]
+    elif point == "pipeline.publish:during":
+        original_write = atomic._write_all  # pyright: ignore[reportPrivateUsage]
+
+        def write_all(fd: int, data: bytes) -> None:
+            original_write(fd, data[: len(data) // 2])
+            os.fsync(fd)
+            die(point, marker)
+
+        atomic._write_all = write_all  # pyright: ignore[reportPrivateUsage]
+    elif point == "pipeline.publish:between":
+        original_put = LocalStorage.put
+        puts = 0
+
+        async def put(self: LocalStorage, key: str, src: Path, meta: Any) -> Any:
+            nonlocal puts
+            stored = await original_put(self, key, src, meta)
+            puts += 1
+            if puts == 1:
+                die(point, marker)
+            return stored
+
+        LocalStorage.put = put  # type: ignore[method-assign]
+
+
+def after(handlers: Mapping[str, Any], point: str, marker: Path) -> dict[str, Any]:
+    """``handlers``, with the one named by ``<kind>:after`` dying once it has returned."""
+    kind = point.removesuffix(":after")
+    wrapped = dict(handlers)
+    original = handlers[kind]
+
+    async def handler(job: JobRecord, context: JobContext) -> Any:
+        result = await original(job, context)
+        die(point, marker)
+        return result
+
+    wrapped[kind] = handler
+    return wrapped
+
+
+async def main(spec: Mapping[str, Any]) -> None:
+    point: str | None = spec.get("kill")
+    marker = Path(spec["killed_at"])
+    if point and not point.endswith(":after"):
+        arm(point, marker)
+    engine = create_engine(spec["database_url"])
+    lease = dt.timedelta(seconds=float(spec["lease"]))
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        world = reopen(
+            engine,
+            instances,
+            Path(spec["root"]),
+            Path(spec["work_dir"]),
+            spec["library_id"],
+            spec["source_instance_id"],
+            spec["storage_instance_id"],
+            lease_for=lease,
+        )
+        worker = make_worker(world, lease_for=lease, owner=spec.get("owner"))
+        if point and point.endswith(":after"):
+            worker._handlers = after(worker._handlers, point, marker)  # pyright: ignore[reportPrivateUsage]
+        await worker.start()
+        stop = asyncio.Event()
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
+        await stop.wait()
+        await worker.stop(dt.timedelta(seconds=1))
+    await engine.dispose()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(json.loads(sys.argv[1])))

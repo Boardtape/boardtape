@@ -12,7 +12,8 @@ An entry point is quarantined (kept out of the app, reported with its error) whe
   ``_`` and ``-``, starting with a letter or digit): ids end up in database rows,
   URLs and secret names;
 - its ``version`` isn't a non-empty string, ``capabilities`` isn't a frozenset
-  of strings, ``config_model`` isn't a pydantic model class, or (for sources)
+  of strings, ``config_model`` isn't a pydantic model class or holds a secret
+  anywhere but in a top-level ``SecretStr`` field (``secret_fields``), or (for sources)
   the class's default ``rate_limit`` isn't a ``RateLimitPolicy`` (an instance
   may replace it with its own, ADR-0011): the core needs all of them to build
   and schedule an instance;
@@ -64,6 +65,8 @@ from pydantic import BaseModel
 
 import boardtape_sdk
 from boardtape_sdk import RateLimitPolicy
+
+from .secret_fields import unsupported_secrets
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +179,12 @@ def _check_attributes(group: str, ep: EntryPoint, obj: type) -> None:
     config_model = getattr(obj, "config_model", None)
     if not (isinstance(config_model, type) and issubclass(config_model, BaseModel)):
         raise PluginRejected(f"{ep.value}: 'config_model' must be a pydantic model class")
+    unsupported = unsupported_secrets(config_model)
+    if unsupported:
+        raise PluginRejected(
+            f"{ep.value}: config_model field(s) {', '.join(unsupported)} hold a secret Boardtape "
+            "cannot store: declare each secret as a top-level SecretStr field"
+        )
     if group == "boardtape.sources" and not isinstance(
         getattr(obj, "rate_limit", None), RateLimitPolicy
     ):

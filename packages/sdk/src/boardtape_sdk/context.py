@@ -29,6 +29,12 @@ class PluginContext(Protocol):
     so the UI can render it as write-only and redact it. The core keeps the value
     in its secret store, not with the rest of the configuration, and the plugin
     reads it with ``context.secrets.get(field_name)``.
+
+    Each secret must be a top-level field typed ``SecretStr`` or
+    ``SecretStr | None``. Boardtape cannot keep a secret apart from the rest of
+    the settings anywhere else, so a ``SecretStr`` inside a list, a dict or a
+    nested model, or a ``SecretBytes`` field, makes the server quarantine the
+    plugin when it loads, with an error that names the field.
     """
 
     # Read-only properties, not attributes: a protocol attribute is invariant, so

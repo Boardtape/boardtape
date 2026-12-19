@@ -70,7 +70,14 @@ pg_dump --format=custom --file="boardtape-$(date +%F).dump" "postgresql://user@h
 
 To restore, stop Boardtape, then restore into an empty database with `pg_restore --dbname=… boardtape-<date>.dump`.
 
-Back up `config.yaml` and your Docker secrets too. They aren't in the database. Nor is the secrets key, `secrets.key` in the data directory: keep it with the database backup, since without it the stored plugin secrets cannot be read and each has to be set again.
+Back up `config.yaml` and your Docker secrets too. They aren't in the database.
+
+### The secrets key
+
+Plugin secrets are encrypted in the database with the secrets key, `secrets.key` in the data directory. Without it the stored secrets cannot be read, and each has to be set again.
+
+- **A copy of the whole data directory,** as in *Stop, then copy* above, already includes the key. Anyone who has that copy can read every stored secret, so keep it as private as the secrets themselves.
+- **A backup of the database alone,** from `pg_dump` or SQLite's `.backup`, does not include the key, and on its own reveals no stored secret. Back up `secrets.key` separately, and don't store it next to the database backup: together they reveal every stored secret.
 
 ## Going back to an older version
 

@@ -2,12 +2,12 @@
 
 # boardtape
 
-This is the [Boardtape](https://github.com/Boardtape/boardtape) server. It will hold the API, job runner, renditions, storage, CLI and the first-party plugins; in Phase 0 it serves a health check and a placeholder page. The [project README](https://github.com/Boardtape/boardtape/blob/main/README.md) covers installation and usage.
+This is the [Boardtape](https://github.com/Boardtape/boardtape) server. It holds the API, the job runner, renditions, storage, the CLI and the first-party plugins. The [project README](https://github.com/Boardtape/boardtape/blob/main/README.md) covers installation and usage.
 
-> **Pre-release: not usable yet.**
-> - `0.1.0a1` is a Phase 0 bootstrap. Nothing works end to end: the server answers a health check and serves a placeholder page, and nothing is downloaded, imported or published.
-> - It has no authentication. Keep it on a trusted network.
-> - 0.x releases may change the API, the configuration and the database without notice. The plugin SDK (`boardtape-sdk`) is 0.x and unstable too: don't build plugins against it yet. [ADR-0006](https://github.com/Boardtape/boardtape/blob/main/docs/adr/0006-open-interface-decisions.md) lists the interface decisions still open.
+> **Pre-release: an alpha for trying out, not for real use.**
+> - `0.1.0a2` takes a YouTube address to a tagged `.m4a` in a library folder, with first-run setup, sign-in and API keys. Tracklists, players, subscriptions, imports and the settings screens are still to come.
+> - Keep it on a trusted network.
+> - 0.x releases may change the API, the configuration and the database without notice, and alpha databases aren't kept across upgrades. The plugin SDK (`boardtape-sdk`) is 0.x and unstable too: don't build plugins against it yet.
 > - See [Versioning and stability](https://github.com/Boardtape/boardtape/blob/main/README.md#versioning-and-stability).
 
 It needs Python 3.12 or later.

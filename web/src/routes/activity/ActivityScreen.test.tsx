@@ -9,7 +9,7 @@ import { byText, click, choose, queryText, render, servePage, settle, unmount, v
 import { mockServer } from "../../test/mock-server";
 import { StreamEnvironmentContext } from "./environment";
 import { WATCH_EVERY_MS } from "./stream";
-import { FakeStreamEnvironment, job, jobServer, type JobServer } from "./test-support";
+import { at, FakeStreamEnvironment, job, jobServer, type JobServer } from "./test-support";
 
 // The Activity screen against an in-memory server and a stream the test drives
 // (ACT-1 to ACT-6): the snapshot after `ready`, live updates without a reload,
@@ -312,6 +312,64 @@ test("cancel asks first, then shows cancelling until the job has stopped", async
   await settle();
   expect(document.querySelector(".activity-job")!.textContent).toContain("Cancelled");
   expect(document.querySelector(".activity-actions")!.textContent).toContain("Retry");
+});
+
+// The stream drops and comes back, and the screen fetches a fresh snapshot.
+async function reconnect() {
+  env.latest.fail();
+  await settle();
+  env.advance(30_000);
+  await ready();
+}
+
+test("of two detail answers that cross, the newer stays shown", async () => {
+  await open("/activity/1", [job(1, { status: "running", attempts: 1, progress: { done: 22, total: 600 } })]);
+  await ready();
+  expect(document.querySelector(".activity-job")!.textContent).toContain("22 of 600");
+
+  // Each reconnection fetches the detail again; the first answer is read
+  // before the job finishes, and is slow to arrive.
+  server.holding = /^GET \/api\/v1\/jobs\/1$/;
+  server.change(1, { progress: { done: 34, total: 600 } });
+  await reconnect();
+  const older = server.held.splice(0);
+  server.change(1, { status: "succeeded", progress: { done: 600, total: 600 } });
+  await reconnect();
+  const newer = server.held.splice(0);
+  expect(older.length).toBeGreaterThan(0);
+  expect(newer.length).toBeGreaterThan(0);
+
+  for (const answer of newer) answer.release();
+  await settle();
+  expect(document.querySelector(".activity-job")!.textContent).toContain("Succeeded");
+  for (const answer of older) answer.release();
+  await settle();
+  const about = document.querySelector(".activity-job")!.textContent;
+  expect(about).toContain("Succeeded");
+  expect(about).toContain("600 of 600");
+  expect(about).not.toContain("34 of 600");
+});
+
+test("a cancel whose answer arrives after the stream said cancelled ends on cancelled", async () => {
+  await open("/activity/1", [job(1, { status: "running", attempts: 1 })]);
+  await ready();
+
+  // The cancel is answered as the server was then (cancelling), but the answer
+  // is slow: the stream reports cancelling, then cancelled, before it arrives.
+  server.holding = /^POST \/api\/v1\/jobs\/1\/cancel$/;
+  await click(byText("button", "Cancel"));
+  await click(byText("dialog button", "Cancel the job"));
+  expect(server.held.map((h) => h.request)).toEqual(["POST /api/v1/jobs/1/cancel"]);
+  env.latest.job(server.jobs.get(1)!);
+  env.latest.job(server.change(1, { status: "cancelled", finished_at: at(1000) }));
+  await settle();
+  expect(document.querySelector(".activity-job")!.textContent).toContain("Cancelled");
+
+  server.held[0].release();
+  await settle();
+  expect(document.querySelector(".activity-job")!.textContent).toContain("Cancelled");
+  expect(document.querySelector(".activity-actions")!.textContent).toContain("Cancel is not available. The job was cancelled.");
+  expect(queryText("button", "Retry")).toBeDefined();
 });
 
 test("a job that does not exist says so", async () => {

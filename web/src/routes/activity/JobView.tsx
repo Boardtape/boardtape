@@ -58,8 +58,13 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
     current.current = { id, lines, detail };
   });
 
+  // A detail answer, from a fetch or from Retry or Cancel. Several can be on
+  // their way at once and arrive in any order, so one older than the detail
+  // shown is dropped: the page never goes back to an earlier state (ACT-4).
   const showDetail = useCallback((result: Result<JobDetail>) => {
     if (result.ok) {
+      const shown = current.current.detail;
+      if (shown && shown.id === result.data.id && !isNoOlder(result.data, shown)) return;
       setDetail(result.data);
       current.current = { ...current.current, detail: result.data };
       setError(null);
@@ -150,8 +155,9 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
       navigate(activityJobPath(result.data.id));
       return;
     }
+    // The stream may already have reported a later state than this answer;
+    // the newer of the two stays shown.
     showDetail(result);
-    setSummary(null);
     setNote(action === "retry" ? "The job is queued again." : null);
   };
 

@@ -99,9 +99,12 @@ __all__ = [
     "ORIGIN_RANK",
     "ImportRequest",
     "Stored",
+    "Target",
     "choose_tracklist",
+    "find_importer",
     "import_spec",
     "pick_active",
+    "resolve_target",
     "run_import",
     "settle_active",
     "store_tracklists",
@@ -355,10 +358,14 @@ async def _setlist_rows(db: AsyncSession, plugin: str | None = None) -> list[Plu
     return list(await db.scalars(statement.order_by(PluginInstance.id)))
 
 
-async def _importer(
+async def find_importer(
     services: Services, db: AsyncSession, request: ImportRequest
 ) -> tuple[SetlistImporter, str]:
-    """The importer to run, and its plugin's id. See the module docstring."""
+    """The importer to run on ``request``, and its plugin's id. See the module docstring.
+
+    Raises ``TracklistImporterMissing`` when none can read it. The caller ends
+    its transaction before it runs the importer (rule 12).
+    """
     instances = services.instances
     payload = request.payload
     if request.instance_id is not None:
@@ -461,6 +468,66 @@ async def _recording_for(db: AsyncSession, library_id: int, ref: SourceRef) -> R
     )
 
 
+@dataclass(frozen=True)
+class Target:
+    """The performance an import is for, as ``resolve_target`` finds it, offline.
+
+    ``performance_id`` is set when it is in the library already. Otherwise
+    ``adds`` is the recording the import adds to the library, through the
+    source instance ``source_instance_id``; or, when neither is set,
+    ``message`` says why there is no performance, and the operator picks one
+    or enters its recording's address (ING-9).
+    """
+
+    performance_id: int | None = None
+    adds: SourceRef | None = None
+    source_instance_id: int | None = None
+    message: str | None = None
+
+
+async def resolve_target(
+    services: Services,
+    db: AsyncSession,
+    request: ImportRequest,
+    candidates: Sequence[SetlistCandidate],
+    library_id: int,
+) -> Target:
+    """The performance ``request``'s tracklist is for (ING-9, PD-5), changing nothing.
+
+    The one the operator picked, else the recording at the address they
+    entered, else the recording the tracklist names. ``claims`` is offline.
+    The import job adds a recording that is not in the library yet; this only
+    says which.
+    """
+    if request.performance_id is not None:
+        performance = await db.get(Performance, request.performance_id)
+        if (
+            performance is None
+            or performance.library_id != library_id
+            or performance.state == PerformanceState.DELETED
+        ):
+            return Target(message=f"Performance {request.performance_id} is not in this library.")
+        return Target(performance_id=performance.id)
+    instance_id: int | None
+    if request.url is not None:
+        claimed = await _claim(services, db, request.url)
+        if claimed is None:
+            return Target(message="No source recognises the address entered for the recording.")
+        instance_id, ref = claimed[0].id, claimed[1]
+    else:
+        named = next((c.recording for c in candidates if c.recording is not None), None)
+        if named is None:
+            return Target(message="The tracklist does not say which recording it is for.")
+        ref = named
+        instance_id = await _source_instance(db, ref.source)
+    recording = await _recording_for(db, library_id, ref)
+    if recording is not None:
+        return Target(performance_id=recording.performance_id)
+    if instance_id is None or ref.kind != SourceKind.ITEM:
+        return Target(message="The recording the tracklist names is not in the library.")
+    return Target(adds=ref, source_instance_id=instance_id)
+
+
 async def _target(
     services: Services,
     request: ImportRequest,
@@ -470,29 +537,17 @@ async def _target(
 ) -> int:
     """The performance the tracklist is for, added to the library if it must be (ING-9, PD-5)."""
     async with AsyncSession(services.engine) as db:
-        instance_id: int | None
-        if request.url is not None:
-            claimed = await _claim(services, db, request.url)
-            if claimed is None:
-                raise _no_target("No source recognises the address entered for the recording.")
-            instance_id, ref = claimed[0].id, claimed[1]
-        else:
-            ref_or_none = next((c.recording for c in candidates if c.recording is not None), None)
-            if ref_or_none is None:
-                raise _no_target("The tracklist does not say which recording it is for.")
-            ref = ref_or_none
-            instance_id = await _source_instance(db, ref.source)
-        recording = await _recording_for(db, library_id, ref)
-    if recording is not None:
-        return recording.performance_id
-    if instance_id is None or ref.kind != SourceKind.ITEM:
-        raise _no_target("The recording the tracklist names is not in the library.")
+        target = await resolve_target(services, db, request, candidates, library_id)
+    if target.performance_id is not None:
+        return target.performance_id
+    if target.adds is None or target.source_instance_id is None:
+        raise _no_target(target.message or "The tracklist's performance is not in the library.")
     added = await add_item(
         services.engine,
         services.backend,
         library_id=library_id,
-        source_instance_id=instance_id,
-        ref=ref,
+        source_instance_id=target.source_instance_id,
+        ref=target.adds,
         created_by=created_by,
     )
     return added.performance_id
@@ -529,7 +584,7 @@ async def run_import(services: Services, job: JobRecord, ctx: JobContext) -> dic
     async with AsyncSession(services.engine) as db:
         if request.performance_id is not None:
             performance_id, metadata = await _chosen(db, library_id, request.performance_id)
-        importer, provider = await _importer(services, db, request)
+        importer, provider = await find_importer(services, db, request)
     payload = request.payload
     if payload.metadata is None and metadata is not None:
         payload = payload.model_copy(update={"metadata": metadata})

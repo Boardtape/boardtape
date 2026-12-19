@@ -13,7 +13,10 @@ its result:
 - for a single item, the source's metadata (``SourceMetadata``, with its live
   status, ING-5) and, when the source offers a thumbnail, a small JPEG of it
   for the screen to show (``thumbnail``, base64): the server fetches the image
-  so that the browser never contacts the source's image host;
+  so that the browser never contacts the source's image host (SEC-2), and
+  fetches it only over ``https`` from a host the source declares in its
+  ``thumbnail_hosts``, on the first URL and on every redirect, which it follows
+  itself (SEC-5);
 - for a playlist or a channel, the items under it, newest first, at most
   ``MAX_LISTING_ITEMS`` of them (``truncated`` says when there were more),
   each with its id, URL and live status (ING-4, ING-5).
@@ -43,6 +46,8 @@ from boardtape_sdk import (
     SourcePlugin,
     SourceRef,
     Thumbnail,
+    check_hosts,
+    host_declared,
     load_stored,
 )
 
@@ -73,6 +78,8 @@ THUMBNAIL_EDGE: Final = 480
 #: The width a thumbnail should have, at least, to be worth showing at that size.
 THUMBNAIL_WANTED_WIDTH: Final = 320
 THUMBNAIL_TIMEOUT: Final = httpx.Timeout(10.0)
+#: The most redirects a thumbnail fetch follows, each one checked like the first URL.
+THUMBNAIL_MAX_REDIRECTS: Final = 5
 
 
 def preview_spec(
@@ -124,7 +131,7 @@ async def run_preview(services: Services, job: JobRecord, ctx: JobContext) -> di
     if ref.kind == SourceKind.ITEM:
         ctx.progress(stage="metadata", message="Asking the source about the recording.")
         metadata = await source.metadata(SourceItem(ref=ref), ctx)
-        thumbnail = await fetch_thumbnail(ctx, metadata)
+        thumbnail = await fetch_thumbnail(ctx, metadata, thumbnail_hosts(source))
         ctx.progress(1.0, stage="metadata", message="The preview is ready.")
         return {
             "kind": SourceKind.ITEM,
@@ -154,6 +161,35 @@ async def run_preview(services: Services, job: JobRecord, ctx: JobContext) -> di
     }
 
 
+def thumbnail_hosts(source: SourcePlugin) -> frozenset[str]:
+    """The hosts ``source`` declares for its thumbnails; none if it declares none or bad ones."""
+    try:
+        return check_hosts(getattr(source, "thumbnail_hosts", frozenset()))
+    except ValueError:
+        return frozenset()
+
+
+class ThumbnailRefused(Exception):
+    """A thumbnail URL, or a redirect, that the core will not fetch (SEC-5)."""
+
+
+def _refusal(url: httpx.URL, hosts: frozenset[str]) -> str | None:
+    """Why ``url`` may not be fetched, or None if it may."""
+    if url.scheme != "https":
+        return "a URL that is not https"
+    host = url.raw_host.decode("ascii", "replace")
+    if not host_declared(host, hosts):
+        return f"{host!r}, which the source does not declare"
+    return None
+
+
+def _usable(thumbnail: Thumbnail, hosts: frozenset[str]) -> bool:
+    try:
+        return _refusal(httpx.URL(thumbnail.url), hosts) is None
+    except httpx.InvalidURL:
+        return False
+
+
 def _choose(thumbnails: tuple[Thumbnail, ...]) -> Thumbnail | None:
     """The smallest thumbnail wide enough to show, else the source's last (its best)."""
     wide = [t for t in thumbnails if t.width is not None and t.width >= THUMBNAIL_WANTED_WIDTH]
@@ -162,38 +198,67 @@ def _choose(thumbnails: tuple[Thumbnail, ...]) -> Thumbnail | None:
     return thumbnails[-1] if thumbnails else None
 
 
-async def _download(http: httpx.AsyncClient, url: str) -> bytes | None:
-    async with http.stream(
-        "GET", url, timeout=THUMBNAIL_TIMEOUT, follow_redirects=True
-    ) as response:
-        if response.status_code != httpx.codes.OK:
-            return None
-        data = bytearray()
-        async for chunk in response.aiter_bytes():
-            data += chunk
-            if len(data) > THUMBNAIL_MAX_BYTES:
+async def _download(http: httpx.AsyncClient, url: str, hosts: frozenset[str]) -> bytes | None:
+    """The image at ``url``, following redirects itself and checking each one first.
+
+    The shared client is never asked to follow a redirect: each hop is checked
+    against ``hosts`` before it is requested, and one that fails the check
+    raises :class:`ThumbnailRefused`.
+    """
+    target = httpx.URL(url)
+    for _ in range(THUMBNAIL_MAX_REDIRECTS + 1):
+        refused = _refusal(target, hosts)
+        if refused is not None:
+            raise ThumbnailRefused(f"a redirect to {refused}")
+        async with http.stream(
+            "GET", target, timeout=THUMBNAIL_TIMEOUT, follow_redirects=False
+        ) as response:
+            if response.next_request is not None:
+                target = response.next_request.url
+                continue
+            if response.status_code != httpx.codes.OK:
                 return None
-        return bytes(data)
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > THUMBNAIL_MAX_BYTES:
+                    return None
+            return bytes(data)
+    raise ThumbnailRefused(f"more than {THUMBNAIL_MAX_REDIRECTS} redirects")
 
 
-async def fetch_thumbnail(ctx: JobContext, metadata: SourceMetadata) -> str | None:
+async def fetch_thumbnail(
+    ctx: JobContext, metadata: SourceMetadata, hosts: frozenset[str]
+) -> str | None:
     """The item's thumbnail as a small JPEG, base64; None if there is none or it fails.
 
-    A thumbnail that cannot be fetched or read leaves the preview without one:
+    Only a thumbnail at an ``https`` URL on one of ``hosts`` (the source's
+    ``thumbnail_hosts``) is fetched, and only redirects that stay on them are
+    followed (SEC-5). A thumbnail that is refused, cannot be fetched or cannot
+    be read leaves the preview without one, with a warning in the job's log:
     it is only there to recognise the recording by.
     """
-    choice = _choose(metadata.thumbnails)
+    if not metadata.thumbnails:
+        return None
+    choice = _choose(tuple(t for t in metadata.thumbnails if _usable(t, hosts)))
     if choice is None:
+        ctx.log.warning(
+            "None of the source's thumbnails is an https URL on a host it declares; "
+            "the preview has none."
+        )
         return None
     try:
-        data = await _download(ctx.http, choice.url)
+        data = await _download(ctx.http, choice.url, hosts)
         if data is None:
             ctx.log.warning("The source's thumbnail could not be fetched; the preview has none.")
             return None
         image = await asyncio.to_thread(
             normalize_artwork, data, ArtworkPolicy(square_crop=False, max_edge=THUMBNAIL_EDGE)
         )
-    except (httpx.HTTPError, ArtworkError) as exc:
+    except ThumbnailRefused as exc:
+        ctx.log.warning("The source's thumbnail was not fetched (%s); the preview has none.", exc)
+        return None
+    except (httpx.HTTPError, httpx.InvalidURL, ArtworkError) as exc:
         ctx.log.warning(
             "The source's thumbnail could not be used (%s); the preview has none.",
             type(exc).__name__,

@@ -50,7 +50,7 @@ from boardtape.cli import app as cli
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import AuditEntry, Base, PluginInstance
 from boardtape.plugins.defaults import (
     CREATE_DEFAULT,
@@ -148,10 +148,12 @@ def in_db[T](url: str, work: Callable[[AsyncSession], Awaitable[T]]) -> T:
     async def run() -> T:
         engine = create_engine(url)
         try:
-            async with AsyncSession(engine, expire_on_commit=False) as db:
-                result = await work(db)
-                await db.commit()
-                return result
+            async with engine.connect() as conn:
+                await immediate(conn)  # SQLite: read, then write, beside the app's writers
+                async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+                    result = await work(db)
+                    await db.commit()
+                    return result
         finally:
             await engine.dispose()
 

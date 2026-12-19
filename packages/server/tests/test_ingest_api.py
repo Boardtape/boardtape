@@ -539,13 +539,15 @@ async def test_a_preview_not_fetched_yet_cannot_be_confirmed(
     assert await count(world.engine, Performance) == 0
 
 
-@pytest.mark.usefixtures("worker")
 async def test_a_preview_can_be_cancelled(client: httpx.AsyncClient, world: World):
-    """ING-3: the preview is a cancellable step, through the job's own cancel."""
+    """ING-3: the preview is a cancellable step, through the job's own cancel.
+
+    No worker runs, so the preview is still queued when it is cancelled: a
+    running one could finish first, which would make the test a race.
+    """
     preview = await ask_preview(client, world, item_url(CLOSING))
+    assert preview["job"]["status"] == JobStatus.QUEUED
     r = await client.post(f"/api/v1/jobs/{preview['id']}/cancel")
-    if r.status_code == 409:  # it finished first: there is nothing left to cancel
-        pytest.skip("the preview finished before it could be cancelled")
     assert r.status_code == 200, r.text
     settled = await settled_preview(client, world, preview["id"])
     assert settled["job"]["status"] == JobStatus.CANCELLED

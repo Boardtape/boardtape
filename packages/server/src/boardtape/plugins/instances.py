@@ -457,7 +457,13 @@ class PluginInstances:
     # ------------------------------------------------------------ health
 
     async def check_health(self, db: AsyncSession, row: PluginInstance) -> PluginHealth:
-        """Run ``row``'s health check now (CFG-5). A problem is a ``fail`` result, never raised."""
+        """Run ``row``'s health check now (CFG-5). A problem is a ``fail`` result, never raised.
+
+        Commits ``db`` before it waits for the plugin, so the check, which may
+        take up to ``health_timeout``, holds no transaction open: on SQLite a
+        write request's transaction holds the database's write lock, which the
+        job worker needs (``api.deps``). The caller must have nothing pending.
+        """
         check = await self.check(db, row)
         if check.config is None:
             return PluginHealth(status=HealthStatus.FAIL, message=check.message, hint=check.hint)
@@ -471,6 +477,7 @@ class PluginInstances:
                 message=f"The plugin could not be started: {message}",
                 hint=hint or "Check the instance's settings.",
             )
+        await db.commit()  # hold no transaction while the plugin answers
         try:
             result = await self._health(live)
         finally:

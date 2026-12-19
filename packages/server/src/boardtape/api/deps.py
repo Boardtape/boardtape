@@ -40,6 +40,26 @@ route has changed anything. The session source
 (``auth.sessions.session_actor``, work package 2.1) and the API key source
 (``auth.keys.api_key_actor``, 2.4) come after Home Assistant's
 (``auth.home_assistant.home_assistant_actor``, 2.10, app mode only).
+
+**Transactions on SQLite (ADR-0002).** On SQLite a deferred transaction that
+has read cannot then write while another connection holds the write lock: it
+fails at once with ``database is locked``, without waiting for the busy
+timeout. The job worker takes that lock for every lease, heartbeat and
+progress update, so a route that reads and then writes would fail now and
+then while a job runs. So every transaction that writes either begins
+``IMMEDIATE``, taking the lock before its first read and waiting for it, or
+begins with its write:
+
+- a request with any method but ``GET``, ``HEAD`` and ``OPTIONS`` gets a
+  session whose every transaction begins ``IMMEDIATE`` (``get_db``). Such a
+  route must not keep a transaction open while it waits for something slow,
+  such as a plugin: it would hold the lock the worker needs. It commits first,
+  as ``PluginInstances.check_health`` does before it waits for the plugin;
+- a read request's transactions begin deferred, so it never takes the lock
+  for its reads. Only the actor sources write on one, and each ends its read
+  before it writes, in a transaction that begins with the write.
+
+PostgreSQL needs none of this: its writers lock rows, not the database.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads the signature of the
@@ -51,16 +71,18 @@ from typing import Annotated, Any, Protocol
 
 from fastapi import Depends, Path, Request
 from fastapi.dependencies.models import Dependant
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ..auth.authorize import INSTANCE, Action, Actor, InLibrary, Instance, Resource, authorize
 from ..auth.home_assistant import home_assistant_actor
 from ..auth.keys import api_key_actor
 from ..auth.sessions import session_actor
 from ..config import Settings
+from ..db.engine import immediate
 from .errors import NotSignedIn
 
 __all__ = [
+    "READ_METHODS",
     "ActorSource",
     "CurrentActor",
     "DbSession",
@@ -75,10 +97,26 @@ __all__ = [
 ]
 
 
+#: The methods whose requests only read, but for an actor source's own writes.
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
-    """A database session for this request, on the app's engine. The route commits."""
-    async with AsyncSession(request.app.state.engine, expire_on_commit=False) as session:
-        yield session
+    """A database session for this request, on the app's engine. The route commits.
+
+    On SQLite, a request with any other method than ``READ_METHODS`` gets a
+    session on a connection of its own, whose every transaction begins
+    ``IMMEDIATE``: see *Transactions on SQLite* above.
+    """
+    engine: AsyncEngine = request.app.state.engine
+    if request.method in READ_METHODS or engine.dialect.name != "sqlite":
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            yield session
+        return
+    async with engine.connect() as conn:
+        await immediate(conn)
+        async with AsyncSession(bind=conn, expire_on_commit=False) as session:
+            yield session
 
 
 #: A route parameter: ``db: DbSession``. One session per request, shared with the actor sources.

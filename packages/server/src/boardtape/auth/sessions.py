@@ -41,6 +41,11 @@ the cookie on one, and ``set_session_cookie`` refuses to set it.
 ``api.deps.actor_sources``. Unlike the functions above it commits, as an
 actor source that writes must: it runs before the route has changed anything,
 and a read-only route never commits, so the last use would otherwise be lost.
+It also ends its lookup's read before it writes, and writes in a transaction
+that begins with the write. A read request's transactions begin deferred, and
+on SQLite a deferred transaction that has read cannot then write while another
+connection holds the write lock: it fails at once with ``database is locked``,
+without waiting for the busy timeout (``api.deps.get_db``).
 """
 
 from __future__ import annotations
@@ -52,7 +57,7 @@ import secrets
 from typing import Final, NamedTuple
 from urllib.parse import urlsplit
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.responses import Response
@@ -157,9 +162,24 @@ async def resolve_session(
     ended; an ended session's row is deleted. Otherwise the use is recorded in
     ``last_used_at`` (see ``LAST_USE_RESOLUTION``). The caller commits.
     """
+    now = _now(now)
+    found = await _look_up(db, token)
+    if found is None:
+        return None
+    if _ended(found.session, now):
+        await db.delete(found.session)
+        await db.flush()
+        return None
+    if _use_to_record(found.session, now):
+        found.session.last_used_at = now
+        await db.flush()
+    return found
+
+
+async def _look_up(db: AsyncSession, token: str | None) -> ActiveSession | None:
+    """The session ``token`` belongs to and its user, ended or not; only reads."""
     if not token or not _TOKEN_SHAPE.fullmatch(token):
         return None
-    now = _now(now)
     row = (
         await db.execute(
             select(Session, User)
@@ -167,17 +187,11 @@ async def resolve_session(
             .where(Session.token_hash == hash_token(token))
         )
     ).one_or_none()
-    if row is None:
-        return None
-    session, user = row
-    if _ended(session, now):
-        await db.delete(session)
-        await db.flush()
-        return None
-    if now - session.last_used_at > LAST_USE_RESOLUTION:
-        session.last_used_at = now
-        await db.flush()
-    return ActiveSession(session, user)
+    return None if row is None else ActiveSession(row[0], row[1])
+
+
+def _use_to_record(session: Session, now: dt.datetime) -> bool:
+    return now - session.last_used_at > LAST_USE_RESOLUTION
 
 
 async def end_session(db: AsyncSession, session_id: int) -> bool:
@@ -221,11 +235,26 @@ async def session_actor(request: Request, db: AsyncSession) -> Actor | None:
     token = session_token(request)
     if token is None:
         return None
-    found = await resolve_session(db, token)
-    await db.commit()
+    now = _now(None)
+    found = await _look_up(db, token)
+    await db.commit()  # end the read: each write below begins its own transaction
     if found is None:
         return None
-    return Actor.of(found.user, Via.SESSION, found.session.id)
+    session_id = found.session.id
+    if _ended(found.session, now):
+        await db.execute(delete(Session).where(Session.id == session_id))
+        await db.commit()
+        return None
+    if _use_to_record(found.session, now):
+        # Guarded, as another request may have recorded a use since the read.
+        await db.execute(
+            update(Session)
+            .where(Session.id == session_id, Session.last_used_at < now - LAST_USE_RESOLUTION)
+            .values(last_used_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+    return Actor.of(found.user, Via.SESSION, session_id)
 
 
 # ---- The cookie ------------------------------------------------------------------

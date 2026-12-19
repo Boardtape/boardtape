@@ -24,6 +24,7 @@ from .backend import (
     LeasedJob,
     LeaseExpiredError,
     LeaseLostError,
+    staging_tag,
 )
 from .context import JobLogEntry, JobLogWriter, WorkerJobContext, job_log_writer, write_job_log
 from .db_backend import DatabaseJobBackend
@@ -70,6 +71,7 @@ __all__ = [
     "job_log_writer",
     "next_run_after",
     "remove_expired_jobs",
+    "staging_tag",
     "upcoming_runs",
     "write_job_log",
 ]

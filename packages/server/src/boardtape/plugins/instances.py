@@ -50,23 +50,34 @@ answering is a ``fail`` result, never an error: an instance that cannot be
 built, a plugin that raises or does not answer in time, or an answer that is
 not a ``PluginHealth``. The plugin's message and hint are redacted before they
 are returned, since a plugin may put a secret in them.
+
+**Test notification** (PLY-7). ``send_test_notification`` asks a player
+instance's plugin to ``notify`` an empty batch, which the SDK defines as a test
+notification, with the same time limit as a health check, and returns its
+``NotifyResult``. As with health, anything that keeps the plugin from
+answering is a result that was not delivered, never an error, and the
+detail is redacted. The call is not a job: its ``JobContext`` is a
+``CallContext``, whose work directory is a private temporary one, removed
+when the call returns.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
 import types
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final
 
 import httpx
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boardtape_sdk import HealthStatus, PluginError, PluginHealth
+from boardtape_sdk import HealthStatus, NotifyResult, PluginError, PluginHealth
 
 from ..db.models import PluginInstance, PluginKind
 from ..errors import BoardtapeError
@@ -80,6 +91,7 @@ __all__ = [
     "HEALTH_TIMEOUT",
     "KIND_GROUPS",
     "PLUGIN_LOGGER",
+    "CallContext",
     "ConfigInvalid",
     "ConfigProblem",
     "InstanceCheck",
@@ -112,7 +124,7 @@ KIND_GROUPS: Final[Mapping[str, str]] = types.MappingProxyType(
 #: The parent of every plugin instance's logger.
 PLUGIN_LOGGER: Final = logging.getLogger("boardtape.plugins.instance")
 
-#: How long, in seconds, a plugin's ``health()`` may take.
+#: How long, in seconds, a plugin's ``health()``, or a test notification, may take.
 HEALTH_TIMEOUT: Final = 30.0
 #: How long, in seconds, a plugin's ``aclose()`` may take.
 CLOSE_TIMEOUT: Final = 10.0
@@ -286,6 +298,54 @@ class InstanceCheck:
     secrets: StoredSecrets = field(default_factory=StoredSecrets, repr=False)
     #: Why each field of the stored configuration is refused, when it is.
     problems: tuple[ConfigProblem, ...] = ()
+
+
+class CallContext:
+    """The ``boardtape_sdk.JobContext`` of a plugin call that is not a job: a test notification.
+
+    Progress and warnings go to the instance's log, since there is no job to
+    keep them; nothing ever cancels it but the time limit.
+    """
+
+    def __init__(self, job_id: str, workdir: Path, log: logging.Logger, http: httpx.AsyncClient):
+        self._job_id = job_id
+        self._workdir = workdir
+        self._log = log
+        self._http = http
+
+    @property
+    def job_id(self) -> str:
+        return self._job_id
+
+    @property
+    def workdir(self) -> Path:
+        return self._workdir
+
+    @property
+    def log(self) -> logging.Logger:
+        return self._log
+
+    @property
+    def http(self) -> httpx.AsyncClient:
+        return self._http
+
+    @property
+    def cancelled(self) -> bool:
+        return False
+
+    def progress(
+        self,
+        fraction: float | None = None,
+        *,
+        stage: str | None = None,
+        message: str | None = None,
+        done: int | None = None,
+        total: int | None = None,
+    ) -> None:
+        return None
+
+    def emit_warning(self, code: str, message: str, *, hint: str | None = None) -> None:
+        self._log.warning("%s: %s", code, message)
 
 
 class InstanceUnavailable(BoardtapeError):
@@ -509,3 +569,69 @@ class PluginInstances:
             message=redact(answer.message) if answer.message else None,
             hint=redact(answer.hint) if answer.hint else None,
         )
+
+    # ------------------------------------------------------------ test notification
+
+    async def send_test_notification(
+        self, db: AsyncSession, row: PluginInstance
+    ) -> tuple[NotifyResult, str | None]:
+        """Send ``row``'s player a test notification now (PLY-7): a result and a hint.
+
+        ``row`` must be a player instance; a disabled one may be tested. A
+        problem is a result that was not delivered, never raised. Commits
+        ``db`` before it waits for the plugin, as ``check_health`` does.
+        """
+        check = await self.check(db, row)
+        if check.config is None:
+            return NotifyResult(delivered=False, detail=check.message), check.hint
+        try:
+            live = await self.get(db, row, allow_disabled=True)
+        except Exception as exc:
+            message, hint = _describe(exc)
+            log.warning("plugin instance %s could not be started: %s", row.id, message)
+            return (
+                NotifyResult(delivered=False, detail=f"The plugin could not be started: {message}"),
+                hint or "Check the instance's settings.",
+            )
+        logger = _instance_logger(row)
+        await db.commit()  # hold no transaction while the plugin answers
+        try:
+            with tempfile.TemporaryDirectory(prefix="boardtape-test-notification-") as workdir:
+                context = CallContext(
+                    f"test-notification-{row.id}", Path(workdir), logger, self.http
+                )
+                return await self._notify_test(live, context)
+        finally:
+            if not row.enabled:  # built only for this test
+                await self.forget(row.id)
+
+    async def _notify_test(
+        self, live: object, context: CallContext
+    ) -> tuple[NotifyResult, str | None]:
+        try:
+            async with asyncio.timeout(self.health_timeout):
+                answer = await live.notify((), context)  # type: ignore[attr-defined]  # a player
+        except TimeoutError:
+            return (
+                NotifyResult(
+                    delivered=False,
+                    retryable=True,
+                    detail=f"The plugin did not answer within {self.health_timeout:g} seconds.",
+                ),
+                "Check that what it connects to is reachable, then try again.",
+            )
+        except Exception as exc:
+            message, hint = _describe(exc)
+            return NotifyResult(delivered=False, detail=message), hint
+        if not isinstance(answer, NotifyResult):
+            return (
+                NotifyResult(
+                    delivered=False,
+                    detail=f"The plugin answered with a {type(answer).__name__}, not a "
+                    "NotifyResult.",
+                ),
+                "This is a bug in the plugin: report it to its authors.",
+            )
+        return answer.model_copy(
+            update={"detail": redact(answer.detail) if answer.detail else None}
+        ), None

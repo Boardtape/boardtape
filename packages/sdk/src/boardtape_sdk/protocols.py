@@ -255,4 +255,12 @@ class PlayerAdapter(PluginBase, Protocol):
 
     def wants(self) -> DeliveryConventions: ...
 
-    async def notify(self, changes: Sequence[PublishedChange], ctx: JobContext) -> NotifyResult: ...
+    async def notify(self, changes: Sequence[PublishedChange], ctx: JobContext) -> NotifyResult:
+        """Tell the media server about ``changes``, in order, as one delivery.
+
+        An empty sequence is a test notification, which a person asks for to
+        check the player's settings (PLY-7): send what a real delivery would
+        send, with no changes in it, and report the result as for one. The
+        core never sends an empty batch otherwise.
+        """
+        ...

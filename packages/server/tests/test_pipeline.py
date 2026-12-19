@@ -43,6 +43,7 @@ from pipeline_harness import (
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config.settings import ToolsSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
@@ -77,11 +78,13 @@ from boardtape_sdk import (
     DownloadedMedia,
     EntryTime,
     JobContext,
+    ObjectMeta,
     PluginError,
     RateLimitPolicy,
     SetlistCandidate,
     SetlistEntry,
     SourceItem,
+    StoredObject,
     TrackRef,
 )
 from boardtape_sdk.testing import FakeJobContext
@@ -196,6 +199,12 @@ async def published_files(engine: AsyncEngine, performance_id: int) -> dict[str,
     return {row.rendition: row for row in rows}
 
 
+def recording_folder(world: World, recording: Recording) -> set[str]:
+    """The names in the recording's folder under ``work_dir``, one level down."""
+    folder = world.work_dir / "media" / f"recording-{recording.id}"
+    return {path.name for path in folder.iterdir()}
+
+
 def freeform(tags: Any, key: str) -> str:
     return bytes(tags[key][0]).decode()
 
@@ -257,6 +266,8 @@ async def test_an_item_becomes_a_published_m4a_with_tags_and_a_cover(world: Worl
     assert recording.working_copy_hash is not None
     assert recording.duration_ms == 6000
     assert (world.work_dir / str(recording.working_copy)).is_file()
+    # REC-6: nothing else the publish was made from is kept beside it.
+    assert recording_folder(world, recording) == {"audio.m4a", "thumbnail"}
     # Every job's own work directory is gone.
     assert not list(world.work_dir.glob("job-*"))
 
@@ -334,6 +345,9 @@ async def test_a_republish_with_nothing_changed_rewrites_nothing(world: World, w
     after = audio.stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     assert (await world.source()).downloads == [WARM_UP]
+    # REC-6: the republish rendered again from the working copy, and cleaned up again.
+    recording = await recording_of(world.engine, performance_id)
+    assert recording_folder(world, recording) == {"audio.m4a", "thumbnail"}
 
 
 # ---------------------------------------------------------------- a tracklist (PUB-1)
@@ -447,6 +461,46 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     assert jobs["pipeline.ingest"].attempts == 1  # not repeated
     assert all(j.status == JobStatus.SUCCEEDED for j in jobs.values())
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+class FlakyStorage(LocalStorage):
+    """Its first write fails for good; the next ones work."""
+
+    failed: ClassVar[bool] = False
+
+    async def put(self, key: str, src: Path, meta: ObjectMeta) -> StoredObject:
+        if not FlakyStorage.failed:
+            FlakyStorage.failed = True
+            raise PluginError("synthetic.full", "The synthetic library refused the write.")
+        return await super().put(key, src, meta)
+
+
+@pytest.mark.parametrize(
+    "plugins",
+    [[PLUGINS[0], LoadedPlugin("boardtape.storage", "local", FlakyStorage, "x", first_party=True)]],
+)
+async def test_a_failed_publish_keeps_its_render_for_the_retry(world: World, worker):
+    """REC-6: the render's files go only once the publish has succeeded."""
+    FlakyStorage.failed = False
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    failed = jobs[PUBLISH]
+    assert failed.status == JobStatus.FAILED
+    assert failed.error is not None and failed.error["code"] == "synthetic.full"
+    recording = await recording_of(world.engine, performance_id)
+    assert recording_folder(world, recording) == {"audio.m4a", "thumbnail", "render"}
+    rendered = world.work_dir / "media" / f"recording-{recording.id}" / "render"
+    assert sorted(path.suffix for path in rendered.iterdir()) == [".jpg", ".m4a"]
+
+    # Retrying the publish alone publishes from the kept render, then removes it.
+    assert await retry(world, failed.id) == failed.id
+    await asyncio.sleep(0.2)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    by_kind = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+    assert by_kind[RENDER].attempts == 1  # not rendered again
+    assert recording_folder(world, recording) == {"audio.m4a", "thumbnail"}
 
 
 # ---------------------------------------------------------------- a lease that runs out (#167)

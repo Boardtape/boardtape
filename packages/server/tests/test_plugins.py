@@ -11,6 +11,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
+from pydantic import BaseModel, SecretBytes, SecretStr
 
 import boardtape.builtin
 import boardtape_sdk
@@ -196,6 +197,55 @@ def test_unusable_plugin_attributes_are_quarantined(
     (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
     assert isinstance(result, QuarantinedPlugin)
     assert error in result.error
+
+
+class _Credentials(BaseModel):
+    password: SecretStr
+
+
+class TopLevelSecrets(BaseModel):
+    token: SecretStr
+    password: SecretStr | None = None
+    endpoint: str = "https://synthetic.invalid"
+
+
+class NestedSecret(BaseModel):
+    endpoint: str = "https://synthetic.invalid"
+    login: _Credentials
+
+
+class SecretInAList(BaseModel):
+    tokens: list[SecretStr]
+
+
+class SecretAsBytes(BaseModel):
+    key: SecretBytes
+    other: SecretBytes | None = None
+
+
+@pytest.mark.parametrize(
+    ("model", "fields"),
+    [
+        (NestedSecret, "login"),
+        (SecretInAList, "tokens"),
+        (SecretAsBytes, "key, other"),
+    ],
+)
+def test_a_secret_boardtape_cannot_store_quarantines_the_plugin(
+    monkeypatch: pytest.MonkeyPatch, model: type[BaseModel], fields: str
+):
+    """ADR-0011: a secret is a top-level SecretStr field; any other is named at load."""
+    cls = plugin_class("fake", attributes={"config_model": model})
+    (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
+    assert isinstance(result, QuarantinedPlugin)
+    assert f"field(s) {fields} hold a secret" in result.error
+    assert "top-level SecretStr" in result.error
+
+
+def test_top_level_secret_fields_load(monkeypatch: pytest.MonkeyPatch):
+    cls = plugin_class("fake", attributes={"config_model": TopLevelSecrets})
+    (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
+    assert isinstance(result, LoadedPlugin)
 
 
 def _protocol_methods(*protocols: type) -> tuple[str, ...]:

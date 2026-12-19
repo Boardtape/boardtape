@@ -14,8 +14,9 @@ enabled, and the plugin's settings. This module holds the rules the routes in
 never go into ``plugin_instances.config``: each is encrypted into the
 ``secrets`` table (``boardtape.secrets``). A ``SecretStr`` anywhere else in the
 model (inside a list or a nested model) or a ``SecretBytes`` could not be kept
-apart that way, so an instance of such a plugin cannot be created:
-``unsupported_secrets`` names those fields.
+apart that way: the registry quarantines such a plugin, and ``validate_config``
+refuses it too. ``unsupported_secrets`` names those fields
+(``plugins.secret_fields``).
 
 **Validation** (CFG-3). ``validate_config`` checks the settings and the
 secrets together against the plugin's ``config_model``, so the plugin's own
@@ -56,14 +57,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import types
-import typing
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 import httpx
-from pydantic import BaseModel, SecretBytes, SecretStr, ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boardtape_sdk import HealthStatus, PluginError, PluginHealth
@@ -73,6 +73,7 @@ from ..errors import BoardtapeError
 from ..jobs.redact import REDACTED, RedactingFilter, redact
 from ..secrets import SecretsKey, StoredSecrets, load_secrets
 from .registry import LoadedPlugin, QuarantinedPlugin
+from .secret_fields import secret_fields, unsupported_secrets
 
 __all__ = [
     "GROUP_KINDS",
@@ -124,46 +125,6 @@ class InstanceState:
     DISABLED: Final = "disabled"
     PLUGIN_UNAVAILABLE: Final = "plugin_unavailable"
     INVALID_CONFIGURATION: Final = "invalid_configuration"
-
-
-# ---------------------------------------------------------------- secret fields
-
-
-def _is_secret_str(annotation: object) -> bool:
-    """``SecretStr``, or ``SecretStr | None``: what a top-level secret field may be."""
-    if annotation is SecretStr:
-        return True
-    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
-        args = [a for a in typing.get_args(annotation) if a is not type(None)]
-        return args == [SecretStr]
-    return False
-
-
-def _mentions_secret(annotation: object, seen: set[type]) -> bool:
-    if annotation in (SecretStr, SecretBytes):
-        return True
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        if annotation in seen:
-            return False
-        seen.add(annotation)
-        return any(_mentions_secret(f.annotation, seen) for f in annotation.model_fields.values())
-    return any(_mentions_secret(arg, seen) for arg in typing.get_args(annotation))
-
-
-def secret_fields(model: type[BaseModel]) -> tuple[str, ...]:
-    """The names of ``model``'s secret fields: its top-level ``SecretStr`` fields, in order."""
-    return tuple(
-        name for name, info in model.model_fields.items() if _is_secret_str(info.annotation)
-    )
-
-
-def unsupported_secrets(model: type[BaseModel]) -> tuple[str, ...]:
-    """The fields of ``model`` that hold a secret Boardtape cannot keep apart from the rest."""
-    return tuple(
-        name
-        for name, info in model.model_fields.items()
-        if not _is_secret_str(info.annotation) and _mentions_secret(info.annotation, set())
-    )
 
 
 # ---------------------------------------------------------------- validation

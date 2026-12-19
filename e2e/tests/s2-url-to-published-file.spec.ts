@@ -1,14 +1,20 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// S2 (PRD-0001), up to the published file: a pasted URL becomes a published
-// .m4a with tags and artwork, with no further input after confirmation. The
-// rest of S2, notifying the configured player, comes in M6. Through the real
-// UI: the Ingest screen recognises the address (ING-2), fetches its preview
-// as a job (ING-3), and after one confirmation shows the performance and its
-// jobs (ING-12); the server's pipeline does the rest. The library is the one
-// S1 creates, 'Synthetic Sets' in <data_dir>/library, here made through the
-// same routes the setup wizard calls. A fresh install has its YouTube source
+// S2 (PRD-0001) in full: a pasted URL becomes a published .m4a with tags and
+// artwork, and the configured player is notified, with no further input after
+// confirmation. Through the real UI: the Ingest screen recognises the address
+// (ING-2), fetches its preview as a job (ING-3), and after one confirmation
+// shows the performance and its jobs (ING-12); the server's pipeline does the
+// rest. The library is the one S1 creates, 'Synthetic Sets' in
+// <data_dir>/library, here made through the same routes the setup wizard
+// calls. Its player is a webhook player instance, created through the API as
+// the README says until the Settings screen has a section for players; it
+// sends to a test receiver on 127.0.0.1 (harness/webhook-receiver.ts), which
+// checks each delivery's signature as the README tells a receiver to (PLY-3).
+// The notify job waits NOTIFY_DEBOUNCE (15 s) after the first published change
+// before it sends, so the test waits for the delivery rather than for a
+// fixed time (PLY-1). A fresh install has its YouTube source
 // already (SRC-9): the tests find it, and it recognises a YouTube address
 // offline, but nothing here asks it to fetch, since it would reach YouTube.
 // The recording comes from the stand-in source (harness/stand-in-source.ts),
@@ -25,6 +31,7 @@ import type { APIRequestContext } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
+import { WEBHOOK_SECRET } from "../harness/webhook-receiver";
 
 const run = promisify(execFile);
 
@@ -32,6 +39,9 @@ test.use({ instanceOptions: { prepare: installStandInSource } });
 
 // The pipeline downloads, probes, renders and publishes: more than a page's wait.
 const PUBLISHED_WITHIN_MS = 45_000;
+// The notify job's debounce (pipeline.core.NOTIFY_DEBOUNCE) is 15 s, and the
+// delivery follows it.
+const NOTIFIED_WITHIN_MS = 30_000;
 
 async function created(request: APIRequestContext, path: string, data: unknown): Promise<{ id: number }> {
   const response = await request.post(path, { data });
@@ -67,15 +77,16 @@ async function tagsOf(file: string): Promise<Record<string, string>> {
   return Object.fromEntries(Object.entries(format.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
 }
 
-test("a pasted URL becomes a published .m4a with tags and artwork after one confirmation", async ({
+test("a pasted URL becomes a published .m4a with tags and artwork, and the player is notified, after one confirmation", async ({
   page,
   instance,
   signedIn,
+  webhookReceiver,
 }) => {
   void signedIn;
-  test.setTimeout(PUBLISHED_WITHIN_MS + 30_000);
+  test.setTimeout(PUBLISHED_WITHIN_MS + NOTIFIED_WITHIN_MS + 30_000);
 
-  // S1's library, and a source to add from.
+  // S1's library, with a webhook player, and a source to add from.
   const folder = join(instance.dataDir, "library");
   await mkdir(folder);
   const storage = await created(page.request, "/api/v1/plugins/instances", {
@@ -84,7 +95,18 @@ test("a pasted URL becomes a published .m4a with tags and artwork after one conf
     name: "Synthetic Sets",
     config: { root: folder },
   });
-  await created(page.request, "/api/v1/libraries", { name: "Synthetic Sets", storage_instance_id: storage.id });
+  const player = await created(page.request, "/api/v1/plugins/instances", {
+    kind: "player",
+    plugin: "webhook",
+    name: "Synthetic Receiver",
+    config: { url: webhookReceiver.url },
+    secrets: { secret: WEBHOOK_SECRET },
+  });
+  await created(page.request, "/api/v1/libraries", {
+    name: "Synthetic Sets",
+    storage_instance_id: storage.id,
+    player_instance_ids: [player.id],
+  });
   // The only source instance is the default one, made at startup.
   expect(await sourceInstances(page.request)).toEqual([expect.objectContaining(DEFAULT_SOURCE)]);
   await created(page.request, "/api/v1/plugins/instances", {
@@ -146,6 +168,28 @@ test("a pasted URL becomes a published .m4a with tags and artwork after one conf
   expect(tags.artist).toBe(STAND_IN.closingSet.uploader);
   expect(tags.date).toBe("2026-03-03");
 
+  // S2's last part, PLY-1 and PLY-3: the player is told, once, in a delivery
+  // whose signature checks out, of the publication and its files' keys.
+  await expect
+    .poll(() => webhookReceiver.accepted.length, {
+      message: `no accepted delivery; rejected: ${JSON.stringify(webhookReceiver.rejected)}`,
+      timeout: NOTIFIED_WITHIN_MS,
+      intervals: [500],
+    })
+    .toBe(1);
+  expect(webhookReceiver.rejected).toEqual([]);
+  const [delivery] = webhookReceiver.accepted;
+  expect(delivery.type).toBe("publications.changed");
+  expect(delivery.changes).toEqual([
+    {
+      event: "publication.created",
+      publication_id: expect.any(String),
+      storage_id: String(storage.id),
+      paths: expect.objectContaining({ audio: audio[0], cover }),
+      previous_paths: {},
+    },
+  ]);
+
   // The Archive shows it published.
   await performance.click();
   await expect(page.getByRole("heading", { level: 1, name: STAND_IN.closingSet.title })).toBeVisible();
@@ -159,6 +203,8 @@ test("a pasted URL becomes a published .m4a with tags and artwork after one conf
   await page.getByRole("button", { name: "Add to Synthetic Sets" }).click();
   await expect(page.getByText("Already in Synthetic Sets:")).toBeVisible();
   expect((await filesBelow(folder)).filter((f) => f.endsWith(".m4a"))).toEqual(audio);
+  // A publication that did not change notifies no one (REC-5).
+  expect(webhookReceiver.accepted).toHaveLength(1);
 });
 
 test("an address no source recognises says which sources there are, and nothing is queued", async ({

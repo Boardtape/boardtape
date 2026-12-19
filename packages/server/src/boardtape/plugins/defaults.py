@@ -19,9 +19,19 @@ one that takes the id of a built-in source the server could not load.
 instance. That entry is the server's record that it made the default: a source
 plugin with one, or with an instance created through the API
 (``plugin_instances.create``), or with an instance now, never gets a default
-again, so a deleted default stays deleted after a restart. The audit log is
-kept for good (no retention removes its entries), which is what makes it the
-record; no table or revision of its own is needed.
+again, so a deleted default stays deleted after a restart.
+
+**A name already taken.** When another instance of the same kind already has
+the default's name, the operator is taken to have that source already: no
+default is made, and the step writes ``DEFAULT_NOT_CREATED`` instead, naming
+the instance that holds the name, and logs why once. That entry counts as the
+default being dealt with, so no later start makes one, even after the other
+instance is renamed or deleted: a default never appears later out of the blue.
+
+**The record is the audit log.** Its entries are kept for good, which is what
+makes it the record; no table or revision of its own is needed. A change that
+prunes the audit log must move this record elsewhere first (``auth.audit``,
+*Entries are kept for good*).
 
 **Contacts nothing** (SEC-6). The step validates the default settings with the
 plugin's own model and writes two rows. It builds no plugin object and runs no
@@ -53,6 +63,7 @@ from .registry import LoadedPlugin
 
 __all__ = [
     "CREATE_DEFAULT",
+    "DEFAULT_NOT_CREATED",
     "DEFAULT_SOURCES",
     "DefaultInstance",
     "create_default_instances",
@@ -67,8 +78,12 @@ DEFAULT_SOURCES: Final[Mapping[str, str]] = types.MappingProxyType({"youtube": "
 #: The audit action of a default the server created: its record that it did (CFG-12).
 CREATE_DEFAULT: Final = "plugin_instances.create_default"
 
-#: Audit actions that mean an instance of a plugin has been created before.
-_CREATED: Final = (CREATE_DEFAULT, PLUGIN_INSTANCES_CREATE.name)
+#: The audit action of a default not made because another instance had its name.
+DEFAULT_NOT_CREATED: Final = "plugin_instances.default_not_created"
+
+#: Audit actions that mean a plugin's default has been dealt with: it has had an
+#: instance, or the server decided it needs none.
+_HANDLED: Final = (CREATE_DEFAULT, DEFAULT_NOT_CREATED, PLUGIN_INSTANCES_CREATE.name)
 
 
 @dataclass(frozen=True)
@@ -107,8 +122,8 @@ def default_instances(instances: PluginInstances) -> list[DefaultInstance]:
     return found
 
 
-async def _created_before(db: AsyncSession, default: DefaultInstance) -> bool:
-    """Whether ``default``'s plugin has, or ever had, an instance (see the module docstring)."""
+async def _handled_before(db: AsyncSession, default: DefaultInstance) -> bool:
+    """Whether ``default``'s plugin has, or ever had, an instance, or was held back by a name."""
     existing = await db.scalar(
         select(PluginInstance.id)
         .where(PluginInstance.kind == default.kind, PluginInstance.plugin == default.plugin)
@@ -119,7 +134,7 @@ async def _created_before(db: AsyncSession, default: DefaultInstance) -> bool:
     # Few entries have these actions; their details say which plugin they were for.
     created = await db.scalars(
         select(AuditEntry.details).where(
-            AuditEntry.action.in_(_CREATED), AuditEntry.target_type == "plugin_instance"
+            AuditEntry.action.in_(_HANDLED), AuditEntry.target_type == "plugin_instance"
         )
     )
     return any(
@@ -153,32 +168,51 @@ async def _create(db: AsyncSession, instances: PluginInstances, default: Default
     return row.id
 
 
+async def _record_name_taken(db: AsyncSession, default: DefaultInstance, holder: int) -> None:
+    await audit.record(
+        db,
+        audit.SYSTEM,
+        DEFAULT_NOT_CREATED,
+        audit.Target("plugin_instance", holder),
+        details={
+            "kind": default.kind,
+            "plugin": default.plugin,
+            "name": default.name,
+            "reason": "name_taken",
+        },
+    )
+
+
 async def create_default_instances(engine: AsyncEngine, instances: PluginInstances) -> list[int]:
-    """Create each default instance whose plugin never had one (SRC-9); their ids.
+    """Create each default instance whose plugin was never dealt with (SRC-9); their ids.
 
     Each default is its own transaction. One whose name another instance of
-    the same kind already has is not created: a warning says so, and the next
-    startup tries again.
+    the same kind already has is not created, now or later: a warning says so,
+    once, and ``DEFAULT_NOT_CREATED`` records it.
     """
     made = []
     for default in default_instances(instances):
         async with engine.connect() as conn:
             await immediate(conn)  # a no-op but on SQLite
             async with AsyncSession(bind=conn, expire_on_commit=False) as db:
-                if await _created_before(db, default):
+                if await _handled_before(db, default):
                     continue
-                taken = await db.scalar(
+                holder = await db.scalar(
                     select(PluginInstance.id).where(
                         PluginInstance.kind == default.kind, PluginInstance.name == default.name
                     )
                 )
-                if taken is not None:
+                if holder is not None:
+                    await _record_name_taken(db, default, holder)
+                    await db.commit()
                     log.warning(
-                        "no default %s instance of %s was created: another %s instance is "
-                        "named %r. Rename it and restart to have one made.",
+                        "no default %s instance of %s was created, and none will be: %s "
+                        "instance %s is already named %r, so this install is taken to have "
+                        "one already. Create one yourself if you want it.",
                         default.kind,
                         default.plugin,
                         default.kind,
+                        holder,
                         default.name,
                     )
                     continue

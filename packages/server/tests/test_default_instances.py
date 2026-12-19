@@ -13,8 +13,9 @@ On a real app, with the plugins discovery finds, these tests check that:
   health check (SEC-6);
 - a restart creates no second instance, and a deleted default, or a deleted
   YouTube instance an operator made, stays deleted (CFG-12);
-- an instance of another plugin that already has the name holds the default
-  back until it is renamed;
+- an instance of another plugin that already has the name counts as the
+  operator having one: it is recorded, logged once, and no later start makes a
+  default, even once the name is free;
 - only a built-in source whose settings all have defaults qualifies: never a
   third-party plugin, even one with the YouTube source's id.
 
@@ -51,7 +52,12 @@ from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import AuditEntry, Base, PluginInstance
-from boardtape.plugins.defaults import CREATE_DEFAULT, DefaultInstance, default_instances
+from boardtape.plugins.defaults import (
+    CREATE_DEFAULT,
+    DEFAULT_NOT_CREATED,
+    DefaultInstance,
+    default_instances,
+)
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.secrets import SecretsKey
@@ -159,11 +165,15 @@ def instances_in(url: str) -> list[PluginInstance]:
     return in_db(url, work)
 
 
-def defaults_recorded(url: str) -> list[AuditEntry]:
+def recorded(url: str, action: str) -> list[AuditEntry]:
     async def work(db: AsyncSession) -> list[AuditEntry]:
-        return list(await db.scalars(select(AuditEntry).where(AuditEntry.action == CREATE_DEFAULT)))
+        return list(await db.scalars(select(AuditEntry).where(AuditEntry.action == action)))
 
     return in_db(url, work)
+
+
+def defaults_recorded(url: str) -> list[AuditEntry]:
+    return recorded(url, CREATE_DEFAULT)
 
 
 def delete_instance(url: str, instance_id: int) -> None:
@@ -428,9 +438,10 @@ def test_a_deleted_youtube_instance_an_operator_made_is_not_replaced(
     assert instances_in(database_url) == []
 
 
-def test_a_source_instance_with_the_name_holds_the_default_back(
+def test_a_source_instance_with_the_name_counts_as_having_one_for_good(
     tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture
 ):
+    """The product owner's answer on #186: a default never appears later out of the blue."""
     settings = settings_for(tmp_path, database_url)
     migrate.upgrade("head", settings)
 
@@ -440,21 +451,50 @@ def test_a_source_instance_with_the_name_holds_the_default_back(
         await db.flush()
         return row.id
 
+    def why(records: list[logging.LogRecord]) -> list[str]:
+        return [r.getMessage() for r in records if r.name == "boardtape.plugins.defaults"]
+
     other_id = in_db(database_url, other)
     with caplog.at_level(logging.WARNING, logger="boardtape.plugins.defaults"):
         start(tmp_path, database_url)
     assert [r.id for r in instances_in(database_url)] == [other_id]
     assert defaults_recorded(database_url) == []
-    assert "Rename it and restart" in caplog.text
+    [message] = why(caplog.records)
+    assert (
+        "none will be" in message and f"instance {other_id} is already named 'YouTube'" in message
+    )
+    # The same kind of record as a default the server made, naming the instance with the name.
+    [entry] = recorded(database_url, DEFAULT_NOT_CREATED)
+    assert (entry.actor_kind, entry.target_type, entry.target_id) == (
+        "system",
+        "plugin_instance",
+        str(other_id),
+    )
+    assert entry.details == {
+        "kind": "source",
+        "plugin": "youtube",
+        "name": "YouTube",
+        "reason": "name_taken",
+    }
 
-    async def rename(db: AsyncSession) -> None:
-        await db.execute(
-            update(PluginInstance).where(PluginInstance.id == other_id).values(name="Synthetic")
-        )
+    # Later starts are silent and make none, even once the name is free.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="boardtape.plugins.defaults"):
+        start(tmp_path, database_url)
 
-    in_db(database_url, rename)
-    start(tmp_path, database_url)
-    assert [r.plugin for r in instances_in(database_url)] == ["synthetic", "youtube"]
+        async def rename(db: AsyncSession) -> None:
+            await db.execute(
+                update(PluginInstance).where(PluginInstance.id == other_id).values(name="Synthetic")
+            )
+
+        in_db(database_url, rename)
+        start(tmp_path, database_url)
+        delete_instance(database_url, other_id)
+        start(tmp_path, database_url)
+    assert why(caplog.records) == []
+    assert instances_in(database_url) == []
+    assert len(recorded(database_url, DEFAULT_NOT_CREATED)) == 1
+    assert defaults_recorded(database_url) == []
 
 
 # ---------------------------------------------------------------- which plugins

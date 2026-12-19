@@ -18,9 +18,14 @@ already there (PUB-2). In order, each step safe to run again after a crash:
    Claiming before writing means two performances can never both write a key.
 3. **Write** each file with ``put``, giving its hash, which the driver checks.
 4. **Published.** ``publications.published_at`` and the performance's state.
+5. **Clean up.** The files the render made are removed: a republish renders
+   again from the working copy (REC-6). A publish that fails keeps them for
+   its retry.
 
 A file whose render is gone, or no longer has its hash, stops the job before
-anything is written; retrying the render job makes it again.
+anything is written, unless the library already holds it at its key with its
+hash: an attempt that cleaned up and then died before its job was recorded as
+done leaves exactly that. Otherwise retrying the render job makes it again.
 """
 
 from __future__ import annotations
@@ -49,7 +54,7 @@ from ..db.models import (
 from ..jobs.backend import JobRecord
 from .core import RENDER, Services, load, upstream_result, write_session
 from .errors import PipelineInputMissing
-from .files import file_in_work_dir, sha256_file
+from .files import file_in_work_dir, remove_files, sha256_file
 from .layout import check_paths_free, fold_key
 
 __all__ = ["CONTENT_TYPES", "run_publish"]
@@ -69,13 +74,17 @@ def _render_gone() -> PipelineInputMissing:
     )
 
 
-def _checked(work_dir: Path, files: Mapping[str, Mapping[str, Any]]) -> dict[str, Path]:
-    paths = {}
+def _checked(work_dir: Path, files: Mapping[str, Mapping[str, Any]]) -> dict[str, Path | None]:
+    """Each rendition's rendered file, or ``None`` for one that is gone."""
+    paths: dict[str, Path | None] = {}
     for rendition, entry in files.items():
         path = file_in_work_dir(work_dir, str(entry["path"]))
         try:
             if sha256_file(path) != entry["content_hash"]:
                 raise _render_gone()
+        except FileNotFoundError:
+            paths[rendition] = None
+            continue
         except OSError:
             raise _render_gone() from None
         paths[rendition] = path
@@ -111,8 +120,17 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             ).all()
         )
 
-    # 1. Files this performance no longer has at the keys it had them at.
+    # A rendered file that is gone is one an earlier attempt of this job
+    # published and cleaned up, if the library holds it; nothing to write then.
     ctx.progress(stage="publish", message="Checking the library.")
+    for rendition, path in paths.items():
+        if path is None:
+            current = await storage.stat(keys[rendition])
+            if current is None or current.content_hash != files[rendition]["content_hash"]:
+                raise _render_gone()
+    to_write = {rendition: path for rendition, path in paths.items() if path is not None}
+
+    # 1. Files this performance no longer has at the keys it had them at.
     for old in recorded:
         if keys.get(old.rendition) == old.key:
             continue
@@ -169,13 +187,13 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
         raise
 
     # 3. Write.
-    for done, (rendition, path) in enumerate(paths.items()):
+    for done, (rendition, path) in enumerate(to_write.items()):
         ctx.progress(
-            done / len(paths),
+            done / len(to_write),
             stage="publish",
             message=f"Writing the {rendition} file into the library.",
             done=done,
-            total=len(paths),
+            total=len(to_write),
         )
         await storage.put(
             keys[rendition],
@@ -196,5 +214,9 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             publication.published_at = utcnow()
         if performance is not None and performance.state != PerformanceState.DELETED:
             performance.state = PerformanceState.PUBLISHED
+
+    # 5. Clean up, including what an attempt that died while cleaning up left.
+    rendered = [file_in_work_dir(services.work_dir, str(e["path"])) for e in files.values()]
+    await asyncio.to_thread(remove_files, rendered)
     ctx.progress(1.0, stage="publish", message="Published.", done=len(paths), total=len(paths))
     return {"published": keys}

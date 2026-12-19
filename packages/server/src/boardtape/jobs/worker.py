@@ -36,7 +36,9 @@ it whether someone has asked for the job to be cancelled.
   nothing more for that attempt. Someone else may be running the job.
 
 The work directory is removed once the job has finished (succeeded, failed or
-cancelled), and kept while it will run again.
+cancelled), and kept while it will run again. The handler runs inside
+``staging_as(lease.staging_tag)``, so every temp file it stages names its
+attempt, and the staging sweep can tell it from a dead attempt's (PUB-10).
 
 **Backoff.** After attempt *n* fails for a transient reason, the job waits
 ``first * factor ** (n - 1)``, at most ``longest``, less a random part of up to
@@ -77,6 +79,7 @@ import httpx
 from boardtape.db.models import JobStatus
 from boardtape.errors import BoardtapeError, CodedError
 from boardtape.private_files import make_private_dir
+from boardtape.storage.atomic import staging_as
 from boardtape_sdk import JobContext, RateLimitedError
 
 from .backend import DEFAULT_LEASE, JobBackend, JobRecord, Lease, LeasedJob, LeaseLostError
@@ -497,7 +500,8 @@ class Worker:
             return
         handler = self._handlers[job.kind]
         attempt.handler_task = asyncio.create_task(
-            self._call(handler, job, context), name=f"boardtape-job-{job.id}-handler"
+            self._call(handler, job, context, attempt.lease.staging_tag),
+            name=f"boardtape-job-{job.id}-handler",
         )
         if not await self._watch(attempt):
             return  # the lease is lost: write nothing more
@@ -538,9 +542,11 @@ class Worker:
 
     @staticmethod
     async def _call(
-        handler: JobHandler, job: JobRecord, context: WorkerJobContext
+        handler: JobHandler, job: JobRecord, context: WorkerJobContext, tag: str
     ) -> Mapping[str, Any] | None:
-        return await handler(job, context)
+        # The handler's own task: the owner reaches nothing but this attempt.
+        with staging_as(tag):
+            return await handler(job, context)
 
     async def _watch(self, attempt: _Attempt) -> bool:
         """Keep the lease and write progress until the handler ends.

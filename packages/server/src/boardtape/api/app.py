@@ -35,6 +35,7 @@ from ..jobs.events import EventBus
 from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
 from ..pipeline.core import after_lease_expired
 from ..pipeline.runner import Pipeline
+from ..pipeline.sweep import StagingSweep
 from ..plugins import load_plugins
 from ..plugins.instances import PluginInstances
 from ..secrets import load_or_create_key
@@ -111,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await _start_worker(app, settings, engine, backend, stack)
             await _start_scheduler(app, engine, backend, stack)
             await _start_job_retention(app, engine, stack)
+            await _start_staging_sweep(app, settings, engine, stack)
             stack.callback(_end_event_streams, app)
             yield
 
@@ -348,6 +350,24 @@ async def _start_job_retention(
     await retention.start()
     stack.push_async_callback(retention.stop)
     return retention
+
+
+async def _start_staging_sweep(
+    app: FastAPI, settings: Settings, engine: AsyncEngine, stack: AsyncExitStack
+) -> StagingSweep:
+    """The staging sweep, on ``app.state.staging_sweep`` (work package 4.6, PUB-10).
+
+    Its first run, at once and in the background, is the startup sweep: the
+    temp files and job folders that jobs killed with the last server left in
+    the libraries and in ``work_dir`` go, and a running job's stay. It runs
+    again 2 minutes later, once a killed server's leases have run out, then
+    every 6 hours, and is stopped first on shutdown.
+    """
+    sweep = StagingSweep(engine, app.state.plugin_instances, settings.work_dir)
+    app.state.staging_sweep = sweep
+    await sweep.start()
+    stack.push_async_callback(sweep.stop)
+    return sweep
 
 
 def _end_event_streams(app: Starlette) -> None:

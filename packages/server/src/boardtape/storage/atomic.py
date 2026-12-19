@@ -34,24 +34,37 @@ replaces the existing file but keeps its old spelling, and :func:`move_into`
 counts a name that differs only in case as taken. Layouts should not rely on
 case alone to tell two files apart, and :func:`check_place` refuses a name that
 differs from an existing one only in case, on every filesystem (ADR-0020).
+
+**Whose temp file it is** (PUB-10, ADR-0020). Inside :func:`staging_as`, every
+temp file this module creates carries its owner in its name:
+``.<name>.<random>.<owner>.boardtape-tmp``. The worker makes each job attempt
+the owner, by its lease (``boardtape.jobs.backend.staging_tag``), so the staging
+sweep (``boardtape.pipeline.sweep``) can tell a temp file a running job still
+writes from one a dead attempt left. :func:`find_staged` lists the temp files
+under a root with their owners, and :func:`remove_staged` removes the ones the
+sweep chose. A temp file made outside :func:`staging_as` has no owner and is
+removed only once it is old (:func:`sweep_stale_tmp`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import ctypes
 import errno
 import functools
 import hashlib
 import logging
 import os
+import re
 import secrets
 import shutil
 import stat
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -61,9 +74,14 @@ TMP_SUFFIX = ".boardtape-tmp"
 #: Mode for files that don't exist yet (an existing file may keep its own mode,
 #: see :func:`safe_target_mode`).
 DEFAULT_MODE = 0o644
-#: How much of the final name a temp name keeps. ``.<name>.<random>.boardtape-tmp``
-#: adds 25 bytes, so a valid 231..255-byte name could not be staged in full.
+#: How much of the final name a temp name keeps. ``.<name>.<random>.<owner>.boardtape-tmp``
+#: adds at most 65 bytes, so a valid 191..255-byte name could not be staged in full.
 TMP_NAME_BYTES = 100
+#: What an owner (:func:`staging_as`) may look like: lower-case letters, digits
+#: and ``-``, starting with a digit, at most :data:`OWNER_MAX_BYTES`. A temp
+#: name's random part has no ``-``, so an owner is never mistaken for one.
+OWNER_PATTERN = re.compile(r"[0-9][0-9a-z]*-[0-9a-z-]+")
+OWNER_MAX_BYTES = 40
 #: The longest file name (in bytes) on the filesystems Boardtape supports.
 NAME_MAX_BYTES = 255
 
@@ -265,12 +283,53 @@ def _tmp_prefix(name: str) -> str:
     return f".{_cut_utf8(name, TMP_NAME_BYTES)}."
 
 
+#: Who owns the temp files created now (see :func:`staging_as`); ``None``: nobody.
+_owner: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "boardtape_staging_owner", default=None
+)
+
+
+def _check_owner(owner: str) -> str:
+    if not (
+        isinstance(owner, str) and len(owner) <= OWNER_MAX_BYTES and OWNER_PATTERN.fullmatch(owner)
+    ):
+        raise ValueError(f"not a staging owner: {owner!r}")
+    return owner
+
+
+@contextlib.contextmanager
+def staging_as(owner: str | None) -> Iterator[None]:
+    """Name ``owner`` in every temp file created inside the block (``None``: nobody).
+
+    The owner is kept in a context variable, so it reaches what the block runs
+    in another task or through ``asyncio.to_thread``, which copy the context,
+    and nothing else. ``owner`` must match :data:`OWNER_PATTERN`.
+    """
+    token = _owner.set(None if owner is None else _check_owner(owner))
+    try:
+        yield
+    finally:
+        _owner.reset(token)
+
+
+def tmp_owner(name: str) -> str | None:
+    """The owner a temp file's name carries, or ``None`` (no owner, or not a temp name)."""
+    if not (name.startswith(".") and name.endswith(TMP_SUFFIX)):
+        return None
+    last = name[: -len(TMP_SUFFIX)].rpartition(".")[2]
+    if len(last) <= OWNER_MAX_BYTES and OWNER_PATTERN.fullmatch(last):
+        return last
+    return None
+
+
 def _create_tmp(dir_fd: int, name: str) -> tuple[int, str]:
     """Create a new, empty, 0600 temp file for ``name`` in ``dir_fd``: ``(fd, tmp name)``."""
     prefix = _tmp_prefix(name)
+    owner = _owner.get()
+    suffix = TMP_SUFFIX if owner is None else f".{owner}{TMP_SUFFIX}"
     for _ in range(100):
         rand = "".join(secrets.choice(_TMP_ALPHABET) for _ in range(_TMP_RANDOM_CHARS))
-        tmp = f"{prefix}{rand}{TMP_SUFFIX}"
+        tmp = f"{prefix}{rand}{suffix}"
         try:
             return os.open(tmp, _TMP_FLAGS, 0o600, dir_fd=dir_fd), tmp
         except FileExistsError:
@@ -979,35 +1038,98 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def sweep_stale_tmp(root: Path, older_than: float = 3600) -> list[Path]:
-    """Delete ``.*.boardtape-tmp`` files under ``root`` left behind by a crash.
+# ---- the staging sweep's helpers --------------------------------------------------
 
-    Only regular files older than ``older_than`` seconds are removed; returns them.
-    The walk is fd-based and never descends into a symlinked directory (``root``
-    itself may be a symlink). A file that can't be checked or removed (say, a
-    read-only directory) is skipped; the sweep goes on.
+
+@dataclass(frozen=True, slots=True)
+class StagedFile:
+    """A temp file :func:`find_staged` found: where it is, whose it is, when it last changed.
+
+    ``path`` is ``root`` joined with the file's path below it; ``owner`` is what
+    its name carries (:func:`tmp_owner`); ``mtime`` is in seconds since the epoch.
     """
-    removed: list[Path] = []
-    cutoff = time.time() - older_than
+
+    path: Path
+    owner: str | None
+    mtime: float
+
+
+def _is_tmp_name(name: str) -> bool:
+    return name.startswith(".") and name.endswith(TMP_SUFFIX)
+
+
+def find_staged(root: Path) -> list[StagedFile]:
+    """Every temp file (``.*.boardtape-tmp``, a regular file) under ``root``, with its owner.
+
+    The walk is fd-based and never descends into a symlinked directory (``root``
+    itself may be a symlink); a symlink or anything else that is not a regular
+    file is not listed. A missing ``root``, or a directory that can't be read,
+    holds nothing. Nothing is removed: see :func:`remove_staged`.
+    """
+    found: list[StagedFile] = []
     try:
         root_fd = os.open(root, _DIR_FLAGS)
     except OSError:
-        return removed
+        return found
     try:
         walk = os.fwalk(".", dir_fd=root_fd, follow_symlinks=False, onerror=lambda _e: None)
         for dirpath, _dirs, files, dir_fd in walk:
             for name in files:
-                if not (name.startswith(".") and name.endswith(TMP_SUFFIX)):
+                if not _is_tmp_name(name):
                     continue
                 try:
                     st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-                    if stat.S_ISREG(st.st_mode) and st.st_mtime < cutoff:
-                        os.unlink(name, dir_fd=dir_fd)
-                        removed.append(Path(root, dirpath, name))
-                except FileNotFoundError:
+                except OSError:
                     continue
-                except OSError as exc:
-                    log.debug("cannot sweep %r: %s", str(Path(root, dirpath, name)), exc)
+                if stat.S_ISREG(st.st_mode):
+                    found.append(
+                        StagedFile(Path(root, dirpath, name), tmp_owner(name), st.st_mtime)
+                    )
     finally:
         os.close(root_fd)
+    return found
+
+
+def remove_staged(root: Path, files: Iterable[StagedFile]) -> list[Path]:
+    """Remove each of ``files`` (from :func:`find_staged` on ``root``); return those removed.
+
+    Each is reached from ``root`` one directory at a time, never through a
+    symlink, and removed only if it is still a regular file with a temp name
+    that carries the same owner, so nothing but Boardtape's own temp files can
+    go. A file that is gone already, or can't be removed (say, in a read-only
+    directory), is skipped; the others still go.
+    """
+    removed: list[Path] = []
+    for staged in files:
+        try:
+            parts = _library_parts(root, staged.path)
+        except UnsafePathError:
+            continue
+        if not parts or not _is_tmp_name(parts[-1]) or tmp_owner(parts[-1]) != staged.owner:
+            continue
+        try:
+            with _library_parent(root, staged.path, create=False) as (dir_fd, name):
+                st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                os.unlink(name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            log.debug("cannot remove %r: %s", str(staged.path), exc)
+            continue
+        removed.append(staged.path)
     return removed
+
+
+def sweep_stale_tmp(root: Path, older_than: float = 3600) -> list[Path]:
+    """Delete the temp files under ``root`` that have no owner and are older than ``older_than``.
+
+    ``older_than`` is in seconds; returns what was removed. A temp file with an
+    owner (:func:`staging_as`) is left for the staging sweep, which asks the
+    job backend whether its owner still runs. The walk and the removal are those
+    of :func:`find_staged` and :func:`remove_staged`.
+    """
+    cutoff = time.time() - older_than
+    stale = [f for f in find_staged(root) if f.owner is None and f.mtime < cutoff]
+    return remove_staged(root, stale)

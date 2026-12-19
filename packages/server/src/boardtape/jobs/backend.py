@@ -47,6 +47,7 @@ lease that ran out while it waited.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -158,6 +159,25 @@ class Lease:
     attempt: int
     expires_at: dt.datetime
     cancel_requested: bool = False
+
+    @property
+    def staging_tag(self) -> str:
+        """The owner this attempt's temp files carry in their names (:func:`staging_tag`)."""
+        return staging_tag(self.job_id, self.token)
+
+
+def staging_tag(job_id: int, token: str) -> str:
+    """``<job id>-<12 hex digits>``: names one lease in a temp file's name (PUB-10).
+
+    The digits are the start of the token's SHA-256, so the name says which
+    lease made the file without showing the token. The worker stages each
+    attempt's files under it (``boardtape.storage.atomic.staging_as``), and the
+    staging sweep compares it with the leases the ``jobs`` table holds: a file
+    whose lease is gone belongs to a dead attempt. Tokens are new on every
+    lease, so a lease that is gone never holds again.
+    """
+    digest = hashlib.sha256(token.encode("utf-8", "surrogateescape")).hexdigest()
+    return f"{int(job_id)}-{digest[:12]}"
 
 
 @dataclass(frozen=True, slots=True)

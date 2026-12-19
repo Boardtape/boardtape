@@ -1,7 +1,8 @@
 REM GENRE "DJ Set"
 REM COMMENT "boardtape"
-REM SOURCE "https://www.1001tracklists.com/tracklist/synthetic/syntheticf6.html"
-REM YOUTUBE_ID SyntheticF6
+REM SOURCE "youtube"
+REM SOURCE_ID "SyntheticF6"
+REM TRACKLIST_URL "https://www.1001tracklists.com/tracklist/synthetic/syntheticf6.html"
 PERFORMER "DJ Speedrun"
 TITLE "Synthetic 120 Track Blitz"
 FILE "Synthetic_Set [SyntheticF6].m4a" WAVE

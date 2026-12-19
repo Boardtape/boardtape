@@ -115,8 +115,13 @@ def write_chapters(
     existing: Sequence[Chapter] = (),
     expected_duration: float | None = None,
     timeout: float = 900,
+    ffmpeg: str | None = None,
+    ffprobe: str | None = None,
 ) -> bool:
-    """Embed ``chapters`` into ``audio``. Returns False if they were already there."""
+    """Embed ``chapters`` into ``audio``. Returns False if they were already there.
+
+    ``ffmpeg`` and ``ffprobe`` are the programs to run; the ``tools`` settings when None.
+    """
     if not chapters:
         raise ChapterError("no chapters to write")
     if existing and chapters_match(existing, chapters):
@@ -148,7 +153,14 @@ def write_chapters(
         except OSError as exc:  # e.g. a read-only directory, ENOSPC
             raise ChapterError(f"cannot create temp files: {_os_detail(exc)}") from exc
         replaced = _remux(
-            audio, out, meta_path, chapters, original_tags, expected_duration, timeout
+            audio,
+            out,
+            meta_path,
+            chapters,
+            original_tags,
+            expected_duration,
+            timeout,
+            (ffmpeg or ffmpeg_bin(), ffprobe),
         )
     finally:
         for leftover in (out, meta_path):
@@ -166,10 +178,12 @@ def _remux(
     original_tags: dict[str, Any],
     expected_duration: float | None,
     timeout: float,
+    tools: tuple[str, str | None],
 ) -> bool:
     """ffmpeg ``audio`` + ``meta_path`` into ``out``, verify, then replace ``audio``."""
+    ffmpeg, ffprobe = tools
     cmd = [
-        ffmpeg_bin(),
+        ffmpeg,
         "-nostdin",
         "-hide_banner",
         "-loglevel",
@@ -212,7 +226,7 @@ def _remux(
         raise ChapterError(f"cannot restore tags on remuxed file: {printable(str(exc))}") from exc
 
     try:
-        check = probe(out)
+        check = probe(out, ffprobe=ffprobe)
     except ProbeError as exc:
         raise ChapterError(f"remuxed file failed verification: {exc}") from exc
     if len(check.chapters) != len(chapters):

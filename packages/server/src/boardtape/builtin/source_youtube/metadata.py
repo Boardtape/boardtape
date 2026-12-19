@@ -2,7 +2,12 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Baseline tags for a fresh YouTube download, before any setlist exists."""
+"""yt-dlp's ``.info.json`` as the SDK's ``SourceMetadata``.
+
+The tags a published file carries are the core's (ADR-0010):
+``boardtape.renditions.tags.PublicationTags``, from the performance. This
+plugin supplies only the metadata.
+"""
 
 from __future__ import annotations
 
@@ -10,41 +15,14 @@ import datetime as dt
 import math
 import re
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from boardtape_sdk import MAX_DURATION_MS, SourceChapter, SourceMetadata, Thumbnail, clean_text
+from boardtape_sdk import MAX_DURATION_MS, SourceChapter, SourceMetadata, Thumbnail
 
-from ...renditions import DEFAULT_GENRE
-from ...renditions.tags import (
-    ALBUM,
-    ALBUM_ARTIST,
-    ARTIST,
-    DATE,
-    GENRE_KEY,
-    TITLE,
-    TRACKLIST_URL,
-    YOUTUBE_ID,
-    apply_tags,
-    normalize_artist,
-    read_text_tag,
-)
-
-#: Prototype library naming: ``Title [ID].m4a``.
-BRACKETED_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]\.m4a\Z")
-#: Job workdir naming (argv.py downloads to ``%(id)s.%(ext)s``): ``ID.m4a``.
-BARE_ID_RE = re.compile(r"\A([A-Za-z0-9_-]{11})\.m4a\Z")
-VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")  # always fullmatch: "$" accepts a trailing "\n"
 #: yt-dlp's ``YYYYMMDD``; ASCII digits only (``\d`` also matches full-width ones).
 UPLOAD_DATE_RE = re.compile(r"[0-9]{8}")
-
-
-def youtube_id_from_name(path: Path) -> str | None:
-    """The video id in ``ID.m4a`` or ``Title [ID].m4a``, else None."""
-    m = BARE_ID_RE.search(path.name) or BRACKETED_ID_RE.search(path.name)
-    return m.group(1) if m else None
 
 
 def _finite(value: object) -> float | None:
@@ -137,49 +115,4 @@ def metadata_from_info(info: Mapping[str, Any]) -> SourceMetadata:
         webpage_url=opt("webpage_url"),
         chapters=chapters,
         thumbnails=thumbnails,
-    )
-
-
-def baseline_normalize(
-    path: Path,
-    meta: SourceMetadata | None,
-    *,
-    youtube_id: str | None,
-    genre: str = DEFAULT_GENRE,
-    dry_run: bool = False,
-) -> bool:
-    """Baseline tags right after download (before any tracklist exists).
-
-    ``youtube_id`` is the job's ``SourceRef.id``; pass it whenever it is known.
-    ``None`` falls back to ``meta.id`` (from ``.info.json``, so only if it is a
-    well-formed id), then to the file name (``ID.m4a`` or ``Title [ID].m4a``).
-
-    Files that already carry a TRACKLIST_URL keep their (better) artist/album
-    from the tracklist; only the genre is enforced. ``genre`` is the library's (LIB-2).
-    """
-    if youtube_id is not None and not VIDEO_ID_RE.fullmatch(youtube_id):
-        raise ValueError(f"invalid YouTube id {youtube_id!r}")
-    if youtube_id is None and meta is not None and VIDEO_ID_RE.fullmatch(meta.id or ""):
-        youtube_id = meta.id
-    youtube_id = youtube_id or youtube_id_from_name(path)
-    if read_text_tag(path, TRACKLIST_URL):
-        return apply_tags(path, {GENRE_KEY: genre}, dry_run=dry_run)
-
-    artist = normalize_artist((meta and (meta.uploader or meta.channel)) or "") or normalize_artist(
-        read_text_tag(path, ARTIST) or ""
-    )
-    album = clean_text((meta and meta.title) or "") or clean_text(read_text_tag(path, TITLE) or "")
-    upload_date = meta.upload_date if meta is not None else None
-    year = f"{upload_date.year:04d}" if upload_date is not None else None
-    return apply_tags(
-        path,
-        {
-            ARTIST: artist,
-            ALBUM_ARTIST: artist,
-            ALBUM: album,
-            GENRE_KEY: genre,
-            DATE: year,
-            YOUTUBE_ID: youtube_id,
-        },
-        dry_run=dry_run,
     )

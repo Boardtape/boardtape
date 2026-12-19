@@ -58,6 +58,12 @@ export function isActive(status: string): boolean {
 // version does not name is shown as it is.
 const KIND_LABELS: Record<string, string> = {
   "development.fake": "Fake job (development)",
+  "pipeline.ingest": "Add recording",
+  "pipeline.download": "Download",
+  "pipeline.probe": "Read audio",
+  "pipeline.plan": "Plan files",
+  "pipeline.render": "Make files",
+  "pipeline.publish": "Publish",
 };
 
 export function kindLabel(kind: string): string {

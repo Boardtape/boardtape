@@ -7,6 +7,7 @@ import {
   applyJob,
   applySnapshot,
   EMPTY_LIST,
+  kindLabel,
   NO_FILTERS,
   progressText,
   stageText,
@@ -100,4 +101,15 @@ test("a queued job says what it waits for (ACT-8)", () => {
   expect(waitingFor(job(2, { depends_on_id: 1 }))).toEqual({ kind: "job", id: 1 });
   expect(waitingFor(job(3, { run_after: at(900), updated_at: at(60) }))).toEqual({ kind: "time", at: at(900) });
   expect(waitingFor(job(3, { status: "running", depends_on_id: 1 }))).toBeNull();
+});
+
+// The pipeline's job kinds are named in words; an unknown kind is shown as it is.
+test("the pipeline's job kinds have labels", () => {
+  expect(kindLabel("pipeline.ingest")).toBe("Add recording");
+  expect(kindLabel("pipeline.download")).toBe("Download");
+  expect(kindLabel("pipeline.probe")).toBe("Read audio");
+  expect(kindLabel("pipeline.plan")).toBe("Plan files");
+  expect(kindLabel("pipeline.render")).toBe("Make files");
+  expect(kindLabel("pipeline.publish")).toBe("Publish");
+  expect(kindLabel("synthetic.unknown")).toBe("synthetic.unknown");
 });

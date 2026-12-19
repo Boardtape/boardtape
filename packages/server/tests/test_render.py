@@ -6,7 +6,9 @@
 
 The port was proven against the prototype's goldens (commit fa49c5b): the first
 Boardtape commit renders them byte for byte. The goldens now carry a fixed,
-version-free generator line, so a release doesn't touch them.
+version-free generator line, so a release doesn't touch them, and name the
+source item neutrally (``REM SOURCE`` and ``REM SOURCE_ID``, ADR-0010), with
+the tracklist's page as ``REM TRACKLIST_URL``.
 
 Regenerate goldens after an intentional format change with:
     UPDATE_GOLDEN=1 uv run pytest packages/server/tests/test_render.py
@@ -51,8 +53,9 @@ def _render(fixture, duration, max_tracks, generator=GOLDEN_GENERATOR):
     header = CueHeader(
         performer=c.performer or "Synthetic Uploader",
         title=c.title or "",
-        source_url=c.source_url or "",
-        remarks=(("YOUTUBE_ID", c.recording.id),),
+        source=c.recording.source,
+        source_id=c.recording.id,
+        tracklist_url=c.source_url or "",
         generator=generator,
     )
     return render_cue(plan, header, audio)

@@ -1,0 +1,191 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""S4 and PIPE-5: kill the server at each pipeline step, restart it, get the same result.
+
+Each case first publishes the fake source's warm-up set into a reference
+library, in this process, without interruption. Then a server process
+(``_pipeline_child.py``) runs the same pipeline into a second library and
+kills itself with SIGKILL at one point: after each step's work but before its
+job is recorded, and in the middle of the download, the render and the
+publish. While it is dead, no file in the library may be partial: every
+visible file is one the uninterrupted run published, byte for byte (PUB-2).
+A second server process, the restart, then takes over once the dead one's
+lease has run out, and must end with exactly the reference's files, recorded
+with their hashes, and every job succeeded.
+
+A temporary file that a kill in the middle of a write leaves is hidden
+(``.<name>.<random>.boardtape-tmp``), so nobody sees it; work package 4.6
+sweeps it away (PUB-10).
+
+Runs on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL`` names
+one. Needs ffmpeg and ffprobe. All data is synthetic.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import os
+import signal
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+from pipeline_harness import (
+    WARM_UP,
+    World,
+    clear,
+    hidden_files,
+    library_files,
+    make_instances,
+    make_worker,
+    make_world,
+    wait_for,
+)
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from boardtape.db import migrate
+from boardtape.db.engine import create_engine
+from boardtape.db.models import Job, JobStatus, PerformanceState, Publication, PublicationFile
+from boardtape.pipeline.core import CHAIN
+
+pytestmark = pytest.mark.ffmpeg
+
+PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
+CHILD = Path(__file__).parent / "_pipeline_child.py"
+#: How long the child's leases last: a restart takes over a killed job this soon.
+LEASE_SECONDS = 1.0
+
+#: Every point the server is killed at: after each step, and inside the long ones.
+KILL_POINTS = [
+    *(f"{kind}:after" for kind in CHAIN),
+    "pipeline.download:during",
+    "pipeline.render:during",
+    "pipeline.publish:during",
+    "pipeline.publish:between",
+]
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "sqlite":
+        return f"sqlite+aiosqlite:///{tmp_path / 'faults.db'}"
+    if not PG_URL.startswith("postgresql"):
+        pytest.skip("no Postgres test database")
+    return PG_URL
+
+
+@pytest.fixture
+async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_engine(database_url)
+    try:
+        await migrate.upgrade_async(engine)
+        await clear(engine)
+        yield engine
+        await clear(engine)
+    finally:
+        await engine.dispose()
+
+
+async def reference(engine: AsyncEngine, tmp_path: Path) -> dict[str, str]:
+    """The warm-up set published without interruption: its library's files and hashes."""
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        world = await make_world(
+            engine, instances, tmp_path / "reference", tmp_path / "work-reference",
+            name="Reference",
+        )  # fmt: skip
+        worker = make_worker(world)
+        await worker.start()
+        try:
+            performance_id = await world.add(WARM_UP)
+            await wait_for(engine, performance_id, PerformanceState.PUBLISHED)
+        finally:
+            await worker.stop(dt.timedelta(seconds=2))
+            await instances.aclose()
+    return library_files(world.root)
+
+
+async def server(world: World, database_url: str, tmp_path: Path, **spec: object):
+    """Start a server process for ``world``'s library."""
+    body = {
+        "database_url": database_url,
+        "root": str(world.root),
+        "work_dir": str(world.work_dir),
+        "library_id": world.library_id,
+        "source_instance_id": world.source_instance_id,
+        "storage_instance_id": world.storage_instance_id,
+        "lease": LEASE_SECONDS,
+        "killed_at": str(tmp_path / "killed-at"),
+        **spec,
+    }
+    return await asyncio.create_subprocess_exec(
+        sys.executable, str(CHILD), json.dumps(body), env={**os.environ}
+    )
+
+
+async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:
+    async with AsyncSession(engine) as db:
+        return list(
+            (
+                await db.scalars(
+                    select(Job).where(Job.performance_id == performance_id).order_by(Job.id)
+                )
+            ).all()
+        )
+
+
+@pytest.mark.parametrize("point", KILL_POINTS)
+async def test_a_server_killed_at_any_point_restarts_to_the_same_published_result(
+    engine: AsyncEngine, database_url: str, tmp_path: Path, point: str
+):
+    expected = await reference(engine, tmp_path)
+    assert len(expected) == 2  # the audio and its cover
+
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        world = await make_world(
+            engine, instances, tmp_path / "library", tmp_path / "work", name="Faulty"
+        )
+        await instances.aclose()
+    performance_id = await world.add(WARM_UP)
+
+    # The server dies at the point.
+    victim = await server(world, database_url, tmp_path, kill=point, owner="victim")
+    returncode = await asyncio.wait_for(victim.wait(), 120)
+    assert returncode == -signal.SIGKILL, f"the server exited with {returncode}"
+    assert (tmp_path / "killed-at").read_text() == point
+
+    # Nothing visible in the library is partial: each file is complete or absent.
+    seen = library_files(world.root)
+    assert {key: expected.get(key) for key in seen} == seen
+    assert all(name.endswith(".boardtape-tmp") for name in hidden_files(world.root))
+
+    # The restart ends where an uninterrupted run would.
+    rescuer = await server(world, database_url, tmp_path, owner="rescuer")
+    try:
+        await wait_for(engine, performance_id, PerformanceState.PUBLISHED, within=120)
+    finally:
+        rescuer.send_signal(signal.SIGTERM)
+        await asyncio.wait_for(rescuer.wait(), 60)
+
+    assert library_files(world.root) == expected
+    async with AsyncSession(engine) as db:
+        rows = (
+            await db.scalars(
+                select(PublicationFile)
+                .join(Publication)
+                .where(Publication.performance_id == performance_id)
+            )
+        ).all()
+    assert {row.key: row.content_hash for row in rows} == expected
+    jobs = await jobs_of(engine, performance_id)
+    assert [job.kind for job in jobs] == list(CHAIN)  # no step was queued twice
+    assert all(job.status == JobStatus.SUCCEEDED for job in jobs)
+    killed = next(job for job in jobs if job.kind == point.split(":")[0])
+    assert killed.attempts == 2  # the killed attempt, then the restart's

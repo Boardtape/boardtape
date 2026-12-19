@@ -78,7 +78,7 @@ test("the list shows each performance's title, performer, date, duration, state 
 
   expect(listRequests()).toEqual(["GET /api/v1/performances?limit=50"]);
   expect(rows().map((r) => r.slice(0, 6))).toEqual([
-    ["Untitled performance 2", "Not known", "Not known", "Not known", "Needs attentionpipeline.download failed: job 77", "Synthetic Library 1"],
+    ["Untitled performance 2", "Not known", "Not known", "Not known", "Needs attentionDownload failed: job 77", "Synthetic Library 1"],
     ["Synthetic Set 1", "Synthetic Artist A", expect.stringContaining("2026"), "1:02:03", "Published", "Synthetic Library 1"],
   ]);
   // Timecodes use the mono face with tabular numerals (ARC-6).
@@ -224,10 +224,13 @@ test("a performance's page shows its metadata, source, tracklists, chapter plan,
     "123.5 MB",
     "Synthetic Player",
     "Delivered",
-    "pipeline.publish",
   ]) {
     expect(text).toContain(expected);
   }
+  // The latest jobs name each job's kind in words.
+  const jobs = document.querySelector('[aria-labelledby="archive-jobs"]')!.textContent;
+  expect(jobs).toContain("Publish");
+  expect(jobs).not.toContain("pipeline.publish");
   // The source link is the stored address, opened apart from Boardtape.
   const source = byText<HTMLAnchorElement>("a", "https://media.example.test/watch/5");
   expect(source.getAttribute("href")).toBe("https://media.example.test/watch/5");
@@ -280,7 +283,7 @@ test("the five problems of ARC-5 are each named, with what they concern and thei
   expect(problems[4].textContent).toContain("Synthetic Player");
   // PIPE-1: the failed step and its job.
   expect(byText<HTMLAnchorElement>("a", "job 88").getAttribute("href")).toBe(url("/activity/88"));
-  expect(document.querySelector(".archive-performance")!.textContent).toContain("pipeline.render failed.");
+  expect(document.querySelector(".archive-performance")!.textContent).toContain("Make files failed.");
   expect(await violations()).toEqual([]);
 });
 

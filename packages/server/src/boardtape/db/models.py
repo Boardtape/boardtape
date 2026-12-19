@@ -569,6 +569,12 @@ class Recording(_Library, _Timestamps, _CreatedBy, Base):
     (PIPE-3). An imported file has them too, from its name (IMP-1);
     ``origin`` is ``download`` or ``import``. ``metadata`` is the source's
     ``SourceMetadata`` as fetched, ``provider_data`` included (ADR-0012, SET-3).
+
+    ``working_copy`` is where the recording's source audio is kept once it has
+    been downloaded, relative to the work directory, and ``working_copy_hash``
+    its content hash, recorded when it was put there (revision ``0004``). Every
+    render starts from it, so a republish needs no new download; a working copy
+    that is gone, or no longer has its hash, is gone (REC-6, PUB-11).
     """
 
     __tablename__ = "recordings"
@@ -591,6 +597,10 @@ class Recording(_Library, _Timestamps, _CreatedBy, Base):
     import_path: Mapped[str | None] = mapped_column(Text)
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
     metadata_: Mapped[dict[str, Any] | None] = mapped_column("metadata", Json)
+    #: The downloaded audio, relative to ``work_dir`` (REC-6). NULL until downloaded.
+    working_copy: Mapped[str | None] = mapped_column(Text)
+    #: ``sha256:`` and 64 hex digits: the working copy's content when it was stored.
+    working_copy_hash: Mapped[str | None] = mapped_column(String(80))
 
 
 class Tracklist(_Library, _CreatedBy, Base):

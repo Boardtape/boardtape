@@ -6,6 +6,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 
 - **[Database](database.md):** upgrades, backups (SQLite and PostgreSQL), going back to an older version, and the rules for migration revisions.
 - **[A Home Assistant development VM](development/home-assistant-dev-vm.md):** a disposable Home Assistant OS VM on KVM and libvirt for testing the Home Assistant app and Music Assistant support: a private network, snapshots and how to restore them, and synthetic test media.
+- **[Design system](../DESIGN.md):** the web UI's colours, type, components and Home Assistant mode, with the [product context](../PRODUCT.md) they serve.
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
@@ -40,6 +41,8 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0022](adr/0022-weekly-rebuild-review.md) | Review of the weekly yt-dlp rebuild |
   | [0023](adr/0023-serving-inside-home-assistant.md) | Serving Boardtape inside Home Assistant |
   | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory |
+  | [0025](adr/0025-design-system.md) | The web UI's design system comes from boardtape.org (proposed) |
+  | [0026](adr/0026-following-home-assistant-design.md) | Inside Home Assistant, the UI takes Home Assistant's design (proposed) |
 
 ## Phase 0 spikes
 

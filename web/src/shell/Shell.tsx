@@ -81,6 +81,7 @@ export function Shell({ children }: { children: ReactNode }) {
       ) : (
         <header className="masthead">
           <Link to={HOME} className="wordmark">
+            <span className="brand-mark" aria-hidden="true" />
             Boardtape
           </Link>
           <ScreenNav />

@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Added
+
+- The web UI takes boardtape.org's design system (ADR-0025, proposed): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
+- Inside Home Assistant the UI takes Home Assistant's design (ADR-0026, proposed): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
+
+### Changed
+
+- The browser tab icon is the boardtape.org app tile.
+
+### Internal
+
+- `scripts/sync_brand.py` keeps the UI's copy of boardtape.org's tokens, fonts and mark at a pinned commit, and CI checks the copy against that commit.
+- `scripts/check_home_assistant_theme.py` checks the Home Assistant theme variables the UI reads against the Home Assistant frontend release they name; CI runs it, and Renovate moves the release.
+
 ## [0.1.0a2] - 2026-12-19
 
 The first alpha that does something: paste a YouTube address, and Boardtape downloads the recording, tags it, adds its cover and publishes it to a folder on your server. It is for trying out on a network you trust, not for real use: tracklists, telling your media server, and the Home Assistant app come in later alphas.

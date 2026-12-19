@@ -1,0 +1,167 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * Inside Home Assistant (ADR-0026, HA-7 as #193 proposes): Boardtape's own
+ * design is set aside, and every --bt-* token takes Home Assistant's value.
+ * theme.tsx sets data-host="home-assistant" on <html> and copies the values of
+ * Home Assistant's theme variables onto it under their own names, as Home
+ * Assistant's page computes them: its defaults, the user's theme, primary
+ * colour and dark mode. The variables are the ones listed in
+ * home-assistant/variables.json, which CI checks against the Home Assistant
+ * frontend release named there (HA-13). When one cannot be read, the fallback
+ * after it is Boardtape's own value, so nothing is ever unset.
+ *
+ * Where Home Assistant's conventions and PRD-0001 differ, PRD-0001 wins:
+ * pointer targets stay 44px (UI-3), and the text pairs used are ones that meet
+ * WCAG AA (Home Assistant's own link-on-card pair does not; Boardtape's links
+ * are underlined text in the body colour instead).
+ */
+
+/* Home Assistant's typeface. Its own @font-face rules do not reach this frame,
+   so Boardtape serves the same files (roboto-fontface 0.10.0, as Home
+   Assistant does). The browser fetches them only when they are used. */
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto-fontface/fonts/roboto/Roboto-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto-fontface/fonts/roboto/Roboto-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Roboto";
+  src: url("roboto-fontface/fonts/roboto/Roboto-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root[data-host="home-assistant"] {
+  --bt-canvas: var(--primary-background-color, light-dark(var(--bt-canvas-light), var(--bt-canvas-dark)));
+  --bt-sheet: var(--card-background-color, light-dark(var(--bt-sheet-light), var(--bt-sheet-dark)));
+  --bt-panel: var(--secondary-background-color, light-dark(var(--bt-panel-light), var(--bt-panel-dark)));
+  --bt-ink: var(--primary-text-color, light-dark(var(--bt-ink-light), var(--bt-ink-dark)));
+  --bt-ink-2: var(--secondary-text-color, light-dark(var(--bt-ink-2-light), var(--bt-ink-2-dark)));
+  --bt-muted: var(--secondary-text-color, light-dark(var(--bt-muted-light), var(--bt-muted-dark)));
+  --bt-rule: var(--divider-color, light-dark(var(--bt-rule-light), var(--bt-rule-dark)));
+  --bt-rule-strong: var(--ha-color-border-neutral-loud, light-dark(var(--bt-rule-strong-light), var(--bt-rule-strong-dark)));
+  --bt-accent-raw: var(--ha-color-fill-primary-loud-resting, var(--primary-color, light-dark(var(--bt-accent-light), var(--bt-accent-dark))));
+  --bt-accent-hover: var(--ha-color-fill-primary-loud-hover, light-dark(var(--bt-accent-hover-light), var(--bt-accent-hover-dark)));
+  --bt-on-accent: var(--ha-color-on-primary-loud, light-dark(var(--bt-on-accent-light), var(--bt-on-accent-dark)));
+  --bt-selected: var(--ha-color-fill-primary-quiet-resting, light-dark(var(--bt-selected-light), var(--bt-selected-dark)));
+  --bt-ok: var(--success-color, light-dark(var(--bt-ok-light), var(--bt-ok-dark)));
+  --bt-warn-raw: var(--warning-color, light-dark(var(--bt-warn-light), var(--bt-warn-dark)));
+  --bt-fail-raw: var(--error-color, light-dark(var(--bt-fail-light), var(--bt-fail-dark)));
+  --bt-fail-hover: var(--ha-color-fill-danger-loud-hover, light-dark(var(--bt-fail-hover-light), var(--bt-fail-hover-dark)));
+  --bt-on-fail: var(--ha-color-on-danger-loud, light-dark(var(--bt-on-fail-light), var(--bt-on-fail-dark)));
+  --bt-focus-raw: var(--ha-color-focus, var(--bt-accent));
+
+  /* Where Home Assistant's own pairs fall short of WCAG AA (UI-3 wins,
+     ADR-0026 decision 6), its colour keeps its hue and chroma and moves only
+     in lightness, and only as far as AA needs: white text on a fill needs
+     OKLCH L <= 0.52; text on a light page the same, on a dark one L >= 0.70;
+     a focus ring or mark 3:1. A theme whose colours already pass is unchanged. */
+  --bt-accent-fill: oklch(from var(--bt-accent-raw) min(l, 0.52) c h);
+  --bt-accent: light-dark(oklch(from var(--bt-accent-raw) min(l, 0.62) c h), oklch(from var(--bt-accent-raw) max(l, 0.6) c h));
+  --bt-accent-text: light-dark(oklch(from var(--bt-accent-raw) min(l, 0.52) c h), oklch(from var(--bt-accent-raw) max(l, 0.7) c h));
+  --bt-accent-fill-hover: oklch(from var(--bt-accent-hover) min(l, 0.45) c h);
+  --bt-fail: light-dark(oklch(from var(--bt-fail-raw) min(l, 0.52) c h), oklch(from var(--bt-fail-raw) max(l, 0.7) c h));
+  --bt-fail-fill: oklch(from var(--ha-color-fill-danger-loud-resting, var(--bt-fail-raw)) min(l, 0.52) c h);
+  --bt-fail-fill-hover: oklch(from var(--bt-fail-hover) min(l, 0.45) c h);
+  --bt-warn: light-dark(oklch(from var(--bt-warn-raw) min(l, 0.62) c h), var(--bt-warn-raw));
+  --bt-focus: light-dark(oklch(from var(--bt-focus-raw) min(l, 0.58) c h), oklch(from var(--bt-focus-raw) max(l, 0.62) c h));
+  --bt-backdrop: rgb(0 0 0 / 0.32);
+
+  /* Shape: rounded cards and dialogs, pill buttons, hairline borders. */
+  --bt-radius: var(--ha-border-radius-lg, 12px);
+  --bt-radius-control: var(--ha-border-radius-md, 8px);
+  --bt-radius-button: var(--ha-border-radius-pill, 9999px);
+  --bt-radius-dialog: var(--ha-border-radius-3xl, 24px);
+  --bt-rule-width: 1px;
+  --bt-rule-strong-width: 1px;
+  --bt-control-border: 1px;
+
+  /* Buttons: Home Assistant's neutral outlined button, and a quiet hover. */
+  --bt-button-bg: transparent;
+  --bt-button-border: var(--ha-color-border-neutral-quiet, var(--bt-rule));
+  --bt-button-hover-bg: var(--ha-color-fill-neutral-quiet-hover, var(--bt-panel));
+  --bt-button-hover-ink: var(--ha-color-on-neutral-quiet, var(--bt-ink));
+
+  /* Type: Roboto at Home Assistant's sizes, weights and line heights. */
+  --bt-font-sans: var(--ha-font-family-body, Roboto, Noto, sans-serif);
+  --bt-font-mono: var(--ha-font-family-code, ui-monospace, monospace);
+  --bt-text-xs: var(--ha-font-size-s, 12px);
+  --bt-text-sm: var(--ha-font-size-s, 12px);
+  --bt-text-md: var(--ha-font-size-m, 14px);
+  --bt-text-lg: var(--ha-font-size-l, 16px);
+  --bt-text-xl: var(--ha-font-size-xl, 20px);
+  --bt-text-2xl: var(--ha-font-size-2xl, 24px);
+  --bt-leading: var(--ha-line-height-normal, 1.6);
+  --bt-leading-tight: var(--ha-line-height-condensed, 1.2);
+  --bt-weight-strong: var(--ha-font-weight-medium, 500);
+  --bt-weight-title: var(--ha-font-weight-bold, 700);
+  --bt-tracking-title: normal;
+  --bt-tracking-stamp: normal;
+  --bt-label-font: var(--bt-font-sans);
+  /* Home Assistant keeps monospace for code; figures stay in Roboto, tabular. */
+  --bt-figures-font: var(--bt-font-sans);
+  --bt-label-transform: none;
+  --bt-label-weight: var(--ha-font-weight-medium, 500);
+
+  /* Space and width: Home Assistant's 16px gutter and wide content width. */
+  --bt-space-1: var(--ha-space-1, 4px);
+  --bt-space-2: var(--ha-space-2, 8px);
+  --bt-space-3: var(--ha-space-4, 16px);
+  --bt-space-4: var(--ha-space-6, 24px);
+  --bt-space-5: var(--ha-space-8, 32px);
+  --bt-content-width: 1280px;
+}
+
+/* Home Assistant's status marks are round. Their shapes still differ by tone,
+   and the words say the state (UI-3). */
+:root[data-host="home-assistant"] .status-badge-mark { border-radius: 50%; }
+:root[data-host="home-assistant"] .status-badge[data-tone="warning"] .status-badge-mark { border-radius: 0; }
+:root[data-host="home-assistant"] .status-badge[data-tone="failure"] .status-badge-mark { border-radius: 2px; }
+
+/* Home Assistant's data table: no outer frame on a card, a 12px medium head. */
+:root[data-host="home-assistant"] .data-table table { border-radius: var(--bt-radius); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+:root[data-host="home-assistant"] .data-table thead th { background: var(--bt-sheet); }
+
+/* Home Assistant has no segmented meter: the meter becomes its plain linear
+   progress bar, a continuous pill in the primary colour. */
+:root[data-host="home-assistant"] .meter-segments { display: none; }
+:root[data-host="home-assistant"] .meter-bar {
+  display: block;
+  appearance: none;
+  inline-size: 6rem;
+  block-size: 0.25rem;
+  border: 0;
+  border-radius: var(--bt-radius-button);
+  overflow: hidden;
+  background: var(--bt-rule);
+  color: var(--bt-accent);
+}
+:root[data-host="home-assistant"] .meter-bar::-webkit-progress-bar { background: var(--bt-rule); }
+:root[data-host="home-assistant"] .meter-bar::-webkit-progress-value { background: var(--bt-accent); }
+:root[data-host="home-assistant"] .meter-bar::-moz-progress-bar { background: var(--bt-accent); }
+
+/* The app's name as Home Assistant's toolbar sets a panel title: Roboto, in
+   sentence case, at its normal weight. */
+:root[data-host="home-assistant"] .wordmark { font-size: var(--bt-text-xl); font-weight: var(--ha-font-weight-normal, 400); letter-spacing: 0; text-transform: none; }
+:root[data-host="home-assistant"] .gate-wordmark { font-size: var(--bt-text-xl); letter-spacing: 0; text-transform: none; font-weight: var(--ha-font-weight-normal, 400); }
+/* Home Assistant shows its own sidebar icon for the app; the pixel mark is
+   Boardtape's brand, so it is left out. */
+:root[data-host="home-assistant"] .brand-mark { display: none; }
+
+/* The live view's indicator: a dot, and a diamond when stale or ended, so its
+   shape still differs from the dot (UI-3). */
+:root[data-host="home-assistant"] .activity-notice::before { border-radius: 50%; }
+:root[data-host="home-assistant"] .activity-notice[data-state="stale"]::before,
+:root[data-host="home-assistant"] .activity-notice[data-state="ended"]::before { border-radius: 0; }

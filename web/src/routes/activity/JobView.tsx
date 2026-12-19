@@ -18,14 +18,13 @@ import { activityJobPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { cancelJob, getJob, jobLogSince, retryJob, type Result } from "./calls";
 import type { Feed } from "./feed";
-import { JobStatus, Time } from "./format";
+import { JobStatus, Progress, Time } from "./format";
 import {
   attemptsText,
   isNoOlder,
   kindLabel,
   libraryText,
   progressMessage,
-  progressText,
   stageText,
   statusLabel,
   targetText,
@@ -193,7 +192,7 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
           </Fact>
           <Fact term="Stage">{stageText(job) ?? "None"}</Fact>
           <Fact term="Progress">
-            {progressText(job) ?? "Not known"}
+            <Progress job={job} />
             {progressMessage(job) && <span className="activity-status-note">{progressMessage(job)}</span>}
           </Fact>
           <Fact term="Attempts">{attemptsText(job)}</Fact>
@@ -301,7 +300,7 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
 
 function BackLink() {
   return (
-    <p>
+    <p className="back-link">
       <Link to="activity">All activity</Link>
     </p>
   );

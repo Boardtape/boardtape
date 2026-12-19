@@ -9,6 +9,8 @@ import { byText, click, field, press, render, servePage, settle, unmount, violat
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DataTable, type Column } from "./DataTable";
 import { ErrorSummary, FormField } from "./FormField";
+import { SEGMENTS, litSegments } from "./meter";
+import { ProgressMeter } from "./ProgressMeter";
 import { StatusBadge, type Tone } from "./StatusBadge";
 
 beforeAll(() => servePage(""));
@@ -101,6 +103,22 @@ test("a status is always in words, with a mark that is not read out", async () =
     ["failure", "failure"],
   ]);
   expect(badges.every((b) => b.querySelector(".status-badge-mark")?.getAttribute("aria-hidden") === "true")).toBe(true);
+  expect(await violations()).toEqual([]);
+});
+
+test("the progress meter repeats the words beside it, and is not read out", async () => {
+  expect([0, 0.01, 0.5, 0.99, 1, -1, 2, Number.NaN].map(litSegments)).toEqual([0, 1, 8, 15, SEGMENTS, 0, SEGMENTS, 0]);
+  await render(
+    <Main>
+      <p>
+        <ProgressMeter fraction={0.5} /> 50%
+      </p>
+    </Main>,
+  );
+  const meter = document.querySelector(".meter")!;
+  expect(meter.getAttribute("aria-hidden")).toBe("true");
+  expect(meter.querySelectorAll(".meter-segment")).toHaveLength(SEGMENTS);
+  expect(meter.querySelectorAll(".meter-segment[data-lit]")).toHaveLength(8);
   expect(await violations()).toEqual([]);
 });
 

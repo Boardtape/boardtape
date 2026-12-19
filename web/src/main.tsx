@@ -4,8 +4,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+// The brand's tokens (a pinned copy of boardtape.org's), the app's tokens on
+// them, the shared styles, then the Home Assistant layer (ADR-0025, ADR-0026).
+import "./theme/brand/site-tokens.css";
 import "./theme/tokens.css";
 import "./styles.css";
+import "./theme/home-assistant.css";
 
 // index.html already cut the link back to the bookmarklet's page, from
 // cut-opener.js, before this bundle loaded. Again here in case it didn't load.

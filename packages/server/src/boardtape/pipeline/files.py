@@ -13,7 +13,8 @@ once the job has finished. What must outlast a job lives beside them, under
 - ``thumbnail``, the source's thumbnail as the download fetched it, if it did.
 - ``render/``, the files the render job made for the publish job: each named
   ``<rendition>-<hash>.<ext>`` from its content, so a name never stands for
-  two contents.
+  two contents. The publish job removes them, and the folder, once it has
+  succeeded; a failed publish leaves them for its retry (REC-6).
 
 Every file appears by a rename, so none is ever seen half written under its
 final name. Paths are built from integer ids and fixed names only: no value
@@ -30,6 +31,7 @@ import hashlib
 import os
 import shutil
 import stat
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -45,6 +47,7 @@ __all__ = [
     "move_into",
     "recording_dir",
     "relative",
+    "remove_files",
     "sha256_file",
 ]
 
@@ -124,6 +127,18 @@ def empty_dir(path: Path) -> None:
         else:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(entry.path)
+
+
+def remove_files(paths: Iterable[Path]) -> None:
+    """Remove each file, then each folder it was in that is left empty; never through a link."""
+    folders: set[Path] = set()
+    for path in paths:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        folders.add(path.parent)
+    for folder in folders:
+        with contextlib.suppress(OSError):  # not empty: a later render's files are in it
+            folder.rmdir()
 
 
 def move_into(src: Path, dest: Path) -> None:

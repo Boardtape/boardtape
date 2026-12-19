@@ -18,7 +18,8 @@ hash it was stored with (PUB-11), and works in its own work directory:
 Each file is then renamed into ``work_dir/media/recording-<id>/render/`` as
 ``<rendition>-<first 16 hex digits of its hash>.<ext>``, and the job's result
 lists them with their keys, hashes and sizes for the publish job. Files an
-earlier render left there are removed.
+earlier render left there are removed. Once the publish job has succeeded, it
+removes these files too: a republish renders them again (REC-6).
 """
 
 from __future__ import annotations

@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The browser tab icon is the boardtape.org app tile.
+- **Operators:** once a publish succeeds, Boardtape removes the files it rendered for it from `work_dir/media/recording-<id>/render/`. Each recording's folder keeps only the downloaded audio and the source's thumbnail, and a republish renders again from that audio (PRD-0001 REC-6). A publish that fails keeps its render for the retry.
 
 ### Fixed
 

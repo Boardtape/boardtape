@@ -3,10 +3,12 @@
 
 """A world for pipeline tests: a library in a temporary folder, the fake source, a worker.
 
-Shared by ``test_pipeline.py`` and the server process that the S4 fault tests
-start and kill (``_pipeline_child.py``). Nothing here uses the network: the
-source is the SDK's ``FakeSource``, whose downloads are synthetic ``.m4a``
-files, with a generated thumbnail added. All data is synthetic.
+Shared by ``test_pipeline.py``, ``test_notify.py`` and the server process
+that the S4 fault tests start and kill (``_pipeline_child.py``). Nothing here
+uses the network: the source is the SDK's ``FakeSource``, whose downloads are
+synthetic ``.m4a`` files, with a generated thumbnail added, and a player is the
+SDK's ``FakePlayer``, which can also write what it is told to a file, for a
+test to read from another process. All data is synthetic.
 """
 
 from __future__ import annotations
@@ -15,9 +17,10 @@ import asyncio
 import datetime as dt
 import hashlib
 import io
+import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +38,7 @@ from boardtape.db.models import (
     JobStatus,
     Library,
     Performance,
+    PlayerTarget,
     PluginInstance,
     PluginKind,
 )
@@ -46,11 +50,23 @@ from boardtape.pipeline.runner import Pipeline
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.secrets import SecretsKey
-from boardtape_sdk import DownloadedMedia, JobContext, SourceItem, SourceKind, SourceRef
-from boardtape_sdk.testing import FakeSource
+from boardtape_sdk import (
+    DownloadedMedia,
+    JobContext,
+    NotifyResult,
+    PublishedChange,
+    SourceItem,
+    SourceKind,
+    SourceRef,
+)
+from boardtape_sdk.testing import FakePlayer, FakePlayerConfig, FakeSource
 
 #: Tables a pipeline test leaves rows in, children first. Accounts are kept.
 _KEPT = {"users", "sessions", "api_keys", "alembic_version"}
+
+#: How long the notify job waits for more changes, in tests: long enough for a
+#: test to see it queued, short enough not to slow it down.
+NOTIFY_DEBOUNCE_IN_TESTS = dt.timedelta(milliseconds=200)
 
 #: The fake source's recordings (``FakeSourceConfig``'s defaults).
 WARM_UP = "SyntheticB2"
@@ -75,9 +91,47 @@ class ThumbnailSource(FakeSource):
         return media.model_copy(update={"thumbnail_path": thumbnail})
 
 
+class LogPlayerConfig(FakePlayerConfig):
+    #: A file each batch is appended to, one JSON line per ``notify`` call.
+    log: str | None = None
+
+
+class LogPlayer(FakePlayer):
+    """``FakePlayer``, which also appends each batch to ``config.log``, when it names a file."""
+
+    config_model = LogPlayerConfig
+
+    def __init__(self, config: LogPlayerConfig | None = None, context: Any = None) -> None:
+        super().__init__(config or LogPlayerConfig(), context)
+        self.log_path = config.log if config is not None else None
+
+    async def notify(self, changes: Sequence[PublishedChange], ctx: JobContext) -> NotifyResult:
+        result = await super().notify(changes, ctx)
+        if self.log_path is not None:
+            line = json.dumps([change.model_dump(mode="json") for change in changes])
+            await asyncio.to_thread(_append_line, Path(self.log_path), line)
+        return result
+
+
+def _append_line(path: Path, line: str) -> None:
+    """Append ``line`` to ``path``, on disk before it returns: a kill right after keeps it."""
+    with path.open("a", encoding="utf-8") as log:
+        log.write(line + "\n")
+        log.flush()
+        os.fsync(log.fileno())
+
+
+def logged_batches(path: Path) -> list[list[dict[str, Any]]]:
+    """The batches a ``LogPlayer`` wrote to ``path``, in order."""
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
 PLUGINS = [
     LoadedPlugin("boardtape.sources", "fake", ThumbnailSource, "boardtape-sdk"),
     LoadedPlugin("boardtape.storage", "local", LocalStorage, "boardtape", first_party=True),
+    LoadedPlugin("boardtape.players", "fake", LogPlayer, "boardtape-sdk"),
 ]
 
 
@@ -117,6 +171,27 @@ class World:
         )
         return added.performance_id
 
+    async def add_player(self, name: str = "Synthetic Player", *, log: Path | None = None) -> int:
+        """A fake player instance, as one of the library's player targets. Returns its id."""
+        async with AsyncSession(self.engine, expire_on_commit=False) as db:
+            player = PluginInstance(
+                kind=PluginKind.PLAYER, plugin="fake", name=name,
+                config={"log": str(log)} if log is not None else {},
+            )  # fmt: skip
+            db.add(player)
+            await db.flush()
+            db.add(PlayerTarget(library_id=self.library_id, player_instance_id=player.id))
+            await db.commit()
+        return player.id
+
+    async def player(self, player_instance_id: int) -> LogPlayer:
+        async with AsyncSession(self.engine) as db:
+            row = await db.get(PluginInstance, player_instance_id)
+            assert row is not None
+            live = await self.instances.get(db, row)
+        assert isinstance(live, LogPlayer)
+        return live
+
     async def source(self) -> FakeSource:
         async with AsyncSession(self.engine) as db:
             row = await db.get(PluginInstance, self.source_instance_id)
@@ -141,6 +216,7 @@ async def make_world(
     source_config: Mapping[str, Any] | None = None,
     tools: ToolsSettings | None = None,
     name: str = "Synthetic",
+    notify_debounce: dt.timedelta | None = None,
 ) -> World:
     """A library at ``root``, with its marker, and a fake source instance, named ``name``."""
     root.mkdir(parents=True, exist_ok=True)
@@ -166,7 +242,10 @@ async def make_world(
         live = await instances.get(db, storage)
     assert isinstance(live, LocalStorage)
     await live.create_marker()
-    return reopen(engine, instances, root, work_dir, library.id, source.id, storage.id, tools=tools)
+    return reopen(
+        engine, instances, root, work_dir, library.id, source.id, storage.id,
+        tools=tools, notify_debounce=notify_debounce,
+    )  # fmt: skip
 
 
 def reopen(
@@ -180,6 +259,7 @@ def reopen(
     *,
     tools: ToolsSettings | None = None,
     lease_for: dt.timedelta | None = None,
+    notify_debounce: dt.timedelta | None = None,
 ) -> World:
     backend = DatabaseJobBackend(
         engine,
@@ -187,7 +267,12 @@ def reopen(
         on_lease_expired=after_lease_expired,  # as the server wires it
     )
     pipeline = Pipeline(
-        engine, backend, instances, work_dir=work_dir, tools=tools or ToolsSettings()
+        engine,
+        backend,
+        instances,
+        work_dir=work_dir,
+        tools=tools or ToolsSettings(),
+        notify_debounce=notify_debounce or NOTIFY_DEBOUNCE_IN_TESTS,
     )
     return World(
         engine, backend, instances, pipeline, root, work_dir,
@@ -195,13 +280,20 @@ def reopen(
     )  # fmt: skip
 
 
-def make_worker(world: World, *, lease_for: dt.timedelta | None = None, owner: str | None = None):
+def make_worker(
+    world: World,
+    *,
+    lease_for: dt.timedelta | None = None,
+    owner: str | None = None,
+    without: frozenset[str] = frozenset(),
+):
+    """A worker for ``world``'s pipeline; it runs no job of the kinds in ``without``."""
     kwargs: dict[str, Any] = {}
     if lease_for is not None:
         kwargs["lease_for"] = lease_for
     return Worker(
         world.backend,
-        world.pipeline.handlers(),
+        {kind: run for kind, run in world.pipeline.handlers().items() if kind not in without},
         work_dir=world.work_dir,
         write_log=job_log_writer(world.engine),
         poll_every=dt.timedelta(milliseconds=50),
@@ -271,3 +363,22 @@ def hidden_files(root: Path) -> list[str]:
             elif name.startswith(".") and name != ".boardtape-library":
                 found.append(name)
     return sorted(found)
+
+
+async def wait_for_job(
+    engine: AsyncEngine, kind: str, *statuses: str, within: float = 60, count: int | None = 1
+) -> list[Job]:
+    """The jobs of ``kind``, once there are ``count`` (None: any but none) in ``statuses``."""
+    deadline = time.monotonic() + within
+    while True:
+        async with AsyncSession(engine) as db:
+            jobs = list(
+                (await db.scalars(select(Job).where(Job.kind == kind).order_by(Job.id))).all()
+            )
+        enough = len(jobs) == count if count is not None else bool(jobs)
+        if enough and all(job.status in statuses for job in jobs):
+            return jobs
+        if time.monotonic() > deadline:
+            seen = [(job.id, job.status) for job in jobs]
+            raise AssertionError(f"{kind} jobs are {seen}, not {count} in {statuses}")
+        await asyncio.sleep(0.05)

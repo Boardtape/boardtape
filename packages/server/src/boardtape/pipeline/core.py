@@ -18,6 +18,13 @@ in one is retried without repeating the ones before it:
 ``pipeline.publish``   Write them into the library, each atomically, and record them.
 =====================  ==========================================================
 
+A publish that changed a file then queues the library's notify job,
+``player.notify`` (``boardtape.pipeline.notify``). That job is not a step:
+it is about a library, not a performance, and is not in ``CHAIN`` or
+``STATE_DURING``, so neither its failure nor its lease running out changes a
+performance's state (PIPE-2), and ``after_lease_expired``, ``after_retry``
+and ``retry_target`` leave it alone.
+
 Each job after the first waits on the one before it (``depends_on``), and
 carries ``performance_id``. Its dedupe key is ``<kind>:performance:<id>``, so
 queueing a step that is already queued or running returns that job (PIPE-3).
@@ -59,6 +66,7 @@ new name and renames them into place, and records them last.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -95,6 +103,7 @@ __all__ = [
     "CHAIN",
     "DOWNLOAD",
     "INGEST",
+    "NOTIFY_DEBOUNCE",
     "PLAN",
     "PROBE",
     "PUBLISH",
@@ -135,6 +144,10 @@ STATE_DURING: Final[Mapping[str, str]] = {
 }
 
 
+#: How long after a library's first published change its players are told (PLY-1).
+NOTIFY_DEBOUNCE: Final = dt.timedelta(seconds=15)
+
+
 def dedupe_key(kind: str, performance_id: int) -> str:
     """The dedupe key of ``kind``'s job for one performance."""
     return f"{kind}:performance:{int(performance_id)}"
@@ -142,7 +155,11 @@ def dedupe_key(kind: str, performance_id: int) -> str:
 
 @dataclass(frozen=True)
 class Services:
-    """What the pipeline's jobs run with. ``work_dir`` is the worker's."""
+    """What the pipeline's jobs run with. ``work_dir`` is the worker's.
+
+    ``notify_debounce`` is how long after a library's first published change
+    its players are told (``boardtape.pipeline.notify``).
+    """
 
     engine: AsyncEngine
     backend: JobBackend
@@ -150,6 +167,7 @@ class Services:
     work_dir: Path
     tools: ToolsSettings
     limiter: SourceLimiter
+    notify_debounce: dt.timedelta = NOTIFY_DEBOUNCE
 
 
 @asynccontextmanager

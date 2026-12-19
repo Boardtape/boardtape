@@ -43,7 +43,8 @@ attempt, and the staging sweep can tell it from a dead attempt's (PUB-10).
 **Backoff.** After attempt *n* fails for a transient reason, the job waits
 ``first * factor ** (n - 1)``, at most ``longest``, less a random part of up to
 ``jitter`` of it, so that jobs that failed together do not all retry together.
-A ``RateLimitedError`` that says how long to wait makes the wait at least that.
+A ``RateLimitedError`` that says how long to wait makes the wait at least that,
+as does a core error with a ``retry_after_ms`` (the notify job's).
 With the defaults: about 30 s, 1 min, 2 min and 4 min between five attempts.
 
 **Shutdown (REL-3).** ``stop(grace)`` stops leasing at once, gives running jobs
@@ -203,9 +204,23 @@ class Backoff:
             self.longest.total_seconds(), self.first.total_seconds() * self.factor**exponent
         )
         seconds *= 1 - self.jitter * draw
-        if isinstance(error, RateLimitedError) and error.retry_after_ms is not None:
-            seconds = max(seconds, error.retry_after_ms / 1000)
+        retry_after = _retry_after_ms(error)
+        if retry_after is not None:
+            seconds = max(seconds, retry_after / 1000)
         return dt.timedelta(seconds=seconds)
+
+
+def _retry_after_ms(error: object) -> int | None:
+    """How long ``error`` asks to wait: a ``RateLimitedError``'s, or a core error's that says.
+
+    The notify job's ``NotifyFailed`` carries the longest wait a player asked
+    for (``NotifyResult.retry_after_ms``, PLY-2).
+    """
+    if isinstance(error, RateLimitedError | BoardtapeError):
+        value = getattr(error, "retry_after_ms", None)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return None
 
 
 # --------------------------------------------------------------------------- the worker

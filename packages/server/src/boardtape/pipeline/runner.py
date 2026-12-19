@@ -6,14 +6,16 @@
 ``create_app``'s lifespan makes one ``Pipeline`` after the job backend, on
 ``app.state.pipeline``, and the worker runs its ``handlers()``: the steps of
 the chain, the ingest preview (``boardtape.pipeline.preview``), the
-tracklist import (``boardtape.pipeline.tracklists``) and the republish that
-follows a running chain (``boardtape.pipeline.republish``). A route that
-adds a recording calls ``add_item``; one that changes what a performance
-publishes calls ``republish`` once its change is committed.
+tracklist import (``boardtape.pipeline.tracklists``), the republish that
+follows a running chain (``boardtape.pipeline.republish``) and the notify job
+(``boardtape.pipeline.notify``). A route that adds a recording calls
+``add_item``; one that changes what a performance publishes calls
+``republish`` once its change is committed.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,7 @@ from .core import DOWNLOAD, INGEST, PLAN, PROBE, PUBLISH, RENDER, Services, pipe
 from .ingest import Added, add_item, run_ingest
 from .limits import SourceLimiter
 from .media import run_download, run_probe
+from .notify import DEFAULT_DEBOUNCE, NOTIFY, run_notify
 from .plan import run_plan
 from .preview import PREVIEW, run_preview
 from .publish import run_publish
@@ -52,6 +55,7 @@ class Pipeline:
         work_dir: Path,
         tools: ToolsSettings,
         limiter: SourceLimiter | None = None,
+        notify_debounce: dt.timedelta = DEFAULT_DEBOUNCE,
     ) -> None:
         self.services = Services(
             engine=engine,
@@ -60,10 +64,11 @@ class Pipeline:
             work_dir=work_dir,
             tools=tools,
             limiter=limiter or SourceLimiter(),
+            notify_debounce=notify_debounce,
         )
 
     def handlers(self) -> dict[str, JobHandler]:
-        """Each pipeline job kind, with the handler the worker runs for it."""
+        """Each job kind the pipeline runs, with the handler the worker runs for it."""
         steps = {
             INGEST: run_ingest,
             DOWNLOAD: run_download,
@@ -76,7 +81,11 @@ class Pipeline:
         handlers[PREVIEW] = self._preview
         handlers[IMPORT] = self._import
         handlers[REPUBLISH] = self._republish
+        handlers[NOTIFY] = self._notify
         return handlers
+
+    async def _notify(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_notify(self.services.engine, self.services.instances, job, context)
 
     async def _preview(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_preview(self.services, job, context)

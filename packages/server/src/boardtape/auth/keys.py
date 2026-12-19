@@ -32,7 +32,10 @@ Revoking a key sets ``revoked_at`` and keeps the row, so the audit entries it
 made still name it. Like a session's, a key's ``last_used_at`` moves only when
 it is more than a minute old, so a busy client does not write on every request.
 None of these functions commit, except the actor source, which must (see
-``api.deps``).
+``api.deps``). Like the session source, it ends its lookup's read before it
+records the use, in a transaction that begins with that write: on SQLite a
+read request's deferred transaction that has read cannot then write while
+another connection holds the write lock (``api.deps.get_db``).
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ import secrets
 from types import MappingProxyType
 from typing import Final, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
@@ -131,6 +134,18 @@ async def resolve_key(
 
     Records the use in ``last_used_at`` (see ``LAST_USE_RESOLUTION``). The caller commits.
     """
+    found = await _look_up(db, key)
+    if found is None:
+        return None
+    now = now or utcnow()
+    if _use_to_record(found.key, now):
+        found.key.last_used_at = now
+        await db.flush()
+    return found
+
+
+async def _look_up(db: AsyncSession, key: str) -> ActiveKey | None:
+    """The live key ``key`` is, and its user; only reads."""
     if not _KEY_SHAPE.fullmatch(key):
         return None
     row = (
@@ -140,14 +155,11 @@ async def resolve_key(
             .where(ApiKey.key_hash == hash_key(key), ApiKey.revoked_at.is_(None))
         )
     ).one_or_none()
-    if row is None:
-        return None
-    found, user = row
-    now = now or utcnow()
-    if found.last_used_at is None or now - found.last_used_at > LAST_USE_RESOLUTION:
-        found.last_used_at = now
-        await db.flush()
-    return ActiveKey(found, user)
+    return None if row is None else ActiveKey(row[0], row[1])
+
+
+def _use_to_record(key: ApiKey, now: dt.datetime) -> bool:
+    return key.last_used_at is None or now - key.last_used_at > LAST_USE_RESOLUTION
 
 
 async def revoke_key(
@@ -192,8 +204,22 @@ async def api_key_actor(request: Request, db: AsyncSession) -> Actor | None:
     key = presented_key(request)
     if key is None:
         return None
-    found = await resolve_key(db, key)
-    await db.commit()
+    found = await _look_up(db, key)
+    await db.commit()  # end the read: the write below begins its own transaction
     if found is None:
         raise InvalidApiKey()
-    return Actor.of(found.user, Via.API_KEY, found.key.id)
+    key_id = found.key.id
+    now = utcnow()
+    if _use_to_record(found.key, now):
+        # Guarded, as another request may have recorded a use since the read.
+        await db.execute(
+            update(ApiKey)
+            .where(
+                ApiKey.id == key_id,
+                or_(ApiKey.last_used_at.is_(None), ApiKey.last_used_at < now - LAST_USE_RESOLUTION),
+            )
+            .values(last_used_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+    return Actor.of(found.user, Via.API_KEY, key_id)

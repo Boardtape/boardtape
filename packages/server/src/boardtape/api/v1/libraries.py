@@ -33,7 +33,7 @@ and changing a library are actions on that library (ADR-0003).
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
 
 import datetime as dt
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Path
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -363,10 +363,15 @@ async def _commit(db: AsyncSession, name: str, storage: PluginInstance) -> None:
     try:
         await db.commit()
     except IntegrityError:  # another request took the name or the storage since the check
-        await db.rollback()
-        if await _name_is_taken(db, name):
-            raise _name_taken(name) from None
-        raise _storage_in_use(storage) from None
+        await _taken_since(db, name, storage)
+
+
+async def _taken_since(db: AsyncSession, name: str, storage: PluginInstance) -> NoReturn:
+    """Refuse a library whose name or storage another request took since the checks."""
+    await db.rollback()
+    if await _name_is_taken(db, name):
+        raise _name_taken(name) from None
+    raise _storage_in_use(storage) from None
 
 
 # ------------------------------------------------------------------ the routes
@@ -406,6 +411,13 @@ async def create_library(
     # so a retry after a failed commit succeeds.
     try:
         driver = await instances.get(db, storage)
+    except Exception as exc:
+        raise _plugin_refusal(exc, storage) from None
+    # End the checks' transaction before the driver writes: it holds the write
+    # lock on SQLite (api.deps). The unique indexes still refuse a name or a
+    # storage instance another request took meanwhile (_commit).
+    await db.commit()
+    try:
         create_marker = getattr(driver, "create_marker", None)
         if create_marker is not None:
             await create_marker()
@@ -419,7 +431,10 @@ async def create_library(
         created_by=actor.user_id,
     )
     db.add(row)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await _taken_since(db, body.name, storage)
     await _set_players(db, row, players, actor)
     await audit.record(
         db,

@@ -80,6 +80,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **On SQLite, a request no longer fails with `database is locked` while a job is running (#164).** A request that read and then wrote, such as signing in, or any page load that records when a session or an API key was last used, could fail at once instead of waiting for the job's write to finish. Requests that change something now take the database's write lock before they read, and wait for it as the job worker does. Requests that only read still take no lock, and record a session's or a key's last use in a separate short write. A plugin health check and creating a library no longer hold a transaction open while the plugin answers or writes its marker. PostgreSQL was not affected.
 - `boardtape migrate` and `boardtape serve` print a one-line error and exit with status 1 when a database driver error has an empty or blank message. They used to crash with an `IndexError` traceback.
 - The chapter planner raises `PlanError` for a `start_ms` outside 0 to `MAX_START_MS` that reaches it without validation. A huge value used to crash it with an `OverflowError`.
 - The bookmarklet's fallback downloads the export before it tries the clipboard, and waits at most 3 s for the copy. A clipboard permission prompt left unanswered could hold back the download, the alert and the tab, and lose the export.

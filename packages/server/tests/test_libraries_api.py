@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
@@ -201,6 +202,39 @@ async def rows(engine: AsyncEngine, model: type[Any]) -> list[Any]:
 
 
 # ---------------------------------------------------------------- create
+
+
+async def test_the_driver_writes_its_marker_holding_no_lock(
+    client: httpx.AsyncClient,
+    database_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Creating a library is a write request: on SQLite its transactions take the
+    write lock. The driver's marker may take time (a network share), so the route
+    ends its checks' transaction first, and the job worker is not kept waiting (#164).
+    """
+    if not database_url.startswith("sqlite"):
+        pytest.skip("PostgreSQL has no database-wide write lock")
+    seen: list[bool] = []
+    original = LocalStorage.create_marker
+
+    async def create_marker(self: LocalStorage) -> None:
+        conn = sqlite3.connect(tmp_path / "libraries.db", timeout=0, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ROLLBACK")
+            seen.append(True)
+        except sqlite3.OperationalError:
+            seen.append(False)
+        finally:
+            conn.close()
+        await original(self)
+
+    monkeypatch.setattr(LocalStorage, "create_marker", create_marker)
+    held = await storage(client, folder(tmp_path, "music"))
+    await library(client, held["id"])
+    assert seen == [True]
 
 
 async def test_a_library_is_created_with_its_marker_and_defaults(

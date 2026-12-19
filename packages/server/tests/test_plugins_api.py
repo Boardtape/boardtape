@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets as std_secrets
+import sqlite3
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any, ClassVar, cast
@@ -99,6 +100,10 @@ class SyntheticPlayer:
 
     behaviour: ClassVar[str] = "ok"
     built: ClassVar[list[SyntheticPlayer]] = []
+    #: For ``probe``: the SQLite file whose write lock the check tries to take.
+    probe_database: ClassVar[Path | None] = None
+    #: For ``probe``: whether the lock was free while the check ran.
+    lock_was_free: ClassVar[bool | None] = None
 
     def __init__(self, config: SyntheticConfig, context: PluginContext) -> None:
         self.config = config
@@ -123,6 +128,8 @@ class SyntheticPlayer:
                 return {"status": "ok"}
             case "warn":
                 return PluginHealth(status=HealthStatus.WARN, message="Synthetic warning.")
+            case "probe":
+                SyntheticPlayer.lock_was_free = _write_lock_is_free(SyntheticPlayer.probe_database)
         return PluginHealth(
             status=HealthStatus.OK, message=f"answered for {token}", hint=f"hint {token}"
         )
@@ -135,6 +142,20 @@ class SyntheticPlayer:
 
     async def notify(self, *_: object) -> Any:
         return None
+
+
+def _write_lock_is_free(database: Path | None) -> bool:
+    """Whether a connection of its own takes SQLite's write lock at once."""
+    assert database is not None
+    conn = sqlite3.connect(database, timeout=0, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("ROLLBACK")
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
 
 
 class Inner(BaseModel):
@@ -198,9 +219,11 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
 def reset_synthetic_player() -> Iterator[None]:
     SyntheticPlayer.behaviour = "ok"
     SyntheticPlayer.built = []
+    SyntheticPlayer.probe_database = SyntheticPlayer.lock_was_free = None
     yield
     SyntheticPlayer.behaviour = "ok"
     SyntheticPlayer.built = []
+    SyntheticPlayer.probe_database = SyntheticPlayer.lock_was_free = None
 
 
 @pytest.fixture
@@ -588,6 +611,26 @@ async def test_a_health_check_runs_on_request_and_is_kept(
     r = await client.post(f"{INSTANCES}/{created['id']}/health")
     assert r.json()["health"]["status"] == "warn"
     assert len(SyntheticPlayer.built) == 1  # the live object is reused
+
+
+async def test_a_health_check_holds_no_lock_while_the_plugin_answers(
+    client: httpx.AsyncClient, database_url: str, tmp_path: Path, seen: Seen
+):
+    """The check can take up to the health timeout: the worker must not wait on it (#164).
+
+    A health check is a write request, so on SQLite its transactions take the
+    database's write lock. While the plugin answers, another connection must
+    still be able to take that lock.
+    """
+    if not database_url.startswith("sqlite"):
+        pytest.skip("PostgreSQL has no database-wide write lock")
+    created = await create(client, seen.secret("token"))
+    SyntheticPlayer.behaviour = "probe"
+    SyntheticPlayer.probe_database = tmp_path / "plugins.db"
+    r = await client.post(f"{INSTANCES}/{created['id']}/health")
+    assert r.status_code == 200, r.text
+    assert SyntheticPlayer.lock_was_free is True
+    assert r.json()["health"]["status"] == "ok"
 
 
 @pytest.mark.parametrize(

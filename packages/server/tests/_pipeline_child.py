@@ -19,6 +19,8 @@ Points:
 - ``pipeline.render:during``: one rendered file is in place, the others not.
 - ``pipeline.publish:during``: half of the audio is copied into the library.
 - ``pipeline.publish:between``: the first file is in the library, the next not.
+- ``player.notify:during``: a player has been told, but its result is not yet
+  recorded.
 
 Without ``kill`` it runs until it is stopped. Its leases last ``lease``
 seconds, so a restart takes over a killed process's job soon after.
@@ -44,7 +46,7 @@ from pipeline_harness import ThumbnailSource, make_instances, make_worker, reope
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.db.engine import create_engine
 from boardtape.jobs.backend import JobRecord
-from boardtape.pipeline import files, render
+from boardtape.pipeline import files, notify, render
 from boardtape.storage import atomic
 from boardtape_sdk import JobContext
 
@@ -99,6 +101,12 @@ def arm(point: str, marker: Path) -> None:
             return stored
 
         LocalStorage.put = put  # type: ignore[method-assign]
+    elif point == "player.notify:during":
+
+        async def record_results(*args: Any, **kwargs: Any) -> None:
+            die(point, marker)
+
+        notify.record_results = record_results
 
 
 def after(handlers: Mapping[str, Any], point: str, marker: Path) -> dict[str, Any]:

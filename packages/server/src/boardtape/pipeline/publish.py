@@ -18,6 +18,13 @@ already there (PUB-2). In order, each step safe to run again after a crash:
    Claiming before writing means two performances can never both write a key.
 3. **Write** each file with ``put``, giving its hash, which the driver checks.
 4. **Published.** ``publications.published_at`` and the performance's state.
+5. **Notify.** If the claim in step 2 changed a file (a new key or hash, a
+   rendition added or dropped), it recorded the change for each of the
+   library's players in the same transaction; this queues the library's
+   notify job to send it (``boardtape.pipeline.notify``). A publish that
+   changed nothing recorded nothing and queues nothing (REC-5). Recording the
+   change with the claim means a restart, whose claim changes nothing, still
+   notifies once its files are written.
 
 A file whose render is gone, or no longer has its hash, stops the job before
 anything is written; retrying the render job makes it again.
@@ -34,7 +41,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boardtape_sdk import JobContext, ObjectMeta, StorageDriver
+from boardtape_sdk import JobContext, ObjectMeta, PublishedChange, PublishedEvent, StorageDriver
 
 from ..db.models import (
     FileStatus,
@@ -51,6 +58,7 @@ from .core import RENDER, Services, load, upstream_result, write_session
 from .errors import PipelineInputMissing
 from .files import file_in_work_dir, sha256_file
 from .layout import check_paths_free, fold_key
+from .notify import has_unclaimed, queue_notify, record_change
 
 __all__ = ["CONTENT_TYPES", "run_publish"]
 
@@ -142,6 +150,13 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
                     )
                 ).all()
             }
+            change = _change(
+                {rendition: (row.key, row.content_hash) for rendition, row in rows.items()},
+                files,
+                keys,
+                publication_id=publication.id,
+                storage_id=loaded.library.storage_instance_id,
+            )
             for rendition, row in rows.items():
                 if rendition not in files:
                     await db.delete(row)
@@ -161,6 +176,10 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
                 if changed or row.status is None:
                     row.status = FileStatus.UNCHECKED
             await db.flush()
+            if change is not None:
+                await record_change(
+                    db, library_id=library_id, publication_id=publication.id, change=change
+                )
     except IntegrityError:
         # Another performance claimed one of the keys between the check and the
         # flush: check again, now that its claim has committed, to name it.
@@ -196,5 +215,54 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             publication.published_at = utcnow()
         if performance is not None and performance.state != PerformanceState.DELETED:
             performance.state = PerformanceState.PUBLISHED
+        publication_id = publication.id if publication is not None else None
+
+    # 5. Notify.
+    if publication_id is not None and await has_unclaimed(services.engine, publication_id):
+        await queue_notify(
+            services.backend,
+            library_id=library_id,
+            debounce=services.notify_debounce,
+            created_by=job.created_by,
+        )
     ctx.progress(1.0, stage="publish", message="Published.", done=len(paths), total=len(paths))
     return {"published": keys}
+
+
+def _change(
+    before: Mapping[str, tuple[str, str]],
+    files: Mapping[str, Mapping[str, Any]],
+    keys: Mapping[str, str],
+    *,
+    publication_id: int,
+    storage_id: int,
+) -> PublishedChange | None:
+    """What this publish changes, for the players; None when it changes no file (REC-5).
+
+    ``before`` is each rendition's recorded key and hash. A publication with
+    no files before is *created*; one whose renditions moved to other keys,
+    by a changed title or layout, is *moved*, with the keys they had; any
+    other change is *updated*. A dropped rendition is in ``previous_paths``.
+    """
+    after = {
+        rendition: (keys[rendition], str(entry["content_hash"]))
+        for rendition, entry in files.items()
+    }
+    if after == dict(before):
+        return None
+    previous = {
+        rendition: key for rendition, (key, _) in before.items() if keys.get(rendition) != key
+    }
+    if not before:
+        event = PublishedEvent.CREATED
+    elif any(rendition in keys for rendition in previous):
+        event = PublishedEvent.MOVED
+    else:
+        event = PublishedEvent.UPDATED
+    return PublishedChange(
+        event=event,
+        publication_id=str(publication_id),
+        storage_id=str(storage_id),
+        paths=dict(keys),
+        previous_paths=previous,
+    )

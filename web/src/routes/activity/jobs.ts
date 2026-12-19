@@ -65,6 +65,7 @@ const KIND_LABELS: Record<string, string> = {
   "pipeline.plan": "Plan files",
   "pipeline.render": "Make files",
   "pipeline.publish": "Publish",
+  "player.notify": "Notify players",
 };
 
 export function kindLabel(kind: string): string {

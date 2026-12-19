@@ -37,6 +37,8 @@
 # No empty placeholder packages are published.
 
 name: Release
+# Each run is listed by its tag, whatever the tagged commit's title is.
+run-name: Release ${{ github.ref_name }}
 
 on:
   push:
@@ -144,9 +146,11 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
+      # The same install as CI's test job: some tests need an optional
+      # extra, such as the PostgreSQL driver, even without a database.
       - name: Tests
         run: |
-          uv sync
+          uv sync --all-extras
           uv run pytest -q
 
   web:

@@ -14,6 +14,7 @@ What the suite checks, beyond the protocol's names:
 - ``wants`` is sync, and returns the same stored-safe conventions every time;
 - ``notify`` delivers :meth:`sample_changes` as one batch and one at a time,
   without changing the sequence it was given;
+- ``notify`` delivers an empty batch, which is a test notification (PLY-7);
 - a player whose server is down reports ``delivered=False`` with
   ``retryable=True`` instead of raising.
 """
@@ -130,6 +131,13 @@ class PlayerAdapterContract:
             result = await player.notify((change,), ctx)
             assert_stored(NotifyResult, result)
             assert result.delivered, f"{change.event} was not delivered: {result.detail}"
+
+    async def test_notify_delivers_a_test_notification(
+        self, player: PlayerAdapter, ctx: JobContext
+    ):
+        result = await player.notify((), ctx)
+        assert_stored(NotifyResult, result)
+        assert result.delivered, f"the test notification was not delivered: {result.detail}"
 
     async def test_an_unreachable_server_is_retryable(self, tmp_path: Path, ctx: JobContext):
         player = await self.make_unreachable_player(tmp_path)

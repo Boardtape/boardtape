@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Another, `pipeline.republish` (*Republish*), follows a performance's running plan, render and publish when its tracklist changes while they run, so that the change is published too.
 - **Plugin authors:** nothing in the SDK changes. The core hands a setlist importer's results to `store_tracklists`, which keeps one tracklist per provider and content: an importer may stamp each run with `extracted_at` without making a new tracklist.
 - A library's players are told when its publications change, by a new job, *Notify players* (`player.notify`) in Activity. Changes are batched: the first change waits 15 seconds for more, so a burst of publications causes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again, after at least the wait it asked for; a failure is shown on the performance's page and on the job, and never changes the performance or its publication. A player is told again after a restart if its result had not been recorded, so a notification is delivered at least once. **Plugin authors:** `notify` is called once per batch with the changes in the order they were published; `event` is `publication.created`, `publication.updated` or `publication.moved`, with `previous_paths` holding the keys a moved or dropped file had.
+- A recording's own chapters and the timestamps in its description become tracklists (SET-3), read by a new built-in setlist provider, `youtube`, from the metadata the download already stored, with no further request. Both are stored once the download finishes, and the chapters are active unless the operator imported or chose another (SET-2), so a set with chapters or a timestamped description is published with chapters and a CUE sheet. A description counts as a tracklist when at least two lines start, or end, with a timestamp, and their times go up line after line.
 
 ### Changed
 
@@ -24,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A performance published without a tracklist no longer carries the source's chapters, and one published with a tracklist has its chapters only (PUB-1, #188). The YouTube source downloads with `--no-embed-chapters`, and the render takes out any chapters the downloaded audio carries, so recordings downloaded before this fix are published right on their next render. The published file's tags are Boardtape's only: yt-dlp's `description`, `synopsis`, comment and other tags are no longer passed on.
 - **Operators:** `boardtape reset-password` no longer fails now and then with `database is locked (another process is writing to it; try again)` when run beside a running server on SQLite. It read the user and then wrote in a transaction that could not wait for the write lock the server's job worker takes; it now takes that lock before it reads, and waits for it (ADR-0002).
 
 ### Internal

@@ -64,6 +64,7 @@ __all__ = [
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
+    "PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION",
     "PLUGIN_INSTANCES_UPDATE",
     "TRACKLISTS_ACTIVATE",
     "Action",
@@ -208,6 +209,10 @@ PLUGIN_INSTANCES_CREATE = Action("plugin_instances.create", Instance)
 PLUGIN_INSTANCES_UPDATE = Action("plugin_instances.update", Instance)
 #: Run a plugin instance's health check now (CFG-5).
 PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance)
+#: Send a player instance a test notification now (PLY-7).
+PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION = Action(
+    "plugin_instances.send_test_notification", Instance
+)
 
 #: List the libraries (``GET /api/v1/libraries``, work package 4.3). Instance-wide
 #: in Phase 1, like the job list; Phase 2 filters the list by membership.

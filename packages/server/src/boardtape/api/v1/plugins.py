@@ -24,6 +24,11 @@
   again with the new settings when it is next used.
 - ``POST /api/v1/plugins/instances/{instance_id}/health``: run its health
   check now and keep the result with the time it ran (CFG-5).
+- ``POST /api/v1/plugins/instances/{instance_id}/test-notification``: send a
+  player instance a test notification now, for any player, and answer with
+  the result, which is not kept (PLY-7). A result that was not delivered is
+  still a ``200``: it is the answer the person asked for. ``409
+  plugin_instance.not_a_player`` for an instance of another kind.
 
 **Secrets are write-only** (CFG-6). An instance in an answer lists its secret
 fields with whether each has a value, never the value; ``config`` never holds
@@ -51,11 +56,12 @@ from ...auth import audit
 from ...auth.authorize import (
     PLUGIN_INSTANCES_CHECK_HEALTH,
     PLUGIN_INSTANCES_CREATE,
+    PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION,
     PLUGIN_INSTANCES_UPDATE,
     PLUGINS_READ,
     Actor,
 )
-from ...db.models import PluginInstance, utcnow
+from ...db.models import PluginInstance, PluginKind, utcnow
 from ...plugins.instances import (
     ConfigInvalid,
     ConfigProblem,
@@ -72,6 +78,7 @@ from ..paging import Page, PageQuery, Sort, fetch_page
 
 __all__ = [
     "HealthResult",
+    "NotificationResult",
     "PluginInfo",
     "PluginInstanceCreate",
     "PluginInstanceOut",
@@ -149,6 +156,17 @@ class HealthResult(BaseModel):
     message: str | None
     hint: str | None
     checked_at: dt.datetime
+
+
+class NotificationResult(BaseModel):
+    """The result of a test notification (PLY-7)."""
+
+    delivered: bool = Field(description="Whether the player says it was delivered.")
+    detail: str | None = Field(description="What happened, for people.")
+    hint: str | None = Field(description="What to do about it, when Boardtape knows.")
+    retryable: bool = Field(description="Whether trying again later may succeed.")
+    retry_after_ms: int | None = Field(description="How long the player asks to wait first.")
+    sent_at: dt.datetime
 
 
 class PluginInstanceOut(BaseModel):
@@ -552,3 +570,31 @@ async def check_instance_health(
     row.health_checked_at = utcnow()
     await db.commit()
     return await _out(db, instances, row)
+
+
+@router.post(
+    "/instances/{instance_id}/test-notification",
+    operation_id="plugin_instances_send_test_notification",
+    dependencies=[require(PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION)],
+)
+async def send_test_notification(
+    instance_id: InstanceId, db: DbSession, instances: PluginInstancesDep
+) -> NotificationResult:
+    """Send a player instance a test notification now, and answer with the result (PLY-7)."""
+    row = await _instance(db, instance_id)
+    if row.kind != PluginKind.PLAYER:
+        raise Conflict(
+            f"Plugin instance {instance_id} is a {row.kind} instance, not a player.",
+            code="plugin_instance.not_a_player",
+            hint="Only a player instance can be sent a test notification.",
+        )
+    sent_at = utcnow()
+    result, hint = await instances.send_test_notification(db, row)
+    return NotificationResult(
+        delivered=result.delivered,
+        detail=result.detail,
+        hint=hint,
+        retryable=result.retryable,
+        retry_after_ms=result.retry_after_ms,
+        sent_at=sent_at,
+    )

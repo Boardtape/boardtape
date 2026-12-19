@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - The web UI takes boardtape.org's design system (ADR-0025): its putty and cobalt palette, with a dark palette for the app, status colours, Overused Grotesk and Commit Mono served by Boardtape itself, and a segmented meter for job progress. `DESIGN.md` describes it. The fonts' licences are served at `licenses/fonts/`.
+- The webhook player (`webhook`): it tells a media server or any HTTP endpoint that publications changed, either as signed JSON that a receiver can verify and refuse when replayed, or as a request you design, for the refresh endpoints of Jellyfin, Plex and Navidrome. It reaches only the address its instance is configured with, which is checked when the instance is saved, and never follows a redirect. The README describes both modes and how to verify a delivery. Players are configured through the API for now, and publishing does not notify them yet.
+- `POST /api/v1/plugins/instances/{id}/test-notification` sends a player instance a test notification and answers with whether it arrived and, if not, why (PLY-7). The Settings screen's button for it comes with the players' section.
+- **Plugin authors:** `PlayerAdapter.notify` is documented to treat an empty batch as a test notification, and `PlayerAdapterContract` checks that a player delivers one (`test_notify_delivers_a_test_notification`).
 - Inside Home Assistant the UI takes Home Assistant's design (ADR-0026): the colours of whichever theme the user has chosen, Roboto, and Home Assistant's shapes and spacing, and it follows a change of theme without a reload. Where a theme's colours fall short of WCAG AA contrast, they are darkened or lightened only as far as AA needs.
 - A performance stores its tracklists, with exactly one active (SET-1, SET-2): until the operator chooses one, a tracklist they imported is preferred, then the source's chapters, then timestamps in its description, and the newest of each. `GET /api/v1/performances/{id}/tracklists` lists them; `POST /api/v1/performances/{id}/tracklists/{tracklist_id}/activate` makes one active, and it then stays active whatever is imported later (PD-6). Changing the active tracklist republishes the performance (PIPE-4).
 - A new job kind, `tracklist.import` (*Import tracklist* in Activity), reads a tracklist with a setlist importer and stores it on its performance. A tracklist for a recording not yet in the library adds the recording, and is published once the recording has downloaded (PD-5). A built-in importer runs without a plugin instance; a third-party one needs an instance.
@@ -16,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The browser tab icon is the boardtape.org app tile.
+- **Operators:** once a publish succeeds, Boardtape removes the files it rendered for it from `work_dir/media/recording-<id>/render/`. Each recording's folder keeps only the downloaded audio and the source's thumbnail, and a republish renders again from that audio (PRD-0001 REC-6). A publish that fails keeps its render for the retry.
 
 ### Fixed
 

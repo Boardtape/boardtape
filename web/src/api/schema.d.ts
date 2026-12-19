@@ -437,6 +437,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/instances/{instance_id}/test-notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test Notification
+         * @description Send a player instance a test notification now, and answer with the result (PLY-7).
+         */
+        post: operations["plugin_instances_send_test_notification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -1539,6 +1559,42 @@ export interface components {
              */
             name: string;
         };
+        /**
+         * NotificationResult
+         * @description The result of a test notification (PLY-7).
+         */
+        NotificationResult: {
+            /**
+             * Delivered
+             * @description Whether the player says it was delivered.
+             */
+            delivered: boolean;
+            /**
+             * Detail
+             * @description What happened, for people.
+             */
+            detail: string | null;
+            /**
+             * Hint
+             * @description What to do about it, when Boardtape knows.
+             */
+            hint: string | null;
+            /**
+             * Retryable
+             * @description Whether trying again later may succeed.
+             */
+            retryable: boolean;
+            /**
+             * Retry After Ms
+             * @description How long the player asks to wait first.
+             */
+            retry_after_ms: number | null;
+            /**
+             * Sent At
+             * Format: date-time
+             */
+            sent_at: string;
+        };
         /** Page[ApiKeyInfo] */
         Page_ApiKeyInfo_: {
             /** Items */
@@ -2311,6 +2367,7 @@ export type LibraryRef = components['schemas']['LibraryRef'];
 export type LibraryUpdate = components['schemas']['LibraryUpdate'];
 export type ListingPreview = components['schemas']['ListingPreview'];
 export type NewApiKey = components['schemas']['NewApiKey'];
+export type NotificationResult = components['schemas']['NotificationResult'];
 export type PageApiKeyInfo = components['schemas']['Page_ApiKeyInfo_'];
 export type PageAuditEntryInfo = components['schemas']['Page_AuditEntryInfo_'];
 export type PageJobLogLine = components['schemas']['Page_JobLogLine_'];
@@ -3109,6 +3166,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginInstanceOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_send_test_notification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationResult"];
                 };
             };
             /** @description Error */

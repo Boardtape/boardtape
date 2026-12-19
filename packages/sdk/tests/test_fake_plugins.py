@@ -372,6 +372,13 @@ class ClaimsToDeliver(FakePlayer):
         return NotifyResult(delivered=True)
 
 
+class RefusesATest(FakePlayer):
+    async def notify(self, changes, ctx):
+        if not changes:
+            return NotifyResult(delivered=False, detail="nothing to tell")
+        return await super().notify(changes, ctx)
+
+
 async def test_the_player_contract_catches_faults(tmp_path: Path):
     class Contract(PlayerAdapterContract):
         async def make_player(self, tmp_path: Path) -> FakePlayer:
@@ -384,6 +391,10 @@ async def test_the_player_contract_catches_faults(tmp_path: Path):
     with pytest.raises(AssertionError, match="server that is down"):
         await contract.test_an_unreachable_server_is_retryable(
             tmp_path, contract.make_job_context(tmp_path)
+        )
+    with pytest.raises(AssertionError, match="test notification was not delivered"):
+        await contract.test_notify_delivers_a_test_notification(
+            RefusesATest(), contract.make_job_context(tmp_path)
         )
 
 

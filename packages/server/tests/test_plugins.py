@@ -4,6 +4,7 @@
 import importlib
 import inspect
 import pkgutil
+import secrets
 import tomllib
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -35,11 +36,13 @@ EXPECTED = {
     ("boardtape.sources", "youtube"),
     ("boardtape.setlists", "1001tracklists"),
     ("boardtape.storage", "local"),
+    ("boardtape.players", "webhook"),
 }
 #: A valid configuration for each registered plugin whose config_model has
 #: required fields, by plugin id. Constructing a plugin touches nothing.
 SAMPLE_CONFIG: dict[str, dict[str, object]] = {
     "local": {"root": "/library"},
+    "webhook": {"url": "http://player.example.test/hook", "secret": secrets.token_hex(16)},
 }
 PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
 
@@ -100,19 +103,18 @@ def test_no_registered_plugin_is_a_stub():
         "YouTubeChapters",
         "ManualImporter",
         "MusicAssistant",
-        "Webhook",
     }
 
 
 async def test_phase1_plugins_say_so_instead_of_pretending(tmp_path: Path):
-    from boardtape.builtin.player_webhook import Webhook
+    from boardtape.builtin.player_music_assistant import MusicAssistant
     from boardtape_sdk.testing import FakeJobContext
 
-    webhook = Webhook(NoConfig(), FakePluginContext())
-    assert (await webhook.health()).status == "warn"
+    player = MusicAssistant(NoConfig(), FakePluginContext())
+    assert (await player.health()).status == "warn"
     with pytest.raises(NotImplementedError, match="Phase 1"):
-        await webhook.notify([], FakeJobContext(workdir=tmp_path))
-    await webhook.aclose()
+        await player.notify([], FakeJobContext(workdir=tmp_path))
+    await player.aclose()
 
 
 class FakeEP:

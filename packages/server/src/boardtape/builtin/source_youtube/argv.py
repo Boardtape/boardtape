@@ -13,6 +13,8 @@ What changed:
   templates at publish time);
 - the thumbnail is written, not embedded (artwork is normalised by the rendition
   pipeline);
+- the chapters are not embedded: they reach a publication as a tracklist, read
+  from the stored metadata (SET-3), and the render writes the plan's only (PUB-1);
 - progress is machine-readable JSON lines, and the finished file is printed,
   both behind a per-job token (see ``StdoutMarkers``);
 - yt-dlp gets a private copy of the cookie file (see ``install_cookies``).
@@ -702,6 +704,10 @@ def download_argv(
         # --embed-metadata would attach the info.json (cookie values included,
         # see infojson.py) to an mkv/mka output
         "--no-embed-info-json",
+        # --embed-metadata would also embed the video's chapters. They reach a
+        # publication only as a tracklist (SET-2, SET-3), never through the
+        # working copy (PUB-1, #188).
+        "--no-embed-chapters",
         "--write-thumbnail",
         "--convert-thumbnails",
         "jpg",

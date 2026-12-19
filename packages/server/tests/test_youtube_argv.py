@@ -85,6 +85,29 @@ def test_never_embeds_thumbnail_or_uses_archive():
     assert "--simulate" not in argv and "--max-downloads" not in argv
 
 
+def _metadata_pp(argv: list[str]) -> Any:
+    import yt_dlp
+
+    pps = yt_dlp.parse_options(argv).ydl_opts.get("postprocessors") or []
+    return next(pp for pp in pps if pp["key"] == "FFmpegMetadata")
+
+
+def test_never_embeds_the_source_chapters():
+    """The working copy carries no chapters: a tracklist brings them (PUB-1, #188)."""
+    argv = download_argv(URL, WORK, markers=MARKERS)
+    assert "--no-embed-chapters" in argv
+    assert "--embed-chapters" not in argv
+    assert _metadata_pp(argv)["add_chapters"] is False
+    assert _metadata_pp(argv)["add_metadata"] is True
+
+
+def test_embed_metadata_alone_would_embed_the_chapters():
+    """Sanity check: yt-dlp's --embed-metadata embeds the chapters unless told not to."""
+    argv = download_argv(URL, WORK, markers=MARKERS)
+    argv.remove("--no-embed-chapters")
+    assert _metadata_pp(argv)["add_chapters"] is True
+
+
 def test_cookie_free_by_default():
     argv = download_argv(URL, WORK, markers=MARKERS)
     assert "--cookies" not in argv

@@ -18,6 +18,7 @@ from boardtape.renditions.mp4_chapters import (
     chapter_title,
     chapters_match,
     escape_ffmeta,
+    remove_chapters,
     render_ffmetadata,
     write_chapters,
 )
@@ -91,6 +92,29 @@ def test_write_chapters_roundtrip_keeps_tags_and_cover(tiny_m4a, tmp_path):
     # second run: chapters already present -> untouched
     before = audio.read_bytes()
     assert write_chapters(audio, CHAPTERS, existing=info.chapters) is False
+    assert audio.read_bytes() == before
+
+
+@pytest.mark.ffmpeg
+def test_remove_chapters_takes_them_all_out_and_keeps_the_tags(tiny_m4a, tmp_path):
+    """PUB-1, #188: a file's own chapters can be taken away, with nothing else lost."""
+    audio = tmp_path / "Set [SyntheticE5].m4a"
+    shutil.copyfile(tiny_m4a, audio)
+    assert write_chapters(audio, CHAPTERS, expected_duration=6.0) is True
+    assert len(probe(audio).chapters) == len(CHAPTERS)
+
+    assert remove_chapters(audio, expected_duration=6.0) is True
+    info = probe(audio)
+    assert info.chapters == ()
+    assert abs(info.duration - 6.0) < 0.2
+    tags = mp4_tags(audio)
+    assert tags["\xa9nam"] == ["Synthetic Upload Title"]
+    assert "covr" in tags
+    assert not list(tmp_path.glob(".*boardtape-tmp"))
+
+    # A file with no chapters is left as it is.
+    before = audio.read_bytes()
+    assert remove_chapters(audio) is False
     assert audio.read_bytes() == before
 
 

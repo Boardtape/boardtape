@@ -69,6 +69,35 @@ def test_publication_tags_name_the_source_neutrally(tiny_m4a, tmp_path):
 
 
 @pytest.mark.ffmpeg
+def test_exclusive_tags_leave_no_tag_of_the_file_s_own(tiny_m4a, tmp_path):
+    """#188: a published file carries the core's tags only, not the source's."""
+    from mutagen.mp4 import MP4
+
+    audio = _copy(tiny_m4a, tmp_path)
+    mp4 = MP4(audio)
+    assert mp4.tags is not None
+    mp4.tags["desc"] = ["A synthetic description"]
+    mp4.tags["ldes"] = ["A synthetic synopsis"]
+    mp4.tags["\xa9cmt"] = ["A synthetic comment"]
+    mp4.tags["----:com.apple.iTunes:SYNTHETIC"] = [b"value"]
+    mp4.save()
+
+    assert write_publication_tags(audio, tags_for(date=None), exclusive=True) is True
+    tags = mp4_tags(audio)
+    assert set(tags.keys()) == {
+        tagging.ARTIST,
+        tagging.ALBUM_ARTIST,
+        tagging.ALBUM,
+        tagging.TITLE,
+        tagging.GENRE_KEY,
+        tagging.SOURCE,
+        tagging.SOURCE_ID,
+    }
+    # Run again: nothing changes.
+    assert write_publication_tags(audio, tags_for(date=None), exclusive=True) is False
+
+
+@pytest.mark.ffmpeg
 def test_the_genre_is_the_library_s(tiny_m4a, tmp_path):
     """LIB-2: the genre is a library setting, "DJ Set" when the library keeps the default."""
     audio = _copy(tiny_m4a, tmp_path)

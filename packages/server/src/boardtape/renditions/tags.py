@@ -13,7 +13,10 @@ from, as a neutral ``SOURCE`` (the source plugin's id, such as ``youtube``)
 and ``SOURCE_ID`` (the item's id at that source). A source supplies only its
 ``SourceMetadata``; the pipeline turns that into a performance, and the
 performance into tags. A value that is absent leaves the file's own tag as it
-is.
+is, unless the tags are written ``exclusive``: then the file keeps no tag but
+these. The render writes them so, and a published file carries none of the
+tags its working copy came with, such as yt-dlp's ``description`` and
+``synopsis`` (PUB-4, #188).
 
 mutagen saves *in place*, shifting the audio data when the tags grow; killed half
 way, that leaves a file that probes at full length but no longer decodes. So the
@@ -95,10 +98,24 @@ def read_text_tag(path: Path, key: str) -> str | None:
     return str(first)
 
 
-def apply_tags(path: Path, updates: Mapping[str, str | None], *, dry_run: bool = False) -> bool:
-    """Set text/freeform atoms; empty values are ignored. Returns True if changed."""
+def apply_tags(
+    path: Path,
+    updates: Mapping[str, str | None],
+    *,
+    exclusive: bool = False,
+    dry_run: bool = False,
+) -> bool:
+    """Set text/freeform atoms; empty values are ignored. Returns True if changed.
+
+    With ``exclusive``, every other atom is removed, an empty value's included.
+    """
     audio, tags = _open(path)
     changed: list[str] = []
+    if exclusive:
+        for key in list(tags.keys()):
+            if not updates.get(key):
+                del tags[key]
+                changed.append(key)
     for key, value in updates.items():
         if not value:
             continue
@@ -183,6 +200,11 @@ class PublicationTags:
         }
 
 
-def write_publication_tags(path: Path, tags: PublicationTags, *, dry_run: bool = False) -> bool:
-    """Give the working copy at ``path`` the tags of ``tags``. Returns True if any changed."""
-    return apply_tags(path, tags.atoms(), dry_run=dry_run)
+def write_publication_tags(
+    path: Path, tags: PublicationTags, *, exclusive: bool = False, dry_run: bool = False
+) -> bool:
+    """Give the working copy at ``path`` the tags of ``tags``. Returns True if any changed.
+
+    With ``exclusive``, the file keeps no other tag (see the module docstring).
+    """
+    return apply_tags(path, tags.atoms(), exclusive=exclusive, dry_run=dry_run)

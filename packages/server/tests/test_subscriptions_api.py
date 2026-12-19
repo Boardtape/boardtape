@@ -360,7 +360,64 @@ async def test_subscribing_twice_is_refused(
     assert (await subscribe(client, world, preview_id)).status_code == 201
     again = await subscribe(client, world, preview_id)
     assert again.status_code == 409, again.text
-    assert again.json()["code"] == "subscription.exists"
+    refused = again.json()
+    subscription_id = (await client.get(SUBSCRIPTIONS)).json()["items"][0]["id"]
+    assert refused["code"] == "subscription.exists"
+    # It says it is subscribed already, and where that subscription is.
+    assert refused["message"] == (
+        f"This library is already subscribed to this channel, as subscription "
+        f"{subscription_id}: /api/v1/subscriptions/{subscription_id}."
+    )
+    assert "Settings" in refused["hint"]
+    # The estimate names it before the operator tries.
+    assert (await estimate(client, world, preview_id)).json()["subscribed"] == subscription_id
+
+
+async def test_a_listing_not_subscribed_to_names_no_subscription(
+    client: httpx.AsyncClient, world: World, worker: Worker
+):
+    preview_id = await preview(client, world, CHANNEL_URL)
+    body = (await estimate(client, world, preview_id, backfill="all")).json()
+    assert body["subscribed"] is None and body["truncated"] is False and body["at_least"] is False
+
+
+async def stand_in_preview(client: httpx.AsyncClient, world: World, items: int) -> int:
+    """A preview of the channel whose listing was cut off after ``items`` items."""
+    r = await client.post(previews(world), json={"url": CHANNEL_URL})
+    preview_job = r.json()["id"]
+    async with AsyncSession(world.engine) as db:
+        job = await db.get(Job, preview_job)
+        assert job is not None
+        job.status, job.finished_at = JobStatus.SUCCEEDED, utcnow()
+        job.result = {
+            "kind": "channel",
+            "items": [
+                {"id": f"synthetic{i:04d}", "title": f"Synthetic Set {i}", "live_status": "none"}
+                for i in range(items)
+            ],
+            "truncated": True,
+        }
+        await db.commit()
+    return preview_job
+
+
+@pytest.mark.parametrize(
+    ("choice", "at_least"),
+    [
+        ({"backfill": "all"}, True),
+        ({"backfill": "recent", "backfill_count": 5}, True),
+        ({"backfill": "recent", "backfill_count": 4}, False),
+        ({"backfill": "new"}, False),
+    ],
+)
+async def test_a_count_past_a_cut_off_listing_is_a_lower_bound(
+    client: httpx.AsyncClient, world: World, choice: dict[str, Any], at_least: bool
+):
+    """SUB-2: where the listing holds more than was read, the count says "or more"."""
+    preview_id = await stand_in_preview(client, world, 4)
+    body = (await estimate(client, world, preview_id, **choice)).json()
+    assert body["truncated"] is True
+    assert body["at_least"] is at_least
 
 
 async def test_a_single_recording_cannot_be_subscribed_to(

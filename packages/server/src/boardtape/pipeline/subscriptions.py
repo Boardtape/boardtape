@@ -105,6 +105,7 @@ __all__ = [
     "TitleFilter",
     "active_runs",
     "delete_subscription",
+    "existing_subscription",
     "ids_in_library",
     "needs_attention",
     "plan_run",
@@ -308,16 +309,33 @@ async def ids_in_library(
 
 
 class SubscriptionExists(BoardtapeError):
-    """The library already has a subscription to this playlist or channel."""
+    """The library already has a subscription to this playlist or channel.
+
+    The message names that subscription and its address in the API, so that
+    an API client can find it, and the UI links to it in Settings.
+    """
 
     code = "subscription.exists"
 
-    def __init__(self, subscription_id: int) -> None:
+    def __init__(self, subscription_id: int, kind: str) -> None:
         super().__init__(
-            "This library already has a subscription to this address.",
-            hint="Find it in Settings, under Subscriptions.",
+            f"This library is already subscribed to this {kind}, as subscription "
+            f"{subscription_id}: /api/v1/subscriptions/{subscription_id}.",
+            hint="Find it in Settings, under Subscriptions, to run, pause or delete it.",
         )
         self.subscription_id = subscription_id
+
+
+async def existing_subscription(db: AsyncSession, library_id: int, ref: SourceRef) -> int | None:
+    """The id of the library's subscription to ``ref``'s playlist or channel, if it has one."""
+    return await db.scalar(
+        select(Subscription.id).where(
+            Subscription.library_id == library_id,
+            Subscription.source == ref.source,
+            Subscription.source_kind == ref.kind,
+            Subscription.external_id == ref.id,
+        )
+    )
 
 
 def run_spec(subscription: Subscription, schedule_id: int, *, created_by: int | None) -> JobSpec:
@@ -355,16 +373,9 @@ async def subscribe(
     """
     now = now or dt.datetime.now(dt.UTC)
     async with write_session(engine) as db:
-        existing = await db.scalar(
-            select(Subscription.id).where(
-                Subscription.library_id == library_id,
-                Subscription.source == ref.source,
-                Subscription.source_kind == ref.kind,
-                Subscription.external_id == ref.id,
-            )
-        )
+        existing = await existing_subscription(db, library_id, ref)
         if existing is not None:
-            raise SubscriptionExists(existing)
+            raise SubscriptionExists(existing, ref.kind)
         subscription = Subscription(
             library_id=library_id,
             source_instance_id=source_instance_id,

@@ -2548,6 +2548,16 @@ export interface components {
              * @description Whether it holds more items than a preview lists.
              */
             truncated: boolean;
+            /**
+             * At Least
+             * @description Whether ``would_queue`` is a lower bound: the listing holds more items than a preview lists, and the backfill choice reaches past them.
+             */
+            at_least: boolean;
+            /**
+             * Subscribed
+             * @description The id of this library's subscription to this playlist or channel, if it already has one: subscribing again is refused with ``409 subscription.exists``.
+             */
+            subscribed: number | null;
             schedule: components["schemas"]["ScheduleOut"];
         };
         /**

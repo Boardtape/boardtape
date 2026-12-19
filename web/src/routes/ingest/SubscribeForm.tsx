@@ -8,13 +8,18 @@
 // optional filter on the item title (SUB-7). The count of what subscribing
 // queues now is shown before confirmation, for every choice (SUB-2, ING-4).
 // The server checks the schedule and counts on the preview's listing; nothing
-// is stored until the operator presses Subscribe.
+// is stored until the operator presses Subscribe. Where the listing was cut off
+// and the choice reaches past it, the count is "or more". A library already
+// subscribed to the listing is told so, with a link to that subscription in
+// Settings, before it subscribes and when subscribing is refused.
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { ErrorResponse } from "../../api/schema";
 import { ErrorSummary, FormField } from "../../components/FormField";
 import type { LibraryOut } from "../../lib/libraries";
+import { Link } from "../../router/router";
+import { settingsSubscriptionPath } from "../../router/routes";
 import { fieldError, useFetch } from "../../session/http";
 import { Time } from "../activity/format";
 import { useOnDenied } from "../archive/performances";
@@ -95,6 +100,8 @@ export function SubscribeForm({ preview, library, onSubscribed, onCancel }: Subs
   const [shown, setShown] = useState<DraftErrors>({});
   const [serverErrors, setServerErrors] = useState<DraftErrors>({});
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
+  // Subscribing was refused: the library's subscription to this listing.
+  const [refusedFor, setRefusedFor] = useState<number | "unknown" | null>(null);
   const [busy, setBusy] = useState(false);
   const cronField = useRef<HTMLInputElement>(null);
   const countField = useRef<HTMLInputElement>(null);
@@ -116,6 +123,7 @@ export function SubscribeForm({ preview, library, onSubscribed, onCancel }: Subs
     setShown({});
     setServerErrors({});
     setFailure(null);
+    setRefusedFor(null);
   };
 
   const scheduleError = schedule && "error" in schedule ? (fieldError(schedule.error, "cron") ?? schedule.error.message) : undefined;
@@ -124,6 +132,7 @@ export function SubscribeForm({ preview, library, onSubscribed, onCancel }: Subs
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setFailure(null);
+    setRefusedFor(null);
     if (hasErrors(errors)) {
       setShown(errors);
       (errors.cron ? cronField : errors.count ? countField : filterField).current?.focus();
@@ -136,6 +145,11 @@ export function SubscribeForm({ preview, library, onSubscribed, onCancel }: Subs
       onSubscribed(result.data);
     } else if (result.denied) {
       onDenied();
+    } else if (result.error.code === "subscription.exists") {
+      // Which subscription: the estimate names it.
+      const known = estimate && "data" in estimate ? estimate.data.subscribed : null;
+      const asked = known ?? (await estimateSubscription(fetchFn, libraryId, preview.id, choiceOf(draft, timezone)));
+      setRefusedFor(typeof asked === "number" ? asked : asked.ok && asked.data.subscribed !== null ? asked.data.subscribed : "unknown");
     } else {
       const cron = fieldError(result.error, "schedule.cron");
       if (cron) {
@@ -226,7 +240,16 @@ export function SubscribeForm({ preview, library, onSubscribed, onCancel }: Subs
         )}
       </fieldset>
 
-      <Count estimate={estimate} pending={choiceKey !== null && estimate === null} />
+      <Count estimate={estimate} pending={choiceKey !== null && estimate === null} kind={preview.kind} />
+
+      {refusedFor !== null && (
+        <ErrorSummary title={`This library is already subscribed to this ${preview.kind}.`}>
+          <p>
+            Nothing was changed. Its schedule, backfill and title filter are set on that subscription:{" "}
+            <SubscriptionLink id={refusedFor} />
+          </p>
+        </ErrorSummary>
+      )}
 
       {failure && (
         <ErrorSummary title={failure.title}>
@@ -320,21 +343,45 @@ function NextRuns({ schedule }: { schedule: Answer<ScheduleOut> | null }) {
   );
 }
 
+// A link to the library's subscription in Settings, or to Settings when which
+// one is not known.
+function SubscriptionLink({ id }: { id: number | "unknown" }) {
+  return id === "unknown" ? (
+    <Link to="settings">find it in Settings</Link>
+  ) : (
+    <Link to={settingsSubscriptionPath(id)}>see the subscription in Settings</Link>
+  );
+}
+
 // SUB-2, ING-4: what subscribing adds now, before confirmation.
-function Count({ estimate, pending }: { estimate: Answer<SubscriptionEstimate> | null; pending: boolean }) {
-  let text = "";
+function Count({
+  estimate,
+  pending,
+  kind,
+}: {
+  estimate: Answer<SubscriptionEstimate> | null;
+  pending: boolean;
+  kind: string;
+}) {
+  let text: ReactNode = "";
   let details: string[] = [];
-  if (estimate && "data" in estimate) {
+  if (estimate && "data" in estimate && estimate.data.subscribed !== null) {
+    text = (
+      <>
+        This library is already subscribed to this {kind}: <SubscriptionLink id={estimate.data.subscribed} />.
+      </>
+    );
+  } else if (estimate && "data" in estimate) {
     const e = estimate.data;
     text =
-      e.would_queue === 0
+      e.would_queue === 0 && !e.at_least
         ? "Subscribing adds nothing now: only new items, as they appear."
-        : `Subscribing adds ${recordings(e.would_queue)} now, then each new one.`;
+        : `Subscribing adds ${recordings(e.would_queue, e.at_least)} now, then each new one.`;
     details = [
       e.in_library > 0 ? `${recordings(e.in_library)} in this library already` : "",
       e.live_or_upcoming > 0 ? `${e.live_or_upcoming} live or upcoming, added once ended` : "",
       e.filtered > 0 ? `${e.filtered} left out by the title filter` : "",
-      e.truncated ? `it holds more than the ${e.listed} items counted` : "",
+      e.truncated ? `it holds more than the ${e.listed.toLocaleString("en-GB")} items counted` : "",
     ].filter(Boolean);
   } else if (estimate && "error" in estimate) {
     text = `The count could not be read: ${estimate.error.message}`;

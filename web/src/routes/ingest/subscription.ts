@@ -122,8 +122,11 @@ export function filterText(filter: { text: string; mode: string } | null): strin
   return filter.mode === "include" ? `Only titles containing "${filter.text}"` : `Leaves out titles containing "${filter.text}"`;
 }
 
-export function recordings(n: number): string {
-  return `${n} ${n === 1 ? "recording" : "recordings"}`;
+const COUNT = new Intl.NumberFormat("en-GB");
+
+// "1 recording", "5,000 recordings"; with `atLeast`, "5,000 or more recordings".
+export function recordings(n: number, atLeast = false): string {
+  return `${COUNT.format(n)}${atLeast ? " or more" : ""} ${n === 1 && !atLeast ? "recording" : "recordings"}`;
 }
 
 const LISTING_KINDS: Record<string, string> = { playlist: "Playlist", channel: "Channel" };

@@ -7,9 +7,12 @@
 // checks failed is marked as needing attention. Each can be run now, paused,
 // resumed and deleted; deleting asks first, and keeps what it added (UI-6). The
 // list is read again after every action, and every few seconds while a check
-// is in progress. Work package 7.1 builds the rest of the screen around it.
+// is in progress. A subscription has its own address,
+// settings/subscriptions/<id>, which Ingest links to when a library is already
+// subscribed: there that subscription is marked, and scrolled to. Work package
+// 7.1 builds the rest of the screen around it.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ErrorResponse } from "../../api/schema";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -17,8 +20,9 @@ import { DataTable, type Column } from "../../components/DataTable";
 import { ErrorSummary } from "../../components/FormField";
 import { StatusBadge } from "../../components/StatusBadge";
 import { useLibraries } from "../../lib/libraries";
+import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath } from "../../router/routes";
+import { activityJobPath, settingsSubscriptionOf } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { JobStatus, Time } from "../activity/format";
 import { useOnDenied, webAddress } from "../archive/performances";
@@ -40,6 +44,9 @@ export function SubscriptionsSection() {
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
   const [deleting, setDeleting] = useState<SubscriptionOut | null>(null);
   const [reads, setReads] = useState(0);
+  const { path } = useRouter();
+  const named = settingsSubscriptionOf(path);
+  const shown = useRef<number | null>(null);
 
   const reload = useCallback(() => setReads((n) => n + 1), []);
 
@@ -62,6 +69,14 @@ export function SubscriptionsSection() {
     const timer = window.setTimeout(reload, POLL_MS);
     return () => window.clearTimeout(timer);
   }, [checking, reads, reload]);
+
+  // The subscription the address names: scrolled to once, when it is first listed.
+  const found = state.kind === "loaded" && named !== null && state.rows.some((s) => s.id === named);
+  useEffect(() => {
+    if (!found || shown.current === named) return;
+    shown.current = named;
+    document.getElementById(`subscription-${named}`)?.scrollIntoView?.({ block: "center" });
+  }, [found, named]);
 
   const libraryNames = libraries.kind === "loaded" ? new Map(libraries.libraries.map((l) => [l.id, l.name])) : new Map<number, string>();
   const manyLibraries = libraryNames.size > 1;
@@ -112,8 +127,9 @@ export function SubscriptionsSection() {
       key: "what",
       header: "Subscription",
       cell: (s) => (
-        <div className="settings-cell">
+        <div className="settings-cell" id={`subscription-${s.id}`} aria-current={s.id === named ? "true" : undefined}>
           <span className="settings-name">{nameOf(s)}</span>
+          {s.id === named && <StatusBadge tone="active">The subscription linked to</StatusBadge>}
           {s.url && webAddress(s.url) && <span className="settings-url">{s.url}</span>}
           {manyLibraries && <span>Library: {libraryNames.get(s.library_id) ?? `Library ${s.library_id}`}</span>}
           <span className="settings-muted">
@@ -182,6 +198,9 @@ export function SubscriptionsSection() {
           <p>{failure.error.message}</p>
           {failure.error.hint && <p>{failure.error.hint}</p>}
         </ErrorSummary>
+      )}
+      {state.kind === "loaded" && named !== null && !found && (
+        <p>There is no subscription {named}. It may have been deleted.</p>
       )}
       {state.kind === "loading" && <p className="empty">Reading the subscriptions.</p>}
       {state.kind === "failed" && (

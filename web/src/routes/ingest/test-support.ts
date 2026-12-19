@@ -106,12 +106,13 @@ export interface IngestServer {
   sent: { request: string; body: Record<string, unknown> }[];
   // The subscriptions created.
   subscriptions: SubscriptionOut[];
+  // The listing subscription-estimate counts: how many items it read, newest
+  // first, which of them are in the library already, and whether it was cut
+  // off. Twelve, the fourth and the ninth, and no, unless a test says.
+  listing: { listed: number; inLibrary: number[]; truncated: boolean };
 }
 
-// A listing of twelve items, newest first, the fourth and the ninth in the
-// library already, as subscription-estimate counts it.
 export const LISTED = 12;
-const IN_LIBRARY = [3, 8];
 // The words the listing's even items have in their titles.
 export const TITLE_WORDS = "closing set";
 
@@ -150,33 +151,42 @@ function checked(choice: ScheduleChoice, field: string): ScheduleOut | Response 
 }
 
 // What a subscription with `choice` would queue now from the listing.
-function estimated(choice: SubscriptionChoice, schedule: ScheduleOut): SubscriptionEstimate {
+function estimated(
+  choice: SubscriptionChoice,
+  schedule: ScheduleOut,
+  { listed, inLibrary: present, truncated }: IngestServer["listing"],
+  subscribed: number | null,
+): SubscriptionEstimate {
   const filter = choice.title_filter ?? null;
   let queued = 0;
   let inLibrary = 0;
   let filtered = 0;
   let before = 0;
-  for (let i = 0; i < LISTED; i++) {
+  for (let i = 0; i < listed; i++) {
     const titled = i % 2 === 0;
     if (filter && (filter.mode === "include") !== titled) {
       filtered++;
       continue;
     }
-    const library = IN_LIBRARY.includes(i);
+    const library = present.includes(i);
     const within =
       choice.backfill === "all" || (choice.backfill === "recent" && i < (choice.backfill_count ?? 0));
     if (library) inLibrary++;
     else if (within) queued++;
     else before++;
   }
+  const reachesPast =
+    choice.backfill === "all" || (choice.backfill === "recent" && (choice.backfill_count ?? 0) > listed);
   return {
-    listed: LISTED,
+    listed,
     would_queue: queued,
     in_library: inLibrary,
     live_or_upcoming: 0,
     filtered,
     before_backfill: before,
-    truncated: false,
+    truncated,
+    at_least: truncated && reachesPast,
+    subscribed,
     schedule,
   };
 }
@@ -222,6 +232,7 @@ export function ingestServer({
     added: new Map(),
     sent: [],
     subscriptions: [],
+    listing: { listed: LISTED, inLibrary: [3, 8], truncated: false },
     finish(id, outcome) {
       const current = server.previews.get(id);
       if (!current) throw new Error(`no preview ${id}`);
@@ -306,27 +317,34 @@ export function ingestServer({
         const choice = body as unknown as SubscriptionChoice;
         const schedule = checked(choice.schedule, "schedule.cron");
         if (schedule instanceof Response) return schedule;
-        if (one[3] === "subscription-estimate") return json(200, estimated(choice, schedule));
+        const existing = server.subscriptions.find(
+          (s) => s.library_id === found.library_id && s.url === found.canonical_url,
+        );
+        if (one[3] === "subscription-estimate") {
+          return json(200, estimated(choice, schedule, server.listing, existing?.id ?? null));
+        }
+        if (existing) {
+          return problem(
+            409,
+            "subscription.exists",
+            `This library is already subscribed to this ${found.kind}, as subscription ${existing.id}: ` +
+              `api/v1/subscriptions/${existing.id}.`,
+            "Find it in Settings, under Subscriptions, to run, pause or delete it.",
+          );
+        }
         const id = 70 + server.subscriptions.length;
-        const subscription: SubscriptionOut = {
+        const subscription = subscriptionOut({
           id,
           library_id: found.library_id,
-          source: SOURCE,
           kind: found.kind,
-          external_id: "synthetic-playlist",
           url: found.canonical_url,
-          title: "Synthetic Playlist",
           backfill: choice.backfill,
           backfill_count: choice.backfill_count ?? null,
           title_filter: choice.title_filter ?? null,
-          paused: false,
           schedule,
           next_run_at: schedule.upcoming[0],
-          last_run: null,
           active_run: job(950, { kind: "subscription.discover", subscription_id: id, library_id: found.library_id }),
-          needs_attention: false,
-          created_at: "2026-11-01T12:00:00Z",
-        };
+        });
         server.subscriptions.push(subscription);
         return json(201, subscription);
       }
@@ -354,6 +372,30 @@ export function ingestServer({
     },
   };
   return server;
+}
+
+// A subscription to the synthetic playlist, as the subscription routes answer.
+export function subscriptionOut(fields: Partial<SubscriptionOut> = {}): SubscriptionOut {
+  return {
+    id: 70,
+    library_id: 1,
+    source: SOURCE,
+    kind: "playlist",
+    external_id: "synthetic-playlist",
+    url: PLAYLIST_URL,
+    title: "Synthetic Playlist",
+    backfill: "new",
+    backfill_count: null,
+    title_filter: null,
+    paused: false,
+    schedule: { preset: "hourly", cron: "0 * * * *", timezone: "UTC", upcoming: UPCOMING.hourly },
+    next_run_at: UPCOMING.hourly[0],
+    last_run: null,
+    active_run: null,
+    needs_attention: false,
+    created_at: "2026-11-01T12:00:00Z",
+    ...fields,
+  };
 }
 
 // A preview's job, succeeded, as it is once its source has answered.

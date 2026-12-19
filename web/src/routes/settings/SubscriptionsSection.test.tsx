@@ -129,10 +129,14 @@ function subscriptionServer(fallback: Fetch, rows: SubscriptionOut[]): Server {
 
 let server: Server;
 
-async function open(rows: SubscriptionOut[] = [playlist(), channel()], libraries = ["Synthetic Library 1", "Synthetic Library 2"]) {
+async function open(
+  rows: SubscriptionOut[] = [playlist(), channel()],
+  libraries = ["Synthetic Library 1", "Synthetic Library 2"],
+  at: `/${string}` = "/settings",
+) {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username, libraries });
   server = subscriptionServer(session.fetch, rows);
-  window.history.replaceState(null, "", url("/settings"));
+  window.history.replaceState(null, "", url(at));
   await render(<App fetch={server.fetch} />);
   await settle();
 }
@@ -204,6 +208,23 @@ test("Settings lists each subscription with its schedule, its last and next chec
   expect(cell("Channel synthetic-channel", "Next check")).toBe("Paused");
   expect(labelled("Resume Channel synthetic-channel")).toBeTruthy();
   expect(await violations()).toEqual([]);
+});
+
+test("a subscription's own address marks it, as Ingest links to it", async () => {
+  await open(undefined, undefined, "/settings/subscriptions/8");
+  expect(document.querySelector("h1")?.textContent).toBe("Settings");
+  const current = document.querySelector('[aria-current="true"]');
+  expect(current?.id).toBe("subscription-8");
+  expect(current?.textContent).toContain("The subscription linked to");
+  expect(cell("Synthetic Playlist", "Subscription")).not.toContain("The subscription linked to");
+  expect(await violations()).toEqual([]);
+});
+
+test("an address naming a subscription that is gone says so, and lists the rest", async () => {
+  await open(undefined, undefined, "/settings/subscriptions/99");
+  expect(document.querySelector("main")?.textContent).toContain("There is no subscription 99. It may have been deleted.");
+  expect(row("Synthetic Playlist")).toBeTruthy();
+  expect(document.querySelector('[aria-current="true"]')).toBeNull();
 });
 
 test("with one library, the library is not repeated on each subscription", async () => {

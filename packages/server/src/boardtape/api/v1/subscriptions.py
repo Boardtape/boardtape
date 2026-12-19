@@ -13,11 +13,15 @@ operator pastes the address of a playlist or a channel, and its preview
 - ``POST /api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscription-estimate``:
   how many items a subscription with these choices would queue on its first
   run, counted on the preview's listing (SUB-2, SUB-7, ING-4), and its
-  schedule's next three run times. Queues nothing.
+  schedule's next three run times. The count is a lower bound (``at_least``)
+  where the listing was cut off and the backfill choice reaches past it, and
+  ``subscribed`` names the library's subscription to the listing if it has
+  one already. Queues nothing.
 - ``POST /api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscribe``:
   create the subscription and its schedule, and queue its first run, which
   applies the backfill choice (SUB-2). ``409 subscription.exists`` if the
-  library already subscribes to that playlist or channel.
+  library already subscribes to that playlist or channel; its message names
+  that subscription and its address in the API.
 
 And for the subscriptions that exist, the first section of the Settings screen
 (SUB-4, SUB-5):
@@ -214,6 +218,14 @@ class SubscriptionEstimate(BaseModel):
     filtered: int = Field(description="Left out by the title filter.")
     before_backfill: int = Field(description="Older than the backfill choice reaches.")
     truncated: bool = Field(description="Whether it holds more items than a preview lists.")
+    at_least: bool = Field(
+        description="Whether ``would_queue`` is a lower bound: the listing holds more items "
+        "than a preview lists, and the backfill choice reaches past them."
+    )
+    subscribed: int | None = Field(
+        description="The id of this library's subscription to this playlist or channel, if it "
+        "already has one: subscribing again is refused with ``409 subscription.exists``."
+    )
     schedule: ScheduleOut
 
 
@@ -437,7 +449,9 @@ async def estimate_subscription(
         for item in _listing_items(result)
     ]
     present = await subs.ids_in_library(db, library_id, ref.source, [i.id for i in items])
+    subscribed = await subs.existing_subscription(db, library_id, ref)
     await db.commit()  # nothing was written: end the transaction and its lock
+    truncated = bool(result.get("truncated"))
     plan = plan_run(
         items,
         in_library=present,
@@ -453,7 +467,13 @@ async def estimate_subscription(
         live_or_upcoming=plan.count(Decision.LIVE_OR_UPCOMING),
         filtered=plan.count(Decision.FILTERED),
         before_backfill=plan.count(Decision.BEFORE_BACKFILL),
-        truncated=bool(result.get("truncated")),
+        truncated=truncated,
+        at_least=truncated
+        and (
+            body.backfill == Backfill.ALL
+            or (body.backfill == Backfill.RECENT and (body.backfill_count or 0) > len(items))
+        ),
+        subscribed=subscribed,
         schedule=schedule,
     )
 

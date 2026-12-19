@@ -10,7 +10,17 @@ import { byText, click, field, render, servePage, settle, type, unmount, violati
 import { mockServer } from "../../test/mock-server";
 import { POLL_MS, RECOGNISE_DELAY_MS } from "./IngestScreen";
 import { CHECK_DELAY_MS } from "./SubscribeForm";
-import { ingestServer, ITEM_URL, item, listing, PLAYLIST_URL, succeeded, TITLE_WORDS, type IngestServer } from "./test-support";
+import {
+  ingestServer,
+  ITEM_URL,
+  item,
+  listing,
+  PLAYLIST_URL,
+  subscriptionOut,
+  succeeded,
+  TITLE_WORDS,
+  type IngestServer,
+} from "./test-support";
 
 // Subscribing from a playlist's preview (work package 6.4; ING-4, SUB-1, SUB-2,
 // SUB-7): the next three run times of the schedule chosen, the count of what
@@ -69,10 +79,13 @@ async function asked() {
   await settle();
 }
 
-// The Ingest screen with a playlist's preview ready, and the form open.
-async function subscribeForm(address = PLAYLIST_URL) {
+// The Ingest screen with a playlist's preview ready, and the form open;
+// `before` sets the server up first.
+async function subscribeForm(before: (server: IngestServer) => void = () => {}) {
+  const address = PLAYLIST_URL;
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = ingestServer({ fallback: session.fetch, prefix: PREFIX });
+  before(server);
   window.history.replaceState(null, "", url("/ingest"));
   await render(<App fetch={server.fetch} />);
   await type(field("Address"), address);
@@ -214,6 +227,49 @@ test("subscribing creates the subscription, says when it is next checked, and po
   expect(document.querySelector("main time")?.getAttribute("datetime")).toBe("2026-11-02T00:00:00Z");
   await click(byText("main a", "Manage subscriptions in Settings"));
   expect(window.location.pathname).toBe(url("/settings"));
+});
+
+test("where the listing was cut off, a count that reaches past it says \"or more\" (SUB-2)", async () => {
+  await subscribeForm((s) => {
+    s.listing = { listed: 5000, inLibrary: [], truncated: true };
+  });
+  await click(field("Everything"));
+  await asked();
+  expect(count()).toContain("Subscribing adds 5,000 or more recordings now, then each new one.");
+  expect(count()).toContain("it holds more than the 5,000 items counted");
+  // The newest ten are all among those counted: exactly ten.
+  await click(field("The most recent"));
+  await asked();
+  expect(count()).toContain("Subscribing adds 10 recordings now, then each new one.");
+  await type(field("How many of the newest items"), "5000");
+  await asked();
+  expect(count()).toContain("Subscribing adds 5,000 recordings now");
+});
+
+test("a library already subscribed is told so, with a link to that subscription, before it subscribes", async () => {
+  await subscribeForm((s) => {
+    s.subscriptions.push(subscriptionOut({ id: 74 }));
+  });
+  expect(count()).toBe("This library is already subscribed to this playlist: see the subscription in Settings.");
+  const link = byText<HTMLAnchorElement>(".ingest-count a", "see the subscription in Settings");
+  expect(link.getAttribute("href")).toBe(url("/settings/subscriptions/74"));
+  await click(link);
+  expect(window.location.pathname).toBe(url("/settings/subscriptions/74"));
+  expect(document.querySelector("h1")?.textContent).toBe("Settings");
+});
+
+test("subscribing again is refused, saying so and linking to the subscription (SUB-4)", async () => {
+  await subscribeForm();
+  // Subscribed elsewhere since the form was opened.
+  server.subscriptions.push(subscriptionOut({ id: 75 }));
+  await click(button("Subscribe"));
+  await until(() => document.querySelector('.ingest-subscribe [role="alert"]') !== null);
+  const alert = document.querySelector('.ingest-subscribe [role="alert"]')!;
+  expect(alert.textContent).toContain("This library is already subscribed to this playlist.");
+  expect(alert.textContent).toContain("Nothing was changed.");
+  expect(alert.querySelector("a")?.getAttribute("href")).toBe(url("/settings/subscriptions/75"));
+  expect(server.subscriptions.map((s) => s.id)).toEqual([75]);
+  expect(await violations()).toEqual([]);
 });
 
 test("Cancel closes the form and stores nothing", async () => {

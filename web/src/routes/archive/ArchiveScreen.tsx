@@ -23,9 +23,8 @@ import { activityJobPath, archivePerformanceOf, archivePerformancePath } from ".
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { Time } from "../activity/format";
-import { kindLabel } from "../activity/jobs";
 import { isFiltered, listPerformances, NO_FILTERS, type Filters } from "./calls";
-import { dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";
+import { attentionText, dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";
 import { PerformanceView } from "./PerformanceView";
 
 // How long the search waits for typing to pause before it asks the server.
@@ -245,7 +244,7 @@ function StateCell({ row }: { row: PerformanceSummary }) {
       <StatusBadge tone={name.tone}>{name.label}</StatusBadge>
       {row.attention && (
         <span className="archive-state-note">
-          {kindLabel(row.attention.kind)} failed: <Link to={activityJobPath(row.attention.job_id)}>job {row.attention.job_id}</Link>
+          {attentionText(row.attention)}: <Link to={activityJobPath(row.attention.job_id)}>job {row.attention.job_id}</Link>
         </span>
       )}
     </span>

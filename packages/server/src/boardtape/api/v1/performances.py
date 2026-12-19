@@ -13,7 +13,8 @@ deleting come with their own work packages (M5, M6).
   performance in the trash (*deleted*) is listed only when ``state`` asks for
   it, so the list holds what is in the libraries. Each item has its title,
   performer, date, duration, state (PIPE-1) and library, and for a
-  performance that needs attention, the step that failed and its job.
+  performance that needs attention, the step that failed or was cancelled,
+  which of the two, and its job.
 - ``GET /api/v1/performances/{performance_id}``: one performance, with what
   its page shows (ARC-3): its metadata; its recordings, each with its source
   and source identifier; its tracklists (SET-1); the chapter plan the active
@@ -45,12 +46,13 @@ like the job list; one performance is read on its library
 
 import datetime as dt
 from collections.abc import Sequence
-from typing import Annotated, Any
+from typing import Annotated, Any, Final, Literal, cast
 
 from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from boardtape_sdk import SetlistCandidate
 
@@ -71,14 +73,15 @@ from ...db.models import (
     Recording,
     Tracklist,
 )
+from ...pipeline.core import CHAIN
 from ..deps import DbSession, require
 from ..errors import NotFound
 from ..paging import Page, PageQuery, Sort, keyset_query, next_cursor
 
 __all__ = [
+    "AttentionStep",
     "ChapterPlan",
     "DeliveryOut",
-    "FailedStep",
     "JobRef",
     "LibraryRef",
     "PerformanceDetail",
@@ -143,11 +146,18 @@ class LibraryRef(BaseModel):
     name: str
 
 
-class FailedStep(BaseModel):
-    """The step that failed, for a performance that needs attention (PIPE-1)."""
+#: How the step that holds a performance ended.
+AttentionStatus = Literal["failed", "cancelled"]
 
-    job_id: int = Field(description="The failed job: its page in Activity says why.")
-    kind: str = Field(description="The job's kind: the pipeline step that failed.")
+
+class AttentionStep(BaseModel):
+    """The step that failed or was cancelled, for a performance that needs attention (PIPE-1)."""
+
+    job_id: int = Field(description="The step's job: its page in Activity says why.")
+    kind: str = Field(description="The job's kind: the pipeline step that failed or was cancelled.")
+    status: AttentionStatus = Field(
+        description="Whether the step failed or was cancelled: its job's status."
+    )
 
 
 class PerformanceSummary(BaseModel):
@@ -162,8 +172,11 @@ class PerformanceSummary(BaseModel):
         description="queued, downloading, processing, published, needs_attention or deleted."
     )
     library: LibraryRef
-    attention: FailedStep | None = Field(
-        description="For a performance that needs attention, the step that failed; else null."
+    attention: AttentionStep | None = Field(
+        description=(
+            "For a performance that needs attention, the step that failed or was cancelled; "
+            "else null."
+        )
     )
     created_at: dt.datetime = Field(description="When it was added.")
     updated_at: dt.datetime
@@ -322,23 +335,52 @@ def _duration() -> Any:
     )
 
 
-async def _failed_steps(db: AsyncSession, ids: Sequence[int]) -> dict[int, FailedStep]:
-    """For each performance in ``ids``, its latest failed job (PIPE-1)."""
+async def _attention(db: AsyncSession, ids: Sequence[int]) -> dict[int, AttentionStep]:
+    """For each performance in ``ids``, its latest failed or cancelled step, and its job (PIPE-1).
+
+    Only each pipeline step's latest job counts, so a step retried or queued
+    again since is no longer named. A step cancelled while it waited on one
+    that had failed or been cancelled does not count either: it is one of the
+    steps a cancel takes with it, or could not have run, and the step before
+    it is what holds the performance. Of the rest, the latest job.
+    """
     if not ids:
         return {}
+    before = aliased(Job)
     rows = await db.execute(
-        select(Job.performance_id, Job.id, Job.kind)
-        .where(Job.performance_id.in_(ids), Job.status == JobStatus.FAILED)
-        .order_by(Job.created_at.desc(), Job.id.desc())
+        select(
+            Job.performance_id,
+            Job.kind,
+            Job.id,
+            Job.status,
+            Job.created_at,
+            before.status.label("before_status"),
+        )
+        .outerjoin(before, before.id == Job.depends_on_id)
+        .where(Job.performance_id.in_(ids), Job.kind.in_(CHAIN))
+        .order_by(Job.id)
     )
-    found: dict[int, FailedStep] = {}
-    for performance_id, job_id, kind in rows:
-        if performance_id is not None:
-            found.setdefault(performance_id, FailedStep(job_id=job_id, kind=kind))
-    return found
+    latest: dict[tuple[int, str], Any] = {}
+    for row in rows:
+        if row.performance_id is not None:
+            latest[(row.performance_id, row.kind)] = row
+    found: dict[int, tuple[Any, AttentionStep]] = {}
+    for (performance_id, kind), row in latest.items():
+        taken = row.status == JobStatus.CANCELLED and row.before_status in _UNFINISHED
+        if row.status not in _UNFINISHED or taken:
+            continue
+        step = AttentionStep(job_id=row.id, kind=kind, status=cast(AttentionStatus, row.status))
+        order = (row.created_at, row.id)
+        if performance_id not in found or found[performance_id][0] < order:
+            found[performance_id] = (order, step)
+    return {performance_id: step for performance_id, (_, step) in found.items()}
 
 
-def _summary_fields(row: Any, attention: dict[int, FailedStep]) -> dict[str, Any]:
+#: How a step ended that makes its performance need attention.
+_UNFINISHED: Final = (JobStatus.FAILED, JobStatus.CANCELLED)
+
+
+def _summary_fields(row: Any, attention: dict[int, AttentionStep]) -> dict[str, Any]:
     return {
         "id": row.id,
         "title": row.title,
@@ -559,7 +601,7 @@ async def list_performances(
     rows = list(await db.execute(keyset_query(statement, sort, page)))
     cursor = next_cursor(rows, sort, page)
     rows = rows[: page.limit]
-    attention = await _failed_steps(
+    attention = await _attention(
         db, [r.id for r in rows if r.state == PerformanceState.NEEDS_ATTENTION]
     )
     return Page(
@@ -579,7 +621,7 @@ async def get_performance(performance_id: PerformanceId, db: DbSession) -> Perfo
     performance = await db.get(Performance, performance_id)
     if row is None or performance is None:
         raise _not_found(performance_id)
-    attention = await _failed_steps(db, [performance_id])
+    attention = await _attention(db, [performance_id])
 
     recordings = list(
         await db.scalars(

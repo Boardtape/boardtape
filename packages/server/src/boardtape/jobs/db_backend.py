@@ -571,6 +571,7 @@ class DatabaseJobBackend:
                 "finished_at": None,
                 "lease_owner": None,
                 "lease_expires_at": None,
+                "retried_at": now,
                 "updated_at": now,
             }
             for tries_left in reversed(range(_DEDUPE_TRIES)):

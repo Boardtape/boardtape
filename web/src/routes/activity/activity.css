@@ -7,31 +7,38 @@
  * the jobs table stacks into cards on its own (DataTable).
  */
 
-.activity h2 { margin: 0; font-size: var(--bt-step-1); }
 
-/* Whether the view is live (ACT-5). The stale and ended states say so in words;
-   the tape border only draws the eye. */
+/* Whether the view is live (ACT-5): a status line with an indicator, and when
+   it is stale or has ended, a framed notice in the warning colour. The words
+   say which; the indicator and frame only draw the eye. */
 .activity-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--bt-space-2) var(--bt-space-3);
-  padding: var(--bt-space-2) var(--bt-space-3);
-  border-inline-start: 4px solid var(--bt-rule);
 }
+.activity-notice::before { content: ""; width: var(--bt-mark-size); height: var(--bt-mark-size); flex: none; border: var(--bt-mark-border) solid var(--bt-muted); }
 .activity-notice[data-state="live"],
-.activity-notice[data-state="connecting"] { color: var(--bt-muted); padding-block: 0; }
+.activity-notice[data-state="connecting"] { color: var(--bt-muted); font-size: var(--bt-text-sm); }
+.activity-notice[data-state="live"]::before { background: var(--bt-ok); border-color: var(--bt-ok); }
 .activity-notice[data-state="stale"],
-.activity-notice[data-state="ended"] { border: 2px solid var(--bt-ink); border-inline-start: 8px solid var(--bt-tape); }
+.activity-notice[data-state="ended"] {
+  padding: var(--bt-space-2) var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-warn);
+  border-radius: var(--bt-radius);
+}
+.activity-notice[data-state="stale"]::before,
+.activity-notice[data-state="ended"]::before { background: var(--bt-warn); border-color: var(--bt-warn); rotate: 45deg; }
 .activity-notice-detail { color: var(--bt-muted); }
 
 .activity-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--bt-space-3); }
 .activity-filters fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: var(--bt-space-1); }
-.activity-filters legend { padding: 0; font-weight: 700; }
-.activity-filters-hint { color: var(--bt-muted); font-size: 0.9375rem; }
+.activity-filters legend { padding: 0; font-weight: var(--bt-weight-strong); }
+.activity-filters-hint { color: var(--bt-muted); font-size: var(--bt-text-sm); }
 .activity-filters-options { display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
-.activity-check { display: inline-flex; align-items: center; gap: var(--bt-space-1); min-height: 2.75rem; cursor: pointer; }
-.activity-check input { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--bt-ink); }
+.activity-check { display: inline-flex; align-items: center; gap: var(--bt-space-1); min-height: var(--bt-target); cursor: pointer; }
+.activity-check input { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--bt-accent); }
 .activity-filters .field.activity-library { width: auto; }
 .activity-library select { min-width: 12rem; }
 
@@ -41,7 +48,7 @@
 .activity-list td a { white-space: nowrap; }
 
 .activity-status { display: inline-grid; gap: var(--bt-space-1); justify-items: start; }
-.activity-status-note { display: block; color: var(--bt-muted); font-size: 0.9375rem; }
+.activity-status-note { display: block; color: var(--bt-muted); font-size: var(--bt-text-sm); }
 .activity-none { color: var(--bt-muted); }
 
 .activity-job,
@@ -55,10 +62,10 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
   gap: var(--bt-space-2) var(--bt-space-4);
 }
-.activity-fact dt { font-weight: 700; }
+.activity-fact dt { font-family: var(--bt-label-font); font-size: var(--bt-text-xs); font-weight: var(--bt-label-weight); letter-spacing: var(--bt-tracking-stamp); text-transform: var(--bt-label-transform); color: var(--bt-muted); }
 .activity-fact dd { margin: 0; }
 
-.activity-failure { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-3); }
+.activity-failure { padding: var(--bt-space-3); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-fail); border-radius: var(--bt-radius); }
 
 .activity-action-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-2) var(--bt-space-4); }
 .activity-unavailable { color: var(--bt-muted); }
@@ -70,13 +77,20 @@
   list-style: none;
   display: grid;
   gap: var(--bt-space-1);
-  font-size: 0.9375rem;
+  font-size: var(--bt-text-sm);
 }
-.activity-log-lines li { display: grid; gap: 0 var(--bt-space-2); padding-block: var(--bt-space-1); border-bottom: 1px solid var(--bt-rule); overflow-wrap: anywhere; }
+.activity-log-lines li { display: grid; gap: 0 var(--bt-space-2); padding-block: var(--bt-space-1); border-bottom: var(--bt-rule-width) solid var(--bt-rule); overflow-wrap: anywhere; }
 .activity-log-lines li[data-level="warning"],
-.activity-log-lines li[data-level="error"] { border-inline-start: 4px solid var(--bt-ink); padding-inline-start: var(--bt-space-2); }
-.activity-log-meta { color: var(--bt-muted); font-family: var(--bt-font-mono); font-variant-numeric: tabular-nums; }
+.activity-log-lines li[data-level="error"] { background: var(--bt-sheet); padding-inline: var(--bt-space-2); }
+.activity-log-meta { color: var(--bt-muted); font-family: var(--bt-figures-font); font-variant-numeric: tabular-nums; }
 .activity-log-level { text-transform: uppercase; }
 .activity-log-lines li[data-level="warning"] .activity-log-level,
-.activity-log-lines li[data-level="error"] .activity-log-level { color: var(--bt-ink); font-weight: 700; }
+.activity-log-lines li[data-level="error"] .activity-log-level { color: var(--bt-ink); font-weight: var(--bt-weight-strong); }
+.activity-log-lines li[data-level="warning"] .activity-log-level::before,
+.activity-log-lines li[data-level="error"] .activity-log-level::before { content: ""; display: inline-block; width: 0.5rem; height: 0.5rem; margin-inline-end: 0.4em; background: var(--bt-warn); }
+.activity-log-lines li[data-level="error"] .activity-log-level::before { background: var(--bt-fail); }
+
+/* Progress: the brand's segmented meter beside the words (ProgressMeter). */
+.activity-progress { display: inline-grid; justify-items: start; gap: var(--bt-space-1); text-align: start; }
+.activity-progress .tc { white-space: nowrap; }
 .activity-log-hint { color: var(--bt-muted); }

@@ -19,14 +19,13 @@ import { activityJobOf, activityJobPath } from "../../router/routes";
 import { useSession } from "../../session/context";
 import { Page } from "../../shell/Page";
 import { useJobFeed, type Feed } from "./feed";
-import { JobStatus, Time } from "./format";
+import { JobStatus, Progress, Time } from "./format";
 import {
   attemptsText,
   kindLabel,
   libraryText,
   NO_FILTERS,
   isFiltered,
-  progressText,
   stageText,
   statusLabel,
   STATUSES,
@@ -208,7 +207,7 @@ const COLUMNS: Column<JobSummary>[] = [
   {
     key: "progress",
     header: "Progress",
-    cell: (job) => progressText(job) ?? <span className="activity-none">Not known</span>,
+    cell: (job) => <Progress job={job} />,
     numeric: true,
   },
   { key: "attempts", header: "Attempts", cell: (job) => attemptsText(job), numeric: true },

@@ -9,16 +9,14 @@
  * (ARC-6); timecodes use the mono face with tabular numerals (.tc, numeric).
  */
 
-.archive h2 { margin: 0; font-size: var(--bt-step-1); }
-.archive h3 { margin: 0; font-size: var(--bt-step-0); }
 
 .archive-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--bt-space-3); }
 .archive-filters fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: var(--bt-space-1); }
-.archive-filters legend { padding: 0; font-weight: 700; }
-.archive-filters-hint { color: var(--bt-muted); font-size: 0.9375rem; }
+.archive-filters legend { padding: 0; font-weight: var(--bt-weight-strong); }
+.archive-filters-hint { color: var(--bt-muted); font-size: var(--bt-text-sm); }
 .archive-filters-options { display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
-.archive-check { display: inline-flex; align-items: center; gap: var(--bt-space-1); min-height: 2.75rem; cursor: pointer; }
-.archive-check input { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--bt-ink); }
+.archive-check { display: inline-flex; align-items: center; gap: var(--bt-space-1); min-height: var(--bt-target); cursor: pointer; }
+.archive-check input { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--bt-accent); }
 .archive-filters .field { width: auto; }
 .archive-search input { min-width: min(100%, 18rem); }
 .library-picker select { min-width: 12rem; }
@@ -41,7 +39,7 @@
 .archive-empty { display: grid; gap: var(--bt-space-1); justify-items: start; }
 
 .archive-state { display: inline-grid; gap: var(--bt-space-1); justify-items: start; }
-.archive-state-note { display: block; color: var(--bt-muted); font-size: 0.9375rem; }
+.archive-state-note { display: block; color: var(--bt-muted); font-size: var(--bt-text-sm); }
 .archive-none { color: var(--bt-muted); }
 
 .archive-back { margin: 0; }
@@ -54,17 +52,18 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
   gap: var(--bt-space-2) var(--bt-space-4);
 }
-.archive-facts + .archive-facts { border-top: 1px solid var(--bt-rule); padding-top: var(--bt-space-2); }
-.archive-fact dt { font-weight: 700; }
+.archive-facts + .archive-facts { border-top: var(--bt-rule-width) solid var(--bt-rule); padding-top: var(--bt-space-2); }
+.archive-fact dt { font-family: var(--bt-label-font); font-size: var(--bt-text-xs); font-weight: var(--bt-label-weight); letter-spacing: var(--bt-tracking-stamp); text-transform: var(--bt-label-transform); color: var(--bt-muted); }
 .archive-fact dd { margin: 0; }
 
-/* ARC-5: each problem is named in words; the tape border only draws the eye. */
+/* ARC-5: each problem is named in words; the warning frame only draws the eye. */
 .archive-problem-list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--bt-space-3); }
 .archive-problem {
   display: grid;
   gap: var(--bt-space-1);
-  border: 2px solid var(--bt-ink);
-  border-inline-start: 8px solid var(--bt-tape);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-warn);
+  border-radius: var(--bt-radius);
   padding: var(--bt-space-2) var(--bt-space-3);
 }
 .archive-problem-message { color: var(--bt-muted); }

@@ -79,6 +79,37 @@ jobs:
       # REUSE-IgnoreEnd
       - name: Tool pins
         run: python3 scripts/check_pins.py
+      # The UI's copy of the brand (web/src/theme/brand/) is the boardtape.org
+      # site's tokens and fonts at the commit source.json pins. The first check
+      # needs no network; the second checks the site itself at that commit.
+      - name: Brand copy matches source.json
+        run: python3 scripts/sync_brand.py
+      - name: Read the pinned boardtape.org commit
+        id: brand
+        run: echo "commit=$(python3 -c 'import json; print(json.load(open("web/src/theme/brand/source.json"))["commit"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Boardtape/boardtape.org
+          ref: ${{ steps.brand.outputs.commit }}
+          path: .brand-site
+          persist-credentials: false
+      - name: Brand copy matches boardtape.org at the pin
+        run: python3 scripts/sync_brand.py --check-site .brand-site
+      # Inside Home Assistant the UI reads a fixed list of Home Assistant's theme
+      # variables (ADR-0026). Each must still be defined in the Home Assistant
+      # frontend release the list names; Renovate moves that release.
+      - name: Read the Home Assistant frontend release
+        id: home-assistant
+        run: echo "release=$(python3 -c 'import json; print(json.load(open("web/src/theme/home-assistant/variables.json"))["release"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: home-assistant/frontend
+          ref: ${{ steps.home-assistant.outputs.release }}
+          path: .home-assistant-frontend
+          sparse-checkout: src/resources/theme
+          persist-credentials: false
+      - name: Home Assistant theme variables exist in that release
+        run: python3 scripts/check_home_assistant_theme.py --frontend .home-assistant-frontend
       # Pull requests only: on main the commits were already checked in their PR
       # (merges keep the sign-offs, see CONTRIBUTING.md), and a push's "before"
       # commit can be unfetchable after a force-push.

@@ -75,3 +75,13 @@ The main runtime dependencies. The list is not exhaustive: their own dependencie
 ## Web UI
 
 The UI's npm dependencies (React, Vite and others) are permissively licensed (MIT and similar). `web/pnpm-lock.yaml` pins their versions.
+
+### Fonts bundled in the web UI
+
+The built UI serves these fonts from Boardtape's own origin (ADR-0025, ADR-0026), and ships their licences and attribution at `licenses/fonts/` beside them.
+
+| Font | Licence | Used |
+|---|---|---|
+| Overused Grotesk (RandomMaerks) | OFL-1.1 | everywhere outside Home Assistant; copied from boardtape.org by `scripts/sync_brand.py` |
+| Commit Mono (Eigil Nikolajsen) | OFL-1.1 | figures and labels outside Home Assistant; copied the same way |
+| Roboto (Google, through the `roboto-fontface` package) | Apache-2.0 | inside Home Assistant only, as Home Assistant itself uses it |

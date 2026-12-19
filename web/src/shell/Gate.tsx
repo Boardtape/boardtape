@@ -15,6 +15,7 @@ export function Gate({ children, busy = false }: { children: ReactNode; busy?: b
   return (
     <div className="app gate">
       <header className="gate-header">
+        <span className="brand-mark" aria-hidden="true" />
         <p className="gate-wordmark">Boardtape</p>
       </header>
       <main id="main" tabIndex={-1} aria-busy={busy || undefined}>

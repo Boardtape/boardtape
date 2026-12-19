@@ -15,6 +15,9 @@ export default defineConfig({
     proxy: { "/api": "http://127.0.0.1:8000" },
   },
   build: {
+    // Never inline an asset as a data: URL: the Content Security Policy allows
+    // images and fonts from the server itself only ('self', ADR-0023 decision 11).
+    assetsInlineLimit: 0,
     // Deliberate: the maps (~1 MB) ship in the wheel and image so the served UI
     // maps back to its source, in the spirit of the AGPL's corresponding source.
     sourcemap: true,

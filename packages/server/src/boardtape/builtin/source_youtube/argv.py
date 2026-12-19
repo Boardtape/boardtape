@@ -850,6 +850,25 @@ SUBPROCESS_HOME_NAME = ".home"
 _PASSED_ENV = ("LANG", "LC_ALL", "TZ")
 
 
+def read_only_deno_dir(base: Mapping[str, str]) -> str | None:
+    """``base``'s ``DENO_DIR``, if it names a directory this process cannot write.
+
+    Deno, as yt-dlp runs it to solve YouTube's challenges (``--cached-only``,
+    ``--no-code-cache``, ``--no-remote``, ``--no-npm``), loads nothing from its
+    cache, and runs with a cache it cannot write (ADR-0016). A shared cache
+    that every job could write would let one job leave entries that a later
+    job runs, so a writable ``DENO_DIR`` is not passed: the job then gets its
+    own cache under its HOME, as without one. The image sets ``DENO_DIR`` to an
+    empty directory on its read-only root.
+    """
+    value = base.get("DENO_DIR")
+    if not value or not os.path.isabs(value) or not os.path.isdir(value):
+        return None
+    if os.access(value, os.W_OK):
+        return None
+    return value
+
+
 def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
     """The complete environment for the yt-dlp subprocess of one job.
 
@@ -868,7 +887,8 @@ def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
     ``PATH`` keeps only absolute entries (an empty or relative entry would
     search the working directory) and falls back to ``os.defpath``. ``LANG``
     defaults to ``C.UTF-8`` when no locale is set, so file paths in the
-    marker lines are UTF-8. Pure: creates nothing.
+    marker lines are UTF-8. ``DENO_DIR`` is passed only when
+    :func:`read_only_deno_dir` accepts it. Creates nothing.
     """
     home = Path(os.path.abspath(workdir)) / SUBPROCESS_HOME_NAME
     path = os.pathsep.join(
@@ -886,6 +906,8 @@ def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
     for name in _PASSED_ENV:
         if value := base.get(name):
             env[name] = value
+    if deno_dir := read_only_deno_dir(base):
+        env["DENO_DIR"] = deno_dir
     if "LANG" not in env and "LC_ALL" not in env:
         env["LANG"] = "C.UTF-8"
     return env

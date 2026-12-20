@@ -8,7 +8,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 > **Status: Phase 1, in progress. The second pre-release, `0.1.0a2`, is an alpha for trying out, not for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
-> - Not there yet: tracklists and the chapter editor, telling a media server such as Music Assistant, subscriptions, importing existing files, the Settings screens and the Home Assistant app.
+> - Since `0.1.0a2`, on `main`: subscriptions to YouTube playlists and channels, offered on the Ingest screen and listed on the Settings screen. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player works, configured through the API until the Settings screen has a section for players; see [Players](#players).
+> - Not there yet: importing a tracklist from the Ingest screen (the API can already) and the chapter editor, CUE tracklist files, the Music Assistant player, importing existing files, the rest of the Settings screen and the Home Assistant app.
 > - Alpha databases aren't kept: a later alpha may need a fresh data directory.
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
@@ -17,38 +18,44 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 ## What it will do
 
 - **Ingest.** Subscribe to YouTube playlists and channels, or add single URLs.
-  - YouTube is the first source, planned for Phase 1. It will be cookie-free by default, with the bgutil provider sidecar ready to supply PO tokens when YouTube asks for them. The sidecar's Compose profile is already there, but nothing uses it yet.
+  - YouTube is the first source, and works today, cookie-free. A fresh install has a YouTube source instance already. Add a single URL, or subscribe to a playlist or a channel from its preview on the Ingest screen. The Settings screen lists the subscriptions; each can be run now, paused, resumed or deleted.
+  - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. The YouTube source does not use it by default ([#202](https://github.com/Boardtape/boardtape/issues/202)): to use it, set the instance's `pot_base_url` to `http://pot:4416` with `PATCH /api/v1/plugins/instances/{id}`. Downloads worked without it in the `0.1.0a2` release checks.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
+  - Today a YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request. A 1001tracklists export can be previewed and imported through the API; the Ingest screen does not take one yet, and tracklist files come later in Phase 1.
   - `w/` mashup rows are merged into one chapter.
   - Rows whose timestamps can't be used are kept as `REM SKIPPED` lines in the CUE file, with the reason.
 - **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and cover art, written into a library layout you control.
   - Files only ever appear by atomic rename.
   - Unchanged files are never rewritten.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
+  - The webhook player works today: signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
+  - Music Assistant comes later in Phase 1.
 
 ## How it's built
 
-Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. Nothing shows the plugin list yet.
+Boardtape is a small core, with everything that talks to the outside world behind a plugin interface. A plugin is a Python package that implements one of four protocols from `boardtape-sdk` and registers under the matching entry-point group: `boardtape.sources`, `boardtape.setlists`, `boardtape.storage` or `boardtape.players`. The first-party plugins register through the same entry points as anyone else's, each one only once it works. The server discovers every plugin when it starts, and quarantines one that fails to load instead of taking the server down. Third-party plugins are installed in `plugins` under the data directory, `/data/plugins` in the container ([ADR-0015](docs/adr/0015-plugin-install-directory.md)), which the server adds to the end of `sys.path` before discovery. `GET /api/v1/plugins` lists the plugins that loaded; the Settings screen does not show them yet.
 
 ```mermaid
 flowchart LR
-    api["Web UI · API · CLI"]:::planned --> jobs["Jobs and<br/>scheduler"]:::planned --> core
+    api["Web UI · API · CLI"] --> jobs["Jobs and<br/>scheduler"] --> core
 
     subgraph core["Core pipeline"]
         direction TB
         probe["Probe (ffprobe)"] --> plan["Chapter planner"] --> rend["Renditions<br/>MP4 chapters · CUE<br/>tags · artwork"]
     end
 
-    src{{"Source plugins<br/>YouTube"}}:::planned --> jobs
-    set{{"Setlist plugins<br/>1001tracklists ·<br/>YouTube · manual"}}:::planned --> core
-    core --> sto{{"Storage plugin<br/>local"}}:::planned --> lib[("Your library")]
-    sto --> ply{{"Player plugins<br/>Music Assistant ·<br/>webhook"}}:::planned --> srv["Your media<br/>server"]
+    src{{"Source plugin<br/>YouTube"}} --> jobs
+    set{{"Setlist plugins<br/>1001tracklists · YouTube"}} --> core
+    setp{{"Setlist plugin<br/>manual"}}:::planned --> core
+    core --> sto{{"Storage plugin<br/>local"}} --> lib[("Your library")]
+    sto --> ply{{"Player plugin<br/>webhook"}} --> srv["Your media<br/>server"]
+    sto --> plyp{{"Player plugin<br/>Music Assistant"}}:::planned --> srv
 
     classDef planned stroke-dasharray: 6 4
 ```
 
-Hexagons are plugins. Solid shapes exist today, tested and ported from the prototype; dashed ones come in Phase 1: the plugin protocols and the registry that loads plugins exist, but only the 1001tracklists importer works and is registered, and the jobs, API and UI aren't built yet. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today. Dashed ones are planned for Phase 1 and not built yet: the manual setlist importer, for tracklist files, and the Music Assistant player. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 
@@ -114,11 +121,11 @@ corepack installs the pinned pnpm. Node 22–24 bundle it, so `corepack enable` 
    pnpm --dir web dev
    ```
 
-In Phase 0 the `/ingest` page is a placeholder. The bookmarklet's hand-off opens it, but nothing is imported yet.
+The bookmarklet's hand-off opens the Ingest screen, which does not read the tracklist it hands over yet.
 
 ## Run with Docker Compose
 
-Phase 0 images only serve the health check and the placeholder UI, but the deployment is already in place in [`deploy/compose`](deploy/compose/compose.yaml):
+The deployment is in [`deploy/compose`](deploy/compose/compose.yaml):
 
 ```bash
 cd deploy/compose
@@ -142,7 +149,7 @@ Then open `http://127.0.0.1:8000/` on the same machine.
 - by IP address (`http://192.168.1.20:8000`): nothing else to do, IP addresses are always accepted;
 - by name (`http://nas.local:8000`): set `BT_BASE_URL=http://nas.local:8000` in `.env`, or list the names in `BT_ALLOWED_HOSTS=["nas.local"]`.
 
-There are no accounts or logins yet: anyone who can reach the port can use the instance. Keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
+First-run setup is accepted only at a loopback name or address, or at `server.base_url`'s host, and makes the account you sign in with. This is an alpha: keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
 
 The `youtube` profile starts the bgutil PO-token sidecar too (`--profile` goes before `up`):
 
@@ -150,7 +157,7 @@ The `youtube` profile starts the bgutil PO-token sidecar too (`--profile` goes b
 docker compose --profile youtube up -d
 ```
 
-Nothing uses the sidecar yet. The YouTube source and its settings, such as the sidecar's URL `http://pot:4416`, arrive in Phase 1. The sidecar runs read-only with every capability dropped and publishes no port.
+The YouTube source does not use the sidecar unless its instance's `pot_base_url` is set to `http://pot:4416` (see [What it will do](#what-it-will-do) and [#202](https://github.com/Boardtape/boardtape/issues/202)). The sidecar runs read-only with every capability dropped and publishes no port.
 
 The image can talk to PostgreSQL out of the box. It uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
 
@@ -158,14 +165,14 @@ Back up before every upgrade, and read [Upgrades and backups](docs/database.md) 
 
 ## Configuration
 
-Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. Day-to-day settings (subscriptions, plugins, templates) will live in the database and be edited in the UI.
+Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. Day-to-day settings live in the database: subscriptions are edited on the Settings screen, and plugin instances and libraries through the API for now.
 
 - **`config.yaml`** is read from the working directory: `/data/config.yaml` in the container. Point `BOARDTAPE_CONFIG` at another file; a file named that way must exist. It must be a regular UTF-8 file of at most 1 MiB. Unknown keys are errors, so a typo like `databse:` stops startup instead of being ignored.
 - **Environment variables** use `BOARDTAPE__SECTION__KEY`: `BOARDTAPE__DATABASE__URL` sets `database.url`, and `BOARDTAPE__DATA_DIR` sets `data_dir`. A list takes JSON: `BOARDTAPE__SERVER__ALLOWED_HOSTS='["nas.local"]'`. Empty values count as unset. The image sets `BOARDTAPE__DATA_DIR=/data`, `BOARDTAPE__SERVER__HOST=0.0.0.0` and `BOARDTAPE__SERVER__PORT=8000`, and these override `config.yaml`; publish a different host port rather than changing `server.port`. Besides `BOARDTAPE_CONFIG` and `BOARDTAPE_SECRETS_DIR`, two variables that only the test suite reads use a single underscore. Any other `BOARDTAPE_*` variable with a single underscore is a startup error, so a mistyped `BOARDTAPE_SERVER__PORT` isn't silently ignored; for a name that 0.1.0a1 read, the message gives its new name. The Compose variables in `.env` (`BT_VERSION`, `BT_BIND`, `BT_PORT`, `BT_BASE_URL`, `BT_ALLOWED_HOSTS`, `BT_DATA`, `BT_LIBRARY`) are for Compose only, and the server never reads a `BT_*` name. Up to 0.1.0a1 they were called `BOARDTAPE_VERSION`, `BOARDTAPE_BIND` and so on: Compose ignores the old names, so rename them in an older `.env`.
 - **Docker secrets** are files in `/run/secrets` named like the variable without its prefix, in any case: a secret named `database__url` sets `database.url`. Only files named after a setting are read, so the directory can be shared with other services' secrets. Such a file must be a readable regular file of at most 64 KiB, and must not be empty (or whitespace-only); anything else is a startup error. `BOARDTAPE_SECRETS_DIR` points at another directory, which must then exist.
 - **Data directory:** `data_dir` (`/data` in the container) must be writable. Boardtape creates it with mode `0700` if it's missing, and a new SQLite database with mode `0600`, readable by the Boardtape user only; SQLite gives the database's `-wal` and `-shm` files the same mode. It doesn't change the mode of files and directories that already exist. If the data or database directory can't be created or written, `serve` stops with a one-line error that names the `uid:gid` to `chown` it to.
-- **`work_dir`** is the jobs' work directory: scratch space for downloads, on disk, so a download needs free disk space rather than memory. It defaults to `work` in `data_dir` (`/data/work` in the container), and `serve` creates it with mode `0700` and checks that it can write there, as for `data_dir`. Nothing runs a job yet: downloads arrive in Phase 1. It is not the process's working directory, which is where `config.yaml` is read from.
-- **`server.base_url`** is the instance's public URL, an absolute `http(s)` URL. Its host is always accepted (see [Host names](#host-names)). Phase 1 will build bookmarklet links and webhook URLs from it.
+- **`work_dir`** is the jobs' work directory: scratch space for downloads, on disk, so a download needs free disk space rather than memory. It defaults to `work` in `data_dir` (`/data/work` in the container), and `serve` creates it with mode `0700` and checks that it can write there, as for `data_dir`. It is not the process's working directory, which is where `config.yaml` is read from.
+- **`server.base_url`** is the instance's public URL, an absolute `http(s)` URL. Its host is always accepted (see [Host names](#host-names)). A browser's writes are accepted from its origin (see [Request limits](#request-limits)), and when it is `https` the session cookie is marked `Secure`.
 - **`server.allowed_hosts`** lists more host names to accept: plain names or IP addresses, without scheme or port (`["nas.local"]`). From an environment variable or a secret, a JSON list or a comma-separated list both work.
 - **`server.forwarded_allow_ips`** lists the reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers Boardtape believes: a comma-separated list of IP addresses and networks (`127.0.0.1,10.0.0.0/8`), or `*` for any sender. For a request from one of them, the client's address comes from `X-Forwarded-For` and the scheme from `X-Forwarded-Proto`. Unset, the default, both headers are ignored. List only your proxy: anyone on the list can claim to be any client.
 - **`home_assistant.enabled`** turns on app mode, for the Home Assistant app; it is off by default, and a standalone install leaves it off. In app mode, a request that comes through Home Assistant's Ingress is served under its Ingress path, and Home Assistant's page may frame it. A request counts as one only when it comes from the Supervisor's address, `172.30.32.2`, with Home Assistant's headers; any other request has those headers removed. `server.forwarded_allow_ips` must be unset in app mode, and setting both stops startup with a configuration error.
@@ -176,7 +183,7 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 
 ### FFmpeg
 
-Boardtape's media code runs `ffmpeg` and `ffprobe`, found on `PATH`; the image has both in `/usr/local/bin`. To use other copies, set `tools.ffmpeg` and `tools.ffprobe` to their names or full paths (`BOARDTAPE__TOOLS__FFMPEG` and `BOARDTAPE__TOOLS__FFPROBE` in the environment). Up to 0.1.0a1 these were `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`; the old names are now a startup error that gives the new ones. If a tool can't be found or started, the error names the setting. The server doesn't run either yet: they arrive with the renditions in Phase 1.
+Boardtape's media code runs `ffmpeg` and `ffprobe`, found on `PATH`; the image has both in `/usr/local/bin`. To use other copies, set `tools.ffmpeg` and `tools.ffprobe` to their names or full paths (`BOARDTAPE__TOOLS__FFMPEG` and `BOARDTAPE__TOOLS__FFPROBE` in the environment). Up to 0.1.0a1 these were `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`; the old names are now a startup error that gives the new ones. If a tool can't be found or started, the error names the setting.
 
 ### Host names
 
@@ -205,7 +212,9 @@ These limits protect a LAN instance from a stray client. They aren't meant to fa
 
 ## Players
 
-A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Until the Settings screen has a section for players, create a player instance through the API, `POST /api/v1/plugins/instances`, and send it a test notification with `POST /api/v1/plugins/instances/{id}/test-notification`, which answers with whether it arrived and, if not, why. Publishing does not notify players yet: only the test notification does.
+A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Until the Settings screen has a section for players, create a player instance through the API, `POST /api/v1/plugins/instances`, and add its id to the library's `player_instance_ids`, when you create the library or with `PATCH /api/v1/libraries/{id}`. `POST /api/v1/plugins/instances/{id}/test-notification` sends it a test notification and answers with whether it arrived and, if not, why.
+
+When a publish changes a library's files, each of its players is told, by a *Notify players* job in Activity. The first change waits 15 seconds for more, so a burst of publications makes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again later; a failure shows on the job and on the performance's page, and leaves the published files as they are.
 
 A player reaches only the address its instance is configured with, which is checked when the instance is saved, and never follows a redirect. Private addresses are allowed, since a media server at home is normally on one. So whoever can edit the settings can make the server send requests to any address on your local network.
 
@@ -230,7 +239,7 @@ Boardtape sends a `POST` with a JSON body like this, where `type` is `test` and 
               "previous_paths": {}}]}
 ```
 
-`event` is `publication.created`, `publication.updated`, `publication.moved` or `publication.deleted`; `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
+`event` is `publication.created`, `publication.updated` or `publication.moved` (`publication.deleted` is defined too, but nothing sends it yet); `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
 
 1. computes the HMAC over the body exactly as it received it, before parsing it, and compares it with the signature in constant time;
 2. rejects a timestamp more than five minutes from its own clock;
@@ -336,7 +345,7 @@ Boardtape is for archiving recordings you have the right to keep. It does not ci
 
 - Account cookies are never required. Phase 1 will let you add them, opt-in per source instance, with a written notice of the risk. Cookies can't be configured yet.
 - 1001tracklists is only ever read from your own browser, through the bookmarklet.
-- Nothing runs yt-dlp yet. From Phase 1, each download will run it as a subprocess with a minimal environment, so no Boardtape settings and no proxy variables reach it. The argument builder for that is already in place: its `extra_args` escape hatch refuses options that run programs, write outside the job's folder, print to its output or send traffic to other hosts. Proxies aren't supported yet. See [ADR-0005](docs/adr/0005-ytdlp-lifecycle.md#downloads-run-as-subprocesses).
+- Each download runs yt-dlp as a subprocess with a minimal environment, so no Boardtape settings and no proxy variables reach it. Its argument builder's `extra_args` escape hatch refuses options that run programs, write outside the job's folder, print to its output or send traffic to other hosts. Proxies aren't supported yet. See [ADR-0005](docs/adr/0005-ytdlp-lifecycle.md#downloads-run-as-subprocesses).
 
 ## Contributing
 

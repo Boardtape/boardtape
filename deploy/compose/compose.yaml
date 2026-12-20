@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Homelab deployment: one Boardtape container (API + UI, SQLite; the worker
-# and scheduler join it in Phase 1) plus the optional bgutil PO-token sidecar
-# for YouTube.
+# Homelab deployment: one Boardtape container (API, UI, job worker and
+# scheduler, SQLite) plus the optional bgutil PO-token sidecar for YouTube.
 #
 #   cp .env.example .env                      # then edit (BT_VERSION, ...)
 #   mkdir -p data library                     # must exist before the first up,
@@ -27,7 +26,7 @@
 #
 # /tmp, /data and /library are three separate mounts. Library writes are staged
 # inside /library itself, so nothing is ever renamed across them (ADR-0001).
-# Downloads will work in /data/work (work_dir), on disk: /tmp is a small tmpfs.
+# Downloads go to /data/work (work_dir), on disk: /tmp is a small tmpfs.
 #
 # The BT_* variables come from .env and are for Compose only; the server
 # never reads them (ADR-0019). Up to 0.1.0a1 they were called BOARDTAPE_*.
@@ -77,8 +76,8 @@ services:
     tmpfs:
       - /tmp:rw,size=64m,noexec,nosuid,nodev
     # No published ports: only the boardtape service can reach it, at
-    # http://pot:4416. Nothing passes that URL automatically: the YouTube source
-    # plugin instance must be configured with base URL http://pot:4416 (plugin
-    # settings arrive in Phase 1; until then the plugin's default is
-    # http://127.0.0.1:4416, which does not reach this sidecar).
+    # http://pot:4416. Nothing passes that URL automatically: the default
+    # YouTube source instance uses http://127.0.0.1:4416, which does not reach
+    # this sidecar (#202). To use it, set the instance's pot_base_url to
+    # http://pot:4416 with PATCH /api/v1/plugins/instances/{id}.
     expose: ["4416"]

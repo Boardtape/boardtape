@@ -8,8 +8,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 > **Status: Phase 1, in progress. The second pre-release, `0.1.0a2`, is an alpha for trying out, not for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
-> - Since `0.1.0a2`, on `main`: subscriptions to YouTube playlists and channels, offered on the Ingest screen and listed on the Settings screen. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, configured through the API until the Settings screen has a section for players; see [Players](#players).
-> - Not there yet: importing a tracklist from the Ingest screen (the API can already) and the chapter editor, CUE tracklist files, importing existing files, the rest of the Settings screen and the Home Assistant app.
+> - Since `0.1.0a2`, on `main`: subscriptions to YouTube playlists and channels, offered on the Ingest screen and listed on the Settings screen. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, configured through the API until the Settings screen has a section for players; see [Players](#players). A tracklist from the bookmarklet, or a CUE file, attached on the Ingest screen, gives a set its chapters and a CUE sheet, and the chapter editor on a performance's page corrects them.
+> - Not there yet: importing existing files, the rest of the Settings screen and the Home Assistant app.
 > - Alpha databases aren't kept: a later alpha may need a fresh data directory.
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
@@ -22,7 +22,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. The YouTube source does not use it by default ([#202](https://github.com/Boardtape/boardtape/issues/202)): to use it, set the instance's `pot_base_url` to `http://pot:4416` with `PATCH /api/v1/plugins/instances/{id}`. Downloads worked without it in the `0.1.0a2` release checks.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
-  - Today a YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request. A 1001tracklists export, or a tracklist file in CUE format, can be previewed and imported through the API; the Ingest screen does not take one yet. CSV files are not read yet.
+  - Today a YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request. A 1001tracklists export, handed over by the bookmarklet, or a tracklist file in CUE format, dropped or pasted, is previewed row by row on the Ingest screen, and attached with one click. CSV files are not read yet.
   - `w/` mashup rows are merged into one chapter.
   - Rows whose timestamps can't be used are kept as `REM SKIPPED` lines in the CUE file, with the reason.
 - **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and cover art, written into a library layout you control.
@@ -116,7 +116,7 @@ corepack installs the pinned pnpm. Node 22–24 bundle it, so `corepack enable` 
    pnpm --dir web dev
    ```
 
-The bookmarklet's hand-off opens the Ingest screen, which does not read the tracklist it hands over yet.
+The bookmarklet's hand-off opens the Ingest screen, which reads the tracklist it hands over and shows its preview.
 
 ## Run with Docker Compose
 

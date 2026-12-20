@@ -309,10 +309,11 @@ _REFUSALS: Final[dict[str, tuple[str, str]]] = {
         "A field of the tracklist is too long.",
         "Check the tracklist on its page, then export it again.",
     ),
+    # Not only the bookmarklet's exports are read: a CUE sheet is too (#241).
     export.NOT_AN_EXPORT: (
-        "This is not a Boardtape tracklist export.",
-        "Export the tracklist with the Boardtape bookmarklet, then drop the file it downloads "
-        "or paste what it copied.",
+        "This is not a tracklist Boardtape can read.",
+        "Boardtape reads a tracklist exported with its bookmarklet, as the file it downloads "
+        "or the text it copies, and a CUE sheet. Check that this is the right file.",
     ),
     export.DAMAGED: (
         "The tracklist is damaged: it was cut short or changed on its way here.",

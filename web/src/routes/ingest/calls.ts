@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen's calls to the ingest routes (work package 4.7, #143),
+// The Ingest screen's calls to the ingest routes (work package 4.7, #143, and
+// the tracklist routes of 5.6, #210),
 // through the generated client with the page's fetch (clientFor), so that the
 // tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in
 // Home Assistant, its sign-in has. Cancelling a preview is cancelling its job.
@@ -17,11 +18,24 @@ import type {
   SubscriptionChoice,
   SubscriptionEstimate,
   SubscriptionOut,
+  TracklistDraft as TracklistBody,
+  TracklistPreview,
+  TracklistSubmitted,
 } from "../../api/schema";
 import { url } from "../../lib/prefix";
 import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../session/http";
 
-export type { IngestAdded, IngestPreview, Recognition, ScheduleOut, SubscriptionEstimate, SubscriptionOut };
+export type {
+  IngestAdded,
+  IngestPreview,
+  Recognition,
+  ScheduleOut,
+  SubscriptionEstimate,
+  SubscriptionOut,
+  TracklistBody,
+  TracklistPreview,
+  TracklistSubmitted,
+};
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; denied: boolean; error: ErrorResponse };
 
@@ -112,4 +126,31 @@ export function subscribe(
       body: choice,
     }),
   );
+}
+
+// What a tracklist draft holds, the chapters it gives and the performance it
+// is for (ING-8, ING-9). Stores nothing and queues nothing (ING-11).
+export function previewTracklist(fetchFn: Fetch, libraryId: number, body: TracklistBody): Promise<Result<TracklistPreview>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/tracklists/preview", {
+      params: { path: { library_id: libraryId } },
+      body,
+    }),
+  );
+}
+
+// Confirm a tracklist draft: the server checks it again and queues its import
+// (ING-11). The same draft again returns the same job (ING-12).
+export function submitTracklist(fetchFn: Fetch, libraryId: number, body: TracklistBody): Promise<Result<TracklistSubmitted>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/libraries/{library_id}/ingest/tracklists", {
+      params: { path: { library_id: libraryId } },
+      body,
+    }),
+  );
+}
+
+// A job, to follow a tracklist's import once it is queued.
+export function getJob(fetchFn: Fetch, id: number): Promise<Result<JobDetail>> {
+  return attempt(() => clientFor(fetchFn).GET("/api/v1/jobs/{job_id}", { params: { path: { job_id: id } } }));
 }

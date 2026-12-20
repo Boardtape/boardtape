@@ -84,6 +84,22 @@ export function archiveEditorPath(id: number): string {
   return `archive/${id}/editor`;
 }
 
+// The Ingest screen opened to attach a tracklist to a performance (ARC-4):
+// ingest/attach/<performance id>. The screen chooses the performance, then
+// shows its own address.
+const INGEST_ATTACH = /^ingest\/attach\/([1-9][0-9]{0,15})$/;
+
+// The performance a path asks the Ingest screen to attach a tracklist to.
+export function ingestAttachOf(path: string): number | null {
+  const match = INGEST_ATTACH.exec(path);
+  return match ? Number(match[1]) : null;
+}
+
+// The path that opens the Ingest screen with a performance chosen for a tracklist.
+export function ingestAttachPath(id: number): string {
+  return `ingest/attach/${id}`;
+}
+
 // A subscription's own address on the Settings screen: settings/subscriptions/<id>.
 const SETTINGS_SUBSCRIPTION = /^settings\/subscriptions\/([1-9][0-9]{0,15})$/;
 
@@ -101,14 +117,16 @@ export function settingsSubscriptionPath(id: number): string {
 // The page a path names. A screen has its own path, and some have addresses
 // below it: a job on the Activity screen (activity/<id>), a performance on the
 // Archive screen (archive/<id>) and its chapter editor (archive/<id>/editor), a subscription on the Settings screen
-// (settings/subscriptions/<id>). The screens that gain more (the Ingest
-// bookmarklet hand-off) add them here.
+// (settings/subscriptions/<id>), and the Ingest screen opened to attach a
+// tracklist to a performance (ingest/attach/<id>). The screens that gain more
+// (the Ingest bookmarklet hand-off inside Home Assistant) add them here.
 export function pageOf(path: string): Page {
   if (path === "") return "home";
   if (path === "sign-in" || path === "setup") return path;
   if (path === SETUP_LIBRARY) return "setup-library";
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
+  if (ingestAttachOf(path) !== null) return "ingest";
   if (archivePerformanceOf(path) !== null || archiveEditorOf(path) !== null) return "archive";
   if (settingsSubscriptionOf(path) !== null) return "settings";
   return "not-found";

@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /*
- * 1001tracklists page -> superset.tracklist/1 document (the schema id keeps the
- * prototype's name so old exports stay importable).
+ * 1001tracklists page -> boardtape.tracklist/1 document (ADR-0010). The
+ * recording is named source-neutrally, in an optional media[] list of
+ * {source, id, url}. The server still reads the prototype's
+ * superset.tracklist/1 (a required youtube_id), so old exports stay importable.
  *
  * Pure DOM reading: no network requests, no dependencies, no dialogs. Shared by
  * the bookmarklet (built by build.mjs) and, from Phase 2, the MV3 extension.
@@ -13,7 +15,7 @@
  * 1001tracklists changes its markup, only SELECTORS should need updating.
  */
 
-export var SCHEMA = "superset.tracklist/1";
+export var SCHEMA = "boardtape.tracklist/1";
 export var YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 export var YT_URL_RE =
   /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#\s"']*&)?v=|embed\/|shorts\/|live\/|v\/|vi\/)|youtu\.be\/|i\.ytimg\.com\/vi(?:_webp)?\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/g;
@@ -178,11 +180,24 @@ export function extractHeader(document) {
   return { setTitle: setTitle, dj: dj };
 }
 
+/** The media[] entry for a YouTube video: the source plugin's id, the video id and its link. */
+export function youTubeMedium(youtubeId) {
+  return { source: "youtube", id: youtubeId, url: "https://www.youtube.com/watch?v=" + youtubeId };
+}
+
+/** The name a downloaded export is saved under: its recording's id, as the server checks it. */
+export function exportFileName(doc) {
+  var first = doc && doc.media && doc.media[0];
+  var id = first && typeof first.id === "string" ? first.id : "";
+  return (/^[A-Za-z0-9_-]+$/.test(id) ? id : "tracklist") + ".json";
+}
+
+/** youtubeId may be null: a document that names no recording is accepted (ING-9). */
 export function buildExport(document, loc, youtubeId, rows, now) {
   var header = extractHeader(document);
   return {
     schema: SCHEMA,
-    youtube_id: youtubeId,
+    media: youtubeId ? [youTubeMedium(youtubeId)] : [],
     source_url: loc.origin + loc.pathname,
     set_title: header.setTitle,
     dj: header.dj,

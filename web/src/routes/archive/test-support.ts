@@ -2,11 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Stand-ins for the Archive screen's tests only; never part of a build: an
-// in-memory server for the performance routes of work package 4.8 (#144) and
-// the library list of 4.3, answered as the real ones are, and builders for
-// their rows. All data is synthetic.
+// in-memory server for the performance routes of work package 4.8 (#144), the
+// tracklist routes of 5.2 and 5.7, and the library list of 4.3, answered as
+// the real ones are, and builders for their rows. All data is synthetic.
 
-import type { LibraryOut, PerformanceDetail, PerformanceSummary } from "../../api/schema";
+import type {
+  DraftRow,
+  DraftTracklist,
+  EditedRow,
+  LibraryOut,
+  PerformanceDetail,
+  PerformanceSummary,
+  TracklistOut,
+} from "../../api/schema";
+import { readTimecode, toFrames } from "../../lib/timecode";
 import type { Fetch } from "../../session/http";
 
 const T0 = Date.parse("2026-11-01T12:00:00Z");
@@ -122,6 +131,83 @@ export function detail(id: number, fields: Partial<PerformanceDetail> = {}): Per
   };
 }
 
+// A tracklist's rows as the server reads them back: [timecode, artist, title].
+export function tracklistContent(
+  rows: readonly [string | null, string | null, string | null][],
+  durationMs: number | null = 3_723_000,
+): DraftTracklist {
+  return planOf(
+    rows.map(([timecode, artist, title]) => ({ from_position: null, timecode, artist, title })),
+    durationMs,
+  );
+}
+
+// What the server's planner makes of rows, simplified: a readable timecode
+// before the end and after the chapter before starts a chapter; a row with the
+// same timecode as the one before is merged into it; any other row is
+// skipped, with the planner's reason.
+export function planOf(rows: readonly EditedRow[], durationMs: number | null): DraftTracklist {
+  const end = durationMs !== null ? toFrames(durationMs) : Number.POSITIVE_INFINITY;
+  const chapters: DraftTracklist["plan"]["chapters"] = [];
+  let last: { frames: number; position: number; chapter: number } | null = null;
+  const planned: DraftRow[] = rows.map((row, position) => {
+    const read = readTimecode(row.timecode ?? "");
+    const base: DraftRow = {
+      position,
+      number: null,
+      kind: "track",
+      artist: row.artist ?? null,
+      title: row.title ?? null,
+      version: null,
+      label: null,
+      timecode: row.timecode ?? null,
+      start_ms: read.kind === "time" ? read.ms : null,
+      status: "skipped",
+      chapter: null,
+      merged_into: null,
+      merged_because: null,
+      skip_reason: null,
+      warnings: [],
+    };
+    if (read.kind !== "time") {
+      return { ...base, skip_reason: read.kind === "none" ? "no timestamp" : `unparseable timestamp '${row.timecode}'` };
+    }
+    const frames = toFrames(read.ms);
+    if (frames >= end) return { ...base, skip_reason: "beyond end" };
+    if (last !== null && frames === last.frames) {
+      return { ...base, status: "merged", chapter: last.chapter, merged_into: last.position, merged_because: "same_time" };
+    }
+    if (last !== null && frames < last.frames) return { ...base, skip_reason: "non-monotonic" };
+    const number = chapters.length + 1;
+    chapters.push({
+      number,
+      performer: row.artist ?? "Unknown Artist",
+      title: row.title ?? "ID",
+      start_ms: number === 1 ? 0 : read.ms,
+    });
+    last = { frames, position, chapter: number };
+    return { ...base, status: "chapter", chapter: number };
+  });
+  return {
+    provider: "synthetic-import",
+    provider_ref: null,
+    title: "Synthetic Set",
+    performer: "Synthetic Artist A",
+    source_url: null,
+    extracted_at: null,
+    recording: null,
+    row_count: rows.length,
+    timed: planned.some((r) => r.start_ms !== null),
+    rows: planned,
+    plan: {
+      available: chapters.length > 0,
+      reason: chapters.length > 0 ? null : "The tracklist gives no chapters: no usable timestamps in setlist.",
+      duration_ms: durationMs,
+      chapters,
+    },
+  };
+}
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
@@ -139,6 +225,14 @@ export interface ArchiveServer {
   requests: string[];
   // Set, and every performance route answers this status (401, 500).
   refuse: number | null;
+  // Each tracklist's rows and plan, by its id.
+  contents: Map<number, DraftTracklist>;
+  // The bodies of the POST requests it answered, by their path below the prefix.
+  posted: { path: string; body: unknown }[];
+  // Set, and saving an edit answers this instead.
+  refuseSave: { status: number; body: unknown } | null;
+  // Set, and a preview answers these problems.
+  previewProblems: { field: string; message: string; code: string }[];
 }
 
 // The performance and library routes, in memory, over `fallback` for every
@@ -146,8 +240,9 @@ export interface ArchiveServer {
 // offset as its cursor; the client never reads a cursor, so that is enough.
 export function archiveServer(
   performances: PerformanceSummary[],
-  { details = [], libraries = [library(1)], fallback, prefix = "" }: {
+  { details = [], libraries = [library(1)], fallback, prefix = "", contents = [] }: {
     details?: PerformanceDetail[];
+    contents?: [number, DraftTracklist][];
     libraries?: LibraryOut[];
     fallback: Fetch;
     prefix?: string;
@@ -159,6 +254,10 @@ export function archiveServer(
     libraries,
     requests: [],
     refuse: null,
+    contents: new Map(contents),
+    posted: [],
+    refuseSave: null,
+    previewProblems: [],
     fetch: async (input, init) => {
       const address = new URL(input, "http://mock.test");
       const path = address.pathname.slice(prefix.length).replace(/^\/+/, "");
@@ -185,6 +284,81 @@ export function archiveServer(
         const start = Number(query.get("cursor") ?? 0);
         const next = start + limit < all.length ? String(start + limit) : null;
         return json(200, { items: all.slice(start, start + limit), next_cursor: next });
+      }
+      if (method === "POST") {
+        const text = typeof init?.body === "string" ? init.body : "";
+        server.posted.push({ path, body: text ? JSON.parse(text) : null });
+      }
+      const tracklistRoute = /^api\/v1\/performances\/(\d+)\/tracklists\/(\d+)(?:\/(activate|edits\/preview|edits))?$/.exec(
+        path,
+      );
+      if (tracklistRoute) {
+        const performance = server.details.get(Number(tracklistRoute[1]));
+        const tracklistId = Number(tracklistRoute[2]);
+        const tracklist = performance?.tracklists.find((t) => t.id === tracklistId);
+        const content = server.contents.get(tracklistId);
+        if (!performance || !tracklist || !content) {
+          return problem(404, "http.not_found", `Performance ${tracklistRoute[1]} has no tracklist ${tracklistId}.`);
+        }
+        const action = tracklistRoute[3];
+        const duration = content.plan.duration_ms;
+        if (action === undefined && method === "GET") return json(200, { tracklist, content });
+        if (action === "edits/preview" && method === "POST") {
+          const edit = server.posted[server.posted.length - 1]!.body as { rows: EditedRow[] };
+          return json(200, { tracklist_id: tracklistId, content: planOf(edit.rows, duration), problems: server.previewProblems });
+        }
+        const activate = (chosen: TracklistOut) => {
+          performance.tracklists = [
+            { ...chosen, is_active: true },
+            ...performance.tracklists.filter((t) => t.id !== chosen.id).map((t) => ({ ...t, is_active: false })),
+          ];
+          performance.tracklist_chosen = true;
+        };
+        const republish = {
+          id: 900 + server.posted.length,
+          kind: "pipeline.plan",
+          status: "queued",
+          library_id: performance.library.id,
+          performance_id: performance.id,
+          progress: null,
+          error: null,
+          created_at: at(0),
+          started_at: null,
+          finished_at: null,
+        };
+        if (action === "activate" && method === "POST") {
+          const changed = !tracklist.is_active;
+          activate(tracklist);
+          return json(200, {
+            performance_id: performance.id,
+            tracklist_chosen: true,
+            tracklists: performance.tracklists,
+            republish: changed ? republish : null,
+          });
+        }
+        if (action === "edits" && method === "POST") {
+          if (server.refuseSave) return json(server.refuseSave.status, server.refuseSave.body);
+          const edit = server.posted[server.posted.length - 1]!.body as { rows: EditedRow[] };
+          const id = Math.max(...[...server.contents.keys()]) + 1;
+          const saved: TracklistOut = {
+            ...tracklist,
+            id,
+            origin: "edit",
+            edited_from_id: tracklistId,
+            row_count: edit.rows.length,
+            created_at: at(3_600_000),
+          };
+          server.contents.set(id, planOf(edit.rows, duration));
+          activate(saved);
+          return json(200, {
+            performance_id: performance.id,
+            tracklist_chosen: true,
+            tracklists: performance.tracklists,
+            republish,
+            tracklist_id: id,
+            added: true,
+          });
+        }
       }
       const match = /^api\/v1\/performances\/(\d+)$/.exec(path);
       const found = match ? server.details.get(Number(match[1])) : undefined;

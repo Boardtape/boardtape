@@ -21,8 +21,9 @@ result or lease token.
   again. Retrying a job that is still active changes nothing. If another
   active job does the same work (the same dedupe key), the answer is that
   job. ``409 job.not_retryable`` for a job that succeeded. A pipeline step
-  carries on: the steps after it are queued again behind it
-  (``boardtape.pipeline.core.after_retry``, bug #178). A pipeline step that
+  carries on: the steps after it that a cancel took along with it are queued
+  again behind it, and a step the operator cancelled themselves stays so
+  (``boardtape.pipeline.core.after_retry``, bugs #178 and #232). A step that
   waits on a step that was cancelled or failed is retried from the earliest
   such step, and the answer is that job (``retry_target``, bug #184).
 - ``POST /api/v1/jobs/{job_id}/cancel``: a queued job is cancelled, with the
@@ -187,6 +188,7 @@ def record_of(job: Job) -> JobRecord:
         finished_at=job.finished_at,
         updated_at=job.updated_at,
         retried_at=job.retried_at,
+        cancelled_with_id=job.cancelled_with_id,
     )
 
 
@@ -322,14 +324,17 @@ async def get_job_log(
     operation_id="jobs_retry",
     dependencies=[require(JOBS_RETRY, job_resource)],
 )
-async def retry_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> JobDetail:
+async def retry_job(
+    job_id: JobId, request: Request, db: DbSession, backend: JobBackendDep
+) -> JobDetail:
     """Queue a failed or cancelled job again (ACT-6). Idempotent.
 
     The answer is the job queued, which is another job when one with the same
     work was already active. A pipeline step that waits on a step that was
     cancelled or failed is retried from the earliest such step, and the answer
     is that job (``retry_target``). A pipeline step's followers, which a cancel
-    cancelled with it, are queued again behind it (``after_retry``).
+    cancelled with it, are queued again behind it, and the steps the operator
+    cancelled themselves stay cancelled (``after_retry``, PIPE-1).
     """
     await db.commit()  # end the read, so the detail below sees the backend's write
     current = await backend.get(job_id)
@@ -341,7 +346,7 @@ async def retry_job(job_id: JobId, db: DbSession, backend: JobBackendDep) -> Job
         raise _no_job(job_id)
     if job.id == target.id and job.status == JobStatus.SUCCEEDED:
         raise JobNotRetryable()
-    await after_retry(backend, job)
+    await after_retry(backend, request.app.state.engine, job, asked=current)
     return await _detail(db, job)
 
 

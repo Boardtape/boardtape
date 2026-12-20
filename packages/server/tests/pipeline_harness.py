@@ -43,8 +43,8 @@ from boardtape.db.models import (
     PluginKind,
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
-from boardtape.jobs.backend import DEFAULT_LEASE
-from boardtape.pipeline.core import after_lease_expired
+from boardtape.jobs.backend import DEFAULT_LEASE, JobRecord
+from boardtape.pipeline.core import after_cancel, after_lease_expired, after_retry, retry_target
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
 from boardtape.plugins.instances import PluginInstances
@@ -304,28 +304,74 @@ def make_worker(
     )
 
 
+async def retry_as_operator(world: World, job_id: int) -> int:
+    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``).
+
+    Returns the id of the job the route would answer with.
+    """
+    current = await world.backend.get(job_id)
+    assert current is not None
+    target = await retry_target(world.backend, current)
+    job = await world.backend.retry(target.id)
+    assert job is not None
+    await after_retry(world.backend, world.engine, job, asked=current)
+    return job.id
+
+
+async def cancel_as_operator(world: World, job_id: int) -> JobRecord:
+    """Cancel ``job_id`` as Activity's *Cancel* does (``POST /api/v1/jobs/{id}/cancel``)."""
+    job = await world.backend.cancel(job_id)
+    assert job is not None
+    await after_cancel(world.engine, job)
+    return job
+
+
+async def _will_run(db: AsyncSession, job: Job, jobs: Mapping[int, Job]) -> bool:
+    """Whether ``job`` is running, or queued behind nothing that failed or was cancelled.
+
+    It follows ``depends_on_id`` up the chain, through the queued steps, to the
+    first job that is not queued: one that succeeded or is running lets the
+    chain go on; one that failed or was cancelled holds it until a retry.
+    ``jobs`` are the performance's; one it waits on that is not, it reads.
+    """
+    if job.status in (JobStatus.RUNNING, JobStatus.CANCELLING):
+        return True
+    if job.status != JobStatus.QUEUED:
+        return False
+    current = job
+    while current.status == JobStatus.QUEUED and current.depends_on_id is not None:
+        upstream = jobs.get(current.depends_on_id) or await db.get(Job, current.depends_on_id)
+        if upstream is None:
+            return True
+        current = upstream
+    return current.status not in (JobStatus.FAILED, JobStatus.CANCELLED)
+
+
 async def wait_for(
     engine: AsyncEngine, performance_id: int, *states: str, within: float = 60
 ) -> Performance:
-    """The performance once it is in one of ``states`` and none of its jobs is running."""
+    """The performance once it is in one of ``states`` and none of its jobs will still run.
+
+    A job will still run if it is running, or queued with nothing it waits on,
+    directly or through others, failed or cancelled (``_will_run``). So a step
+    queued behind one that has just succeeded keeps the performance unsettled,
+    even when the performance is already in the state waited for, as a
+    republished one is; a step stuck behind a failed or cancelled one waits for
+    an operator's retry, and does not.
+    """
     deadline = time.monotonic() + within
     while True:
         async with AsyncSession(engine) as db:
             performance = await db.get(Performance, performance_id)
-            running = await db.scalar(
-                select(Job.id).where(
-                    Job.performance_id == performance_id,
-                    Job.status.in_([JobStatus.RUNNING, JobStatus.CANCELLING]),
-                )
-            )
-            due = await db.scalar(
-                select(Job.id).where(
-                    Job.performance_id == performance_id,
-                    Job.status == JobStatus.QUEUED,
-                    Job.depends_on_id.is_(None),
-                )
-            )
-        settled = running is None and due is None
+            jobs = {
+                job.id: job
+                for job in await db.scalars(select(Job).where(Job.performance_id == performance_id))
+            }
+            settled = True
+            for job in jobs.values():
+                if await _will_run(db, job, jobs):
+                    settled = False
+                    break
         if performance is not None and performance.state in states and settled:
             return performance
         if time.monotonic() > deadline:

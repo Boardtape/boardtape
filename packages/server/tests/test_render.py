@@ -26,6 +26,7 @@ from boardtape import __version__
 from boardtape.builtin.setlist_1001tl.parser import load_tracklist
 from boardtape.chapters.planner import group_entries, plan_chapters
 from boardtape.renditions.cue import CueError, CueHeader, cue_quote, render_cue
+from boardtape_sdk import SetlistEntry, TrackRef
 
 HERE = Path(__file__).parent
 TRACKLISTS = HERE / "fixtures" / "tracklists"
@@ -178,3 +179,26 @@ def test_title_falls_back_to_the_file_name_without_its_extension():
     plan = plan_chapters(group_entries(c.entries, c.times), 4300)
     text = render_cue(plan, CueHeader("P", ""), "Synthetic Live 2026.01.01.m4a")
     assert 'TITLE "Synthetic Live 2026.01.01"' in text.splitlines()
+
+
+def test_a_plan_with_no_tracks_is_one_track_with_every_row_skipped():
+    """SET-8: a tracklist with no timings is the whole recording, its rows skipped."""
+    entries = (
+        SetlistEntry(position=0, track=TrackRef(artist="Synthetic One", title="First")),
+        SetlistEntry(position=1, track=TrackRef(artist="Synthetic Two", title="Second")),
+    )
+    groups = group_entries(entries, ())
+    with pytest.raises(ValueError, match="no usable timestamps"):
+        plan_chapters(groups, 600.0)
+    plan = plan_chapters(groups, 600.0, allow_empty=True)
+    assert plan.tracks == [] and plan.chapters() == []
+    text = render_cue(plan, CueHeader(performer="Synthetic DJ", title="Synthetic Set"), "set.m4a")
+    assert text.splitlines()[-7:] == [
+        'FILE "set.m4a" WAVE',
+        "  TRACK 01 AUDIO",
+        '    PERFORMER "Synthetic DJ"',
+        '    TITLE "Synthetic Set"',
+        "    INDEX 01 00:00:00",
+        '    REM SKIPPED "Synthetic One - First" (no timestamp)',
+        '    REM SKIPPED "Synthetic Two - Second" (no timestamp)',
+    ]

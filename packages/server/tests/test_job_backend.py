@@ -353,6 +353,7 @@ async def test_an_expired_cancelling_job_is_cancelled_not_leased(
     assert job is not None and job.status == JobStatus.CANCELLED and job.lease_owner is None
     after = await backend.get(waiting.job.id)
     assert after is not None and after.status == JobStatus.CANCELLED
+    assert after.cancelled_with_id == lease.job_id
 
 
 async def test_an_expired_lease_on_the_last_attempt_fails_the_job(
@@ -552,6 +553,10 @@ async def test_how_a_cancelling_job_ends(backend: DatabaseJobBackend, write: str
     assert after.status == (
         JobStatus.QUEUED if status == JobStatus.SUCCEEDED else JobStatus.CANCELLED
     )
+    # #232: a job taken along by a cancel says whose; the cancelled job itself does not.
+    assert after.cancelled_with_id == (None if status == JobStatus.SUCCEEDED else lease.job_id)
+    ended = await backend.get(lease.job_id)
+    assert ended is not None and ended.cancelled_with_id is None
 
 
 # ---------------------------------------------------------------- cancel and retry
@@ -562,6 +567,31 @@ async def test_cancel_a_queued_job(backend: DatabaseJobBackend, clock: FakeClock
     job = await backend.cancel(queued.job.id)
     assert job is not None and job.status == JobStatus.CANCELLED and job.finished_at == clock.now
     assert await backend.lease("A") is None
+
+
+async def test_a_cancel_records_each_job_it_takes_along(backend: DatabaseJobBackend):
+    """#232: every queued job behind the cancelled one, however far, names it."""
+    first = await backend.enqueue(JobSpec(kind="first"))
+    second = await backend.enqueue(JobSpec(kind="second", depends_on=first.job.id))
+    third = await backend.enqueue(JobSpec(kind="third", depends_on=second.job.id))
+    other = await backend.enqueue(JobSpec(kind="other"))
+    cancelled = await backend.cancel(first.job.id)
+    assert cancelled is not None and cancelled.cancelled_with_id is None
+    for taken in (second, third):
+        job = await backend.get(taken.job.id)
+        assert job is not None and job.status == JobStatus.CANCELLED
+        assert job.cancelled_with_id == first.job.id
+    alone = await backend.cancel(other.job.id)
+    assert alone is not None and alone.cancelled_with_id is None
+
+
+async def test_a_retry_clears_whose_cancel_took_the_job_along(backend: DatabaseJobBackend):
+    first = await backend.enqueue(JobSpec(kind="first"))
+    second = await backend.enqueue(JobSpec(kind="second", depends_on=first.job.id))
+    await backend.cancel(first.job.id)
+    retried = await backend.retry(second.job.id)
+    assert retried is not None and retried.status == JobStatus.QUEUED
+    assert retried.cancelled_with_id is None
 
 
 async def test_cancel_a_running_job_asks_it_to_stop(backend: DatabaseJobBackend):

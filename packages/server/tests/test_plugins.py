@@ -35,6 +35,7 @@ from boardtape_sdk.testing import FakePluginContext, FakeSource
 EXPECTED = {
     ("boardtape.sources", "youtube"),
     ("boardtape.setlists", "1001tracklists"),
+    ("boardtape.setlists", "manual"),
     ("boardtape.setlists", "youtube"),
     ("boardtape.storage", "local"),
     ("boardtape.players", "music_assistant"),
@@ -102,9 +103,7 @@ def test_no_registered_plugin_is_a_stub():
         cls = getattr(importlib.import_module(module), attribute)
         assert not issubclass(cls, Phase1Plugin), value
     stubs = {c.__qualname__ for c in builtin_plugin_classes() if issubclass(c, Phase1Plugin)}
-    assert stubs == {
-        "ManualImporter",
-    }
+    assert stubs == set()
 
 
 async def test_phase1_plugins_say_so_instead_of_pretending():

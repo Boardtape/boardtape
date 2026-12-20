@@ -65,24 +65,34 @@ earlier step that is still running keeps the performance *needs attention*
 when it starts and when it succeeds (``held_by``): the steps after it do not
 run, even when it succeeds.
 
-**Retry** (ACT-6). A cancel also cancels the steps queued behind the step,
-and the job backend's retry queues only the job it is given. So the retry
-route calls ``after_retry``, which queues again the steps after a retried
-step (bug #178): the performance then carries on to *published*, whether the
-step had failed (its followers still queued, and found again by their dedupe
-keys) or been cancelled (its followers cancelled with it, and queued anew).
+**Retry** (ACT-6). A cancel also cancels the queued jobs behind the step,
+each recording the step as the cancel that took it along
+(``jobs.cancelled_with_id``), and the job backend's retry queues only the job
+it is given. So the retry route calls ``after_retry``, which queues again the
+steps after a retried step (bug #178), up to the first whose cancel holds
+(#232): a step still queued behind a failure is found again by its dedupe
+key, a step cancelled along with the retried one is queued anew, and a step
+the operator cancelled themselves stays cancelled, as PIPE-1 asks, until they
+retry that step. A ``pipeline.republish`` cancelled along with a retried
+render or publish is queued again behind the publish, since their plan had
+read the performance before the change it carries; a retried plan reads the
+change itself. The performance then carries on to *published*, or stays
+*needs attention*, naming the held step.
 The route's two writes are two transactions, so a step that succeeds and was
 itself retried (``jobs.retried_at``, which the job backend's retry sets) also
-queues the steps after it, as ``after_retry`` would: a crash between the
-retry and ``after_retry`` cannot leave the performance stopped behind it
-(the window accepted on #182). A step that was not retried queues nothing,
-so an operator's cancel of a later waiting step holds; so does one made after
-the retry, which ``held_by`` tells by its time.
+queues what ``after_retry`` would: a crash between the retry and
+``after_retry`` cannot leave the performance stopped behind it (the window
+accepted on #182). A step that was not retried queues nothing, so an
+operator's cancel of a later waiting step holds, whether made before the
+retry or after it (``held_by``).
 A cancelled step that waits on a step that was cancelled or failed would wait
 for good once queued, as a job runs only once the job it waits on has
 succeeded. So the route first asks ``retry_target`` which job to retry: the
 earliest step before it that has not succeeded, and the route answers with
-that job (bug #184).
+that job (bug #184). It passes the job the operator retried to
+``after_retry`` as ``asked``: the operator's retry lifts that step's own
+cancel, and those of the steps before it, which it needs. A cancelled
+``pipeline.republish`` is retried the same way.
 
 **Restarts** (PIPE-5, S4). Every step can run again from its start, after a
 crash at any point, and end as an uninterrupted run would: each reads its
@@ -137,6 +147,7 @@ __all__ = [
     "PROBE",
     "PUBLISH",
     "RENDER",
+    "REPUBLISH",
     "STATE_DURING",
     "Loaded",
     "Services",
@@ -160,6 +171,10 @@ PROBE: Final = "pipeline.probe"
 PLAN: Final = "pipeline.plan"
 RENDER: Final = "pipeline.render"
 PUBLISH: Final = "pipeline.publish"
+
+#: Not a step: queues plan, render and publish once a running chain has ended
+#: (``boardtape.pipeline.republish``). Here because a retry queues it again.
+REPUBLISH: Final = "pipeline.republish"
 
 #: Every step, in the order it runs.
 CHAIN: Final = (INGEST, DOWNLOAD, PROBE, PLAN, RENDER, PUBLISH)
@@ -336,45 +351,135 @@ async def after_cancel(engine: AsyncEngine, job: JobRecord) -> None:
 async def held_by(db: AsyncSession, job: JobRecord) -> list[str]:
     """The steps after ``job``'s whose cancel holds its performance, in ``CHAIN``'s order.
 
-    A step holds when its latest job for the performance was cancelled: it
-    does not run until the operator retries it (PIPE-1). When ``job`` was
-    itself retried (``retried_at``), only a cancel made after that retry
-    holds: one made before it, such as the steps cancelled with ``job``, is
-    what the retry resumes. Empty for a job that is not a pipeline step.
+    A step holds when its latest job for the performance was cancelled, and
+    not along with ``job`` (``cancelled_with_id``): an operator cancelled it,
+    or it was taken along by the cancel of another step, which then holds
+    before it. It does not run until the operator retries it (PIPE-1, #232).
+    A step cancelled along with ``job`` is what a retry of ``job`` resumes.
+    Empty for a job that is not a pipeline step.
     """
     if job.kind not in CHAIN or job.performance_id is None:
         return []
     later = CHAIN[CHAIN.index(job.kind) + 1 :]
-    if not later:
-        return []
+    latest = await _latest_jobs(db, job.performance_id, later)
+    return [
+        kind
+        for kind in later
+        if (row := latest.get(kind)) is not None
+        and row.status == JobStatus.CANCELLED
+        and row.cancelled_with_id != job.id
+    ]
+
+
+@dataclass(frozen=True)
+class _Latest:
+    """The parts of a performance's latest job of one kind that a retry reads."""
+
+    id: int
+    status: str
+    cancelled_with_id: int | None
+
+
+async def _latest_jobs(
+    db: AsyncSession, performance_id: int, kinds: tuple[str, ...]
+) -> dict[str, _Latest]:
+    """The performance's latest job of each of ``kinds`` that it has, by kind."""
     rows = await db.execute(
-        select(Job.kind, Job.status, Job.finished_at)
-        .where(Job.performance_id == job.performance_id, Job.kind.in_(later))
+        select(Job.kind, Job.id, Job.status, Job.cancelled_with_id)
+        .where(Job.performance_id == performance_id, Job.kind.in_(kinds))
         .order_by(Job.id)
     )
-    latest: dict[str, tuple[str, dt.datetime | None]] = {}
-    for kind, status, finished_at in rows:
-        latest[kind] = (status, finished_at)
-    held: list[str] = []
+    return {kind: _Latest(job_id, status, with_id) for kind, job_id, status, with_id in rows}
+
+
+async def _resume(
+    backend: JobBackend, engine: AsyncEngine, job: JobRecord, asked: JobRecord | None
+) -> None:
+    """Queue, behind the retried step ``job``, the steps after it that its retry resumes.
+
+    In ``CHAIN``'s order, up to the first whose cancel holds: a step whose
+    latest job is active is found by its dedupe key, one that is not active
+    and was not cancelled is queued anew, and a cancelled one is queued anew
+    only when it was cancelled along with ``job``, or with a step queued anew
+    before it. ``asked``, the job the operator retried when ``retry_target``
+    chose an earlier one, lifts the cancel of every step up to its own, since
+    it needs them to run.
+
+    Then the performance's ``pipeline.republish`` (#232). One cancelled along
+    with a step resumed here is queued again behind the publish when ``job``
+    is a render or a publish: their plan read the performance before the
+    change the republish carries. A retried plan, or an earlier step, reads it
+    afresh, so its chain publishes the change once and the republish stays
+    cancelled. One the operator retried is queued again whatever ``job`` is;
+    one the operator cancelled itself stays cancelled.
+    """
+    assert job.performance_id is not None and job.library_id is not None
+    later = CHAIN[CHAIN.index(job.kind) + 1 :]
+    async with AsyncSession(engine) as db:
+        latest = await _latest_jobs(db, job.performance_id, (*later, REPUBLISH))
+    lifted = {job.id}
+    up_to = -1
+    if asked is not None and asked.performance_id == job.performance_id:
+        lifted.add(asked.id)
+        if asked.kind in CHAIN:
+            up_to = CHAIN.index(asked.kind)
+    kinds: list[str] = []
     for kind in later:
-        status, finished_at = latest.get(kind, (None, None))
-        if status != JobStatus.CANCELLED:
-            continue
-        if job.retried_at is not None and (finished_at is None or finished_at <= job.retried_at):
-            continue
-        held.append(kind)
-    return held
+        row = latest.get(kind)
+        if row is not None and row.status == JobStatus.CANCELLED:
+            if CHAIN.index(kind) > up_to and row.cancelled_with_id not in lifted:
+                break  # an operator's cancel holds until they retry that step (PIPE-1)
+            lifted.add(row.id)
+        kinds.append(kind)
+    queued = await enqueue_chain(
+        backend,
+        performance_id=job.performance_id,
+        library_id=job.library_id,
+        kinds=tuple(kinds),
+        after=job.id,
+        created_by=job.created_by,
+    )
+    if len(kinds) < len(later):
+        return  # a step holds: a republish behind it waits for that step's retry
+    republish = latest.get(REPUBLISH)
+    if republish is None or republish.status != JobStatus.CANCELLED:
+        return
+    retried_itself = asked is not None and republish.id == asked.id
+    taken_along = job.kind in (RENDER, PUBLISH) and republish.cancelled_with_id in lifted
+    if not (retried_itself or taken_along):
+        return
+    await backend.enqueue(
+        JobSpec(
+            kind=REPUBLISH,
+            library_id=job.library_id,
+            performance_id=job.performance_id,
+            dedupe_key=dedupe_key(REPUBLISH, job.performance_id),
+            depends_on=queued.get(PUBLISH, job.id),
+            created_by=job.created_by,
+        )
+    )
 
 
-async def after_retry(backend: JobBackend, job: JobRecord) -> None:
-    """Queue the steps after a pipeline step that an operator retried (ACT-6, bug #178).
+async def after_retry(
+    backend: JobBackend,
+    engine: AsyncEngine,
+    job: JobRecord,
+    *,
+    asked: JobRecord | None = None,
+) -> None:
+    """Queue the steps after a pipeline step that an operator retried (ACT-6, #178, #232).
 
     ``job`` is what ``JobBackend.retry`` answered: the job queued again, or the
-    active job already doing its work. Each step after it is queued to wait on
-    it, as ``enqueue_chain`` queues them: a step whose job is still queued or
-    running (as after a failure, which leaves them waiting) is found by its
-    dedupe key and not queued twice; a step that was cancelled with ``job``
-    is queued anew. Ingest queues the steps after it itself, when it succeeds.
+    active job already doing its work. ``asked`` is the job the operator
+    retried, when ``retry_target`` chose ``job`` instead; it may be a
+    ``pipeline.republish``. Each step after ``job`` is queued to wait on it, as
+    ``enqueue_chain`` queues them, up to the first whose cancel holds
+    (``_resume``): a step whose job is still queued or running (as after a
+    failure, which leaves them waiting) is found by its dedupe key and not
+    queued twice; a step that was cancelled along with ``job`` is queued anew,
+    and so is a republish cancelled with it behind a render or a publish; a
+    step the operator cancelled themselves stays cancelled until they retry
+    it (PIPE-1). Ingest queues the steps after it itself, when it succeeds.
 
     Any other kind of job, and a job that is not active (one that succeeded,
     which cannot be retried), are not the pipeline's to carry on. A deleted
@@ -384,14 +489,7 @@ async def after_retry(backend: JobBackend, job: JobRecord) -> None:
         return
     if job.library_id is None or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
         return
-    await enqueue_chain(
-        backend,
-        performance_id=job.performance_id,
-        library_id=job.library_id,
-        kinds=CHAIN[CHAIN.index(job.kind) + 1 :],
-        after=job.id,
-        created_by=job.created_by,
-    )
+    await _resume(backend, engine, job, asked)
 
 
 async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
@@ -403,9 +501,11 @@ async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
     ``after_retry`` then queues the steps after that one, ``job``'s kind
     included, behind it. The walk back stops at a step that succeeded or is
     running. Any other job, and a step with nothing cancelled or failed before
-    it, is retried itself.
+    it, is retried itself. So is a ``pipeline.republish`` that waits on such a
+    step: the route then passes it to ``after_retry`` as ``asked``, which
+    queues a republish again behind the chain.
     """
-    if job.kind not in CHAIN or job.performance_id is None:
+    if (job.kind not in CHAIN and job.kind != REPUBLISH) or job.performance_id is None:
         return job
     if job.status not in _UNFINISHED:
         return job
@@ -455,25 +555,16 @@ async def _carry_on(services: Services, job: JobRecord, kind: str) -> None:
     """What a step does once ``run`` has succeeded, before the worker records it.
 
     A step that was retried queues the steps after it, up to the first whose
-    cancel holds; ``after_retry`` has usually queued them already, and their
-    dedupe keys find them. A step held by a later cancel leaves the
+    cancel holds, and a republish cancelled with them, as ``after_retry``
+    does (``_resume``); ``after_retry`` has usually queued them already, and
+    their dedupe keys find them. A step held by a later cancel leaves the
     performance *needs attention* (``held_by``).
     """
     assert job.performance_id is not None
+    if job.retried_at is not None and job.library_id is not None:
+        await _resume(services.backend, services.engine, job, None)
     async with AsyncSession(services.engine) as db:
         held = await held_by(db, job)
-    later = CHAIN[CHAIN.index(kind) + 1 :]
-    if job.retried_at is not None and job.library_id is not None:
-        resumed = later[: later.index(held[0])] if held else later
-        if resumed:
-            await enqueue_chain(
-                services.backend,
-                performance_id=job.performance_id,
-                library_id=job.library_id,
-                kinds=resumed,
-                after=job.id,
-                created_by=job.created_by,
-            )
     if held:
         await set_state(services.engine, job.performance_id, PerformanceState.NEEDS_ATTENTION)
 

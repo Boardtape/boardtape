@@ -68,7 +68,11 @@ def cue_file_name(file_name: str) -> str:
 
 def render_cue(plan: ChapterPlan, header: CueHeader, file_name: str) -> str:
     """Render the sheet. ``max_tracks=0`` plans can yield ``TRACK 100+``, which many
-    CUE readers reject; the default 99-track cap avoids that."""
+    CUE readers reject; the default 99-track cap avoids that.
+
+    A plan with no tracks (a tracklist with no usable timings, SET-8) is one
+    track, the whole recording under the header's performer and title, with
+    every row a ``REM SKIPPED`` line and its reason."""
     lines = [
         f'REM GENRE "{cue_quote(header.genre)}"',
         f'REM COMMENT "{cue_quote(header.generator)}"',
@@ -89,6 +93,14 @@ def render_cue(plan: ChapterPlan, header: CueHeader, file_name: str) -> str:
     lines.append(f'FILE "{cue_file_name(file_name)}" WAVE')
 
     in_track = False
+    if not plan.tracks:
+        # SET-8: no row gives a chapter. A FILE needs a TRACK, so the whole
+        # recording is the one track, and every row is skipped within it.
+        lines.append("  TRACK 01 AUDIO")
+        lines.append(f'    PERFORMER "{cue_quote(header.performer or "Unknown Artist")}"')
+        lines.append(f'    TITLE "{cue_quote(header.title or Path(file_name).stem)}"')
+        lines.append(f"    INDEX 01 {format_cue_time(0)}")
+        in_track = True
     for entry in plan.entries:
         if isinstance(entry, CueTrack):
             in_track = True

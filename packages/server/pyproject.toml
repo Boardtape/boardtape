@@ -68,6 +68,7 @@ youtube = "boardtape.builtin.source_youtube:YouTubeSource"
 
 [project.entry-points."boardtape.setlists"]
 1001tracklists = "boardtape.builtin.setlist_1001tl:TracklistImporter"
+manual = "boardtape.builtin.setlist_manual:ManualImporter"
 youtube = "boardtape.builtin.setlist_youtube:YouTubeChapters"
 
 [project.entry-points."boardtape.storage"]

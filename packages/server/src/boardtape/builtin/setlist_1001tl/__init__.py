@@ -3,7 +3,9 @@
 
 """1001tracklists setlists, exported in the user's own browser by the bookmarklet.
 
-The server never fetches 1001tracklists itself.
+The server never fetches 1001tracklists itself. It reads the bookmarklet's
+``boardtape.tracklist/1`` documents and the older ``superset.tracklist/1``
+ones (see :mod:`.parser`).
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from boardtape_sdk import (
 
 from .._skeleton import BuiltinPlugin
 from . import parser
-from .parser import SCHEMA_ID, TracklistError, parse_bytes, parse_tracklist
+from .parser import SCHEMA_IDS, TracklistError, parse_bytes, parse_tracklist
 
 
 class TracklistImporter(BuiltinPlugin):
@@ -40,7 +42,7 @@ class TracklistImporter(BuiltinPlugin):
                 data = json.loads(payload.content.decode("utf-8-sig"))
             except (UnicodeDecodeError, ValueError, RecursionError):
                 return False
-        return isinstance(data, dict) and data.get("schema") == SCHEMA_ID
+        return isinstance(data, dict) and data.get("schema") in SCHEMA_IDS
 
     async def import_(self, payload: ImportPayload, ctx: JobContext) -> list[SetlistCandidate]:
         try:

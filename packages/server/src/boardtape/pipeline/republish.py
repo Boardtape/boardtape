@@ -49,9 +49,13 @@ failed step waits with it, as the steps do, until the operator retries that
 step; once the chain has finished, the republish runs.
 
 **A cancel** cancels the queued republish behind it, as it cancels every step
-behind it. Retrying a cancelled plan reads the change. Retrying a cancelled
-render or publish publishes what its plan read: the operator republishes the
-change by making it again once that has finished.
+behind it, and the republish records which step's cancel took it along
+(``jobs.cancelled_with_id``). A retry of that step queues it again
+(``core.after_retry``, #232): retrying a cancelled render or publish
+publishes what its plan read, then the republish publishes the change.
+Retrying a cancelled plan, or an earlier step, reads the change itself, so
+the republish is not queued again and the change is published once. A
+republish the operator cancelled itself stays cancelled until they retry it.
 
 **A deleted performance** is never republished: the helper queues nothing,
 and a republish job that runs for one does nothing.
@@ -69,12 +73,18 @@ from boardtape_sdk import JobContext
 
 from ..db.models import Job, JobStatus, Performance, PerformanceState
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
-from .core import PLAN, PUBLISH, RENDER, Services, after_retry, dedupe_key, enqueue_chain
+from .core import (
+    PLAN,
+    PUBLISH,
+    RENDER,
+    REPUBLISH,
+    Services,
+    after_retry,
+    dedupe_key,
+    enqueue_chain,
+)
 
 __all__ = ["REPUBLISH", "STEPS", "request_republish", "run_republish"]
-
-#: The job kind that queues plan, render and publish once a running chain has ended.
-REPUBLISH: Final = "pipeline.republish"
 
 #: The steps a republish runs, in order.
 STEPS: Final = (PLAN, RENDER, PUBLISH)
@@ -138,7 +148,7 @@ async def request_republish(
     if plan_status == JobStatus.FAILED:
         retried = await backend.retry(plan_id)
         if retried is not None:
-            await after_retry(backend, retried)
+            await after_retry(backend, engine, retried)
         return retried
     if plan_status in (JobStatus.CANCELLED, JobStatus.CANCELLING):
         return None

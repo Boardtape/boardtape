@@ -9,8 +9,24 @@
 import type { JobSummary, PerformanceDetail, Republished } from "../../api/schema";
 import { clientFor, type Fetch } from "../../session/http";
 import { attempt, type Result } from "./calls";
+import { editable } from "./edits";
 
 type FileRow = NonNullable<PerformanceDetail["publication"]>["files"][number];
+
+// Whether the page offers to check and repair the performance's files. Not
+// for one in the trash, nor while its files are on their way to or from it,
+// nor once putting them back has stopped: they are not where its rows say
+// until that restore is retried (REC-7, REC-8; the server refuses these with
+// 409 performance.restoring).
+export function repairable(p: PerformanceDetail): boolean {
+  if (!editable(p)) return false;
+  const latest = (kind: string) => p.jobs.find((j) => j.kind === kind);
+  const trash = latest("performance.trash");
+  const restore = latest("performance.restore");
+  const moving = (status: string) => ["queued", "running", "cancelling"].includes(status);
+  if (trash && moving(trash.status)) return false;
+  return !(restore && (moving(restore.status) || ["failed", "cancelled"].includes(restore.status)));
+}
 
 export function checkPerformance(fetchFn: Fetch, id: number): Promise<Result<JobSummary>> {
   return attempt(() =>

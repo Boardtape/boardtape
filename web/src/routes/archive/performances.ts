@@ -156,8 +156,9 @@ const PROBLEMS: Record<string, ProblemText> = {
     title: "Path conflict",
     items: "Something else is at",
     next:
-      "A folder, or a file whose name differs only in letter case, is where the file should be. Move or " +
-      "rename it, or change the library's path layout, then check the files again.",
+      "Something Boardtape did not publish is where the file should be: a file, a folder, or a file whose " +
+      "name differs only in letter case. Move or rename it, or change the library's path layout. Then, if " +
+      "putting the files back from the trash stopped on it, retry that job; otherwise check the files again.",
   },
   storage_unreachable: {
     title: "Storage unreachable",

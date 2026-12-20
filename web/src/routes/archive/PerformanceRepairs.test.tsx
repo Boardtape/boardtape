@@ -14,7 +14,8 @@ import { archiveServer, detail, performance } from "./test-support";
 // work package 6.5): *Check the files* and *Republish*, and each repair beside
 // the problem it repairs (ARC-5). A changed file is replaced only once it is
 // chosen and the replacement confirmed (REC-3, UI-6); a performance whose
-// downloaded audio is gone says so and offers a download (REC-6).
+// downloaded audio is gone says so and offers a download (REC-6). Nothing is
+// offered for a performance in the trash, or whose restore stopped (6.6).
 
 const PREFIX = "/boardtape";
 const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
@@ -254,4 +255,31 @@ test("a performance in the trash offers no repair", async () => {
   );
   expect(queryText("button", "Check the files")).toBeUndefined();
   expect(queryText("button", "Republish to restore them")).toBeUndefined();
+});
+
+test("a performance whose restore stopped offers no repair, and its path conflict says to retry the restore", async () => {
+  await open(
+    withFiles(11, [file(1, "a.m4a", "conflicting")], {
+      state: "needs_attention",
+      jobs: [{ id: 330, kind: "performance.restore", status: "failed", created_at: at(0), finished_at: at(1000) }],
+      problems: [{ code: "path_conflict", items: [`${FOLDER}/a.m4a`], message: null, observed_at: null }],
+    }),
+  );
+  expect(queryText("button", "Check the files")).toBeUndefined();
+  expect(queryText("button", "Republish")).toBeUndefined();
+  expect(queryText("button", "Check again")).toBeUndefined();
+  expect(problemOf("path_conflict").textContent).toContain(
+    "if putting the files back from the trash stopped on it, retry that job",
+  );
+  expect(byText<HTMLAnchorElement>("a", "job 330").getAttribute("href")).toBe(url("/activity/330"));
+});
+
+test("once the restore is done, the repairs are offered again", async () => {
+  await open(
+    detail(12, {
+      jobs: [{ id: 331, kind: "performance.restore", status: "succeeded", created_at: at(0), finished_at: at(1000) }],
+    }),
+  );
+  expect(button("Check the files")).toBeDefined();
+  expect(button("Republish")).toBeDefined();
 });

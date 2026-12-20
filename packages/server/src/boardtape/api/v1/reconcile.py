@@ -39,6 +39,12 @@ library: ``performances.check``, ``performances.republish``,
 ``performances.download``, ``libraries.check``, and ``libraries.update`` for
 the schedule. Each is audited. A missing performance or library is ``404
 http.not_found``.
+
+**The trash** (6.6). The three routes on a performance refuse, with ``409``,
+one in the trash (``performance.deleted``) and one with files on their way to
+or from the trash, or a restore that stopped on a file in the way
+(``performance.restoring``): its files are not where its rows say, and a
+republish could take someone else's file for its own.
 """
 
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
@@ -165,6 +171,15 @@ async def _performance(db: AsyncSession, performance_id: int) -> Performance:
             f"Performance {performance_id} is in the trash, so it is not published.",
             code="performance.deleted",
             hint="Restore it from the trash first.",
+        )
+    if await reconcile.in_trash(db, performance_id):
+        raise Conflict(
+            f"Performance {performance_id} is being moved to or from the trash, or putting "
+            "its files back from the trash stopped, so its files are not checked or "
+            "republished.",
+            code="performance.restoring",
+            hint="Wait for that job; if the restore stopped, move the file in its way, then "
+            "retry the restore job.",
         )
     return performance
 

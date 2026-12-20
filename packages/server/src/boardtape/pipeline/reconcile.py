@@ -54,6 +54,12 @@ nothing left to do writes nothing, records no change and notifies no player
 working copy is gone cannot render (REC-6): ``source_audio`` says so, and
 whether the source item is known, so it can be downloaded again
 (``download_again``).
+
+**The trash** (6.6). A performance in the trash, or one with files still in
+the library's trash, because it is being deleted or restored, or its restore
+stopped on a file in the way, is neither checked nor repaired
+(``in_trash``): its files are not where its rows say. The check skips it
+(``deleted``, ``restoring``), and the routes refuse it.
 """
 
 from __future__ import annotations
@@ -100,6 +106,7 @@ from ..plugins.instances import PluginInstances
 from .core import CHAIN, DOWNLOAD, REPUBLISH, Services, enqueue_chain, write_session
 from .layout import fold_key
 from .media import working_copy_in_place
+from .trash import RESTORE, TRASH
 
 __all__ = [
     "CHECK",
@@ -113,6 +120,7 @@ __all__ = [
     "check_schedule",
     "confirm_overwrite",
     "download_again",
+    "in_trash",
     "look_at",
     "request_check",
     "run_check",
@@ -248,6 +256,33 @@ async def source_audio(db: AsyncSession, work_dir: Path, performance_id: int) ->
         recording.origin == "download" and source is not None and source.kind == PluginKind.SOURCE
     )
     return SourceAudio(kept=kept, downloadable=downloadable)
+
+
+async def in_trash(db: AsyncSession, performance_id: int) -> bool:
+    """Whether some of the performance's files are, or are going, in the trash (REC-7, REC-8).
+
+    So while it is being deleted, while a restore runs, and when a restore
+    stopped on a file in the way, until that is moved and the restore retried.
+    Its files are then not where its rows say: nothing checks or repairs them.
+    """
+    found = await db.scalar(
+        select(PublicationFile.id)
+        .join(Publication, PublicationFile.publication_id == Publication.id)
+        .where(Publication.performance_id == performance_id, PublicationFile.trash_key.is_not(None))
+        .limit(1)
+    )
+    if found is not None:
+        return True
+    job = await db.scalar(
+        select(Job.id)
+        .where(
+            Job.performance_id == performance_id,
+            Job.kind.in_((TRASH, RESTORE)),
+            Job.status.in_(_ACTIVE),
+        )
+        .limit(1)
+    )
+    return job is not None
 
 
 async def chain_active(db: AsyncSession, performance_id: int) -> bool:
@@ -489,6 +524,8 @@ async def _snapshot(engine: AsyncEngine, publication_id: int) -> _Snapshot | str
         performance = await db.get(Performance, publication.performance_id)
         if performance is None or performance.state == PerformanceState.DELETED:
             return "deleted"
+        if await in_trash(db, performance.id):
+            return "restoring"
         if publication.published_at is None:
             return "not_published"
         if await chain_active(db, performance.id):

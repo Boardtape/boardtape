@@ -9,7 +9,9 @@
 // unreachable storage are checked again once the operator has seen to them.
 // When the downloaded audio a republish makes the files from is gone, the page
 // says so, and offers to download it again if its source is known (REC-6).
-// Each action reports the job it queued, with a link to it in Activity.
+// Each action reports the job it queued, with a link to it in Activity. None
+// is offered for a performance in the trash, or one whose files are on their
+// way to or from it: its Trash section says what to do then (`repairable`).
 
 import { useState, type ReactNode } from "react";
 
@@ -18,9 +20,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Link } from "../../router/router";
 import { activityJobPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
-import { editable } from "./edits";
 import { useOnDenied } from "./performances";
-import { changedFiles, checkPerformance, downloadPerformance, republishPerformance } from "./repairs";
+import { changedFiles, checkPerformance, downloadPerformance, repairable, republishPerformance } from "./repairs";
 
 import "./repairs.css";
 
@@ -250,7 +251,7 @@ function ReplaceChanged({ performance: p, repair }: { performance: PerformanceDe
 // ARC-5: the repair beside each problem it repairs; nothing for one it does not.
 export function ProblemAction({ performance: p, problem }: { performance: PerformanceDetail; problem: Problem }) {
   const repair = useRepair(p);
-  if (!editable(p)) return null;
+  if (!repairable(p)) return null;
   let actions: ReactNode;
   switch (problem.code) {
     case "files_missing":
@@ -291,7 +292,7 @@ export function ProblemAction({ performance: p, problem }: { performance: Perfor
 // ARC-4: check the performance's files, and publish it again, whatever the last check found.
 export function PublicationActions({ performance: p }: { performance: PerformanceDetail }) {
   const repair = useRepair(p);
-  if (!editable(p)) return null;
+  if (!repairable(p)) return null;
   return (
     <div className="archive-repair">
       <p className="archive-repair-actions">

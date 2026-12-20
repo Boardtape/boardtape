@@ -56,6 +56,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
     Delivery,
+    FileStatus,
     Job,
     JobLog,
     JobStatus,
@@ -75,6 +76,7 @@ from boardtape.pipeline.core import DOWNLOAD, PUBLISH
 from boardtape.pipeline.errors import ChangedOutside
 from boardtape.pipeline.notify import NOTIFY
 from boardtape.pipeline.reconcile import CHECK, check_key
+from boardtape.pipeline.trash import RESTORE, TRASH
 from boardtape.plugins.instances import PluginInstances
 from boardtape_sdk import PublishedEvent
 
@@ -657,6 +659,92 @@ async def test_a_deleted_performance_is_not_checked_or_republished(
         r = await client.post(f"{PERFORMANCES}/{performance_id}/{path}")
         assert r.status_code == 409, (path, r.text)
         assert r.json()["code"] == "performance.deleted"
+
+
+# ---------------------------------------------------------------- the trash (6.6)
+
+ONE_PATH = "{performer}.m4a"  # every synthetic item here has the same performer
+
+
+async def trash_it(client: httpx.AsyncClient, world: World, performance_id: int) -> None:
+    r = await client.delete(f"{PERFORMANCES}/{performance_id}")
+    assert r.status_code == 202, r.text
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await wait_for_job(world.engine, TRASH, JobStatus.SUCCEEDED, count=None)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+
+@pytest.mark.ffmpeg
+async def test_a_new_performance_never_replaces_the_changed_file_a_deleted_one_left(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """#269's point 1: a deleted performance's path is free, but not its changed file (REC-4)."""
+    r = await client.patch(f"{LIBRARIES}/{world.library_id}", json={"path_layout": ONE_PATH})
+    assert r.status_code == 200, r.text
+    (first,) = await publish(world, WARM_UP)
+    audio = (await files_of(engine, first))["audio"]
+    alter(world.root, audio.key)  # changed outside Boardtape: the trash leaves it where it is
+    theirs = library_files(world.root)[audio.key]
+    await trash_it(client, world, first)
+    left = (await files_of(engine, first))["audio"]
+    assert (left.status, left.trash_key) == (FileStatus.TRASHED, None)
+
+    second = await world.add(OPENING)  # the same path as the first's
+    await settle(world, second, PerformanceState.NEEDS_ATTENTION)
+
+    assert library_files(world.root) == {audio.key: theirs}  # nothing else written either
+    async with AsyncSession(engine) as db:
+        failed = await db.scalar(
+            select(Job).where(
+                Job.kind == PUBLISH,
+                Job.performance_id == second,
+                Job.status == JobStatus.FAILED,
+            )
+        )
+        assert failed is not None and failed.error is not None
+        assert failed.error["code"] == "publish.changed_outside"
+        assert (
+            f"not published by Boardtape: the audio file at {audio.key!r}"
+            in (failed.error["message"])
+        )
+    # The first's row is not the second's: confirming cannot take the file.
+    r = await republish(client, second, [left.id])
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.ffmpeg
+async def test_nothing_is_checked_or_repaired_while_a_restore_is_stopped(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    (performance_id,) = await publish(world, WARM_UP)
+    audio = (await files_of(engine, performance_id))["audio"]
+    await trash_it(client, world, performance_id)
+    foreign = world.root / audio.key
+    foreign.parent.mkdir(parents=True, exist_ok=True)
+    foreign.write_bytes(b"someone else's synthetic audio")
+    r = await client.post(f"{PERFORMANCES}/{performance_id}/restore")
+    assert r.status_code == 202, r.text
+    (failed,) = await run_until(world, RESTORE, JobStatus.FAILED)
+
+    # Its audio file is still in the trash; the file at its path is not its own.
+    for path in ("check", "republish", "download"):
+        r = await client.post(f"{PERFORMANCES}/{performance_id}/{path}")
+        assert r.status_code == 409, (path, r.text)
+        assert r.json()["code"] == "performance.restoring"
+    job = await check(client, world)
+    assert job.result is not None
+    assert job.result["publications"] == {"checked": 0, "skipped": {"restoring": 1}}
+    assert foreign.read_bytes() == b"someone else's synthetic audio"
+
+    foreign.unlink()
+    await world.backend.retry(failed.id)
+    await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    job = await check(client, world, performance_id)
+    assert job.result is not None
+    assert job.result["counts"]["unchanged"] == len(await files_of(engine, performance_id))
 
 
 async def test_checking_a_missing_library_or_performance_is_not_found(client: httpx.AsyncClient):

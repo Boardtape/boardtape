@@ -14,7 +14,7 @@ A bookmarklet runs *inside* `https://www.1001tracklists.com`, so it can't simply
 
 ## Decision
 
-**In Phase 1 the bookmarklet doesn't call the API.** The extractor (`clients/bookmarklet/src/extract.js`) is ported from the prototype: the selectors are unchanged, YouTube ID discovery is tightened (no truncated IDs; the `videoseries` and `live_stream` embed modes are skipped), and it still emits `superset.tracklist/1`. `handoff.js` then delivers the export by one of these routes:
+**In Phase 1 the bookmarklet doesn't call the API.** The extractor (`clients/bookmarklet/src/extract.js`) is ported from the prototype: the selectors are unchanged, YouTube ID discovery is tightened (no truncated IDs; the `videoseries` and `live_stream` embed modes are skipped), and since work package 5.1 it emits `boardtape.tracklist/1` ([ADR-0010](0010-source-neutral-tracklists-and-tags.md)), where it first emitted `superset.tracklist/1`. `handoff.js` then delivers the export by one of these routes:
 
 1. **Open in Boardtape (primary).**
    - **Encoding:** the export is gzip-compressed (`CompressionStream`), then base64url-encoded.

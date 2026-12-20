@@ -10,7 +10,8 @@ performance's chain. Their dedupe key is ``<kind>:performance:<id>``.
 confirmation, marks the performance *deleted* and records when
 (``deleted_at``), in one transaction (``mark_deleted``). Then, once that has
 committed (``after_delete``), it cancels what the performance's chain still
-had to do, so nothing more is written for it, and queues ``performance.trash``.
+had to do, an import of its file (``pipeline.import``) included, so nothing
+more is written for it, and queues ``performance.trash``.
 The job waits while a step of the chain is still stopping, or a relayout of
 the library is moving files (``TrashBusy``, retried). Then, for each of the
 publication's files, each step safe to run again:
@@ -110,7 +111,7 @@ from ..db.models import (
 from ..errors import BoardtapeError, CodedError
 from ..jobs.backend import ACTIVE_STATUSES, JobBackend, JobRecord, JobSpec
 from ..jobs.worker import SYSTEM_CLOCK, TRANSIENT_ERRORS, Clock
-from .core import CHAIN, REPUBLISH, Services, dedupe_key, write_session
+from .core import REPUBLISH, STEPS, Services, dedupe_key, write_session
 from .files import MEDIA_DIR, performance_dir
 from .layout import PathOwner, fold_key
 from .notify import queue_notify, record_change
@@ -153,8 +154,9 @@ _BUSY_RETRY_MS: Final = 2000
 #: The trash and purge jobs' attempts: enough for a step to stop, at ``_BUSY_RETRY_MS`` or more.
 _ATTEMPTS: Final = 10
 
-#: The jobs of a performance that may still write its files.
-_WRITERS: Final = (*CHAIN, REPUBLISH)
+#: The jobs of a performance that may still write its files: its steps, the
+#: import of its file from an import root among them, and its republish.
+_WRITERS: Final = (*STEPS, REPUBLISH)
 _STOPPING: Final = (JobStatus.RUNNING, JobStatus.CANCELLING)
 
 
@@ -468,16 +470,17 @@ async def run_trash(services: Services, job: JobRecord, ctx: JobContext) -> dict
 
 
 async def _settled_state(db: AsyncSession, performance_id: int, complete: bool) -> str:
-    """*published* if every file is back and no step of the chain holds it, else *needs attention*.
+    """*published* if every file is back and no step holds it, else *needs attention*.
 
-    A step whose latest job failed or was cancelled holds it (PIPE-1).
+    A step whose latest job failed or was cancelled holds it (PIPE-1), the
+    import of its file from an import root among them.
     """
     if not complete:
         return PerformanceState.NEEDS_ATTENTION
     latest: dict[str, str] = {}
     for kind, status in await db.execute(
         select(Job.kind, Job.status)
-        .where(Job.performance_id == performance_id, Job.kind.in_(CHAIN))
+        .where(Job.performance_id == performance_id, Job.kind.in_(STEPS))
         .order_by(Job.id)
     ):
         latest[kind] = status

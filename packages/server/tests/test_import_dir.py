@@ -63,6 +63,7 @@ from boardtape.pipeline.import_dir import (
     resolve_directory,
     scan,
 )
+from boardtape.pipeline.trash import RESTORE, TRASH
 from boardtape.plugins.instances import PluginInstances
 from boardtape.storage.atomic import UnsafePathError
 from boardtape_sdk.testing import synthetic_m4a
@@ -512,3 +513,46 @@ async def test_an_unknown_library_is_not_found(client: httpx.AsyncClient, import
         "/api/v1/libraries/999999/ingest/imports/scan", json={"root": str(imports)}
     )
     assert answer.status_code == 404
+
+
+@pytest.mark.ffmpeg
+async def test_a_delete_cancels_a_waiting_import_and_a_restore_offers_it_again(
+    client: httpx.AsyncClient, world: World, imports: Path
+):
+    """A delete stops the import as it stops the chain (6.6, REC-7), and a restore needs attention.
+
+    Nothing is copied or queued for a deleted performance. Restored, the
+    cancelled import holds it (PIPE-1), and retrying that job imports it.
+    """
+    _only(world, imports)
+    (queued,) = (await queue_import(world.engine, world.backend, world.library_id, imports)).queued
+    performance_id = queued.performance_id
+    deleted = await client.delete(f"/api/v1/performances/{performance_id}")
+    assert deleted.status_code == 202, deleted.text
+    import_job = await world.backend.get(queued.job_id)
+    assert import_job is not None and import_job.status == JobStatus.CANCELLED
+
+    async with running(world):
+        await wait_for_job(world.engine, TRASH, JobStatus.SUCCEEDED)
+    async with AsyncSession(world.engine) as db:
+        kinds = set(await db.scalars(select(Job.kind).where(Job.performance_id == performance_id)))
+        recording = (
+            await db.scalars(select(Recording).where(Recording.performance_id == performance_id))
+        ).one()
+    assert kinds == {IMPORT_FILE, TRASH}
+    assert recording.working_copy is None
+
+    restored = await client.post(f"/api/v1/performances/{performance_id}/restore")
+    assert restored.status_code == 202, restored.text
+    async with running(world):
+        (restore,) = await wait_for_job(world.engine, RESTORE, JobStatus.SUCCEEDED)
+    assert restore.result is not None and restore.result["state"] == "needs_attention"
+    page = (await client.get(f"/api/v1/performances/{performance_id}")).json()
+    assert page["state"] == "needs_attention"
+    assert page["attention"]["kind"] == IMPORT_FILE
+
+    retried = await client.post(f"/api/v1/jobs/{queued.job_id}/retry")
+    assert retried.status_code == 200, retried.text
+    async with running(world):
+        await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    assert (imports / CHANNEL / CLOSING).exists()

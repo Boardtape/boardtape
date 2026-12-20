@@ -217,24 +217,6 @@ async def finished(world: World, job_id: int, within: float = 60) -> Job:
         await asyncio.sleep(0.05)
 
 
-async def all_finished(world: World, performance_id: int, within: float = 60) -> None:
-    """Wait until every job of the performance has finished.
-
-    ``wait_for`` takes a job that waits on another as settled, so between a
-    chain's steps a published performance looks settled already; a fixed
-    sleep was not enough on a slow runner.
-    """
-    deadline = asyncio.get_running_loop().time() + within
-    while True:
-        jobs = await jobs_of(world.engine, performance_id)
-        if all(job.finished_at is not None for job in jobs):
-            return
-        if asyncio.get_running_loop().time() > deadline:
-            left = [(j.id, j.kind, j.status) for j in jobs if j.finished_at is None]
-            raise AssertionError(f"jobs still unfinished: {left}")
-        await asyncio.sleep(0.05)
-
-
 async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:
     async with AsyncSession(engine) as db:
         return list(
@@ -299,7 +281,6 @@ async def test_a_tracklist_for_a_published_recording_republishes_it(world: World
     )
     assert job.status == JobStatus.SUCCEEDED, job.error
     assert job.result is not None and job.result["republish_job_id"] is not None
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
 
     assert chapter_titles(world) == ["Synthetic One - First Tune", "Synthetic Two - Second Tune"]
@@ -417,7 +398,6 @@ async def test_a_republish_asked_for_while_the_plan_runs_still_publishes_the_cha
         assert republish.depends_on_id == max(j.id for j in jobs if j.kind == PUBLISH)
 
         release.set()
-        await all_finished(world, performance_id)
         await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     finally:
         release.set()
@@ -493,12 +473,10 @@ async def test_a_retried_render_or_publish_still_publishes_the_change(
     await cancel_as_operator(world, jobs[step].id)
     assert await republishes(world, performance_id) == [(JobStatus.CANCELLED, jobs[step].id)]
     held.release.set()
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     assert library_files(world.root) == {}
 
     assert await retry_as_operator(world, jobs[step].id) == jobs[step].id
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert chapter_titles(world) == ["Synthetic One - First Tune", "Synthetic Two - Second Tune"]
     assert await republishes(world, performance_id) == [
@@ -516,11 +494,9 @@ async def test_a_republish_the_operator_cancelled_stays_cancelled_after_a_retry(
     await cancel_as_operator(world, jobs[REPUBLISH].id)
     await cancel_as_operator(world, jobs[RENDER].id)
     held.release.set()
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
 
     await retry_as_operator(world, jobs[RENDER].id)
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert chapter_titles(world) == []  # what the plan read before the change
     assert await republishes(world, performance_id) == [(JobStatus.CANCELLED, None)]
@@ -539,7 +515,6 @@ async def test_a_retried_cancelled_plan_publishes_the_change_once(world: World, 
     assert {taken[k].cancelled_with_id for k in (RENDER, PUBLISH, REPUBLISH)} == {plan.id}
 
     assert await retry_as_operator(world, plan.id) == plan.id
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert chapter_titles(world) == ["Synthetic One - First Tune", "Synthetic Two - Second Tune"]
     assert held.calls == 2  # the held plan, then its retry: no republish's plan
@@ -581,7 +556,6 @@ async def test_an_operator_s_choice_survives_a_later_import_and_a_retry(world: W
         job = await finished(world, await queue_import(world, request))
         assert job.status == JobStatus.SUCCEEDED, job.error
         assert job.attempts == 2  # the worker retried it
-        await all_finished(world, performance_id)
         await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
         return job
 
@@ -594,7 +568,6 @@ async def test_an_operator_s_choice_survives_a_later_import_and_a_retry(world: W
     async with write_session(world.engine) as db:
         assert await choose_tracklist(db, performance_id, first.id) is True
     await world.pipeline.republish(performance_id)
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert chapter_titles(world)[0] == "Synthetic One - First Tune"
     before = kinds(await jobs_of(world.engine, performance_id))

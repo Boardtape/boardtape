@@ -347,7 +347,6 @@ async def test_a_republish_with_nothing_changed_rewrites_nothing(world: World, w
         world.backend, performance_id=performance_id, library_id=world.library_id,
         kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     jobs = await jobs_of(world.engine, performance_id)
     assert [j.kind for j in jobs] == [*CHAIN, PLAN, RENDER, PUBLISH]
@@ -393,7 +392,6 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
         world.backend, performance_id=performance_id, library_id=world.library_id,
         kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
 
     files = library_files(world.root)
@@ -495,7 +493,6 @@ async def test_a_second_download_stores_no_second_tracklist(world: World, worker
         world.backend, performance_id=performance_id, library_id=world.library_id,
         kinds=(DOWNLOAD, PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert [t.id for t in await tracklists_of(world.engine, performance_id)] == first
 
@@ -574,7 +571,6 @@ async def test_a_working_copy_s_own_chapters_and_tags_are_never_published(world:
         world.backend, performance_id=performance_id, library_id=world.library_id,
         kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     chapters = probe(world.root / WARM_UP_AUDIO).chapters
     assert [(round(c.start), c.title) for c in chapters] == [
@@ -650,7 +646,6 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     await retry(world, download.id)
     # The steps after it were still queued, waiting on it: none is queued twice (#178).
     assert [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)] == before
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     all_jobs = await jobs_of(world.engine, performance_id)
     assert [(j.id, j.kind) for j in all_jobs] == before
@@ -692,7 +687,6 @@ async def test_the_ingest_stores_the_source_s_tracklists_before_any_download(wor
 
     # The retried download reads the same metadata again, and stores nothing new.
     await retry(world, jobs["pipeline.download"].id)
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert [t.id for t in await tracklists_of(world.engine, performance_id)] == [
         t.id for t in tracklists
@@ -720,7 +714,6 @@ async def test_a_failed_publish_keeps_its_render_for_the_retry(world: World, wor
 
     # Retrying the publish alone publishes from the kept render, then removes it.
     assert await retry(world, failed.id) == failed.id
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
     by_kind = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
@@ -880,7 +873,6 @@ async def test_a_cancelled_waiting_step_holds_after_the_step_before_it_succeeds(
     # Retrying the cancelled step carries the performance on, with the render
     # and publish cancelled along with it queued again (#232).
     assert await retry(world, plan.id) == plan.id
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert await attention(world.engine, performance_id) is None
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
@@ -924,7 +916,6 @@ async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: 
     retried = await world.backend.retry(download.id)  # and no after_retry
     assert retried is not None and retried.retried_at is not None
     GatedSource.gate.set()
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     by_kind: dict[str, list[Job]] = {}
     for job in await jobs_of(world.engine, performance_id):
@@ -1127,7 +1118,6 @@ async def test_a_retried_step_waiting_on_a_cancelled_one_retries_from_the_earlie
 
     answered = await retry(world, cancelled[PUBLISH].id)
     assert answered == download.id
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     by_kind: dict[str, list[Job]] = {}
     for job in await jobs_of(world.engine, performance_id):
@@ -1173,7 +1163,6 @@ async def test_a_working_copy_that_is_gone_is_reported(world: World, worker):
         world.backend, performance_id=performance_id, library_id=world.library_id,
         kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
-    await asyncio.sleep(0.2)
     await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     render = [j for j in await jobs_of(world.engine, performance_id) if j.kind == RENDER][-1]
     assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"

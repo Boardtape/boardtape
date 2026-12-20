@@ -227,6 +227,8 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
     "secrets": {"token": "<your Music Assistant token>"}}
    ```
 
+   When Boardtape runs as a Home Assistant app (`home_assistant.enabled`), `GET /api/v1/plugins/music-assistant/found` finds the Music Assistant app in the same Home Assistant and gives the `url` to use, `http://172.30.32.1:8095`, which is how one app reaches another that uses the host's network. It needs no Home Assistant permission: it asks Music Assistant's `/info`, which answers without a token, and offers it only if it says it is a Home Assistant app. It finds nothing if Music Assistant is stopped, or set to listen on one address or on a port other than 8095; then use its address as above. The token is still needed. Outside Home Assistant the route looks nowhere and answers `"searched": false`.
+
 4. **Choose the library source.** `GET /api/v1/plugins/instances/{id}/library-sources` lists Music Assistant's file-based sources, each with its `id`, its `name` (with several folders, it ends with the folder's name in brackets), its `content_type` and the names of a few of its top-level folders, since Music Assistant does not say which path a source reads. Put the right one's `id` in `library_source` with `PATCH /api/v1/plugins/instances/{id}`, sending the whole `config`, then send a test notification: it rescans the source and says so.
 
 `timeout_seconds` (10 by default, at most 60) is how long to wait for each of Music Assistant's answers. A failed connection, a timeout and a busy Music Assistant are retried; a refused token, a token without administrator rights and a source that is gone are not, and the job says what to change.

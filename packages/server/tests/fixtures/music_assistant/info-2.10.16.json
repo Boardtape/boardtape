@@ -1,0 +1,27 @@
+{
+  "comment": "Music Assistant 2.10.16's answer to GET /info, as another Home Assistant app sees it. The shape is the server information the Music Assistant spike recorded on the development VM (docs/spikes/2026-12-music-assistant-sync.md); the address is the gateway of the Supervisor's hassio network. Every identifier, name and address in the body is synthetic.",
+  "request": {"method": "GET", "url": "http://172.30.32.1:8095/info"},
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization"
+    },
+    "body": {
+      "server_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "server_version": "2.10.16",
+      "schema_version": 65,
+      "min_supported_schema_version": 28,
+      "base_url": "http://192.0.2.20:8095",
+      "homeassistant_addon": true,
+      "onboard_done": true,
+      "name": "Music Assistant (synthetic)",
+      "status": "running",
+      "internal_url": "http://192.0.2.20:8095",
+      "external_url": null,
+      "has_remote_access": false
+    }
+  }
+}

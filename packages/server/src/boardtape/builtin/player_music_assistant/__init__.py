@@ -31,7 +31,9 @@ sources, and reported as a source that is gone or not available.
 file-based music sources (``filesystem_*``) from ``providers``, each with its
 folder's content type and the names of its top-level folders, so that a person
 can tell them apart: Music Assistant does not say which path a source reads.
-``GET /api/v1/plugins/instances/{id}/library-sources`` serves it.
+``GET /api/v1/plugins/instances/{id}/library-sources`` serves it. Inside
+Home Assistant, :mod:`.discovery` finds the Music Assistant app, so that its
+address need not be typed either.
 
 **Versions.** The server announces its API schema on connect. A server older
 than :data:`MIN_SCHEMA_VERSION` (the schema of 2.10, the version the protocol

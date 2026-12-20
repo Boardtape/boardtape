@@ -37,12 +37,14 @@ EXPECTED = {
     ("boardtape.setlists", "1001tracklists"),
     ("boardtape.setlists", "youtube"),
     ("boardtape.storage", "local"),
+    ("boardtape.players", "music_assistant"),
     ("boardtape.players", "webhook"),
 }
 #: A valid configuration for each registered plugin whose config_model has
 #: required fields, by plugin id. Constructing a plugin touches nothing.
 SAMPLE_CONFIG: dict[str, dict[str, object]] = {
     "local": {"root": "/library"},
+    "music_assistant": {"url": "http://player.example.test:8095", "token": secrets.token_hex(16)},
     "webhook": {"url": "http://player.example.test/hook", "secret": secrets.token_hex(16)},
 }
 PYPROJECT = Path(__file__).parents[1] / "pyproject.toml"
@@ -102,19 +104,22 @@ def test_no_registered_plugin_is_a_stub():
     stubs = {c.__qualname__ for c in builtin_plugin_classes() if issubclass(c, Phase1Plugin)}
     assert stubs == {
         "ManualImporter",
-        "MusicAssistant",
     }
 
 
-async def test_phase1_plugins_say_so_instead_of_pretending(tmp_path: Path):
-    from boardtape.builtin.player_music_assistant import MusicAssistant
-    from boardtape_sdk.testing import FakeJobContext
+async def test_phase1_plugins_say_so_instead_of_pretending():
+    class Unfinished(Phase1Plugin):
+        id = "unfinished"
 
-    player = MusicAssistant(NoConfig(), FakePluginContext())
-    assert (await player.health()).status == "warn"
+        async def notify(self) -> None:
+            self._todo()
+
+    plugin = Unfinished(NoConfig(), FakePluginContext())
+    health = await plugin.health()
+    assert health.status == "warn" and "not implemented yet" in (health.message or "")
     with pytest.raises(NotImplementedError, match="Phase 1"):
-        await player.notify([], FakeJobContext(workdir=tmp_path))
-    await player.aclose()
+        await plugin.notify()
+    await plugin.aclose()
 
 
 class FakeEP:

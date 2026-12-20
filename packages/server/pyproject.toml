@@ -74,6 +74,7 @@ youtube = "boardtape.builtin.setlist_youtube:YouTubeChapters"
 local = "boardtape.builtin.storage_local:LocalStorage"
 
 [project.entry-points."boardtape.players"]
+music_assistant = "boardtape.builtin.player_music_assistant:MusicAssistant"
 webhook = "boardtape.builtin.player_webhook:Webhook"
 
 [tool.uv.sources]

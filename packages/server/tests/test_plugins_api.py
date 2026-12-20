@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The plugin routes and plugin instances (work packages 4.2 and 6.2; CFG-3, CFG-5, CFG-6, PLY-7).
+"""The plugin routes and plugin instances (work packages 4.2, 6.2 and 6.3; CFG-3, CFG-5, CFG-6,
+PLY-6, PLY-7).
 
 The app is driven over ASGI with ``httpx``, with a fake actor source in place
 of a session and a ``PluginInstances`` holding synthetic plugins, and the
-webhook player, in place of the lifespan's. The plugins' HTTP client is an
-``httpx.MockTransport`` that hands each request to the test receiver for its
-host, and refuses any other: nothing reaches the network. Every response a
+webhook and Music Assistant players, in place of the lifespan's. The plugins'
+HTTP client is an ``httpx.MockTransport`` that hands each request to the test
+receiver for its host, and refuses any other, and the Music Assistant player
+connects to an in-memory stand-in server: nothing reaches the network. Every response a
 test's client receives is kept, and each test ends by searching them all for
 every secret value it used: a secret value never appears in any response.
 Tests run on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL``
@@ -28,14 +30,17 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from music_assistant_standin import StandIn
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import Table, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from webhook_receiver import Receiver
 
+import boardtape.builtin.player_music_assistant as music_assistant
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin.player_music_assistant import MusicAssistant
 from boardtape.builtin.player_webhook import TYPE_TEST, Webhook
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
@@ -193,6 +198,7 @@ PLUGINS = [
     LoadedPlugin("boardtape.players", "nested", NestedPlayer, "synthetic-dist"),
     LoadedPlugin("boardtape.sources", "fake", FakeSource, "boardtape-sdk"),
     LoadedPlugin("boardtape.players", "webhook", Webhook, "boardtape"),
+    LoadedPlugin("boardtape.players", "music_assistant", MusicAssistant, "boardtape"),
     QuarantinedPlugin("boardtape.players", "broken", "synthetic:Broken", "ImportError: x"),
 ]
 
@@ -383,6 +389,7 @@ async def test_the_plugin_list_describes_each_loaded_plugin(client: httpx.AsyncC
         ("player", "synthetic"),
         ("player", "nested"),
         ("player", "webhook"),
+        ("player", "music_assistant"),
         ("source", "fake"),
     }
     player = items[("player", "synthetic")]
@@ -785,6 +792,7 @@ async def test_only_administrators_reach_the_plugins(client: httpx.AsyncClient):
         ("PATCH", f"{INSTANCES}/1"),
         ("POST", f"{INSTANCES}/1/health"),
         ("POST", f"{INSTANCES}/1/test-notification"),
+        ("GET", f"{INSTANCES}/1/library-sources"),
     ]:
         body = {"kind": "player", "plugin": "synthetic", "name": "x"} if method != "GET" else None
         r = await client.request(method, path, json=body)
@@ -959,6 +967,165 @@ async def test_a_player_whose_plugin_is_gone_is_not_tested(
     assert "failed to load" in r.json()["detail"]
     assert r.json()["hint"]
     assert SyntheticPlayer.built == []
+
+
+# ---------------------------------------------------------------- library sources (PLY-6)
+
+MA_SOURCE = "filesystem_local--SynthSet1"
+
+
+@pytest.fixture
+def music_assistant_server(monkeypatch: pytest.MonkeyPatch, seen: Seen) -> StandIn:
+    """The Music Assistant every Music Assistant player connects to, with its own token."""
+    server = StandIn(seen.secret("music-assistant"))
+    monkeypatch.setattr(music_assistant, "open_connection", server.connect)
+    return server
+
+
+async def create_music_assistant(
+    client: httpx.AsyncClient, token: str, **config: Any
+) -> dict[str, Any]:
+    r = await client.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "music_assistant",
+            "name": "Synthetic Music Assistant",
+            "config": {"url": "http://192.0.2.20:8095", **config},
+            "secrets": {"token": token},
+        },
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def test_the_library_sources_are_listed_then_one_is_chosen(
+    client: httpx.AsyncClient, music_assistant_server: StandIn
+):
+    created = await create_music_assistant(client, music_assistant_server.token)
+    assert created["config"] == {"url": "http://192.0.2.20:8095"}
+    assert created["secrets"] == [{"name": "token", "is_set": True}]
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert [(s["id"], s["content_type"], s["chosen"]) for s in items] == [
+        ("filesystem_local--SynthBk03", "audiobooks", False),
+        ("filesystem_local--SynthOth2", "music", False),
+        (MA_SOURCE, "music", False),
+    ]
+    assert items[2] == {
+        "id": MA_SOURCE,
+        "name": "Filesystem (local disk) [boardtape-sets]",
+        "domain": "filesystem_local",
+        "available": True,
+        "content_type": "music",
+        "folders": ["Synthetic Performer Alpha", "Synthetic Performer Beta", "Unknown Artist"],
+        "chosen": False,
+    }
+    # Until a source is chosen, a test notification rescans nothing.
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.json()["delivered"] is False
+    assert "No Music Assistant library source is chosen" in r.json()["detail"]
+    assert "music/sync" not in music_assistant_server.commands()
+
+    r = await client.patch(
+        f"{INSTANCES}/{created['id']}",
+        json={"config": {"url": "http://192.0.2.20:8095", "library_source": MA_SOURCE}},
+    )
+    assert r.status_code == 200, r.text
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert [s["id"] for s in r.json()["items"] if s["chosen"]] == [MA_SOURCE]
+    r = await client.post(f"{INSTANCES}/{created['id']}/test-notification")
+    assert r.status_code == 200, r.text
+    assert r.json()["delivered"] is True
+    assert "is rescanning Filesystem (local disk) [boardtape-sets]" in r.json()["detail"]
+    syncs = [m for m in music_assistant_server.received if m["command"] == "music/sync"]
+    assert [m["args"] for m in syncs] == [{"providers": [MA_SOURCE]}]
+
+
+async def test_a_disabled_player_lists_its_sources_then_is_closed(
+    client: httpx.AsyncClient, instances: PluginInstances, music_assistant_server: StandIn
+):
+    created = await create_music_assistant(client, music_assistant_server.token)
+    r = await client.patch(f"{INSTANCES}/{created['id']}", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert r.status_code == 200, r.text
+    assert len(r.json()["items"]) == 3
+    assert instances._live == {}  # built for the list only
+
+
+@pytest.mark.parametrize(
+    ("trouble", "status", "retryable", "says"),
+    [
+        ("down", 502, True, "could not be reached"),
+        ("silent", 502, True, "did not answer within"),
+        ("wrong_token", 502, False, "token is invalid or has expired"),
+    ],
+)
+async def test_sources_that_cannot_be_listed_say_why(
+    client: httpx.AsyncClient,
+    seen: Seen,
+    music_assistant_server: StandIn,
+    trouble: str,
+    status: int,
+    retryable: bool,
+    says: str,
+):
+    token = music_assistant_server.token
+    if trouble == "down":
+        music_assistant_server.down = True
+    elif trouble == "silent":
+        music_assistant_server.silent = True
+    else:
+        token = seen.secret("other-token")
+    created = await create_music_assistant(client, token, timeout_seconds=0.05)
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert r.status_code == status, r.text
+    body = r.json()
+    assert body["code"] == "music_assistant.unavailable"
+    assert body["retryable"] is retryable
+    assert says in body["message"] and body["hint"]
+
+
+async def test_a_server_that_hangs_past_the_limit_is_a_timeout(
+    client: httpx.AsyncClient, music_assistant_server: StandIn
+):
+    music_assistant_server.silent = True
+    created = await create_music_assistant(client, music_assistant_server.token)
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert r.status_code == 504, r.text
+    assert r.json()["code"] == "plugin_instance.library_sources_unavailable"
+    assert r.json()["retryable"] is True
+
+
+async def test_only_a_music_assistant_player_lists_library_sources(
+    client: httpx.AsyncClient, seen: Seen
+):
+    webhook = await create_webhook(client, seen.secret("signing"))
+    r = await client.get(f"{INSTANCES}/{webhook['id']}/library-sources")
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.no_library_sources"
+    r = await client.post(
+        INSTANCES, json={"kind": "source", "plugin": "fake", "name": "Synthetic Source"}
+    )
+    r = await client.get(f"{INSTANCES}/{r.json()['id']}/library-sources")
+    assert r.status_code == 409 and r.json()["code"] == "plugin_instance.no_library_sources"
+    r = await client.get(f"{INSTANCES}/999999/library-sources")
+    assert r.status_code == 404
+
+
+async def test_a_player_whose_settings_are_invalid_lists_nothing(
+    client: httpx.AsyncClient, engine: AsyncEngine, music_assistant_server: StandIn
+):
+    created = await create_music_assistant(client, music_assistant_server.token)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(cast(Table, PluginInstance.__table__)).values(config={"url": "ftp://x"})
+        )
+    r = await client.get(f"{INSTANCES}/{created['id']}/library-sources")
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "plugin_instance.unavailable"
+    assert music_assistant_server.urls == []
 
 
 # ---------------------------------------------------------------- the lifespan

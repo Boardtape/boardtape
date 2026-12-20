@@ -458,6 +458,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/instances/{instance_id}/library-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Library Sources
+         * @description The library sources of a player's media server, to choose from (PLY-6).
+         */
+        get: operations["plugin_instances_list_library_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -1840,6 +1860,52 @@ export interface components {
             name: string;
         };
         /**
+         * LibrarySource
+         * @description A library source of a player's media server, to choose from (PLY-6).
+         */
+        LibrarySource: {
+            /**
+             * Id
+             * @description The server's id for it: the value of ``library_source``.
+             */
+            id: string;
+            /**
+             * Name
+             * @description Its name on the server.
+             */
+            name: string;
+            /**
+             * Domain
+             * @description The kind of source, such as filesystem_local.
+             */
+            domain: string;
+            /**
+             * Available
+             * @description Whether the server has it loaded and working.
+             */
+            available: boolean;
+            /**
+             * Content Type
+             * @description What the server files it as, such as music or audiobooks; null when it does not say. More values may be added.
+             */
+            content_type: string | null;
+            /**
+             * Folders
+             * @description The names of some of its top-level folders, to tell it from the others.
+             */
+            folders: string[];
+            /**
+             * Chosen
+             * @description Whether the instance's ``library_source`` names it.
+             */
+            chosen: boolean;
+        };
+        /** LibrarySourceList */
+        LibrarySourceList: {
+            /** Items */
+            items: components["schemas"]["LibrarySource"][];
+        };
+        /**
          * LibraryUpdate
          * @description What to change. A field left out keeps its value; the storage instance never changes.
          */
@@ -3060,6 +3126,8 @@ export type LayoutPreviewRequest = components['schemas']['LayoutPreviewRequest']
 export type LibraryCreate = components['schemas']['LibraryCreate'];
 export type LibraryOut = components['schemas']['LibraryOut'];
 export type LibraryRef = components['schemas']['LibraryRef'];
+export type LibrarySource = components['schemas']['LibrarySource'];
+export type LibrarySourceList = components['schemas']['LibrarySourceList'];
 export type LibraryUpdate = components['schemas']['LibraryUpdate'];
 export type ListingPreview = components['schemas']['ListingPreview'];
 export type NamedRecording = components['schemas']['NamedRecording'];
@@ -3909,6 +3977,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_list_library_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySourceList"];
                 };
             };
             /** @description Error */

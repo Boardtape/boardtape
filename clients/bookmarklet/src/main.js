@@ -23,7 +23,7 @@ export var BASE = "__BOARDTAPE_BASE__";
 /**
  * A prompt() that returns null faster than this was never shown: Firefox
  * suppresses a tab's dialogs after several in a row (ADR-0004). No one
- * cancels a dialog that fast.
+ * cancels a dialog that fast, so it exports with no recording, not nothing.
  */
 export var SUPPRESSED_PROMPT_MS = 100;
 
@@ -118,15 +118,11 @@ export function run(env, base) {
     var asked = readClocks(clocks);
     var answer = win.prompt(hint + PROMPT, found[0] || "");
     if (answer === null) {
-      if (allFast(asked, readClocks(clocks))) {
-        // The prompt was never shown, so no one chose a video or none: export
-        // nothing, and say what happened (this alert may be suppressed too).
-        win.alert(
-          "Boardtape: the browser is blocking dialogs on this page, so it could not ask " +
-            "which YouTube video this set is. Open the page in a new tab and click the bookmarklet again."
-        );
-      }
-      return Promise.resolve(null); // cancelled, or the dialog was suppressed
+      // A suppressed prompt was never shown, so no one cancelled it: export
+      // with no recording, as for an empty answer, and let the Ingest screen
+      // ask which performance it is for (ADR-0004). A real cancel exports nothing.
+      if (allFast(asked, readClocks(clocks))) break;
+      return Promise.resolve(null);
     }
     // An empty answer names no recording: the export's media is [], and the
     // Ingest screen asks which performance it is for (ING-9).

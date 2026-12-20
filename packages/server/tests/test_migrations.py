@@ -182,6 +182,88 @@ def test_up_down_up_and_no_drift(settings: Settings):
     migrate.check(settings)
 
 
+def test_0007_fills_in_which_cancel_took_each_job_along(settings: Settings):
+    """#232: a job cancelled at the instant the job it waits on was, by the same cancel.
+
+    Job 1 was cancelled with 2 and 3 behind it, one chain; 4 waits on 1 but
+    was cancelled at another time, by itself; 5 was cancelled alone.
+    """
+    assert migrate.upgrade("0006", settings) == "0006"
+    jobs = [
+        (1, None, "2026-03-02 10:00:00.000000"),
+        (2, 1, "2026-03-02 10:00:00.000000"),
+        (3, 2, "2026-03-02 10:00:00.000000"),
+        (4, 1, "2026-03-02 10:05:00.000000"),
+        (5, None, "2026-03-02 10:00:00.000000"),
+    ]
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            for job_id, depends_on, finished_at in jobs:
+                conn.execute(
+                    text(
+                        "INSERT INTO jobs (id, kind, status, priority, attempts, max_attempts,"
+                        " run_after, depends_on_id, payload, created_at, finished_at, updated_at)"
+                        " VALUES (:id, 'synthetic', 'cancelled', 0, 0, 5, :at, :depends_on,"
+                        " '{}', :at, :at, :at)"
+                    ),
+                    {"id": job_id, "depends_on": depends_on, "at": finished_at},
+                )
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT id, cancelled_with_id FROM jobs ORDER BY id")).all()
+        assert [tuple(row) for row in rows] == [(1, None), (2, 1), (3, 1), (4, None), (5, None)]
+        migrate.downgrade("0006", settings)
+        with engine.connect() as conn:
+            assert "cancelled_with_id" not in {c["name"] for c in inspect(conn).get_columns("jobs")}
+            assert conn.execute(text("SELECT count(*) FROM jobs")).scalar() == 5
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_0007_never_gives_out_a_purged_job_s_id_again(settings: Settings, left: int):
+    """SQLite rebuilds ``jobs`` for 0007: it stays AUTOINCREMENT, with its counter."""
+    insert = text(
+        "INSERT INTO jobs (id, kind, status, priority, attempts, max_attempts, run_after,"
+        " payload, created_at, updated_at) VALUES (:id, 'synthetic', 'succeeded', 0, 0, 5,"
+        " '2026-03-02 10:00:00.000000', '{}', '2026-03-02 10:00:00.000000',"
+        " '2026-03-02 10:00:00.000000')"
+    )
+    assert migrate.upgrade("0006", settings) == "0006"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            for job_id in (1, 9):
+                conn.execute(insert, {"id": job_id})
+            conn.execute(text("DELETE FROM jobs WHERE id > :left"), {"left": left})  # purged
+        for step in (
+            lambda: migrate.upgrade("head", settings),
+            lambda: migrate.downgrade("0006", settings),
+        ):
+            step()
+            with engine.begin() as conn:
+                table = conn.execute(
+                    text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'")
+                ).scalar_one()
+                assert "AUTOINCREMENT" in table
+                new = conn.execute(
+                    text(
+                        "INSERT INTO jobs (kind, status, priority, attempts, max_attempts,"
+                        " run_after, payload, created_at, updated_at) VALUES ('synthetic',"
+                        " 'queued', 0, 0, 5, '2026-03-02 10:00:00.000000', '{}',"
+                        " '2026-03-02 10:00:00.000000', '2026-03-02 10:00:00.000000')"
+                        " RETURNING id"
+                    )
+                ).scalar_one()
+                assert new > 9
+                conn.execute(text("DELETE FROM jobs WHERE id = :id"), {"id": new})
+    finally:
+        engine.dispose()
+
+
 def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
     db = tmp_path / "elsewhere" / "deep" / "bt.db"
     settings = Settings(

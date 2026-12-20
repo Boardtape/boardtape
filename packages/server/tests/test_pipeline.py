@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -32,12 +32,14 @@ from pipeline_harness import (
     WARM_UP,
     ThumbnailSource,
     World,
+    cancel_as_operator,
     clear,
     hidden_files,
     library_files,
     make_instances,
     make_worker,
     make_world,
+    retry_as_operator,
     wait_for,
 )
 from sqlalchemy import select, update
@@ -78,6 +80,7 @@ from boardtape.pipeline.core import (
     enqueue_chain,
 )
 from boardtape.pipeline.limits import SourceLimiter
+from boardtape.pipeline.plan import run_plan
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.renditions import tags as tagging
@@ -583,24 +586,13 @@ async def test_a_working_copy_s_own_chapters_and_tags_are_never_published(world:
 
 
 async def retry(world: World, job_id: int) -> int:
-    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``).
-
-    Returns the id of the job the route would answer with.
-    """
-    current = await world.backend.get(job_id)
-    assert current is not None
-    target = await core.retry_target(world.backend, current)
-    job = await world.backend.retry(target.id)
-    assert job is not None
-    await core.after_retry(world.backend, job)
-    return job.id
+    """Retry ``job_id`` as Activity's *Retry* does; the id of the job the route answers with."""
+    return await retry_as_operator(world, job_id)
 
 
 async def cancel(world: World, job_id: int) -> Job | None:
     """Cancel ``job_id`` as Activity's *Cancel* does (``POST /api/v1/jobs/{id}/cancel``)."""
-    job = await world.backend.cancel(job_id)
-    assert job is not None
-    await core.after_cancel(world.engine, job)
+    await cancel_as_operator(world, job_id)
     return await job_row(world.engine, job_id)
 
 
@@ -875,12 +867,24 @@ async def test_a_cancelled_waiting_step_holds_after_the_step_before_it_succeeds(
         job_id=plan.id, kind=PLAN, status="cancelled"
     )
     assert library_files(world.root) == {}
+    assert after[PLAN].cancelled_with_id is None  # the operator's own cancel
+    assert {after[k].cancelled_with_id for k in (RENDER, PUBLISH)} == {plan.id}
 
-    # Retrying the cancelled step carries the performance on.
+    # Retrying the cancelled step carries the performance on, with the render
+    # and publish cancelled along with it queued again (#232).
     assert await retry(world, plan.id) == plan.id
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert await attention(world.engine, performance_id) is None
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    by_kind: dict[str, list[Job]] = {}
+    for job in await jobs_of(world.engine, performance_id):
+        by_kind.setdefault(job.kind, []).append(job)
+    previous = plan.id
+    for kind in (RENDER, PUBLISH):
+        old, new = by_kind[kind]
+        assert (old.id, old.status) == (after[kind].id, JobStatus.CANCELLED)
+        assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
+        previous = new.id
 
 
 async def wait_for_status(engine: AsyncEngine, job_id: int, status: str, within: float = 60):
@@ -955,6 +959,69 @@ async def test_a_cancel_made_after_a_retry_holds_when_the_retried_step_succeeds(
         job_id=probe.id, kind=PROBE, status="cancelled"
     )
     assert library_files(world.root) == {}
+
+
+async def test_an_operator_s_cancel_of_a_waiting_step_holds_through_a_retry_before_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """PIPE-1, #232: the render cancelled while the plan ran stays so when the plan is retried.
+
+    The plan then fails. Retrying the plan leaves the render the operator
+    cancelled, and the performance needs attention naming it, once the plan
+    has succeeded. Retrying the render publishes.
+    """
+    planned, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def fails_once(services: Any, job: Any, ctx: Any) -> Mapping[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            planned.set()
+            await release.wait()
+            raise PluginError("synthetic.refused", "The synthetic plan refused.")
+        return await run_plan(services, job, ctx)
+
+    monkeypatch.setattr("boardtape.pipeline.runner.run_plan", fails_once)  # handlers() reads it
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(WARM_UP)
+        await asyncio.wait_for(planned.wait(), 30)
+        jobs = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
+        plan, render = jobs[PLAN], jobs[RENDER]
+        cancelled = await cancel(world, render.id)
+        assert cancelled is not None and cancelled.status == JobStatus.CANCELLED
+        assert cancelled.cancelled_with_id is None
+        release.set()
+        await wait_for_status(world.engine, plan.id, JobStatus.FAILED)
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+
+        assert await retry(world, plan.id) == plan.id
+        await wait_for_status(world.engine, plan.id, JobStatus.SUCCEEDED)
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        after = await jobs_of(world.engine, performance_id)
+        assert [(j.id, j.status) for j in after if j.kind == RENDER] == [
+            (render.id, JobStatus.CANCELLED)
+        ]
+        assert await attention(world.engine, performance_id) == AttentionStep(
+            job_id=render.id, kind=RENDER, status="cancelled"
+        )
+        assert library_files(world.root) == {}
+
+        assert await retry(world, render.id) == render.id
+        await asyncio.sleep(0.2)
+        await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    finally:
+        release.set()
+        await worker.stop(dt.timedelta(seconds=2))
+    assert await attention(world.engine, performance_id) is None
+    assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+    publishes = [j for j in await jobs_of(world.engine, performance_id) if j.kind == PUBLISH]
+    assert [(j.status, j.cancelled_with_id) for j in publishes] == [
+        (JobStatus.CANCELLED, render.id),
+        (JobStatus.SUCCEEDED, None),
+    ]
 
 
 @pytest.mark.parametrize("plugins", [GATED])

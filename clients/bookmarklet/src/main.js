@@ -27,6 +27,10 @@ export var BASE = "__BOARDTAPE_BASE__";
  */
 export var SUPPRESSED_PROMPT_MS = 100;
 
+/** What the prompt asks, after a line that says what the page shows. */
+export var PROMPT =
+  "Enter the YouTube video ID or URL of this set, or leave it empty to choose the performance in Boardtape.";
+
 var REASONS = {
   "popup-blocked": "the browser blocked the new tab",
   "tab-closed": "the new tab was closed, or would not open the Ingest screen",
@@ -112,11 +116,11 @@ export function run(env, base) {
   var clocks = promptClocks(env);
   while (!youtubeId) {
     var asked = readClocks(clocks);
-    var answer = win.prompt(hint + "Enter the YouTube video ID or URL of this set:", found[0] || "");
+    var answer = win.prompt(hint + PROMPT, found[0] || "");
     if (answer === null) {
       if (allFast(asked, readClocks(clocks))) {
-        // Without the video ID there is no valid export to download, so say
-        // what happened (this alert may be suppressed too).
+        // The prompt was never shown, so no one chose a video or none: export
+        // nothing, and say what happened (this alert may be suppressed too).
         win.alert(
           "Boardtape: the browser is blocking dialogs on this page, so it could not ask " +
             "which YouTube video this set is. Open the page in a new tab and click the bookmarklet again."
@@ -124,6 +128,9 @@ export function run(env, base) {
       }
       return Promise.resolve(null); // cancelled, or the dialog was suppressed
     }
+    // An empty answer names no recording: the export's media is [], and the
+    // Ingest screen asks which performance it is for (ING-9).
+    if (answer.trim() === "") break;
     youtubeId = parseYouTubeId(answer);
     if (!youtubeId) {
       hint = "'" + answer.trim() + "' is not a valid YouTube ID (11 characters: A-Z a-z 0-9 _ -).\n";

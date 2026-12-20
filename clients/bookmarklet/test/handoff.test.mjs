@@ -307,7 +307,72 @@ test("cancelling the prompt opens nothing", async () => {
   });
   promptTakes(env, SUPPRESSED_PROMPT_MS); // the fastest cancel that still counts as a person
   assert.equal(await run(env, "https://bt.example"), null);
-  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:")));
+  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:") || e.startsWith("click:")));
+});
+
+/** A page that shows no YouTube video, with the fake env's document parts. */
+function noVideoEnv(options) {
+  const fake = fakeEnv(options);
+  fake.env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: [] }), {
+    body: fake.env.document.body, createElement: fake.env.document.createElement,
+  });
+  return fake;
+}
+
+test("the prompt says an empty answer leaves the choice to Boardtape", async () => {
+  const { env, events } = noVideoEnv();
+  assert.equal(await run(env, "https://bt.example"), null);
+  assert.deepEqual(events.filter((e) => e.startsWith("prompt:")), [
+    "prompt:No YouTube video found on this page.\n" +
+      "Enter the YouTube video ID or URL of this set, or leave it empty to choose the performance in Boardtape.|",
+  ]);
+});
+
+test("cancelling on a page with no video exports nothing", async () => {
+  const { env, events } = noVideoEnv();
+  promptTakes(env, 2000);
+  assert.equal(await run(env, "https://bt.example"), null);
+  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:") || e.startsWith("click:")));
+});
+
+test("an empty answer exports a tracklist that names no recording", async () => {
+  for (const answer of ["", "   "]) {
+    const { env, tab, events } = noVideoEnv({ answers: [answer] });
+    const result = await run(env, "https://bt.example");
+    assert.equal(result.method, "open", JSON.stringify(answer));
+    assert.equal(events.filter((e) => e.startsWith("prompt:")).length, 1, "an empty answer is not asked again");
+    const doc = JSON.parse(decode(tab.location.href.split("#tracklist=")[1]));
+    assert.equal(doc.schema, "boardtape.tracklist/1");
+    assert.deepEqual(doc.media, []);
+    assert.equal(doc.tracks.length, 4);
+  }
+});
+
+test("clearing the suggested video on a page with several exports no recording", async () => {
+  const { env, tab, events } = fakeEnv({ answers: [""] });
+  env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
+    body: env.document.body, createElement: env.document.createElement,
+  });
+  const result = await run(env, "https://bt.example");
+  assert.equal(result.method, "open");
+  assert.match(events.find((e) => e.startsWith("prompt:")), /\|SyntheticB2$/); // suggested, then cleared
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
+});
+
+test("an empty answer after a bad one exports no recording", async () => {
+  const { env, tab, events } = noVideoEnv({ answers: ["nope", ""] });
+  assert.equal((await run(env, "https://bt.example")).method, "open");
+  const prompts = events.filter((e) => e.startsWith("prompt:"));
+  assert.match(prompts[1], /'nope' is not a valid YouTube ID .*\nEnter the YouTube video ID or URL of this set, or leave it empty/);
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
+});
+
+test("with no recording, the fallback file is tracklist.json", async () => {
+  const { env, events } = noVideoEnv({ blockPopup: true, answers: [""] });
+  const result = await run(env, "https://bt.example");
+  assert.deepEqual([result.method, result.reason], ["fallback", "popup-blocked"]);
+  assert.ok(events.includes("click:tracklist.json"));
+  assert.ok(events.some((e) => e.startsWith("alert:") && e.includes("downloaded as tracklist.json")));
 });
 
 /**
@@ -380,9 +445,17 @@ test("an instant null is read as suppressed when the clocks agree", async (t) =>
     working: { now: () => 5000 },
   };
   for (const [name, perf] of Object.entries(cases)) {
-    const { alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
+    const { result, alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
     assert.ok(alerted, `performance ${name}: an instant null should be explained`);
+    assert.equal(result, null, `performance ${name}: a prompt never shown exports nothing`);
   }
+});
+
+test("an instant empty answer is an answer, not a suppressed prompt", async (t) => {
+  // A suppressed prompt returns null, never "": only a null is timed.
+  const { result, alerted } = await promptWithClocks(t, { perf: { now: () => 5000 }, dateMs: 0, answer: "" });
+  assert.equal(result.method, "open");
+  assert.ok(!alerted);
 });
 
 test("a wall clock that jumps back can't fake a fast null", async (t) => {

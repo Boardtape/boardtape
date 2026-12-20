@@ -78,3 +78,18 @@
 .archive-activate { padding: 0 var(--bt-space-2); }
 .archive-notice { color: var(--bt-ink-2); }
 .archive-edit { margin: 0; }
+
+/* ARC-4, PUB-3, PUB-5: the details form and the artwork (work package 5.8). */
+.archive-details-form { max-width: 40rem; }
+.archive-artwork { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-3); }
+.archive-artwork p { margin: 0; }
+.archive-cover {
+  display: block;
+  width: 10rem;
+  height: 10rem;
+  object-fit: cover;
+  border: var(--bt-rule-width) solid var(--bt-rule);
+  border-radius: var(--bt-radius);
+  background: var(--bt-sheet);
+}
+.archive-artwork-form { max-width: 40rem; }

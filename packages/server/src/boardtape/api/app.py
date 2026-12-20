@@ -57,7 +57,7 @@ from .ingress import IngressGate
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
 from .setup_gate import add_setup_gate
 from .ui import mount_ui, url_prefix
-from .v1 import ingest_tracklists
+from .v1 import ingest_tracklists, performances
 from .v1.events import event_bus
 
 __all__ = [
@@ -162,7 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #                              web client can read their errors
     #   CSRFGuard                  cross-site writes -> 403, form body types -> 415
     #   BodyLimit                  bodies over MAX_BODY_BYTES -> 413; the tracklist
-    #                              routes allow 3 MiB (SEC-4)
+    #                              routes allow 3 MiB, the artwork upload 10 MiB (SEC-4)
     #   HeadFallback               HEAD on GET routes
     #   SetupGate                  before setup: pages -> 307 to setup, the rest -> 503
     #                              (not in app mode; see .setup_gate)
@@ -172,7 +172,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         BodyLimit,
         max_bytes=MAX_BODY_BYTES,
-        larger={ingest_tracklists.PATH: ingest_tracklists.BODY_LIMIT_BYTES},
+        larger={
+            ingest_tracklists.PATH: ingest_tracklists.BODY_LIMIT_BYTES,
+            performances.ARTWORK_PATH: performances.ARTWORK_BODY_LIMIT_BYTES,
+        },
     )
     app.add_middleware(
         CSRFGuard, base_url=server.base_url, cors_origins=settings.cors.allowed_origins

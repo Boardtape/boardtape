@@ -586,6 +586,38 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /**
+         * Edit Performance
+         * @description Edit the performance's title, performer and date, and republish it (PUB-5, PIPE-4).
+         */
+        patch: operations["performances_edit"];
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/artwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artwork
+         * @description The cover, made from the uploaded artwork or the source's thumbnail; ``404`` if neither.
+         */
+        get: operations["performances_artwork"];
+        /**
+         * Replace Artwork
+         * @description Replace the performance's artwork with an uploaded image, and republish it (PUB-3).
+         */
+        put: operations["performances_replace_artwork"];
+        post?: never;
+        /**
+         * Remove Uploaded Artwork
+         * @description Remove the uploaded artwork: the cover comes from the source's thumbnail again (PUB-3).
+         */
+        delete: operations["performances_remove_artwork"];
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1060,6 +1092,22 @@ export interface components {
             last_used_at: string | null;
         };
         /**
+         * ArtworkOut
+         * @description What the performance's cover is made from (PUB-3).
+         */
+        ArtworkOut: {
+            /**
+             * Origin
+             * @description upload (the operator's image) or source (the source's thumbnail); null when there is neither, and the performance has no cover.
+             */
+            origin: ("upload" | "source") | null;
+            /**
+             * Version
+             * @description Changes whenever the image does, so a page can ask for it again; null when there is no image.
+             */
+            version: string | null;
+        };
+        /**
          * AttentionStep
          * @description The step that failed or was cancelled, for a performance that needs attention (PIPE-1).
          */
@@ -1133,6 +1181,14 @@ export interface components {
             details: {
                 [key: string]: unknown;
             };
+        };
+        /** Body_performances_replace_artwork */
+        Body_performances_replace_artwork: {
+            /**
+             * Image
+             * @description The image: JPEG, PNG, WebP or GIF, of at most 10 MiB.
+             */
+            image: string;
         };
         /**
          * ChangePassword
@@ -2200,6 +2256,21 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * PerformanceChanged
+         * @description What an edit of a performance did (PUB-3, PUB-5, PIPE-4).
+         */
+        PerformanceChanged: {
+            /** Performance Id */
+            performance_id: number;
+            /**
+             * Changed
+             * @description Whether anything changed; the same values again do not.
+             */
+            changed: boolean;
+            /** @description The job that will publish the change; null when none had to be queued: nothing changed, the chain is not queued yet, or a cancel holds it. */
+            republish: components["schemas"]["JobSummary"] | null;
+        };
+        /**
          * PerformanceDetail
          * @description A performance as its page shows it (ARC-3, ARC-5).
          */
@@ -2245,6 +2316,7 @@ export interface components {
             tracklist_chosen: boolean;
             /** Deleted At */
             deleted_at: string | null;
+            artwork: components["schemas"]["ArtworkOut"];
             /** Recordings */
             recordings: components["schemas"]["RecordingOut"][];
             /**
@@ -2262,6 +2334,24 @@ export interface components {
             jobs: components["schemas"]["JobRef"][];
             /** Problems */
             problems: components["schemas"]["Problem"][];
+        };
+        /**
+         * PerformanceEdit
+         * @description New values for a performance's title, performer and date (PUB-5).
+         *
+         *     A field left out is kept. ``null``, or text that is empty once cleaned,
+         *     clears it; a later fetch of the source's metadata fills it again.
+         */
+        PerformanceEdit: {
+            /** Title */
+            title?: string | null;
+            /** Performer */
+            performer?: string | null;
+            /**
+             * Performed On
+             * @description The date it was performed.
+             */
+            performed_on?: string | null;
         };
         /**
          * PerformanceRef
@@ -3237,8 +3327,10 @@ export interface components {
 export type AddedPerformance = components['schemas']['AddedPerformance'];
 export type Administrator = components['schemas']['Administrator'];
 export type ApiKeyInfo = components['schemas']['ApiKeyInfo'];
+export type ArtworkOut = components['schemas']['ArtworkOut'];
 export type AttentionStep = components['schemas']['AttentionStep'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
+export type BodyPerformancesReplaceArtwork = components['schemas']['Body_performances_replace_artwork'];
 export type ChangePassword = components['schemas']['ChangePassword'];
 export type ChapterPlan = components['schemas']['ChapterPlan'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
@@ -3289,7 +3381,9 @@ export type PageLibraryOut = components['schemas']['Page_LibraryOut_'];
 export type PagePerformanceSummary = components['schemas']['Page_PerformanceSummary_'];
 export type PagePluginInstanceOut = components['schemas']['Page_PluginInstanceOut_'];
 export type PageSubscriptionOut = components['schemas']['Page_SubscriptionOut_'];
+export type PerformanceChanged = components['schemas']['PerformanceChanged'];
 export type PerformanceDetail = components['schemas']['PerformanceDetail'];
+export type PerformanceEdit = components['schemas']['PerformanceEdit'];
 export type PerformanceRef = components['schemas']['PerformanceRef'];
 export type PerformanceState = components['schemas']['PerformanceState'];
 export type PerformanceSummary = components['schemas']['PerformanceSummary'];
@@ -4398,6 +4492,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PerformanceEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_artwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cover as it will be published: a square JPEG. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_replace_artwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_performances_replace_artwork"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_remove_artwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceChanged"];
                 };
             };
             /** @description Error */

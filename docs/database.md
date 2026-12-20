@@ -150,7 +150,7 @@ The archive:
 | Table | One row is | Notes |
 |---|---|---|
 | `subscriptions` | a playlist or channel | Its source reference, the backfill choice (SUB-2), and the cursor discovery keeps between runs. Deleting one keeps its performances (SUB-4). |
-| `performances` | a recorded event | PIPE-1's state, the title, performer and date that tags and paths use (PUB-5), whether the operator chose the active tracklist (SET-2), and when it was deleted (REC-7). |
+| `performances` | a recorded event | PIPE-1's state, the title, performer and date that tags and paths use (PUB-5), whether the operator chose the active tracklist (SET-2), and when it was deleted (REC-7). The image the operator uploaded as its artwork, in place of the source's thumbnail, as a path inside the work directory (`media/performance-<id>/`), and that file's SHA-256, so a render uses it only while it is whole and unchanged; both are empty while the cover comes from the thumbnail (PUB-3; revision `0008`). |
 | `recordings` | the audio of a performance | The source item it came from and the source's metadata as fetched (SET-3). A source item is in a library at most once (PIPE-3). Its downloaded working copy, as a path inside the work directory, and that file's SHA-256, so a later render reuses it only while it is whole and unchanged (REC-6, PUB-11; revision `0004`). |
 | `tracklists` | one provider's tracklist | The validated tracklist, its provider, its origin (import, edit, source chapters, description), its row count and whether it is timed (SET-1). At most one per performance is active; an edit is a new row that names its original (SET-7). |
 | `publications` | a performance's published renditions | One per performance, with when it was published and last checked (ARC-3). |

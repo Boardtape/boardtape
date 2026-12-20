@@ -16,6 +16,15 @@ once the job has finished. What must outlast a job lives beside them, under
   two contents. The publish job removes them, and the folder, once it has
   succeeded; a failed publish leaves them for its retry (REC-6).
 
+The image an operator uploads as a performance's artwork (PUB-3) belongs to
+the performance, not to one of its recordings, so it lives in
+``work_dir/media/performance-<id>/``, also ``0700``, as
+``artwork-<first 16 hex digits of its hash>``, the bytes as uploaded.
+``performances.artwork`` holds its path relative to ``work_dir`` and
+``performances.artwork_hash`` its content hash (revision ``0008``). It outlasts
+every publish, as the working copy does; purging the performance removes the
+folder (REC-8, work package 6.6).
+
 Every file appears by a rename, so none is ever seen half written under its
 final name. Paths are built from integer ids and fixed names only: no value
 from a source, a tracklist or a person reaches them (SEC-8). A path read back
@@ -40,19 +49,26 @@ from ..storage.atomic import fsync_dir, make_tmp_sibling
 from .errors import UnsafeMediaPath
 
 __all__ = [
+    "ARTWORK_PREFIX",
     "MEDIA_DIR",
     "empty_dir",
     "file_in_job",
     "file_in_work_dir",
     "move_into",
+    "performance_dir",
     "recording_dir",
     "relative",
+    "remove_artwork",
     "remove_files",
+    "sha256_bytes",
     "sha256_file",
+    "store_artwork",
 ]
 
-#: The folder in ``work_dir`` that holds every recording's folder.
+#: The folder in ``work_dir`` that holds every recording's and performance's folder.
 MEDIA_DIR: Final = "media"
+#: The start of an uploaded artwork's name in its performance's folder.
+ARTWORK_PREFIX: Final = "artwork-"
 
 _CHUNK = 1024 * 1024
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
@@ -63,6 +79,53 @@ def recording_dir(work_dir: Path, recording_id: int) -> Path:
     path = work_dir / MEDIA_DIR / f"recording-{int(recording_id)}"
     make_private_dir(path)
     return path
+
+
+def performance_dir(work_dir: Path, performance_id: int, *, make: bool = True) -> Path:
+    """The performance's folder in ``work_dir``, made ``0700`` if it is missing and ``make``."""
+    path = work_dir / MEDIA_DIR / f"performance-{int(performance_id)}"
+    if make:
+        make_private_dir(path)
+    return path
+
+
+def store_artwork(work_dir: Path, performance_id: int, data: bytes, digest: str) -> str:
+    """Put an uploaded artwork in the performance's folder; its path relative to ``work_dir``.
+
+    ``digest`` is ``data``'s ``sha256:`` hash. The bytes are written to a hidden
+    sibling, flushed to disk and renamed to ``artwork-<hash>``, so the file is
+    never seen half written under its name. Every other artwork in the folder
+    is removed: call it while the performance's row is locked, so that no other
+    upload is between storing its file and recording it.
+    """
+    folder = performance_dir(work_dir, performance_id)
+    final = folder / f"{ARTWORK_PREFIX}{digest.removeprefix('sha256:')[:16]}"
+    tmp = make_tmp_sibling(final)
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, final)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+        raise
+    fsync_dir(folder)
+    remove_artwork(work_dir, performance_id, keep=final.name)
+    return relative(work_dir, final)
+
+
+def remove_artwork(work_dir: Path, performance_id: int, *, keep: str | None = None) -> None:
+    """Remove the performance's uploaded artwork files, but ``keep``; never through a link."""
+    folder = performance_dir(work_dir, performance_id, make=False)
+    if not folder.is_dir():
+        return
+    for entry in os.scandir(folder):
+        if entry.name.startswith(ARTWORK_PREFIX) and entry.name != keep:
+            with contextlib.suppress(FileNotFoundError, IsADirectoryError, PermissionError):
+                if not entry.is_dir(follow_symlinks=False):
+                    os.unlink(entry.path)
 
 
 def relative(work_dir: Path, path: Path) -> str:
@@ -115,6 +178,11 @@ def sha256_file(path: Path) -> str:
     finally:
         os.close(fd)
     return "sha256:" + digest.hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    """``sha256:`` and the hex SHA-256 of ``data``, as ``sha256_file`` gives a file's."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def empty_dir(path: Path) -> None:

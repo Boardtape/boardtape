@@ -57,6 +57,7 @@ __all__ = [
     "LIBRARIES_LIST",
     "LIBRARIES_PREVIEW_LAYOUT",
     "LIBRARIES_READ",
+    "LIBRARIES_RELAYOUT",
     "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
     "PERFORMANCES_EDIT",
@@ -233,6 +234,9 @@ LIBRARIES_READ = Action("libraries.read", InLibrary)
 LIBRARIES_CREATE = Action("libraries.create", Instance)
 #: Rename a library, or change its layout, genre or player targets (LIB-2, LIB-5, PUB-6).
 LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
+#: Move a library's published files to the paths its layout now gives, and tell its
+#: players (PUB-12; work package 6.8).
+LIBRARIES_RELAYOUT = Action("libraries.relayout", InLibrary)
 #: Render a path layout for a sample performance (PUB-6). Touches no library, so
 #: instance-wide; Phase 2 may open it to whoever may update a library.
 LIBRARIES_PREVIEW_LAYOUT = Action("libraries.preview_layout", Instance)

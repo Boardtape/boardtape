@@ -19,6 +19,12 @@
   layout, genre or player targets. Its storage instance cannot change
   (LIB-5). A new layout applies to what is published from then on: nothing
   already published moves (PUB-12).
+- ``POST /api/v1/libraries/{library_id}/relayout``: move what is already
+  published to the paths the library's layout now gives, and tell its players
+  the old and the new paths (PUB-12). It queues the library's
+  ``library.relayout`` job and answers ``202`` with it; asking again while it
+  is queued answers with the same job. ``boardtape.pipeline.relayout``
+  describes the job.
 - ``POST /api/v1/libraries/layout-preview``: the paths a layout gives a
   sample performance, before it is saved (PUB-6), with the documented
   fields. ``boardtape.pipeline.layout`` describes layouts.
@@ -49,6 +55,7 @@ from ...auth.authorize import (
     LIBRARIES_LIST,
     LIBRARIES_PREVIEW_LAYOUT,
     LIBRARIES_READ,
+    LIBRARIES_RELAYOUT,
     LIBRARIES_UPDATE,
     Actor,
 )
@@ -64,10 +71,13 @@ from ...pipeline.layout import (
     parse_layout,
     preview_layout,
 )
+from ...pipeline.relayout import request_relayout
 from ...renditions import DEFAULT_GENRE
 from ..deps import DbSession, library_in_path, require
 from ..errors import Conflict, FieldError, NotFound, ValidationFailed
+from ..job_deps import JobBackendDep
 from ..paging import Page, PageQuery, Sort, fetch_page
+from .events import JobSummary
 from .plugins import PluginInstancesDep
 
 __all__ = [
@@ -546,3 +556,27 @@ async def update_library(
     await _commit(db, row.name, storage)
     (out,) = await _outs(db, [row])
     return out
+
+
+@router.post("/{library_id}/relayout", status_code=202, operation_id="libraries_relayout")
+async def relayout_library(
+    library_id: LibraryId,
+    actor: Annotated[Actor, require(LIBRARIES_RELAYOUT, library_in_path)],
+    db: DbSession,
+    backend: JobBackendDep,
+) -> JobSummary:
+    """Move the library's published files to the paths its layout now gives (PUB-12).
+
+    Queues the library's move, or finds the one already queued, and answers
+    with it. The job tells the library's players the old and the new paths.
+    """
+    await _library(db, library_id)
+    await audit.record(
+        db,
+        actor,
+        LIBRARIES_RELAYOUT,
+        audit.Target("library", library_id, library_id=library_id),
+    )
+    await db.commit()  # the backend queues on a connection of its own
+    job = await request_relayout(backend, library_id=library_id, created_by=actor.user_id)
+    return JobSummary.of(job)

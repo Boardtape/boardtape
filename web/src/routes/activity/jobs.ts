@@ -69,6 +69,7 @@ const KIND_LABELS: Record<string, string> = {
   "tracklist.import": "Import tracklist",
   "player.notify": "Notify players",
   "subscription.discover": "Check subscription",
+  "library.relayout": "Move files to new layout",
 };
 
 export function kindLabel(kind: string): string {

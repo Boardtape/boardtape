@@ -73,3 +73,8 @@
 .archive-skipped ul { margin: 0; padding-inline-start: var(--bt-space-4); }
 
 .archive-failed { display: grid; gap: var(--bt-space-2); justify-items: start; }
+
+/* ARC-4: the switch and the way into the chapter editor. */
+.archive-activate { padding: 0 var(--bt-space-2); }
+.archive-notice { color: var(--bt-ink-2); }
+.archive-edit { margin: 0; }

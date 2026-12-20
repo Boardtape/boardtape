@@ -608,6 +608,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/performances/{performance_id}/tracklists/{tracklist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Tracklist
+         * @description One tracklist, its rows and the chapter plan it gives (SET-4, SET-6).
+         */
+        get: operations["tracklists_read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/tracklists/{tracklist_id}/edits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Edit
+         * @description The plan an edit would give, and its problems (SET-5, SET-6). Stores nothing.
+         */
+        post: operations["tracklists_preview_edit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/tracklists/{tracklist_id}/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Edit
+         * @description Save an edit as a new, active tracklist, keep the original, and republish (SET-7).
+         */
+        post: operations["tracklists_save_edit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ingest/recognise": {
         parameters: {
             query?: never;
@@ -1280,6 +1340,44 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["DraftRow"][];
             plan: components["schemas"]["DraftPlan"];
+        };
+        /**
+         * EditPreview
+         * @description The plan an edit would give, and what is wrong with its rows (SET-5, SET-6).
+         */
+        EditPreview: {
+            /**
+             * Tracklist Id
+             * @description The tracklist edited.
+             */
+            tracklist_id: number;
+            /** @description The edit's rows and the chapter plan they give, as they are: a row with a problem is planned as the planner takes it, usually skipped. */
+            content: components["schemas"]["DraftTracklist"];
+            /**
+             * Problems
+             * @description Each problem that saving would refuse, on its row (rows.<n>.timecode or rows.<n>.from_position). Empty when the edit can be saved.
+             */
+            problems: components["schemas"]["FieldError"][];
+        };
+        /**
+         * EditedRow
+         * @description One row of an edited tracklist, as the chapter editor holds it (SET-4).
+         */
+        EditedRow: {
+            /**
+             * From Position
+             * @description The position of the edited tracklist's row this row is, if it is one: its kind, number, version, label and whether it is played with the row before it are kept. Null for a row the operator added.
+             */
+            from_position?: number | null;
+            /**
+             * Timecode
+             * @description H:MM:SS, MM:SS or seconds; blank or null for a row with no timing.
+             */
+            timecode?: string | null;
+            /** Artist */
+            artist?: string | null;
+            /** Title */
+            title?: string | null;
         };
         /**
          * EndedSessions
@@ -2855,6 +2953,15 @@ export interface components {
             republish: components["schemas"]["JobSummary"] | null;
         };
         /**
+         * TracklistDetail
+         * @description One tracklist, its rows and the chapter plan it gives the recording (SET-4, SET-6).
+         */
+        TracklistDetail: {
+            tracklist: components["schemas"]["TracklistOut"];
+            /** @description Its rows and plan, as the Ingest preview gives them. */
+            content: components["schemas"]["DraftTracklist"];
+        };
+        /**
          * TracklistDraft
          * @description A tracklist handed in on the Ingest screen, and the performance it is for (ING-9).
          *
@@ -2902,6 +3009,44 @@ export interface components {
              * @description The address the operator entered for its recording (ING-9).
              */
             url?: string | null;
+        };
+        /**
+         * TracklistEdit
+         * @description An edit of a tracklist: every row, in order (SET-4).
+         */
+        TracklistEdit: {
+            /** Rows */
+            rows: components["schemas"]["EditedRow"][];
+        };
+        /**
+         * TracklistEdited
+         * @description The tracklists once an edit was saved and made active, and the republish it requested.
+         */
+        TracklistEdited: {
+            /** Performance Id */
+            performance_id: number;
+            /**
+             * Tracklist Chosen
+             * @description Whether the operator chose the active tracklist; if not, SET-2's order did.
+             */
+            tracklist_chosen: boolean;
+            /**
+             * Tracklists
+             * @description The active one first, then newest first.
+             */
+            tracklists: components["schemas"]["TracklistOut"][];
+            /** @description The job that will publish the change: a plan, or a republish waiting on the performance's running chain. Null when no job had to be queued: nothing changed, the chain is not queued yet or is held by a cancel, or the performance is deleted. */
+            republish: components["schemas"]["JobSummary"] | null;
+            /**
+             * Tracklist Id
+             * @description The edit's tracklist.
+             */
+            tracklist_id: number;
+            /**
+             * Added
+             * @description False when the same edit had been saved before, and was found.
+             */
+            added: boolean;
         };
         /**
          * TracklistOut
@@ -3035,6 +3180,8 @@ export type DeliveryOut = components['schemas']['DeliveryOut'];
 export type DraftPlan = components['schemas']['DraftPlan'];
 export type DraftRow = components['schemas']['DraftRow'];
 export type DraftTracklist = components['schemas']['DraftTracklist'];
+export type EditPreview = components['schemas']['EditPreview'];
+export type EditedRow = components['schemas']['EditedRow'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
@@ -3110,7 +3257,10 @@ export type SubscriptionRun = components['schemas']['SubscriptionRun'];
 export type TitleFilterIn = components['schemas']['TitleFilterIn'];
 export type TitleFilterOut = components['schemas']['TitleFilterOut'];
 export type TracklistActivated = components['schemas']['TracklistActivated'];
+export type TracklistDetail = components['schemas']['TracklistDetail'];
 export type TracklistDraft = components['schemas']['TracklistDraft'];
+export type TracklistEdit = components['schemas']['TracklistEdit'];
+export type TracklistEdited = components['schemas']['TracklistEdited'];
 export type TracklistOut = components['schemas']['TracklistOut'];
 export type TracklistPreview = components['schemas']['TracklistPreview'];
 export type TracklistSubmitted = components['schemas']['TracklistSubmitted'];
@@ -4213,6 +4363,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TracklistActivated"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tracklists_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+                /** @description The tracklist's id. */
+                tracklist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracklistDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tracklists_preview_edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+                /** @description The tracklist's id. */
+                tracklist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TracklistEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tracklists_save_edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+                /** @description The tracklist's id. */
+                tracklist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TracklistEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TracklistEdited"];
                 };
             };
             /** @description Error */

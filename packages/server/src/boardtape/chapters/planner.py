@@ -192,6 +192,8 @@ def plan_chapters(
     groups: Sequence[Group],
     duration: float,
     max_tracks: int = 99,
+    *,
+    allow_empty: bool = False,
 ) -> ChapterPlan:
     """Validate groups against the real audio duration.
 
@@ -200,6 +202,10 @@ def plan_chapters(
     end of the audio, non-increasing timestamps, and anything beyond ``max_tracks``
     (0 = unlimited; note that CUE players only support 99). The first kept track
     always starts at 00:00:00 so the intro is seekable.
+
+    When no group gives a track, raises :class:`PlanError`, unless
+    ``allow_empty``: then the plan has no tracks and every group is skipped with
+    its reason, as a tracklist with no usable timings is published (SET-8).
 
     Times in skip reasons are the frame-rounded ones the checks compared, so a
     timestamp that rounds up to the end reads ``0:30:00 >= 0:30:00``, never
@@ -247,7 +253,7 @@ def plan_chapters(
         count += 1
         plan.entries.append(CueTrack(count, g.performer, g.title, start, g.seconds, g.credited))
         last_frames = frames
-    if not count:
+    if not count and not allow_empty:
         raise PlanError("no usable timestamps in setlist")
     return plan
 

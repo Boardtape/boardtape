@@ -117,6 +117,7 @@ __all__ = [
     "TracklistPreview",
     "TracklistSubmitted",
     "TracklistTarget",
+    "draft_tracklist",
     "router",
 ]
 
@@ -642,7 +643,8 @@ def _plan(candidate: SetlistCandidate, duration_ms: int | None) -> tuple[DraftPl
     )
 
 
-def _tracklist_out(candidate: SetlistCandidate, duration_ms: int | None) -> DraftTracklist:
+def draft_tracklist(candidate: SetlistCandidate, duration_ms: int | None) -> DraftTracklist:
+    """A tracklist's rows and the chapter plan it gives (ING-8); the chapter editor's too (5.7)."""
     plan, rows = _plan(candidate, duration_ms)
     return DraftTracklist(
         provider=candidate.provider,
@@ -707,7 +709,7 @@ async def preview_tracklist(
         library_id=library_id,
         importer=read.provider,
         target=target,
-        tracklists=[_tracklist_out(c, duration_ms) for c in read.candidates],
+        tracklists=[draft_tracklist(c, duration_ms) for c in read.candidates],
     )
 
 

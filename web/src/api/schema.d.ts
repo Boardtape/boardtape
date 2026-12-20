@@ -479,6 +479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/music-assistant/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Music Assistant
+         * @description The Music Assistant app in this Home Assistant, to offer without its address (PLY-6).
+         */
+        get: operations["music_assistant_find"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -606,7 +626,11 @@ export interface paths {
         get: operations["performances_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Performance
+         * @description Delete the performance to its library's trash, and tell its players (REC-7).
+         */
+        delete: operations["performances_delete"];
         options?: never;
         head?: never;
         /**
@@ -643,6 +667,26 @@ export interface paths {
          * @description Remove the uploaded artwork: the cover comes from the source's thumbnail again (PUB-3).
          */
         delete: operations["performances_remove_artwork"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Performance
+         * @description Restore the performance from the trash, and tell its players (REC-8).
+         */
+        post: operations["performances_restore"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1608,6 +1652,60 @@ export interface components {
              * @description What is wrong with it, for a program ("missing", "string_too_long"). New values may be added.
              */
             code: string;
+        };
+        /**
+         * FoundMusicAssistant
+         * @description A Music Assistant app that Boardtape found inside Home Assistant (PLY-6).
+         */
+        FoundMusicAssistant: {
+            /**
+             * Url
+             * @description The address to put in a Music Assistant player's url setting. Seen from Boardtape's app; it is not the address of Music Assistant's interface.
+             */
+            url: string;
+            /**
+             * Name
+             * @description What Music Assistant calls itself, if it says.
+             */
+            name: string | null;
+            /**
+             * Version
+             * @description Its version, such as 2.10.16, if it says.
+             */
+            version: string | null;
+            /**
+             * Base Url
+             * @description The address Music Assistant gives for itself, as people open its interface, if it says. For people only: use url in the player's settings.
+             */
+            base_url: string | null;
+            /**
+             * Supported
+             * @description Whether Boardtape's Music Assistant player works with this version.
+             */
+            supported: boolean;
+            /**
+             * Ready
+             * @description Whether Music Assistant's own setup is finished.
+             */
+            ready: boolean;
+            /**
+             * Hint
+             * @description What to do before it can be used, when it is not supported or not ready.
+             */
+            hint: string | null;
+        };
+        /** FoundMusicAssistantList */
+        FoundMusicAssistantList: {
+            /**
+             * Searched
+             * @description Whether Boardtape looked: only when it runs as a Home Assistant app.
+             */
+            searched: boolean;
+            /**
+             * Items
+             * @description The Music Assistant apps found: none or one.
+             */
+            items: components["schemas"]["FoundMusicAssistant"][];
         };
         /** Health */
         Health: {
@@ -3557,6 +3655,16 @@ export interface components {
              */
             tracklists: components["schemas"]["TracklistOut"][];
         };
+        /**
+         * TrashJob
+         * @description What a delete or a restore queued (REC-7, REC-8).
+         */
+        TrashJob: {
+            /** Performance Id */
+            performance_id: number;
+            /** @description The job that moves the files into the trash, or back out of it. */
+            job: components["schemas"]["JobSummary"];
+        };
     };
     responses: never;
     parameters: never;
@@ -3585,6 +3693,8 @@ export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
+export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];
+export type FoundMusicAssistantList = components['schemas']['FoundMusicAssistantList'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
 export type ImportAccepted = components['schemas']['ImportAccepted'];
@@ -3678,6 +3788,7 @@ export type TracklistPreview = components['schemas']['TracklistPreview'];
 export type TracklistSubmitted = components['schemas']['TracklistSubmitted'];
 export type TracklistTarget = components['schemas']['TracklistTarget'];
 export type Tracklists = components['schemas']['Tracklists'];
+export type TrashJob = components['schemas']['TrashJob'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -4516,6 +4627,35 @@ export interface operations {
             };
         };
     };
+    music_assistant_find: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundMusicAssistantList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     libraries_list: {
         parameters: {
             query?: {
@@ -4785,6 +4925,38 @@ export interface operations {
             };
         };
     };
+    performances_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashJob"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     performances_edit: {
         parameters: {
             query?: never;
@@ -4908,6 +5080,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashJob"];
                 };
             };
             /** @description Error */

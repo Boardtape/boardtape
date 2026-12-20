@@ -15,12 +15,14 @@ from . import (
     ingest_tracklists,
     jobs,
     libraries,
+    music_assistant,
     performances,
     plugins,
     setup,
     subscriptions,
     system,
     tracklists,
+    trash,
 )
 
 router = APIRouter()
@@ -31,8 +33,10 @@ router.include_router(auth.router)
 router.include_router(audit.router)
 router.include_router(jobs.router)
 router.include_router(plugins.router)
+router.include_router(music_assistant.router)
 router.include_router(libraries.router)
 router.include_router(performances.router)
+router.include_router(trash.router)
 router.include_router(tracklists.router)
 router.include_router(ingest.router)
 router.include_router(ingest_tracklists.router)

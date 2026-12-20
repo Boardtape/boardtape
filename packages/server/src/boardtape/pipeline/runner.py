@@ -11,7 +11,9 @@ follows a running chain (``boardtape.pipeline.republish``), the notify job
 (``boardtape.pipeline.notify``), a subscription's discovery job
 (``boardtape.pipeline.subscriptions``), which adds its new items with
 ``add_item``, the job that moves a library's files after a layout change
-(``boardtape.pipeline.relayout``), and the import of a file from an import
+(``boardtape.pipeline.relayout``), the jobs that move a deleted
+performance's files to the trash, restore them and purge it
+(``boardtape.pipeline.trash``), and the import of a file from an import
 root (``boardtape.pipeline.import_dir``), which ``import_files`` queues. A
 route that adds a recording calls ``add_item``; one that changes what a
 performance publishes calls ``republish`` once its change is committed.
@@ -56,6 +58,7 @@ from .render import run_render
 from .republish import REPUBLISH, request_republish, run_republish
 from .subscriptions import DISCOVER, run_discover
 from .tracklists import IMPORT, run_import
+from .trash import PURGE, RESTORE, TRASH, run_purge, run_restore, run_trash
 
 __all__ = ["Pipeline"]
 
@@ -106,7 +109,19 @@ class Pipeline:
         handlers[NOTIFY] = self._notify
         handlers[DISCOVER] = self._discover
         handlers[RELAYOUT] = self._relayout
+        handlers[TRASH] = self._trash
+        handlers[RESTORE] = self._restore
+        handlers[PURGE] = self._purge
         return handlers
+
+    async def _trash(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_trash(self.services, job, context)
+
+    async def _restore(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_restore(self.services, job, context)
+
+    async def _purge(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_purge(self.services, job, context)
 
     async def _relayout(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_relayout(self.services, job, context)

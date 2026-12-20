@@ -36,6 +36,7 @@ from ..jobs.fake import FAKE_JOB_KIND, FakeJobs
 from ..pipeline.core import after_lease_expired
 from ..pipeline.runner import Pipeline
 from ..pipeline.sweep import StagingSweep
+from ..pipeline.trash import TrashSweep
 from ..plugins import load_plugins
 from ..plugins.defaults import create_default_instances
 from ..plugins.instances import PluginInstances
@@ -116,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await _start_scheduler(app, engine, backend, stack)
             await _start_job_retention(app, engine, stack)
             await _start_staging_sweep(app, settings, engine, stack)
+            await _start_trash_sweep(app, engine, backend, stack)
             stack.callback(_end_event_streams, app)
             yield
 
@@ -391,6 +393,22 @@ async def _start_staging_sweep(
     """
     sweep = StagingSweep(engine, app.state.plugin_instances, settings.work_dir)
     app.state.staging_sweep = sweep
+    await sweep.start()
+    stack.push_async_callback(sweep.stop)
+    return sweep
+
+
+async def _start_trash_sweep(
+    app: FastAPI, engine: AsyncEngine, backend: DatabaseJobBackend, stack: AsyncExitStack
+) -> TrashSweep:
+    """The trash sweep, on ``app.state.trash_sweep`` (work package 6.6, REC-8).
+
+    It runs once now, then every 6 hours, and queues the purge of each
+    performance deleted more than 30 days ago (``boardtape.pipeline.trash``).
+    It is stopped first on shutdown.
+    """
+    sweep = TrashSweep(engine, backend)
+    app.state.trash_sweep = sweep
     await sweep.start()
     stack.push_async_callback(sweep.stop)
     return sweep

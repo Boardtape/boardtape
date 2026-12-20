@@ -11,9 +11,12 @@ false) unless it says so: the operator acts, then retries the job.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ..errors import BoardtapeError
 
 __all__ = [
+    "ChangedOutside",
     "ItemIsLive",
     "PerformanceGone",
     "PipelineInputMissing",
@@ -95,3 +98,38 @@ class TracklistImporterMissing(BoardtapeError):
     """No setlist importer can read what was handed in, or the one named cannot run."""
 
     code = "tracklist.no_importer"
+
+
+class ChangedOutside(BoardtapeError):
+    """A publish would replace a file Boardtape did not write there (REC-3, REC-4).
+
+    ``changed`` are this performance's own files, changed outside Boardtape:
+    the operator may confirm replacing each. ``foreign`` are files Boardtape
+    never published, at a path the performance is now published to: they are
+    never replaced.
+    """
+
+    code = "publish.changed_outside"
+
+    def __init__(
+        self, changed: Sequence[str], foreign: Sequence[str], *, performance_id: int
+    ) -> None:
+        parts: list[str] = []
+        if changed:
+            parts.append(f"changed outside Boardtape: {', '.join(changed)}")
+        if foreign:
+            parts.append(f"not published by Boardtape: {', '.join(foreign)}")
+        if changed:
+            hint = (
+                "Open the performance to confirm replacing each changed file with Boardtape's "
+                "version, then republish it; or move the file away first to keep it."
+            )
+        else:
+            hint = "Move or rename that file, then retry this step."
+        super().__init__(
+            f"Performance {performance_id} was not published, so as not to overwrite files "
+            f"{'; '.join(parts)}.",
+            hint=hint,
+        )
+        self.changed = list(changed)
+        self.foreign = list(foreign)

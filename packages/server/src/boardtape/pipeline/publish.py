@@ -34,23 +34,39 @@ A file whose render is gone, or no longer has its hash, stops the job before
 anything is written, unless the library already holds it at its key with its
 hash: an attempt that cleaned up and then died before its job was recorded as
 done leaves exactly that. Otherwise retrying the render job makes it again.
+
+**Never over someone else's file** (REC-3, REC-4). Before step 1, each key
+must be free, already hold the file, or hold a file Boardtape wrote there: one
+with the hash recorded for that key, or one an earlier attempt of this job
+replaced (the claim keeps those hashes in the job's payload, ``previous``, so
+a retry after a crash between the claim and the write still knows them).
+Otherwise nothing is written and the job fails with
+``publish.changed_outside``: a file changed outside Boardtape is marked
+*changed*, and is replaced only once the operator confirms it for that file
+(``reconcile.confirm_overwrite``); a file Boardtape never published is never
+replaced. A republish that writes a missing file again, and changes nothing
+else, tells the players of it as an *updated* publication; one that writes
+nothing tells no one (REC-5).
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, NoReturn, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boardtape_sdk import JobContext, ObjectMeta, PublishedChange, PublishedEvent, StorageDriver
 
 from ..db.models import (
+    Delivery,
+    DeliveryStatus,
     FileStatus,
+    Job,
     Library,
     Performance,
     PerformanceState,
@@ -61,7 +77,7 @@ from ..db.models import (
 )
 from ..jobs.backend import JobRecord
 from .core import RENDER, Services, load, upstream_result, write_session
-from .errors import PipelineInputMissing
+from .errors import ChangedOutside, PipelineInputMissing
 from .files import file_in_work_dir, remove_files, sha256_file
 from .layout import check_paths_free, fold_key
 from .notify import has_unclaimed, queue_notify, record_change
@@ -118,6 +134,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
         loaded = await load(db, job.performance_id)
         library_id, performance_id = loaded.library.id, loaded.performance.id
+        storage_id = loaded.library.storage_instance_id
         storage = await _driver(services, db, loaded.library)
         recorded = list(
             (
@@ -131,12 +148,27 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
 
     # A rendered file that is gone is one an earlier attempt of this job
     # published and cleaned up, if the library holds it; nothing to write then.
+    # A key that holds a file Boardtape did not write there is never written.
     ctx.progress(stage="publish", message="Checking the library.")
+    async with AsyncSession(services.engine) as db:
+        await check_paths_free(db, library_id, performance_id, keys.values())
+    ours = _ours(recorded, job.payload.get("previous"))
+    outside: list[str] = []
+    restored: list[str] = []
     for rendition, path in paths.items():
+        key, content_hash = keys[rendition], str(files[rendition]["content_hash"])
+        current = await storage.stat(key)
         if path is None:
-            current = await storage.stat(keys[rendition])
-            if current is None or current.content_hash != files[rendition]["content_hash"]:
+            if current is None or current.content_hash != content_hash:
                 raise _render_gone()
+        elif current is None:
+            restored.append(key)
+        elif current.content_hash != content_hash and current.content_hash not in ours.get(
+            fold_key(key), ()
+        ):
+            outside.append(key)
+    if outside:
+        await _refuse(services, performance_id, outside, recorded)
     to_write = {rendition: path for rendition, path in paths.items() if path is not None}
 
     # 1. Files this performance no longer has at the keys it had them at.
@@ -176,6 +208,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
                 publication_id=publication.id,
                 storage_id=loaded.library.storage_instance_id,
             )
+            await _keep_previous(db, job.id, rows.values(), files)
             for rendition, row in rows.items():
                 if rendition not in files:
                     await db.delete(row)
@@ -230,6 +263,26 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             select(Publication).where(Publication.performance_id == performance_id)
         )
         performance = await db.get(Performance, performance_id)
+        if (
+            publication is not None
+            and change is None
+            and restored
+            and not await _pending(db, publication.id)
+        ):
+            # Only missing files were written again: the players are told of them,
+            # unless a change an earlier attempt recorded is still to be sent.
+            await record_change(
+                db,
+                library_id=library_id,
+                publication_id=publication.id,
+                change=PublishedChange(
+                    event=PublishedEvent.UPDATED,
+                    publication_id=str(publication.id),
+                    storage_id=str(storage_id),
+                    paths=dict(keys),
+                    previous_paths={},
+                ),
+            )
         if publication is not None:
             publication.published_at = utcnow()
         if performance is not None and performance.state != PerformanceState.DELETED:
@@ -250,6 +303,79 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
     await asyncio.to_thread(remove_files, rendered)
     ctx.progress(1.0, stage="publish", message="Published.", done=len(paths), total=len(paths))
     return {"published": keys}
+
+
+async def _pending(db: AsyncSession, publication_id: int) -> bool:
+    """Whether a change to the publication is recorded and not yet sent to a player."""
+    found = await db.scalar(
+        select(Delivery.id)
+        .where(
+            Delivery.publication_id == publication_id,
+            Delivery.status == DeliveryStatus.PENDING,
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+def _ours(
+    recorded: Sequence[PublicationFile], previous: Mapping[str, Sequence[str]] | None
+) -> dict[str, set[str]]:
+    """The hashes of the files Boardtape wrote at each key, case-folded (REC-4)."""
+    ours: dict[str, set[str]] = {}
+    for row in recorded:
+        ours.setdefault(row.key_folded, set()).add(row.content_hash)
+    for folded, hashes in (previous or {}).items():
+        ours.setdefault(folded, set()).update(hashes)
+    return ours
+
+
+async def _keep_previous(
+    db: AsyncSession,
+    job_id: int,
+    rows: Iterable[PublicationFile],
+    files: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Keep, in the job's payload, each hash this claim replaces at its key."""
+    replaced = {
+        row.key_folded: row.content_hash
+        for row in rows
+        if row.rendition not in files or row.content_hash != files[row.rendition]["content_hash"]
+    }
+    if not replaced:
+        return
+    payload = dict(await db.scalar(select(Job.payload).where(Job.id == job_id)) or {})
+    stored: Mapping[str, Sequence[str]] = payload.get("previous") or {}
+    previous = {folded: list(hashes) for folded, hashes in stored.items()}
+    for folded, content_hash in replaced.items():
+        if content_hash not in previous.setdefault(folded, []):
+            previous[folded].append(content_hash)
+    payload["previous"] = previous
+    await db.execute(update(Job).where(Job.id == job_id).values(payload=payload))
+
+
+async def _refuse(
+    services: Services,
+    performance_id: int,
+    outside: Sequence[str],
+    recorded: Sequence[PublicationFile],
+) -> NoReturn:
+    """Mark the files changed outside Boardtape as *changed*, and stop (REC-3, REC-4)."""
+    folded = {fold_key(key) for key in outside}
+    changed = [row for row in recorded if row.key_folded in folded]
+    if changed:
+        async with write_session(services.engine) as db:
+            await db.execute(
+                update(PublicationFile)
+                .where(PublicationFile.id.in_([row.id for row in changed]))
+                .values(status=FileStatus.CHANGED, checked_at=utcnow())
+            )
+    ours = {row.key_folded for row in changed}
+    raise ChangedOutside(
+        [key for key in outside if fold_key(key) in ours],
+        [key for key in outside if fold_key(key) not in ours],
+        performance_id=performance_id,
+    )
 
 
 def _change(

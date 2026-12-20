@@ -53,6 +53,7 @@ __all__ = [
     "JOBS_LIST",
     "JOBS_READ",
     "JOBS_RETRY",
+    "LIBRARIES_CHECK",
     "LIBRARIES_CREATE",
     "LIBRARIES_LIST",
     "LIBRARIES_PREVIEW_LAYOUT",
@@ -60,9 +61,12 @@ __all__ = [
     "LIBRARIES_RELAYOUT",
     "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
+    "PERFORMANCES_CHECK",
+    "PERFORMANCES_DOWNLOAD",
     "PERFORMANCES_EDIT",
     "PERFORMANCES_LIST",
     "PERFORMANCES_READ",
+    "PERFORMANCES_REPUBLISH",
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
@@ -237,6 +241,9 @@ LIBRARIES_UPDATE = Action("libraries.update", InLibrary)
 #: Move a library's published files to the paths its layout now gives, and tell its
 #: players (PUB-12; work package 6.8).
 LIBRARIES_RELAYOUT = Action("libraries.relayout", InLibrary)
+#: Check a library's published files against the library (REC-1, REC-2; work package 6.5).
+#: Its scheduled check (REC-9) is changed with ``LIBRARIES_UPDATE``.
+LIBRARIES_CHECK = Action("libraries.check", InLibrary)
 #: Render a path layout for a sample performance (PUB-6). Touches no library, so
 #: instance-wide; Phase 2 may open it to whoever may update a library.
 LIBRARIES_PREVIEW_LAYOUT = Action("libraries.preview_layout", Instance)
@@ -252,6 +259,14 @@ PERFORMANCES_READ = Action("performances.read", InLibrary)
 #: remove its uploaded artwork (PUB-3), each of which queues a republish
 #: (PIPE-4; work package 5.8). The resource is its library.
 PERFORMANCES_EDIT = Action("performances.edit", InLibrary)
+#: Check one performance's published files against the library (REC-2, ARC-4; work
+#: package 6.5). The resource is its library.
+PERFORMANCES_CHECK = Action("performances.check", InLibrary)
+#: Republish one performance, which restores its missing files and replaces the
+#: changed ones the operator confirms (REC-3, ARC-4; work package 6.5).
+PERFORMANCES_REPUBLISH = Action("performances.republish", InLibrary)
+#: Download a performance's recording again, when its working copy is gone (REC-6).
+PERFORMANCES_DOWNLOAD = Action("performances.download", InLibrary)
 #: Make one of a performance's tracklists the active one, as the operator's
 #: choice, which queues a republish (SET-2, PD-6, PIPE-4; work package 5.2).
 #: The resource is its library. Listing them is ``PERFORMANCES_READ``.

@@ -129,6 +129,7 @@ export function detail(id: number, fields: Partial<PerformanceDetail> = {}): Per
     },
     jobs: [{ id: 301, kind: "pipeline.publish", status: "succeeded", created_at: at(0), finished_at: at(1000) }],
     problems: [],
+    source_audio: { kept: true, downloadable: true },
     ...fields,
   };
 }

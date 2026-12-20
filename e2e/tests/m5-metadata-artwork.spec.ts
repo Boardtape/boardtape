@@ -138,4 +138,11 @@ test("the operator edits the title and replaces the artwork, and each is publish
   const after = await libraryFiles(folder);
   expect(after[audio]).toBe(before[audio]);
   expect(only(after, ".jpg")).toEqual([cover]);
+  // The upload is the only copy, so it is kept as uploaded in the data directory.
+  const kept = join(instance.dataDir, "artwork", `performance-${performanceId}`);
+  const [upload, ...others] = await readdir(kept);
+  expect(others).toEqual([]);
+  expect(createHash("sha256").update(await readFile(join(kept, upload))).digest("hex")).toBe(
+    createHash("sha256").update(BLUE_PNG).digest("hex"),
+  );
 });

@@ -5,11 +5,13 @@
 
 Schema 0001 left out where an uploaded artwork lives. Work package 5.8 of the
 implementation plan decides it: the image the operator uploads to replace the
-source's thumbnail as the cover (PUB-3) is kept in the work directory, under
-``media/performance-<id>/``, as it was uploaded. Every render makes the cover
+source's thumbnail as the cover (PUB-3) is kept in the data directory, under
+``artwork/performance-<id>/``, as it was uploaded: unlike a working copy it
+cannot be downloaded again, so it is not in the work directory, which an
+operator may put on a scratch disk or leave out of a backup. Every render makes the cover
 from it, as it does from the thumbnail, so it outlasts every publish, as the
 working copy does (REC-6); it goes when the performance is purged (REC-8).
-``artwork`` is its path relative to the work directory; ``artwork_hash`` is the
+``artwork`` is its path relative to the data directory; ``artwork_hash`` is the
 content hash recorded when it was stored, so a file that changed or was cut
 short is never published. Both are NULL while the cover comes from the
 source's thumbnail.
@@ -17,7 +19,7 @@ source's thumbnail.
 Nothing uploaded artwork before this revision, so both columns are NULL and
 need no default. The downgrade loses only which image each performance uses:
 its covers go back to the source's thumbnail at the next publish, and the
-uploaded files stay in the work directory.
+uploaded files stay in the data directory.
 
 On SQLite, dropping a column rebuilds the table in batch mode, so the
 downgrade keeps ``AUTOINCREMENT`` on ``performances`` and its counter, as

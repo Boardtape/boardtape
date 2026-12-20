@@ -314,7 +314,7 @@ def test_0008_round_trip_keeps_performances_and_never_reuses_their_ids(
             assert {"artwork", "artwork_hash"} <= columns
             conn.execute(
                 text(
-                    "UPDATE performances SET artwork = 'media/performance-1/artwork-00',"
+                    "UPDATE performances SET artwork = 'artwork/performance-1/artwork-00',"
                     " artwork_hash = 'sha256:00'"
                 )
             )

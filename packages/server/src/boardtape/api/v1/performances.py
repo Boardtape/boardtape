@@ -42,8 +42,10 @@ When there is no plan, ``available`` is false and ``reason`` says why.
 
 - ``PATCH /api/v1/performances/{performance_id}``: the title, the performer
   and the date that tags, the CUE sheet and paths use (PUB-5). A field left
-  out is kept; ``null``, or text that is empty once cleaned, clears it, and a
-  later fetch of the source's metadata fills it again. An edit that would put
+  out is kept. ``null``, or text that is empty once cleaned, clears it: it
+  takes the source's value again in the same save, from the metadata stored
+  on the performance's first recording, and stays empty only if the source
+  gave none. An edit that would put
   the performance's files at a path another performance of the library
   publishes to is refused before anything is stored, naming both
   (``409 publish.path_taken``, PUB-7).
@@ -56,7 +58,7 @@ When there is no plan, ``available`` is false and ``reason`` says why.
   is read when the request says its length: the route has its own body limit,
   ``ARTWORK_BODY_LIMIT_BYTES`` (``api.app``), and every other route keeps the
   global 1 MiB (SEC-4). An image that cannot be read as one is ``422
-  artwork.unreadable``. The image is kept as it was uploaded, in the work
+  artwork.unreadable``. The image is kept as it was uploaded, in the data
   directory (``pipeline.files``), and the render makes the cover from it as it
   does from the thumbnail.
 - ``DELETE .../artwork``: go back to the source's thumbnail; the uploaded
@@ -89,7 +91,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from boardtape_sdk import SetlistCandidate, clean_text
+from boardtape_sdk import SetlistCandidate, SourceMetadata, clean_text, load_stored
 
 from ...auth import audit
 from ...auth.authorize import (
@@ -118,6 +120,7 @@ from ...db.models import (
 from ...media.probe import printable
 from ...pipeline.core import CHAIN
 from ...pipeline.files import remove_artwork, sha256_bytes, store_artwork
+from ...pipeline.ingest import source_fields
 from ...pipeline.layout import (
     LayoutFields,
     PathTaken,
@@ -399,7 +402,8 @@ class PerformanceEdit(BaseModel):
     """New values for a performance's title, performer and date (PUB-5).
 
     A field left out is kept. ``null``, or text that is empty once cleaned,
-    clears it; a later fetch of the source's metadata fills it again.
+    clears it: it takes the source's value again, and is empty only if the
+    source gave none.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -446,6 +450,17 @@ def get_work_dir(request: Request) -> pathlib.Path:
 
 
 WorkDir = Annotated[pathlib.Path, Depends(get_work_dir)]
+
+
+def get_data_dir(request: Request) -> pathlib.Path:
+    """The data directory, where an uploaded artwork is kept: the pipeline's, else the settings'."""
+    pipeline = getattr(request.app.state, "pipeline", None)
+    if pipeline is not None:
+        return cast(pathlib.Path, pipeline.services.data_dir)
+    return cast(pathlib.Path, request.app.state.settings.data_dir)
+
+
+DataDir = Annotated[pathlib.Path, Depends(get_data_dir)]
 
 
 # ------------------------------------------------------------------ helpers
@@ -661,10 +676,13 @@ async def _publication(
 
 
 def _artwork_out(
-    work_dir: pathlib.Path, performance: Performance, recording: Recording | None
+    work_dir: pathlib.Path,
+    data_dir: pathlib.Path,
+    performance: Performance,
+    recording: Recording | None,
 ) -> ArtworkOut:
     """What the cover is made from, as ``cover_image`` chooses it, and its version."""
-    if uploaded_artwork(work_dir, performance) is not None:
+    if uploaded_artwork(data_dir, performance) is not None:
         return ArtworkOut(origin="upload", version=_upload_version(performance))
     thumbnail = thumbnail_of(work_dir, recording.id) if recording is not None else None
     try:
@@ -762,7 +780,7 @@ async def list_performances(
     dependencies=[require(PERFORMANCES_READ, performance_resource)],
 )
 async def get_performance(
-    performance_id: PerformanceId, db: DbSession, work_dir: WorkDir
+    performance_id: PerformanceId, db: DbSession, work_dir: WorkDir, data_dir: DataDir
 ) -> PerformanceDetail:
     """One performance, with what its page shows (ARC-3, ARC-5)."""
     row = (await db.execute(_summary_query().where(Performance.id == performance_id))).first()
@@ -817,7 +835,11 @@ async def get_performance(
         tracklist_chosen=performance.tracklist_chosen,
         deleted_at=performance.deleted_at,
         artwork=await asyncio.to_thread(
-            _artwork_out, work_dir, performance, recordings[0] if recordings else None
+            _artwork_out,
+            work_dir,
+            data_dir,
+            performance,
+            recordings[0] if recordings else None,
         ),
         recordings=[
             RecordingOut(
@@ -878,6 +900,21 @@ async def _locked(db: AsyncSession, performance_id: int) -> Performance:
     return performance
 
 
+async def _source_fields(db: AsyncSession, performance_id: int) -> dict[str, Any]:
+    """The title, performer and date that the first recording's stored metadata gives."""
+    stored = await db.scalar(
+        select(Recording.metadata_)
+        .where(Recording.performance_id == performance_id)
+        .order_by(Recording.id)
+        .limit(1)
+    )
+    try:
+        metadata = load_stored(SourceMetadata, stored) if stored is not None else None
+    except ValidationError:
+        metadata = None  # unreadable: as if the source gave nothing
+    return source_fields(metadata)
+
+
 def _cleaned(value: str | None) -> str | None:
     return clean_text(value) or None if value is not None else None
 
@@ -926,7 +963,12 @@ async def edit_performance(
     db: DbSession,
     pipeline: PipelineDep,
 ) -> PerformanceChanged:
-    """Edit the performance's title, performer and date, and republish it (PUB-5, PIPE-4)."""
+    """Edit the performance's title, performer and date, and republish it (PUB-5, PIPE-4).
+
+    A field that is cleared (``null``, or text that is empty once cleaned)
+    takes the source's value again at once, from the metadata stored on the
+    performance's first recording; it is empty only if the source has none.
+    """
     performance = await _locked(db, performance_id)
     wanted: dict[str, Any] = {}
     if "title" in edit.model_fields_set:
@@ -935,6 +977,11 @@ async def edit_performance(
         wanted["performer"] = _cleaned(edit.performer)
     if "performed_on" in edit.model_fields_set:
         wanted["performed_on"] = edit.performed_on
+    if any(value is None for value in wanted.values()):
+        from_source = await _source_fields(db, performance_id)
+        wanted = {
+            name: from_source[name] if value is None else value for name, value in wanted.items()
+        }
     changed = sorted(name for name, value in wanted.items() if getattr(performance, name) != value)
     if not changed:
         await db.rollback()
@@ -967,7 +1014,11 @@ async def edit_performance(
     },
 )
 async def get_artwork(
-    performance_id: PerformanceId, request: Request, db: DbSession, work_dir: WorkDir
+    performance_id: PerformanceId,
+    request: Request,
+    db: DbSession,
+    work_dir: WorkDir,
+    data_dir: DataDir,
 ) -> Response:
     """The cover, made from the uploaded artwork or the source's thumbnail; ``404`` if neither."""
     performance = await db.get(Performance, performance_id)
@@ -979,24 +1030,27 @@ async def get_artwork(
     gone = NotFound("This performance has no artwork.")
     if recording is None and performance.artwork is None:
         raise gone
-    out = await asyncio.to_thread(_artwork_out, work_dir, performance, recording)
+    out = await asyncio.to_thread(_artwork_out, work_dir, data_dir, performance, recording)
     if out.version is None:
         raise gone
     etag = f'"{out.version}"'
     headers = {"Cache-Control": "private, no-cache", "ETag": etag}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
-    data = await asyncio.to_thread(_cover_bytes, work_dir, performance, recording)
+    data = await asyncio.to_thread(_cover_bytes, work_dir, data_dir, performance, recording)
     if data is None:
         raise gone
     return Response(content=data, media_type="image/jpeg", headers=headers)
 
 
 def _cover_bytes(
-    work_dir: pathlib.Path, performance: Performance, recording: Recording | None
+    work_dir: pathlib.Path,
+    data_dir: pathlib.Path,
+    performance: Performance,
+    recording: Recording | None,
 ) -> bytes | None:
     """The cover as the render makes it, or None if there is no image to make it from."""
-    data, _, _ = read_cover(work_dir, performance, recording)
+    data, _, _ = read_cover(work_dir, data_dir, performance, recording)
     if data is None:
         return None
     try:
@@ -1015,7 +1069,7 @@ async def replace_artwork(
     actor: Annotated[Actor, require(PERFORMANCES_EDIT, performance_resource)],
     db: DbSession,
     pipeline: PipelineDep,
-    work_dir: WorkDir,
+    data_dir: DataDir,
 ) -> PerformanceChanged:
     """Replace the performance's artwork with an uploaded image, and republish it (PUB-3)."""
     await db.commit()  # hold no transaction, and on SQLite no lock, while the image is read
@@ -1046,11 +1100,11 @@ async def replace_artwork(
         ) from None
     digest = sha256_bytes(data)
     performance = await _locked(db, performance_id)
-    if performance.artwork_hash == digest and uploaded_artwork(work_dir, performance):
+    if performance.artwork_hash == digest and uploaded_artwork(data_dir, performance):
         await db.rollback()
         return await _republished(pipeline, performance_id, actor, False)
     # The row stays locked while the file is stored, so no other upload comes between.
-    stored = await asyncio.to_thread(store_artwork, work_dir, performance_id, data, digest)
+    stored = await asyncio.to_thread(store_artwork, data_dir, performance_id, data, digest)
     performance.artwork, performance.artwork_hash = stored, digest
     await audit.record(
         db,
@@ -1069,7 +1123,7 @@ async def remove_uploaded_artwork(
     actor: Annotated[Actor, require(PERFORMANCES_EDIT, performance_resource)],
     db: DbSession,
     pipeline: PipelineDep,
-    work_dir: WorkDir,
+    data_dir: DataDir,
 ) -> PerformanceChanged:
     """Remove the uploaded artwork: the cover comes from the source's thumbnail again (PUB-3)."""
     performance = await _locked(db, performance_id)
@@ -1077,7 +1131,7 @@ async def remove_uploaded_artwork(
         await db.rollback()
         return await _republished(pipeline, performance_id, actor, False)
     performance.artwork, performance.artwork_hash = None, None
-    await asyncio.to_thread(remove_artwork, work_dir, performance_id)
+    await asyncio.to_thread(remove_artwork, data_dir, performance_id)
     await audit.record(
         db,
         actor,

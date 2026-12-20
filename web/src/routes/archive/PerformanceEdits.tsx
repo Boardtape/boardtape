@@ -143,7 +143,8 @@ export function DetailsForm({
       />
       <p className="field-hint">
         Tags, the CUE sheet and the paths in the library use these values. Saving publishes the performance again, and
-        its files move if their path changes. Leave a field empty to take the source&apos;s value at its next fetch.
+        its files move if their path changes. A field you leave empty takes the source&apos;s value again when you save,
+        and stays empty only if the source has none.
       </p>
       <div className="form-actions">
         <button type="submit" className="primary" disabled={busy} aria-busy={busy || undefined}>

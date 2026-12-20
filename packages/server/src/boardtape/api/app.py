@@ -306,13 +306,15 @@ def _create_pipeline(
     """The pipeline, on ``app.state.pipeline``: its jobs run in the worker (work package 4.5).
 
     Its tools are the ``tools.ffmpeg`` and ``tools.ffprobe`` settings, and its
-    files live in ``work_dir`` beside the jobs' own directories.
+    files live in ``work_dir`` beside the jobs' own directories, but for an
+    uploaded artwork, which is kept in ``data_dir``.
     """
     pipeline = Pipeline(
         engine,
         backend,
         app.state.plugin_instances,
         work_dir=settings.work_dir,
+        data_dir=settings.data_dir,
         tools=settings.tools,
     )
     app.state.pipeline = pipeline

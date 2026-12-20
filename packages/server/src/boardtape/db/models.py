@@ -560,7 +560,7 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     is when it moved to the trash (REC-7), for the 30 days of REC-8.
 
     ``artwork`` is the image the operator uploaded to replace the source's
-    thumbnail as the cover (PUB-3), as a path inside the work directory, and
+    thumbnail as the cover (PUB-3), as a path inside the data directory, and
     ``artwork_hash`` that file's content hash, recorded when it was put there
     (revision ``0008``). Both are NULL while the cover comes from the source's
     thumbnail. The image outlasts every publish, as the working copy does, and

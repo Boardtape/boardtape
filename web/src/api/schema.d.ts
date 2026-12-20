@@ -589,6 +589,10 @@ export interface paths {
         /**
          * Edit Performance
          * @description Edit the performance's title, performer and date, and republish it (PUB-5, PIPE-4).
+         *
+         *     A field that is cleared (``null``, or text that is empty once cleaned)
+         *     takes the source's value again at once, from the metadata stored on the
+         *     performance's first recording; it is empty only if the source has none.
          */
         patch: operations["performances_edit"];
         trace?: never;
@@ -2340,7 +2344,8 @@ export interface components {
          * @description New values for a performance's title, performer and date (PUB-5).
          *
          *     A field left out is kept. ``null``, or text that is empty once cleaned,
-         *     clears it; a later fetch of the source's metadata fills it again.
+         *     clears it: it takes the source's value again, and is empty only if the
+         *     source gave none.
          */
         PerformanceEdit: {
             /** Title */

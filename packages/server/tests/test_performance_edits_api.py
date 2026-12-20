@@ -63,6 +63,7 @@ from boardtape.db.models import (
     PerformanceState,
     Publication,
     PublicationFile,
+    Recording,
     Role,
     User,
 )
@@ -70,6 +71,7 @@ from boardtape.pipeline.core import PLAN, PROBE, PUBLISH, RENDER
 from boardtape.pipeline.layout import fold_key
 from boardtape.pipeline.render import ARTWORK_GONE
 from boardtape.plugins.instances import PluginInstances
+from boardtape_sdk import SourceMetadata
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 USERNAME = "synthetic-edit-admin"
@@ -241,8 +243,12 @@ async def last_audit(world: World) -> AuditEntry | None:
         return await db.scalar(select(AuditEntry).order_by(AuditEntry.id.desc()).limit(1))
 
 
+def data_dir(world: World) -> Path:
+    return world.pipeline.services.data_dir
+
+
 def artwork_files(world: World, performance_id: int) -> list[str]:
-    folder = world.work_dir / "media" / f"performance-{performance_id}"
+    folder = data_dir(world) / "artwork" / f"performance-{performance_id}"
     return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
 
@@ -298,7 +304,79 @@ async def test_an_edit_stores_the_values_audits_it_and_republishes(
     )
 
 
+async def store_source_metadata(world: World, performance_id: int, **fields: Any) -> None:
+    """The metadata a fetch of the source stored on the performance's recording."""
+    metadata = SourceMetadata(id="synthetic-item", **fields).model_dump(mode="json")
+    async with world.engine.begin() as conn:
+        await conn.execute(
+            update(Recording)
+            .where(Recording.performance_id == performance_id)
+            .values(metadata_=metadata)
+        )
+
+
+async def test_a_cleared_field_takes_the_source_s_value_in_the_same_save(
+    world: World, client: httpx.AsyncClient
+):
+    performance_id = await world.add(CLOSING)
+    await store_source_metadata(
+        world,
+        performance_id,
+        title="Synthetic Source Title",
+        uploader="Synthetic Uploader",
+        upload_date=dt.date(2026, 5, 2),
+    )
+    r = await client.patch(
+        performance_url(performance_id),
+        json={"title": "Synthetic Set", "performer": "Synthetic Duo", "performed_on": "2026-06-21"},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.patch(
+        performance_url(performance_id),
+        json={"title": None, "performer": " \u200b ", "performed_on": None},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] is True  # its republish joins the one the first edit queued
+    after = await performance(world, performance_id)
+    assert (after.title, after.performer, after.performed_on) == (
+        "Synthetic Source Title",
+        "Synthetic Uploader",
+        dt.date(2026, 5, 2),
+    )
+    entry = await last_audit(world)
+    assert entry is not None and entry.details == {"fields": ["performed_on", "performer", "title"]}
+
+    # Clearing a field that already has the source's value changes nothing.
+    before = await queued(world, performance_id)
+    r = await client.patch(performance_url(performance_id), json={"title": ""})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"performance_id": performance_id, "changed": False, "republish": None}
+    assert await queued(world, performance_id) == before
+
+
+async def test_a_cleared_field_stays_empty_when_the_source_has_no_value(
+    world: World, client: httpx.AsyncClient
+):
+    performance_id = await world.add(CLOSING)
+    await store_source_metadata(world, performance_id, title="Synthetic Source Title")
+    r = await client.patch(
+        performance_url(performance_id),
+        json={"title": "Synthetic Set", "performer": "Synthetic Duo", "performed_on": "2026-06-21"},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.patch(
+        performance_url(performance_id), json={"performer": None, "performed_on": None}
+    )
+    assert r.status_code == 200, r.text
+    after = await performance(world, performance_id)
+    assert after.title == "Synthetic Set"  # left out, so kept
+    assert after.performer is None and after.performed_on is None
+
+
 async def test_a_field_left_out_is_kept_and_null_clears_it(world: World, client: httpx.AsyncClient):
+    # The recording has no stored metadata here, so a cleared field stays empty.
     performance_id = await world.add(CLOSING)
     r = await client.patch(
         performance_url(performance_id),
@@ -448,8 +526,10 @@ async def test_an_upload_replaces_the_artwork_and_republishes(
 
     stored = await performance(world, performance_id)
     assert stored.artwork is not None and stored.artwork_hash is not None
-    assert stored.artwork.startswith(f"media/performance-{performance_id}/artwork-")
-    assert (world.work_dir / stored.artwork).read_bytes() == BLUE  # kept as uploaded
+    # Kept as uploaded, in the data directory and not the work directory.
+    assert stored.artwork.startswith(f"artwork/performance-{performance_id}/artwork-")
+    assert (data_dir(world) / stored.artwork).read_bytes() == BLUE
+    assert not (world.work_dir / "media" / f"performance-{performance_id}").exists()
     assert artwork_files(world, performance_id) == [stored.artwork.rsplit("/", 1)[1]]
     entry = await last_audit(world)
     assert entry is not None and entry.action == "performances.edit"
@@ -680,7 +760,7 @@ async def test_a_new_artwork_rewrites_only_the_cover(world: World, client: httpx
     assert near(colour_of((world.root / cover).read_bytes()), (20, 40, 220))
     # The upload outlasts the publish (REC-6): it is still there for the next one.
     stored = await performance(world, performance_id)
-    assert stored.artwork is not None and (world.work_dir / stored.artwork).is_file()
+    assert stored.artwork is not None and (data_dir(world) / stored.artwork).is_file()
 
 
 @pytest.mark.ffmpeg
@@ -727,7 +807,7 @@ async def test_an_upload_that_is_gone_falls_back_to_the_thumbnail_with_a_warning
         await settled(world, performance_id)
         stored = await performance(world, performance_id)
         assert stored.artwork is not None
-        (world.work_dir / stored.artwork).write_bytes(GREEN)  # changed behind Boardtape's back
+        (data_dir(world) / stored.artwork).write_bytes(GREEN)  # changed behind Boardtape's back
 
         r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Again"})
         assert r.status_code == 200

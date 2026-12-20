@@ -203,6 +203,9 @@ def dedupe_key(kind: str, performance_id: int) -> str:
 class Services:
     """What the pipeline's jobs run with. ``work_dir`` is the worker's.
 
+    ``data_dir`` is the server's data directory, where an uploaded artwork is
+    kept (``boardtape.pipeline.files``).
+
     ``notify_debounce`` is how long after a library's first published change
     its players are told (``boardtape.pipeline.notify``).
     """
@@ -211,6 +214,7 @@ class Services:
     backend: JobBackend
     instances: PluginInstances
     work_dir: Path
+    data_dir: Path
     tools: ToolsSettings
     limiter: SourceLimiter
     notify_debounce: dt.timedelta = NOTIFY_DEBOUNCE

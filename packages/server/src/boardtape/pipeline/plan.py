@@ -110,7 +110,7 @@ async def run_plan(services: Services, job: JobRecord, ctx: JobContext) -> dict[
             except CueError as exc:
                 raise _invalid(str(exc)) from exc
             renditions["cue"] = keys["cue"]
-        if cover_image(services.work_dir, performance, recording) is not None:
+        if cover_image(services.work_dir, services.data_dir, performance, recording) is not None:
             renditions["cover"] = keys["cover"]
         await check_paths_free(db, library.id, performance.id, renditions.values())
         tags = {

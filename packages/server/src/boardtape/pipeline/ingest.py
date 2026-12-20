@@ -66,6 +66,7 @@ __all__ = [
     "apply_metadata",
     "live_refusal",
     "run_ingest",
+    "source_fields",
 ]
 
 #: How a downloaded recording came into the library (``recordings.origin``).
@@ -112,14 +113,24 @@ def apply_metadata(
     recording.metadata_ = metadata.model_dump(mode="json")
     if metadata.duration_ms is not None:
         recording.duration_ms = metadata.duration_ms
-    if not performance.title:
-        performance.title = clean_text(metadata.title or "") or None
-    if not performance.performer:
-        performance.performer = (
-            normalize_artist(metadata.uploader or metadata.channel or "") or None
-        )
-    if performance.performed_on is None:
-        performance.performed_on = metadata.upload_date
+    for name, value in source_fields(metadata).items():
+        if getattr(performance, name) is None or getattr(performance, name) == "":
+            setattr(performance, name, value)
+
+
+def source_fields(metadata: SourceMetadata | None) -> dict[str, Any]:
+    """The performance's title, performer and date as the source's metadata gives them.
+
+    Each is None when the source gives none. An edit that clears a field
+    fills it from these at once (PUB-5).
+    """
+    if metadata is None:
+        return {"title": None, "performer": None, "performed_on": None}
+    return {
+        "title": clean_text(metadata.title or "") or None,
+        "performer": normalize_artist(metadata.uploader or metadata.channel or "") or None,
+        "performed_on": metadata.upload_date,
+    }
 
 
 async def _jobs_of(db: AsyncSession, performance_id: int) -> list[Job]:

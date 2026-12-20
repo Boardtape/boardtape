@@ -134,7 +134,7 @@ class CoverImage:
     content_hash: str | None
 
 
-def uploaded_artwork(work_dir: Path, performance: Performance) -> Path | None:
+def uploaded_artwork(data_dir: Path, performance: Performance) -> Path | None:
     """The image the operator uploaded as the performance's artwork, if it is recorded and in place.
 
     Its hash is not checked here: a reader checks the bytes it read.
@@ -142,17 +142,17 @@ def uploaded_artwork(work_dir: Path, performance: Performance) -> Path | None:
     if performance.artwork is None or performance.artwork_hash is None:
         return None
     try:
-        path = file_in_work_dir(work_dir, performance.artwork)
+        path = file_in_work_dir(data_dir, performance.artwork)
     except UnsafeMediaPath:
         return None
     return path if path.is_file() and not path.is_symlink() else None
 
 
 def cover_image(
-    work_dir: Path, performance: Performance, recording: Recording
+    work_dir: Path, data_dir: Path, performance: Performance, recording: Recording
 ) -> CoverImage | None:
     """What the cover is made from: the uploaded artwork, else the source's thumbnail, else none."""
-    uploaded = uploaded_artwork(work_dir, performance)
+    uploaded = uploaded_artwork(data_dir, performance)
     if uploaded is not None:
         return CoverImage(UPLOAD, uploaded, performance.artwork_hash)
     thumbnail = thumbnail_of(work_dir, recording.id)
@@ -160,7 +160,7 @@ def cover_image(
 
 
 def read_cover(
-    work_dir: Path, performance: Performance, recording: Recording | None
+    work_dir: Path, data_dir: Path, performance: Performance, recording: Recording | None
 ) -> tuple[bytes | None, str, bool]:
     """The bytes the cover is made from, what they are, and whether an upload was passed over.
 
@@ -168,7 +168,7 @@ def read_cover(
     else the source's thumbnail. An upload that is gone or changed is passed
     over. The bytes are None when there is no image to make the cover from.
     """
-    uploaded = uploaded_artwork(work_dir, performance)
+    uploaded = uploaded_artwork(data_dir, performance)
     passed_over = performance.artwork is not None
     if uploaded is not None:
         try:

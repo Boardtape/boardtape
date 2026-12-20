@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The pipeline's own files in the work directory: working copies and renders.
+"""The pipeline's own files: working copies and renders, and uploaded artwork.
 
 Each job runs in its private ``work_dir/job-<id>``, which the worker removes
 once the job has finished. What must outlast a job lives beside them, under
@@ -16,11 +16,13 @@ once the job has finished. What must outlast a job lives beside them, under
   two contents. The publish job removes them, and the folder, once it has
   succeeded; a failed publish leaves them for its retry (REC-6).
 
-The image an operator uploads as a performance's artwork (PUB-3) belongs to
-the performance, not to one of its recordings, so it lives in
-``work_dir/media/performance-<id>/``, also ``0700``, as
+The image an operator uploads as a performance's artwork (PUB-3) is not in
+the work directory: a working copy can be downloaded again, but the upload is
+the only copy of what the operator gave, and an operator may put the work
+directory on a scratch disk or leave it out of a backup. So it lives in the
+data directory, in ``data_dir/artwork/performance-<id>/``, made ``0700``, as
 ``artwork-<first 16 hex digits of its hash>``, the bytes as uploaded.
-``performances.artwork`` holds its path relative to ``work_dir`` and
+``performances.artwork`` holds its path relative to ``data_dir`` and
 ``performances.artwork_hash`` its content hash (revision ``0008``). It outlasts
 every publish, as the working copy does; purging the performance removes the
 folder (REC-8, work package 6.6).
@@ -28,7 +30,7 @@ folder (REC-8, work package 6.6).
 Every file appears by a rename, so none is ever seen half written under its
 final name. Paths are built from integer ids and fixed names only: no value
 from a source, a tracklist or a person reaches them (SEC-8). A path read back
-from the database is checked to stay inside ``work_dir``, and a file a plugin
+from the database is checked to stay inside ``work_dir`` (or ``data_dir``), and a file a plugin
 returns is checked to be a regular file inside the job's own directory.
 """
 
@@ -49,6 +51,7 @@ from ..storage.atomic import fsync_dir, make_tmp_sibling
 from .errors import UnsafeMediaPath
 
 __all__ = [
+    "ARTWORK_DIR",
     "ARTWORK_PREFIX",
     "MEDIA_DIR",
     "empty_dir",
@@ -65,8 +68,10 @@ __all__ = [
     "store_artwork",
 ]
 
-#: The folder in ``work_dir`` that holds every recording's and performance's folder.
+#: The folder in ``work_dir`` that holds every recording's folder.
 MEDIA_DIR: Final = "media"
+#: The folder in ``data_dir`` that holds every performance's uploaded artwork.
+ARTWORK_DIR: Final = "artwork"
 #: The start of an uploaded artwork's name in its performance's folder.
 ARTWORK_PREFIX: Final = "artwork-"
 
@@ -81,16 +86,16 @@ def recording_dir(work_dir: Path, recording_id: int) -> Path:
     return path
 
 
-def performance_dir(work_dir: Path, performance_id: int, *, make: bool = True) -> Path:
-    """The performance's folder in ``work_dir``, made ``0700`` if it is missing and ``make``."""
-    path = work_dir / MEDIA_DIR / f"performance-{int(performance_id)}"
+def performance_dir(data_dir: Path, performance_id: int, *, make: bool = True) -> Path:
+    """The performance's artwork folder in ``data_dir``, made ``0700`` if missing and ``make``."""
+    path = data_dir / ARTWORK_DIR / f"performance-{int(performance_id)}"
     if make:
         make_private_dir(path)
     return path
 
 
-def store_artwork(work_dir: Path, performance_id: int, data: bytes, digest: str) -> str:
-    """Put an uploaded artwork in the performance's folder; its path relative to ``work_dir``.
+def store_artwork(data_dir: Path, performance_id: int, data: bytes, digest: str) -> str:
+    """Put an uploaded artwork in the performance's folder; its path relative to ``data_dir``.
 
     ``digest`` is ``data``'s ``sha256:`` hash. The bytes are written to a hidden
     sibling, flushed to disk and renamed to ``artwork-<hash>``, so the file is
@@ -98,7 +103,7 @@ def store_artwork(work_dir: Path, performance_id: int, data: bytes, digest: str)
     is removed: call it while the performance's row is locked, so that no other
     upload is between storing its file and recording it.
     """
-    folder = performance_dir(work_dir, performance_id)
+    folder = performance_dir(data_dir, performance_id)
     final = folder / f"{ARTWORK_PREFIX}{digest.removeprefix('sha256:')[:16]}"
     tmp = make_tmp_sibling(final)
     try:
@@ -112,13 +117,13 @@ def store_artwork(work_dir: Path, performance_id: int, data: bytes, digest: str)
             tmp.unlink()
         raise
     fsync_dir(folder)
-    remove_artwork(work_dir, performance_id, keep=final.name)
-    return relative(work_dir, final)
+    remove_artwork(data_dir, performance_id, keep=final.name)
+    return relative(data_dir, final)
 
 
-def remove_artwork(work_dir: Path, performance_id: int, *, keep: str | None = None) -> None:
+def remove_artwork(data_dir: Path, performance_id: int, *, keep: str | None = None) -> None:
     """Remove the performance's uploaded artwork files, but ``keep``; never through a link."""
-    folder = performance_dir(work_dir, performance_id, make=False)
+    folder = performance_dir(data_dir, performance_id, make=False)
     if not folder.is_dir():
         return
     for entry in os.scandir(folder):

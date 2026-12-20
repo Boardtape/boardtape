@@ -148,7 +148,7 @@ async def run_render(services: Services, job: JobRecord, ctx: JobContext) -> dic
         what = "source's thumbnail"
         try:
             data, what, passed_over = await asyncio.to_thread(
-                read_cover, services.work_dir, performance, recording
+                read_cover, services.work_dir, services.data_dir, performance, recording
             )
             if passed_over:
                 ctx.emit_warning(

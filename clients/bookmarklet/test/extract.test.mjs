@@ -10,6 +10,7 @@ import {
   SCHEMA,
   SELECTORS,
   buildExport,
+  exportFileName,
   extractHeader,
   extractRows,
   findYouTubeIds,
@@ -25,6 +26,8 @@ test("schema id matches the Python parser", () => {
     "utf8",
   );
   assert.match(parser, new RegExp(`SCHEMA_ID = "${SCHEMA.replace(/[./]/g, "\\$&")}"`));
+  // The prototype's schema is still read, so exports made before ADR-0010 import.
+  assert.match(parser, /LEGACY_SCHEMA_ID = "superset\.tracklist\/1"/);
 });
 
 test("splitArtistTitle", () => {
@@ -149,15 +152,32 @@ test("extractHeader falls back to DJ links, then to the title prefix", () => {
   assert.equal(extractHeader(radio).dj, "Synthetic DJ");
 });
 
-test("buildExport produces a superset.tracklist/1 document", () => {
+test("buildExport produces a boardtape.tracklist/1 document", () => {
   const page = tracklistPage(SELECTORS);
   const doc = buildExport(page, LOCATION, "SyntheticB2", extractRows(page), new Date(Date.UTC(2026, 0, 1)));
-  assert.equal(doc.schema, "superset.tracklist/1");
-  assert.equal(doc.youtube_id, "SyntheticB2");
+  assert.equal(doc.schema, "boardtape.tracklist/1");
+  assert.equal(doc.youtube_id, undefined);
+  assert.deepEqual(doc.media, [
+    { source: "youtube", id: "SyntheticB2", url: "https://www.youtube.com/watch?v=SyntheticB2" },
+  ]);
   assert.equal(doc.source_url, "https://www.1001tracklists.com/tracklist/synthetic/synthetic-set.html");
   assert.equal(doc.set_title, "DJ Placeholder @ Synthetic Hall");
   assert.equal(doc.dj, "DJ Placeholder");
   assert.equal(doc.extracted_at, "2026-01-01T00:00:00.000Z");
+});
+
+test("buildExport names no recording when it has no video id (ING-9)", () => {
+  const page = tracklistPage(SELECTORS);
+  const doc = buildExport(page, LOCATION, null, extractRows(page), new Date(Date.UTC(2026, 0, 1)));
+  assert.deepEqual(doc.media, []);
+  assert.equal(exportFileName(doc), "tracklist.json");
+});
+
+test("exportFileName names the file for its recording, and only with safe characters", () => {
+  assert.equal(exportFileName({ media: [{ source: "youtube", id: "SyntheticB2" }] }), "SyntheticB2.json");
+  assert.equal(exportFileName({ media: [{ source: "fake", id: "../x" }] }), "tracklist.json");
+  assert.equal(exportFileName({ media: [{ source: "fake", id: 7 }] }), "tracklist.json");
+  assert.equal(exportFileName({}), "tracklist.json");
 });
 
 test("the export matches the fixture the Python parser test loads", () => {

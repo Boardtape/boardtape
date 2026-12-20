@@ -2,19 +2,36 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Load and validate ``superset.tracklist/1`` JSON exported by the bookmarklet.
+"""Load and validate the tracklist JSON the bookmarklet exports.
 
-The schema id keeps the prototype's name on purpose: exports made with the old
-bookmarklet stay importable. Rows map onto SDK setlist entries; ``w/`` rows point
-at the entry they play over through ``parent_position``.
+Two schemas are read, and both are this importer's (5.4's manual provider
+takes neither):
+
+- ``boardtape.tracklist/1``, the source-neutral one the bookmarklet writes
+  (ADR-0010). Its optional ``media`` list names the recording the set is in,
+  as ``{"source": ..., "id": ..., "url": ...}`` objects, most preferred
+  first: ``source`` is a source plugin's id, ``id`` the recording's id there
+  and ``url``, optional, an http(s) link to it. The first entry becomes the
+  tracklist's recording. A document whose ``media`` is absent, ``null`` or
+  empty names no recording, and is accepted (ING-9): the operator then picks
+  the performance, or enters its recording's address.
+- ``superset.tracklist/1``, which the prototype's bookmarklet and Boardtape's
+  own before ADR-0010 wrote, so those exports stay importable. It names its
+  recording with a required ``youtube_id``.
+
+Everything else is the same in both: the header's ``source_url``,
+``set_title``, ``dj`` and ``extracted_at``, and the ``tracks`` rows. Rows map
+onto SDK setlist entries; ``w/`` rows point at the entry they play over
+through ``parent_position``.
 
 A tracklist can arrive in a URL fragment (``#tracklist=``, gzipped), so a few KB
 on the wire can inflate to ``MAX_BYTES`` of JSON. The row count, the length of
-every text field and the size of a ``w/`` group are capped before any model is
-built: 2 MB of ``{}`` rows is about 700k rows, which took seconds and most of a
-GB of memory to turn into entries, and a ``w/`` fan-in becomes one chapter title.
-Rows that share a timestamp are merged into one chapter too, so the number of
-rows that end up in one chapter is capped as well.
+every text field, the number of ``media`` entries and the size of a ``w/``
+group are capped before any model is built: 2 MB of ``{}`` rows is about 700k
+rows, which took seconds and most of a GB of memory to turn into entries, and
+a ``w/`` fan-in becomes one chapter title. Rows that share a timestamp are
+merged into one chapter too, so the number of rows that end up in one chapter
+is capped as well.
 
 A file is read only if it is a regular file (never a FIFO or a symlink to a
 device), and never past ``MAX_BYTES``.
@@ -36,7 +53,19 @@ from boardtape_sdk import EntryTime, SetlistCandidate, SetlistEntry, SourceRef, 
 from ...chapters.timecode import TimecodeError, parse_timestamp, to_frames
 
 PROVIDER = "1001tracklists"
-SCHEMA_ID = "superset.tracklist/1"
+#: The schema the bookmarklet writes (ADR-0010).
+SCHEMA_ID = "boardtape.tracklist/1"
+#: The prototype's schema, still read: it requires a ``youtube_id``.
+LEGACY_SCHEMA_ID = "superset.tracklist/1"
+#: Every schema this importer reads.
+SCHEMA_IDS = frozenset({SCHEMA_ID, LEGACY_SCHEMA_ID})
+#: The source a ``youtube_id``, and a ``media`` entry whose ids are checked as YouTube's, name.
+YOUTUBE = "youtube"
+#: A ``media`` entry's ``source``: a plugin id, as the plugin registry allows them.
+SOURCE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")  # fullmatch, as for YOUTUBE_ID_RE
+#: Entries in ``media``. One recording is used; a few more leave room for the
+#: same set on other sources without letting a document grow a long list.
+MAX_MEDIA = 16
 YOUTUBE_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")  # always fullmatch: "$" accepts a trailing "\n"
 MAX_BYTES = 2 * 1024 * 1024
 #: Rows per tracklist. Long festival and marathon sets run to a few hundred rows
@@ -75,7 +104,7 @@ class TracklistError(ValueError):
 
 
 def load_tracklist(path: Path) -> SetlistCandidate:
-    """Load a tracklist file; its name must match the YouTube id if it looks like one."""
+    """Load a tracklist file; its name must match its YouTube id if it looks like one."""
     return _check_name(path.name, parse_bytes(_read_file(path), name=path.name))
 
 
@@ -140,10 +169,17 @@ def parse_bytes(data: bytes, *, name: str = "tracklist") -> SetlistCandidate:
 
 
 def _check_name(file_name: str, candidate: SetlistCandidate) -> SetlistCandidate:
+    """A file the bookmarklet saved is named for its YouTube id: a mismatch means a mix-up.
+
+    Only a tracklist whose recording is on YouTube is checked. One that names
+    no recording, or another source's, may have any name (ING-9).
+    """
+    recording = candidate.recording
+    if recording is None or recording.source != YOUTUBE:
+        return candidate
     stem = file_name.removesuffix(".json")
-    youtube_id = candidate.recording.id if candidate.recording else ""
-    if YOUTUBE_ID_RE.fullmatch(stem) and stem != youtube_id:
-        raise TracklistError(f"file name {file_name!r} does not match youtube_id {youtube_id!r}")
+    if YOUTUBE_ID_RE.fullmatch(stem) and stem != recording.id:
+        raise TracklistError(f"file name {file_name!r} does not match youtube_id {recording.id!r}")
     return candidate
 
 
@@ -183,17 +219,67 @@ def _opt_bool(value: object) -> bool:
     return value
 
 
-def _http_url(value: str | None) -> str | None:
-    """Only http(s) links: the UI renders source_url as a link (no javascript:)."""
+def _http_url(value: str | None, field: str = "source_url") -> str | None:
+    """Only http(s) links: the UI renders these as links (no javascript:)."""
     if value is None:
         return None
     try:
         parts = urlsplit(value)
     except ValueError as exc:
-        raise TracklistError(f"source_url is not a valid URL: {exc}") from exc
+        raise TracklistError(f"{field} is not a valid URL: {exc}") from exc
     if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
-        raise TracklistError(f"source_url must be an http(s) URL, got {value!r}")
+        raise TracklistError(f"{field} must be an http(s) URL, got {value!r}")
     return value
+
+
+def _youtube(youtube_id: object, field: str) -> str:
+    if not isinstance(youtube_id, str) or not YOUTUBE_ID_RE.fullmatch(youtube_id):
+        raise TracklistError(f"invalid {field} {_brief(youtube_id)}")
+    return youtube_id
+
+
+def _medium(item: object, field: str) -> SourceRef:
+    """One ``media`` entry: a source plugin's id, the recording's id there, and a link."""
+    if not isinstance(item, dict):
+        raise TracklistError(f"{field} must be an object")
+    source = item.get("source")
+    if not isinstance(source, str) or not SOURCE_RE.fullmatch(source):
+        raise TracklistError(
+            f"{field}.source must be a source plugin's id (lowercase letters, digits, _ and -),"
+            f" got {_brief(source)}"
+        )
+    raw_id = item.get("id")
+    if source == YOUTUBE:
+        recording_id = _youtube(raw_id, f"{field}.id")
+    else:
+        if not isinstance(raw_id, str) or not raw_id:
+            raise TracklistError(f"{field}.id must be a non-empty string, got {_brief(raw_id)}")
+        if len(raw_id) > MAX_TEXT_CHARS:
+            raise TracklistError(
+                f"{field}.id is {len(raw_id)} characters long (limit {MAX_TEXT_CHARS})",
+                reason=FIELD_TOO_LONG,
+            )
+        if raw_id != raw_id.strip() or not raw_id.isprintable():
+            raise TracklistError(f"{field}.id has spaces around it or control characters")
+        recording_id = raw_id
+    url = _http_url(_opt_str(item.get("url"), f"{field}.url"), f"{field}.url")
+    return SourceRef(source=source, id=recording_id, url=url)
+
+
+def _recording(data: dict[str, object]) -> SourceRef | None:
+    """The recording the document names: its ``youtube_id``, or its first ``media`` entry."""
+    if data.get("schema") == LEGACY_SCHEMA_ID:
+        return SourceRef(source=YOUTUBE, id=_youtube(data.get("youtube_id"), "youtube_id"))
+    media = data.get("media")
+    if media is None:
+        return None
+    if not isinstance(media, list):
+        raise TracklistError(f"media must be a list, got {type(media).__name__}")
+    if len(media) > MAX_MEDIA:
+        raise TracklistError(f"media has {len(media)} entries (limit {MAX_MEDIA})")
+    # Every entry is checked, so a damaged one is never passed on quietly.
+    refs = [_medium(item, f"media[{index}]") for index, item in enumerate(media)]
+    return refs[0] if refs else None
 
 
 def _extracted_at(value: object) -> datetime | None:
@@ -234,15 +320,14 @@ def _frame(time: EntryTime | None) -> int | None:
 def parse_tracklist(data: object) -> SetlistCandidate:
     if not isinstance(data, dict):
         raise TracklistError("top-level JSON value must be an object", reason=NOT_AN_EXPORT)
-    if data.get("schema") != SCHEMA_ID:
+    if data.get("schema") not in SCHEMA_IDS:
         raise TracklistError(
-            f"schema must be {SCHEMA_ID!r}, got {_brief(data.get('schema'))}",
+            f"schema must be {SCHEMA_ID!r} or {LEGACY_SCHEMA_ID!r},"
+            f" got {_brief(data.get('schema'))}",
             reason=NOT_AN_EXPORT,
         )
 
-    youtube_id = data.get("youtube_id")
-    if not isinstance(youtube_id, str) or not YOUTUBE_ID_RE.fullmatch(youtube_id):
-        raise TracklistError(f"invalid youtube_id {_brief(youtube_id)}")
+    recording = _recording(data)
 
     tracks = data.get("tracks")
     if not isinstance(tracks, list) or not tracks:
@@ -315,7 +400,7 @@ def parse_tracklist(data: object) -> SetlistCandidate:
             title=_opt_str(data.get("set_title"), "set_title"),
             performer=_opt_str(data.get("dj"), "dj"),
             source_url=source_url,
-            recording=SourceRef(source="youtube", id=youtube_id),
+            recording=recording,
             extracted_at=_extracted_at(data.get("extracted_at")),
             entries=tuple(entries),
             times=tuple(times),

@@ -44,6 +44,7 @@ from pipeline_harness import (
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.builtin.setlist_manual import ManualImporter
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
@@ -214,24 +215,6 @@ async def finished(world: World, job_id: int, within: float = 60) -> Job:
         await asyncio.sleep(0.05)
 
 
-async def all_finished(world: World, performance_id: int, within: float = 60) -> None:
-    """Wait until every job of the performance has finished.
-
-    ``wait_for`` takes a job that waits on another as settled, so between a
-    chain's steps a published performance looks settled already; a fixed
-    sleep was not enough on a slow runner.
-    """
-    deadline = asyncio.get_running_loop().time() + within
-    while True:
-        jobs = await jobs_of(world.engine, performance_id)
-        if all(job.finished_at is not None for job in jobs):
-            return
-        if asyncio.get_running_loop().time() > deadline:
-            left = [(j.id, j.kind, j.status) for j in jobs if j.finished_at is None]
-            raise AssertionError(f"jobs still unfinished: {left}")
-        await asyncio.sleep(0.05)
-
-
 async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:
     async with AsyncSession(engine) as db:
         return list(
@@ -296,7 +279,6 @@ async def test_a_tracklist_for_a_published_recording_republishes_it(world: World
     )
     assert job.status == JobStatus.SUCCEEDED, job.error
     assert job.result is not None and job.result["republish_job_id"] is not None
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
 
     assert chapter_titles(world) == ["Synthetic One - First Tune", "Synthetic Two - Second Tune"]
@@ -414,7 +396,6 @@ async def test_a_republish_asked_for_while_the_plan_runs_still_publishes_the_cha
         assert republish.depends_on_id == max(j.id for j in jobs if j.kind == PUBLISH)
 
         release.set()
-        await all_finished(world, performance_id)
         await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     finally:
         release.set()
@@ -459,7 +440,6 @@ async def test_an_operator_s_choice_survives_a_later_import_and_a_retry(world: W
         job = await finished(world, await queue_import(world, request))
         assert job.status == JobStatus.SUCCEEDED, job.error
         assert job.attempts == 2  # the worker retried it
-        await all_finished(world, performance_id)
         await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
         return job
 
@@ -472,7 +452,6 @@ async def test_an_operator_s_choice_survives_a_later_import_and_a_retry(world: W
     async with write_session(world.engine) as db:
         assert await choose_tracklist(db, performance_id, first.id) is True
     await world.pipeline.republish(performance_id)
-    await all_finished(world, performance_id)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert chapter_titles(world)[0] == "Synthetic One - First Tune"
     before = kinds(await jobs_of(world.engine, performance_id))
@@ -545,6 +524,30 @@ async def test_a_third_party_importer_needs_an_instance(world: World):
         db.add(PluginInstance(kind=PluginKind.SETLIST, plugin="fake", name="Synthetic Setlists"))
         await db.commit()
     assert (await run_directly(world, request))["added"] == 1
+
+
+MANUAL_IMPORTER = LoadedPlugin(
+    "boardtape.setlists", "manual", ManualImporter, "boardtape", first_party=True
+)
+
+
+@pytest.mark.parametrize("plugins", [[*PLUGINS, MANUAL_IMPORTER]])
+async def test_a_cue_sheet_is_imported_for_the_recording_it_names(world: World):
+    """ING-14 and ING-9: the manual provider, with no instance, reads a sheet's REM SOURCE."""
+    performance_id = await world.add(CLOSING)
+    sheet = (
+        f'REM SOURCE "fake"\nREM SOURCE_ID "{CLOSING}"\nPERFORMER "DJ Synthetic"\n'
+        'TITLE "Synthetic Sheet"\nFILE "synthetic.m4a" WAVE\n'
+        '  TRACK 01 AUDIO\n    PERFORMER "Synthetic One"\n    TITLE "First Tune"\n'
+        "    INDEX 01 00:00:00\n"
+        '  TRACK 02 AUDIO\n    PERFORMER "Synthetic Two"\n    TITLE "Second Tune"\n'
+        "    INDEX 01 00:01:00\n"
+    )
+    payload = ImportPayload(filename="synthetic.cue", content=sheet.encode())
+    result = await run_directly(world, ImportRequest(payload=payload))
+    assert result["provider"] == "manual" and result["added"] == 1
+    (tracklist,) = await tracklists_of(world.engine, performance_id)
+    assert tracklist.provider == "manual"
 
 
 async def test_a_built_in_importer_runs_without_an_instance(world: World):

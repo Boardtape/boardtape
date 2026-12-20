@@ -10,6 +10,7 @@
 
 import {
   buildExport,
+  exportFileName,
   extractRows,
   findYouTubeIds,
   isTracklistPage,
@@ -34,8 +35,8 @@ var REASONS = {
 };
 
 /** What the fallback saved, and what to do with it on the Ingest screen. */
-function saved(result, youtubeId) {
-  var file = result.downloaded ? "downloaded as " + youtubeId + ".json" : null;
+function saved(result, name) {
+  var file = result.downloaded ? "downloaded as " + name : null;
   if (file && result.copied) return "It is on your clipboard, and it was " + file + ". Paste it, or drop the file,";
   if (file) return "It was " + file + ". Drop the file";
   return "It could not be downloaded, but it is on your clipboard. Paste it";
@@ -141,7 +142,7 @@ export function run(env, base) {
       win.alert(
         "Boardtape: exported " + doc.tracks.length + " rows (" + rows.withCount + " w/, " +
           rows.missingCount + " without timestamp), but " + (REASONS[result.reason] || result.reason) +
-          ".\n" + saved(result, youtubeId) + " on the Ingest screen at " + screen + "."
+          ".\n" + saved(result, exportFileName(doc)) + " on the Ingest screen at " + screen + "."
       );
     }
     return result;
@@ -157,7 +158,7 @@ export function run(env, base) {
     }
     var downloaded = false;
     try {
-      download(env, JSON.stringify(doc, null, 2) + "\n", youtubeId + ".json");
+      download(env, JSON.stringify(doc, null, 2) + "\n", exportFileName(doc));
       downloaded = true;
     } catch (ignored) {
       // said in the alert below
@@ -165,7 +166,7 @@ export function run(env, base) {
     win.alert(
       "Boardtape: the hand-off failed (" + (e && e.message ? e.message : e) + "). " +
         (downloaded
-          ? "The export was downloaded as " + youtubeId + ".json; drop it on " + screen + "."
+          ? "The export was downloaded as " + exportFileName(doc) + "; drop it on " + screen + "."
           : "The export could not be saved either. Reload the page and click the bookmarklet again.")
     );
     return { method: "error", error: String(e) };

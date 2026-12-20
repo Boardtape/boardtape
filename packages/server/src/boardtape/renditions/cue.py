@@ -11,6 +11,12 @@ The header names the source item neutrally, as the tags do (ADR-0010, PUB-4):
 ``REM SOURCE`` is the source plugin's id and ``REM SOURCE_ID`` the item's id
 there. ``REM TRACKLIST_URL`` is the page the tracklist came from, when it came
 from one.
+
+A plan with no tracks is one track for the whole recording, marked with a
+``REM WHOLE_RECORDING`` line (:data:`WHOLE_RECORDING`) so that the manual
+provider reads its ``REM SKIPPED`` lines back as the tracklist's rows. The mark
+is a ``REM`` line with no value: players treat ``REM`` as a comment, and one
+that shows ``REM`` keys as tags has no value to show.
 """
 
 from __future__ import annotations
@@ -27,6 +33,9 @@ from ..chapters.timecode import format_cue_time, format_hms, to_frames
 from . import DEFAULT_GENRE
 
 _REM_KEY_RE = re.compile(r"[A-Z0-9_]+")
+
+#: The ``REM`` key that marks the one track of a plan with no tracks (SET-8).
+WHOLE_RECORDING = "WHOLE_RECORDING"
 
 
 class CueError(ValueError):
@@ -72,7 +81,8 @@ def render_cue(plan: ChapterPlan, header: CueHeader, file_name: str) -> str:
 
     A plan with no tracks (a tracklist with no usable timings, SET-8) is one
     track, the whole recording under the header's performer and title, with
-    every row a ``REM SKIPPED`` line and its reason."""
+    every row a ``REM SKIPPED`` line and its reason. A ``REM WHOLE_RECORDING``
+    line marks that track, so that the sheet reads back as its rows (ING-14)."""
     lines = [
         f'REM GENRE "{cue_quote(header.genre)}"',
         f'REM COMMENT "{cue_quote(header.generator)}"',
@@ -95,10 +105,12 @@ def render_cue(plan: ChapterPlan, header: CueHeader, file_name: str) -> str:
     in_track = False
     if not plan.tracks:
         # SET-8: no row gives a chapter. A FILE needs a TRACK, so the whole
-        # recording is the one track, and every row is skipped within it.
+        # recording is the one track, and every row is skipped within it. The
+        # mark says the track is not a row, so the sheet reads back as its rows.
         lines.append("  TRACK 01 AUDIO")
         lines.append(f'    PERFORMER "{cue_quote(header.performer or "Unknown Artist")}"')
         lines.append(f'    TITLE "{cue_quote(header.title or Path(file_name).stem)}"')
+        lines.append(f"    REM {WHOLE_RECORDING}")
         lines.append(f"    INDEX 01 {format_cue_time(0)}")
         in_track = True
     for entry in plan.entries:

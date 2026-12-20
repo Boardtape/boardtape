@@ -549,6 +549,29 @@ export interface paths {
         patch: operations["libraries_update"];
         trace?: never;
     };
+    "/api/v1/libraries/{library_id}/relayout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relayout Library
+         * @description Move the library's published files to the paths its layout now gives (PUB-12).
+         *
+         *     Queues the library's move, or finds the one already queued, and answers
+         *     with it. The job tells the library's players the old and the new paths.
+         */
+        post: operations["libraries_relayout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/performances": {
         parameters: {
             query?: never;
@@ -4326,6 +4349,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_relayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummary"];
                 };
             };
             /** @description Error */

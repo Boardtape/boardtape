@@ -8,9 +8,10 @@
 the chain, the ingest preview (``boardtape.pipeline.preview``), the
 tracklist import (``boardtape.pipeline.tracklists``), the republish that
 follows a running chain (``boardtape.pipeline.republish``), the notify job
-(``boardtape.pipeline.notify``) and a subscription's discovery job
+(``boardtape.pipeline.notify``), a subscription's discovery job
 (``boardtape.pipeline.subscriptions``), which adds its new items with
-``add_item``. A route that adds a recording calls
+``add_item``, and the job that moves a library's files after a layout change
+(``boardtape.pipeline.relayout``). A route that adds a recording calls
 ``add_item``; one that changes what a performance publishes calls
 ``republish`` once its change is committed.
 """
@@ -38,6 +39,7 @@ from .notify import DEFAULT_DEBOUNCE, NOTIFY, run_notify
 from .plan import run_plan
 from .preview import PREVIEW, run_preview
 from .publish import run_publish
+from .relayout import RELAYOUT, run_relayout
 from .render import run_render
 from .republish import REPUBLISH, request_republish, run_republish
 from .subscriptions import DISCOVER, run_discover
@@ -86,7 +88,11 @@ class Pipeline:
         handlers[REPUBLISH] = self._republish
         handlers[NOTIFY] = self._notify
         handlers[DISCOVER] = self._discover
+        handlers[RELAYOUT] = self._relayout
         return handlers
+
+    async def _relayout(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_relayout(self.services, job, context)
 
     async def _discover(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_discover(self.services, self.add_item, job, context)

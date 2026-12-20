@@ -9,7 +9,12 @@
 // Ingest screen takes the fragment out of the address at once (ING-6), shows
 // the server's preview row by row (ING-8), and finds the performance from the
 // recording the export names (ING-9). After the one confirmation the server's
-// import job stores the tracklist and republishes. Then, from the
+// import job stores the tracklist and republishes, crediting the export's DJ
+// as the performer in the tags and the CUE sheet (PUB-5). The library's layout
+// leaves the performer out of the paths, so the files stay where they are and
+// the cover, whose content does not change, is not written again: a layout
+// with the performer would move the files to the DJ's folder, which
+// packages/server/tests/test_performer_credit.py checks. Then, from the
 // performance's page, Attach a tracklist opens Ingest with the performance
 // chosen (ARC-4).
 //
@@ -49,6 +54,11 @@ async function filesBelow(root: string): Promise<string[]> {
     .map((e) => relative(root, join(e.parentPath, e.name)))
     .filter((path) => !path.split("/").some((part) => part.startsWith(".")))
     .sort();
+}
+
+async function artistOf(file: string): Promise<string | undefined> {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format_tags=artist", "-of", "json", file]);
+  return (JSON.parse(stdout) as { format: { tags?: { artist?: string } } }).format.tags?.artist;
 }
 
 async function chaptersOf(file: string): Promise<{ start: number; title: string }[]> {
@@ -101,6 +111,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   const library = await created(page.request, "/api/v1/libraries", {
     name: "Synthetic Sets",
     storage_instance_id: storage.id,
+    path_layout: "{date} {title}/{title}.m4a",
   });
   await created(page.request, "/api/v1/plugins/instances", {
     kind: "source",
@@ -186,6 +197,9 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   expect(cue).toContain('TITLE "Second Tune"');
   expect(cue).toContain("INDEX 01 00:04:00");
   expect((await chaptersOf(join(folder, audio[0])))[1].start).toBeCloseTo(4, 1);
+  // PUB-5: the export's DJ is credited, not the channel that uploaded the set.
+  expect(cue).toContain(`PERFORMER "${EXPORT.dj}"`);
+  expect(await artistOf(join(folder, audio[0]))).toBe(EXPORT.dj);
 
   // Its cover is not rewritten: the same bytes, never written again.
   expect(await filesBelow(folder)).toEqual([...before, sidecar].sort());

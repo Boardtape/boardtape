@@ -531,7 +531,7 @@ async def save_edit(
         assert saved is not None
         saved.edited_from_id = tracklist_id
     chosen = await choose_tracklist(db, performance_id, edit_id)
-    changed = stored.active_changed or bool(chosen)
+    changed = stored.changed or bool(chosen)
     await audit.record(
         db,
         actor,

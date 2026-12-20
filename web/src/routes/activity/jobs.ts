@@ -70,6 +70,9 @@ const KIND_LABELS: Record<string, string> = {
   "player.notify": "Notify players",
   "subscription.discover": "Check subscription",
   "library.relayout": "Move files to new layout",
+  "performance.trash": "Move to trash",
+  "performance.restore": "Restore from trash",
+  "performance.purge": "Remove for good",
 };
 
 export function kindLabel(kind: string): string {

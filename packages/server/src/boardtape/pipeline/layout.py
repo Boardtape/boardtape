@@ -76,7 +76,7 @@ from boardtape_sdk import (
     sanitize_segment,
 )
 
-from ..db.models import Performance, Publication, PublicationFile
+from ..db.models import FileStatus, Performance, Publication, PublicationFile
 from ..errors import BoardtapeError
 
 __all__ = [
@@ -388,6 +388,7 @@ async def check_paths_free(
     """Refuse, with ``PathTaken``, a key another performance of the library publishes to.
 
     Keys are compared case-folded (PUB-9). Call it before writing anything (PUB-7).
+    A file in the trash holds no key: a deleted performance never blocks a new one.
     """
     folded = {fold_key(key): key for key in keys}
     if not folded:
@@ -402,6 +403,7 @@ async def check_paths_free(
             .where(
                 PublicationFile.library_id == library_id,
                 PublicationFile.key_folded.in_(folded),
+                PublicationFile.status != FileStatus.TRASHED,
                 Publication.performance_id != performance_id,
             )
             .order_by(PublicationFile.id)

@@ -21,7 +21,16 @@ they were rendered from:
 - ``REM SOURCE`` and ``REM SOURCE_ID`` name the recording (ING-9), and
   ``REM TRACKLIST_URL`` the page the tracklist came from.
 
-``REM SKIPPED`` lines are comments: the rows they list are not read back.
+``REM SKIPPED`` lines are comments, with one exception. A tracklist with no
+usable times is published as one track for the whole recording, marked
+``REM WHOLE_RECORDING``, with every row a ``REM SKIPPED`` line in it (SET-8).
+When that marked track is the sheet's only track, it is not a row: each of its
+``REM SKIPPED`` lines is, with no time, so the sheet reads back as the rows it
+was rendered from. A line gives the row's text as the planner shows it
+(``Artist - Title``), so the text up to the first `` - `` is the artist and the
+rest the title, and text without `` - `` is the title. The reason after the
+text is not read back. Elsewhere, ``REM SKIPPED`` rows are not read back: in a
+sheet with a timed track they are rows the plan already skipped.
 
 Other commands (``CATALOG``, ``FLAGS``, ``PREGAP``, ``INDEX 00`` and so on) are
 ignored. A sheet that names more than one ``FILE`` is refused: its times count
@@ -37,7 +46,7 @@ from __future__ import annotations
 
 import codecs
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -50,6 +59,7 @@ from ...chapters.timecode import (
     parse_timestamp,
     to_frames,
 )
+from ...renditions.cue import WHOLE_RECORDING
 
 __all__ = [
     "MAX_BYTES",
@@ -79,6 +89,10 @@ UNKNOWN_ARTIST: Final = "Unknown Artist"
 _COMMAND_RE = re.compile(r"(\S+)\s*(.*)")
 _TRACK_RE = re.compile(r"([0-9]{1,4})\s+\S+")
 _INDEX_RE = re.compile(r"([0-9]{1,2})\s+(\S+)")
+#: A ``REM SKIPPED`` line's row text: ``"<text>" (<reason>)``. CUE text holds no ``"``.
+_SKIPPED_RE = re.compile(r'"([^"]*)"')
+#: Between a row's artist and title in its ``REM SKIPPED`` text (``TrackRef.display``).
+_ARTIST_TITLE = " - "
 #: A line that only a CUE sheet holds: ``TRACK 01 AUDIO``.
 _SNIFF_RE = re.compile(r"^[ \t]*TRACK[ \t]+[0-9]{1,4}[ \t]+[A-Z0-9/]+[ \t]*\r?$", re.I | re.M)
 
@@ -123,6 +137,10 @@ class _Track:
     isrc: str | None = None
     index: str | None = None
     original: str | None = None
+    #: Marked ``REM WHOLE_RECORDING``: the whole recording, not a row.
+    whole: bool = False
+    #: Its ``REM SKIPPED`` lines, as the line number and the text after the key.
+    skipped: list[tuple[int, str]] = field(default_factory=list)
 
 
 def _value(rest: str, line: int, field: str) -> str | None:
@@ -233,9 +251,38 @@ def _read(text: str) -> tuple[dict[str, str | None], list[_Track]]:
                 header[key] = _value(value.strip(), number, f"REM {key}")
             elif track is not None and key == "ORIGINAL_START":
                 track.original = _value(value.strip(), number, "REM ORIGINAL_START")
+            elif track is not None and key == WHOLE_RECORDING:
+                track.whole = True
+            elif track is not None and key == "SKIPPED":
+                # Read as rows only if the track is marked (_untimed_rows).
+                track.skipped.append((number, value.strip()))
     if not tracks:
         raise CueSheetError("The sheet has no TRACK lines, so it is not a CUE sheet.")
     return header, tracks
+
+
+def _untimed_rows(track: _Track) -> list[SetlistEntry]:
+    """The rows of a marked whole-recording track: its ``REM SKIPPED`` lines, with no time."""
+    if not track.skipped:
+        raise CueSheetError(
+            f"Line {track.line}: the track for the whole recording lists no rows "
+            "(REM SKIPPED lines)."
+        )
+    if len(track.skipped) > MAX_TRACKS:
+        raise CueSheetError(f"The sheet lists more than {MAX_TRACKS:,} rows, the limit.")
+    rows: list[SetlistEntry] = []
+    for position, (line, rest) in enumerate(track.skipped):
+        quoted = _SKIPPED_RE.match(rest)
+        text = quoted.group(1) if quoted else rest
+        artist, sep, title = text.partition(_ARTIST_TITLE)
+        if not sep:
+            artist, title = "", text
+        ref = TrackRef(
+            artist=_value(artist, line, "artist") if artist else None,
+            title=_value(title, line, "title") if title else None,
+        )
+        rows.append(SetlistEntry(position=position, track=ref))
+    return rows
 
 
 def parse_cue(data: bytes) -> SetlistCandidate:
@@ -256,6 +303,8 @@ def parse_cue(data: bytes) -> SetlistCandidate:
 
     entries: list[SetlistEntry] = []
     times: list[EntryTime] = []
+    if len(tracks) == 1 and tracks[0].whole:
+        entries, tracks = _untimed_rows(tracks[0]), []
     group_rows, group_frame = 0, None
     for position, track in enumerate(tracks):
         artist = track.performer if track.performer_given else disc_performer

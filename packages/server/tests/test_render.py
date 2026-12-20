@@ -193,11 +193,12 @@ def test_a_plan_with_no_tracks_is_one_track_with_every_row_skipped():
     plan = plan_chapters(groups, 600.0, allow_empty=True)
     assert plan.tracks == [] and plan.chapters() == []
     text = render_cue(plan, CueHeader(performer="Synthetic DJ", title="Synthetic Set"), "set.m4a")
-    assert text.splitlines()[-7:] == [
+    assert text.splitlines()[-8:] == [
         'FILE "set.m4a" WAVE',
         "  TRACK 01 AUDIO",
         '    PERFORMER "Synthetic DJ"',
         '    TITLE "Synthetic Set"',
+        "    REM WHOLE_RECORDING",
         "    INDEX 01 00:00:00",
         '    REM SKIPPED "Synthetic One - First" (no timestamp)',
         '    REM SKIPPED "Synthetic Two - Second" (no timestamp)',

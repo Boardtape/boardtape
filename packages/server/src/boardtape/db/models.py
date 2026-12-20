@@ -690,13 +690,25 @@ class PublicationFile(_Library, _Timestamps, Base):
 
     ``key_folded`` is the key case-folded: two files whose keys differ only by
     letter case are the same path (PUB-9), and no two may share one in a
-    library (PUB-7), whichever performances they belong to. A trashed file
-    keeps its key, so restoring it (REC-8) can never collide; ``trash_key``
-    is where the storage driver put it.
+    library (PUB-7), whichever performances they belong to, unless one is in
+    the trash: a deleted performance never blocks a new one at its path
+    (``uq_publication_files_key``, revision ``0009``). A trashed file keeps its
+    key, and a restore that would collide is refused (REC-8, work package
+    6.6). ``trash_key`` is the id the storage driver's ``trash`` returned: an
+    opaque value, passed back to it as it is, never parsed or used as a path.
     """
 
     __tablename__ = "publication_files"
-    __table_args__ = _table_args(UniqueConstraint("library_id", "key_folded"))
+    __table_args__ = _table_args(
+        Index(
+            "uq_publication_files_key",
+            "library_id",
+            "key_folded",
+            unique=True,
+            sqlite_where=text("status <> 'trashed'"),
+            postgresql_where=text("status <> 'trashed'"),
+        ),
+    )
 
     publication_id: Mapped[int] = mapped_column(
         Id, ForeignKey("publications.id", ondelete="CASCADE"), index=True

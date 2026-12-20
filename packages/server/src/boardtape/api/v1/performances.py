@@ -127,7 +127,7 @@ from ...db.models import (
     Tracklist,
 )
 from ...media.probe import printable
-from ...pipeline.core import CHAIN
+from ...pipeline.core import STEPS
 from ...pipeline.files import remove_artwork, sha256_bytes, store_artwork
 from ...pipeline.ingest import source_fields
 from ...pipeline.layout import (
@@ -524,7 +524,7 @@ async def _attention(db: AsyncSession, ids: Sequence[int]) -> dict[int, Attentio
             before.status.label("before_status"),
         )
         .outerjoin(before, before.id == Job.depends_on_id)
-        .where(Job.performance_id.in_(ids), Job.kind.in_(CHAIN))
+        .where(Job.performance_id.in_(ids), Job.kind.in_(STEPS))
         .order_by(Job.id)
     )
     latest: dict[tuple[int, str], Any] = {}

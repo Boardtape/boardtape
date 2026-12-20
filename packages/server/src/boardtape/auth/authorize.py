@@ -62,11 +62,13 @@ __all__ = [
     "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
     "PERFORMANCES_CHECK",
+    "PERFORMANCES_DELETE",
     "PERFORMANCES_DOWNLOAD",
     "PERFORMANCES_EDIT",
     "PERFORMANCES_LIST",
     "PERFORMANCES_READ",
     "PERFORMANCES_REPUBLISH",
+    "PERFORMANCES_RESTORE",
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
@@ -267,6 +269,12 @@ PERFORMANCES_CHECK = Action("performances.check", InLibrary)
 PERFORMANCES_REPUBLISH = Action("performances.republish", InLibrary)
 #: Download a performance's recording again, when its working copy is gone (REC-6).
 PERFORMANCES_DOWNLOAD = Action("performances.download", InLibrary)
+#: Delete one performance to its library's trash, after the page's confirmation
+#: (REC-7; work package 6.6). The resource is its library.
+PERFORMANCES_DELETE = Action("performances.delete", InLibrary)
+#: Restore one performance from its library's trash, within the 30 days (REC-8;
+#: work package 6.6). The resource is its library.
+PERFORMANCES_RESTORE = Action("performances.restore", InLibrary)
 #: Make one of a performance's tracklists the active one, as the operator's
 #: choice, which queues a republish (SET-2, PD-6, PIPE-4; work package 5.2).
 #: The resource is its library. Listing them is ``PERFORMANCES_READ``.

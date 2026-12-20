@@ -60,6 +60,7 @@ const KIND_LABELS: Record<string, string> = {
   "development.fake": "Fake job (development)",
   "ingest.preview": "Preview address",
   "pipeline.ingest": "Add recording",
+  "pipeline.import": "Import file",
   "pipeline.download": "Download",
   "pipeline.probe": "Read audio",
   "pipeline.plan": "Plan files",
@@ -71,6 +72,9 @@ const KIND_LABELS: Record<string, string> = {
   "subscription.discover": "Check subscription",
   "library.relayout": "Move files to new layout",
   "library.check": "Check files",
+  "performance.trash": "Move to trash",
+  "performance.restore": "Restore from trash",
+  "performance.purge": "Remove for good",
 };
 
 export function kindLabel(kind: string): string {

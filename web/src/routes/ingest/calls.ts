@@ -39,7 +39,7 @@ export type {
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; denied: boolean; error: ErrorResponse };
 
-async function attempt<T>(call: () => Promise<{ data?: T; error?: unknown; response: Response }>): Promise<Result<T>> {
+export async function attempt<T>(call: () => Promise<{ data?: T; error?: unknown; response: Response }>): Promise<Result<T>> {
   try {
     const { data, error, response } = await call();
     if (response.ok && data !== undefined) return { ok: true, data };

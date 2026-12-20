@@ -11,9 +11,11 @@ from . import (
     development,
     events,
     ingest,
+    ingest_imports,
     ingest_tracklists,
     jobs,
     libraries,
+    music_assistant,
     performances,
     plugins,
     reconcile,
@@ -21,6 +23,7 @@ from . import (
     subscriptions,
     system,
     tracklists,
+    trash,
 )
 
 router = APIRouter()
@@ -31,13 +34,16 @@ router.include_router(auth.router)
 router.include_router(audit.router)
 router.include_router(jobs.router)
 router.include_router(plugins.router)
+router.include_router(music_assistant.router)
 router.include_router(libraries.router)
 router.include_router(performances.router)
 router.include_router(reconcile.performances_router)
 router.include_router(reconcile.libraries_router)
+router.include_router(trash.router)
 router.include_router(tracklists.router)
 router.include_router(ingest.router)
 router.include_router(ingest_tracklists.router)
+router.include_router(ingest_imports.router)
 router.include_router(subscriptions.router)
 router.include_router(development.router)
 

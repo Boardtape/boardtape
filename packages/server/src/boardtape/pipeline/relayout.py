@@ -98,7 +98,7 @@ from ..db.models import (
     utcnow,
 )
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
-from .core import CHAIN, REPUBLISH, Services, write_session
+from .core import REPUBLISH, STEPS, Services, write_session
 from .layout import (
     LayoutFields,
     PathTaken,
@@ -285,7 +285,7 @@ async def _chain_active(db: AsyncSession, performance_id: int) -> bool:
         select(Job.id)
         .where(
             Job.performance_id == performance_id,
-            Job.kind.in_((*CHAIN, REPUBLISH)),
+            Job.kind.in_((*STEPS, REPUBLISH)),
             Job.status.in_(_ACTIVE),
         )
         .limit(1)

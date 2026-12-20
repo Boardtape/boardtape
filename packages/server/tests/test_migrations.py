@@ -17,6 +17,7 @@ from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 from sqlalchemy import create_engine as create_sync_engine
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
@@ -328,6 +329,77 @@ def test_0008_round_trip_keeps_performances_and_never_reuses_their_ids(
             ).scalar_one()
             assert "AUTOINCREMENT" in table
             assert _insert_performance(conn) > 9
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
+def _insert_file(conn, file_id: int, performance_id: int, key: str, status: str) -> None:
+    """A publication of ``performance_id`` if it has none, and one file of it: synthetic."""
+    conn.execute(
+        text(
+            "INSERT INTO publications (id, library_id, performance_id, created_at, updated_at)"
+            f" SELECT :id, 1, :id, {_STAMP}, {_STAMP} WHERE NOT EXISTS"
+            " (SELECT 1 FROM publications WHERE id = :id)"
+        ),
+        {"id": performance_id},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO publication_files (id, library_id, publication_id, rendition, key,"
+            " key_folded, content_hash, size, status, created_at, updated_at) VALUES"
+            f" (:id, 1, :pub, 'audio', :key, :folded, 'sha256:00', 1, :status, {_STAMP},"
+            f" {_STAMP})"
+        ),
+        {"id": file_id, "pub": performance_id, "key": key, "folded": key.lower(), "status": status},
+    )
+
+
+def test_0009_lets_a_trashed_file_share_its_path_and_keeps_the_counter(settings: Settings):
+    """6.6: a trashed file holds no path; SQLite's rebuild keeps AUTOINCREMENT, counter too."""
+    assert migrate.upgrade("0008", settings) == "0008"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            _performance_rows(conn)
+            for performance_id in (1, 2):
+                _insert_performance(conn, performance_id)
+            _insert_file(conn, 9, 1, "Synthetic/Set.m4a", "unchanged")
+            conn.execute(text("DELETE FROM publication_files WHERE id = 9"))
+            _insert_file(conn, 1, 1, "Synthetic/Set.m4a", "trashed")
+            # 0001's constraint holds a trashed file's path.
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                _insert_file(conn, 2, 2, "synthetic/set.m4a", "unchanged")
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.begin() as conn:
+            _insert_file(conn, 2, 2, "synthetic/set.m4a", "unchanged")
+            # Two files not in the trash still never share a path.
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                _insert_file(conn, 3, 1, "SYNTHETIC/SET.M4A", "missing")
+            conn.execute(text("DELETE FROM publication_files WHERE id = 2"))
+            table = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table'"
+                    " AND name = 'publication_files'"
+                )
+            ).scalar_one()
+            assert "AUTOINCREMENT" in table
+            new = conn.execute(
+                text(
+                    "INSERT INTO publication_files (library_id, publication_id, rendition, key,"
+                    " key_folded, content_hash, size, status, created_at, updated_at) VALUES"
+                    " (1, 2, 'cue', 'b.cue', 'b.cue', 'sha256:00', 1, 'unchanged',"
+                    f" {_STAMP}, {_STAMP}) RETURNING id"
+                )
+            ).scalar_one()
+            assert new > 9
+            conn.execute(text("DELETE FROM publication_files WHERE id = :id"), {"id": new})
+        migrate.downgrade("0008", settings)
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT count(*) FROM publication_files")).scalar() == 1
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                _insert_file(conn, 2, 2, "synthetic/set.m4a", "unchanged")
     finally:
         engine.dispose()
     assert migrate.upgrade("head", settings) == HEAD

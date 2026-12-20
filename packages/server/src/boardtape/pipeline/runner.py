@@ -11,16 +11,20 @@ follows a running chain (``boardtape.pipeline.republish``), the notify job
 (``boardtape.pipeline.notify``), a subscription's discovery job
 (``boardtape.pipeline.subscriptions``), which adds its new items with
 ``add_item``, the job that moves a library's files after a layout change
-(``boardtape.pipeline.relayout``), and the check that compares a library's
-files with what was published (``boardtape.pipeline.reconcile``). A route
-that adds a recording calls ``add_item``; one that changes what a
+(``boardtape.pipeline.relayout``), the jobs that move a deleted
+performance's files to the trash, restore them and purge it
+(``boardtape.pipeline.trash``), the import of a file from an import
+root (``boardtape.pipeline.import_dir``), which ``import_files`` queues,
+and the check that compares a library's files with what was published
+(``boardtape.pipeline.reconcile``). A route that adds a recording calls
+``add_item``; one that changes what a
 performance publishes calls ``republish`` once its change is committed.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +36,18 @@ from ..config.settings import ToolsSettings
 from ..jobs.backend import JobBackend, JobRecord
 from ..jobs.worker import JobHandler
 from ..plugins.instances import PluginInstances
-from .core import DOWNLOAD, INGEST, PLAN, PROBE, PUBLISH, RENDER, Services, pipeline_step
+from .core import (
+    DOWNLOAD,
+    IMPORT_FILE,
+    INGEST,
+    PLAN,
+    PROBE,
+    PUBLISH,
+    RENDER,
+    Services,
+    pipeline_step,
+)
+from .import_dir import ImportResult, Report, queue_import, run_import_file, scan
 from .ingest import Added, add_item, run_ingest
 from .limits import SourceLimiter
 from .media import run_download, run_probe
@@ -46,6 +61,7 @@ from .render import run_render
 from .republish import REPUBLISH, request_republish, run_republish
 from .subscriptions import DISCOVER, run_discover
 from .tracklists import IMPORT, run_import
+from .trash import PURGE, RESTORE, TRASH, run_purge, run_restore, run_trash
 
 __all__ = ["Pipeline"]
 
@@ -64,6 +80,7 @@ class Pipeline:
         tools: ToolsSettings,
         limiter: SourceLimiter | None = None,
         notify_debounce: dt.timedelta = DEFAULT_DEBOUNCE,
+        import_roots: Sequence[Path] = (),
     ) -> None:
         self.services = Services(
             engine=engine,
@@ -74,6 +91,7 @@ class Pipeline:
             tools=tools,
             limiter=limiter or SourceLimiter(),
             notify_debounce=notify_debounce,
+            import_roots=tuple(import_roots),
         )
 
     def handlers(self) -> dict[str, JobHandler]:
@@ -85,6 +103,7 @@ class Pipeline:
             PLAN: run_plan,
             RENDER: run_render,
             PUBLISH: run_publish,
+            IMPORT_FILE: run_import_file,
         }
         handlers = {kind: pipeline_step(kind, self.services, run) for kind, run in steps.items()}
         handlers[PREVIEW] = self._preview
@@ -93,8 +112,20 @@ class Pipeline:
         handlers[NOTIFY] = self._notify
         handlers[DISCOVER] = self._discover
         handlers[RELAYOUT] = self._relayout
+        handlers[TRASH] = self._trash
+        handlers[RESTORE] = self._restore
+        handlers[PURGE] = self._purge
         handlers[CHECK] = self._check
         return handlers
+
+    async def _trash(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_trash(self.services, job, context)
+
+    async def _restore(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_restore(self.services, job, context)
+
+    async def _purge(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_purge(self.services, job, context)
 
     async def _check(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_check(self.services, job, context)
@@ -125,6 +156,23 @@ class Pipeline:
             self.services.backend,
             self.services.engine,
             performance_id=performance_id,
+            created_by=created_by,
+        )
+
+    async def scan_files(self, library_id: int, root: Path, directory: str = ".") -> Report:
+        """``boardtape.pipeline.import_dir.scan``: the dry run of a local import (IMP-2)."""
+        return await scan(self.services.engine, library_id, root, directory)
+
+    async def import_files(
+        self, library_id: int, root: Path, directory: str = ".", *, created_by: int | None = None
+    ) -> ImportResult:
+        """``boardtape.pipeline.import_dir.queue_import`` with this pipeline's backend (IMP-3)."""
+        return await queue_import(
+            self.services.engine,
+            self.services.backend,
+            library_id,
+            root,
+            directory,
             created_by=created_by,
         )
 

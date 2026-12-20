@@ -479,6 +479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/music-assistant/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Music Assistant
+         * @description The Music Assistant app in this Home Assistant, to offer without its address (PLY-6).
+         */
+        get: operations["music_assistant_find"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -606,7 +626,11 @@ export interface paths {
         get: operations["performances_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Performance
+         * @description Delete the performance to its library's trash, and tell its players (REC-7).
+         */
+        delete: operations["performances_delete"];
         options?: never;
         head?: never;
         /**
@@ -746,6 +770,26 @@ export interface paths {
          */
         put: operations["libraries_set_check_schedule"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Performance
+         * @description Restore the performance from the trash, and tell its players (REC-8).
+         */
+        post: operations["performances_restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -995,6 +1039,66 @@ export interface paths {
          *     nothing while that job is queued, running or has succeeded (API-5).
          */
         post: operations["ingest_tracklists_submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingest/import-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Roots
+         * @description The import roots files can be imported from (IMP-1, ING-15).
+         */
+        get: operations["ingest_import_roots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/imports/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Import
+         * @description What importing the folder would do with each file: the dry run (IMP-2, ING-15).
+         */
+        post: operations["ingest_imports_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue Import
+         * @description Queue one import job per file the scan accepts (IMP-3). Idempotent (IMP-5, API-5).
+         */
+        post: operations["ingest_imports_queue"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1700,6 +1804,60 @@ export interface components {
              */
             code: string;
         };
+        /**
+         * FoundMusicAssistant
+         * @description A Music Assistant app that Boardtape found inside Home Assistant (PLY-6).
+         */
+        FoundMusicAssistant: {
+            /**
+             * Url
+             * @description The address to put in a Music Assistant player's url setting. Seen from Boardtape's app; it is not the address of Music Assistant's interface.
+             */
+            url: string;
+            /**
+             * Name
+             * @description What Music Assistant calls itself, if it says.
+             */
+            name: string | null;
+            /**
+             * Version
+             * @description Its version, such as 2.10.16, if it says.
+             */
+            version: string | null;
+            /**
+             * Base Url
+             * @description The address Music Assistant gives for itself, as people open its interface, if it says. For people only: use url in the player's settings.
+             */
+            base_url: string | null;
+            /**
+             * Supported
+             * @description Whether Boardtape's Music Assistant player works with this version.
+             */
+            supported: boolean;
+            /**
+             * Ready
+             * @description Whether Music Assistant's own setup is finished.
+             */
+            ready: boolean;
+            /**
+             * Hint
+             * @description What to do before it can be used, when it is not supported or not ready.
+             */
+            hint: string | null;
+        };
+        /** FoundMusicAssistantList */
+        FoundMusicAssistantList: {
+            /**
+             * Searched
+             * @description Whether Boardtape looked: only when it runs as a Home Assistant app.
+             */
+            searched: boolean;
+            /**
+             * Items
+             * @description The Music Assistant apps found: none or one.
+             */
+            items: components["schemas"]["FoundMusicAssistant"][];
+        };
         /** Health */
         Health: {
             /**
@@ -1744,6 +1902,147 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+        };
+        /**
+         * ImportAccepted
+         * @description A file that would be imported, and the performance it would become (IMP-2).
+         */
+        ImportAccepted: {
+            /**
+             * Path
+             * @description The file, relative to the root.
+             */
+            path: string;
+            /**
+             * Source
+             * @description The source its identifier belongs to.
+             */
+            source: string;
+            /**
+             * Source Id
+             * @description The identifier its name carries.
+             */
+            source_id: string;
+            /**
+             * Title
+             * @description The performance's title, from the file's name.
+             */
+            title: string | null;
+            /**
+             * Performer
+             * @description Its performer, from the folder it is in.
+             */
+            performer: string | null;
+        };
+        /**
+         * ImportFailure
+         * @description A file whose import job could not be queued.
+         */
+        ImportFailure: {
+            /** Path */
+            path: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * ImportFolder
+         * @description A folder to import from: an import root, or a folder inside one.
+         */
+        ImportFolder: {
+            /**
+             * Root
+             * @description The import root, as ``GET /api/v1/ingest/import-roots`` lists it.
+             */
+            root: string;
+            /**
+             * Directory
+             * @description A folder inside the root, relative to it; "." for the root itself.
+             * @default .
+             */
+            directory: string;
+        };
+        /**
+         * ImportQueued
+         * @description What a real run did: the report, the jobs it queued, and any it could not (IMP-3).
+         */
+        ImportQueued: {
+            report: components["schemas"]["ImportReport"];
+            /** Queued */
+            queued: components["schemas"]["QueuedImport"][];
+            /** Failed */
+            failed: components["schemas"]["ImportFailure"][];
+        };
+        /**
+         * ImportReport
+         * @description What importing a folder does with each file in it (IMP-2).
+         */
+        ImportReport: {
+            /** Library Id */
+            library_id: number;
+            /** Root */
+            root: string;
+            /** Directory */
+            directory: string;
+            /**
+             * Accepted
+             * @description The files imported, or to import.
+             */
+            accepted: components["schemas"]["ImportAccepted"][];
+            /**
+             * Skipped
+             * @description The files skipped, with the reason.
+             */
+            skipped: components["schemas"]["ImportSkipped"][];
+        };
+        /**
+         * ImportRoot
+         * @description An import root: a folder on the server that files may be imported from (IMP-1).
+         */
+        ImportRoot: {
+            /**
+             * Path
+             * @description The folder, as the server sees it.
+             */
+            path: string;
+        };
+        /**
+         * ImportRoots
+         * @description The import roots that ``imports.roots`` names.
+         */
+        ImportRoots: {
+            /** Roots */
+            roots: components["schemas"]["ImportRoot"][];
+            /**
+             * Hint
+             * @description How to set one up; null when there is one.
+             */
+            hint: string | null;
+        };
+        /**
+         * ImportSkipped
+         * @description A file that would be skipped, and why (IMP-2).
+         */
+        ImportSkipped: {
+            /**
+             * Path
+             * @description The file, relative to the root.
+             */
+            path: string;
+            /**
+             * Reason
+             * @description unsupported_type, no_identifier, ambiguous_identifier, in_library or queued. More values may be added within v1.
+             */
+            reason: string;
+            /**
+             * Message
+             * @description The reason, in words.
+             */
+            message: string;
+            /**
+             * Performance Id
+             * @description The performance it already is in the library; null when it is not.
+             */
+            performance_id: number | null;
         };
         /**
          * IngestAdded
@@ -2828,6 +3127,17 @@ export interface components {
             deliveries: components["schemas"]["DeliveryOut"][];
         };
         /**
+         * QueuedImport
+         * @description A file whose import job was queued.
+         */
+        QueuedImport: {
+            /** Path */
+            path: string;
+            /** Performance Id */
+            performance_id: number;
+            job: components["schemas"]["JobSummary"];
+        };
+        /**
          * Recognised
          * @description What a source made of a URL (ING-2).
          */
@@ -3544,6 +3854,16 @@ export interface components {
              */
             tracklists: components["schemas"]["TracklistOut"][];
         };
+        /**
+         * TrashJob
+         * @description What a delete or a restore queued (REC-7, REC-8).
+         */
+        TrashJob: {
+            /** Performance Id */
+            performance_id: number;
+            /** @description The job that moves the files into the trash, or back out of it. */
+            job: components["schemas"]["JobSummary"];
+        };
     };
     responses: never;
     parameters: never;
@@ -3574,8 +3894,18 @@ export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
+export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];
+export type FoundMusicAssistantList = components['schemas']['FoundMusicAssistantList'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
+export type ImportAccepted = components['schemas']['ImportAccepted'];
+export type ImportFailure = components['schemas']['ImportFailure'];
+export type ImportFolder = components['schemas']['ImportFolder'];
+export type ImportQueued = components['schemas']['ImportQueued'];
+export type ImportReport = components['schemas']['ImportReport'];
+export type ImportRoot = components['schemas']['ImportRoot'];
+export type ImportRoots = components['schemas']['ImportRoots'];
+export type ImportSkipped = components['schemas']['ImportSkipped'];
 export type IngestAdded = components['schemas']['IngestAdded'];
 export type IngestPreview = components['schemas']['IngestPreview'];
 export type IngestUrl = components['schemas']['IngestUrl'];
@@ -3625,6 +3955,7 @@ export type PluginList = components['schemas']['PluginList'];
 export type Problem = components['schemas']['Problem'];
 export type PublicationFileOut = components['schemas']['PublicationFileOut'];
 export type PublicationOut = components['schemas']['PublicationOut'];
+export type QueuedImport = components['schemas']['QueuedImport'];
 export type Recognised = components['schemas']['Recognised'];
 export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
@@ -3661,6 +3992,7 @@ export type TracklistPreview = components['schemas']['TracklistPreview'];
 export type TracklistSubmitted = components['schemas']['TracklistSubmitted'];
 export type TracklistTarget = components['schemas']['TracklistTarget'];
 export type Tracklists = components['schemas']['Tracklists'];
+export type TrashJob = components['schemas']['TrashJob'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -4499,6 +4831,35 @@ export interface operations {
             };
         };
     };
+    music_assistant_find: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundMusicAssistantList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     libraries_list: {
         parameters: {
             query?: {
@@ -4755,6 +5116,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceDetail"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashJob"];
                 };
             };
             /** @description Error */
@@ -5088,6 +5481,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckScheduleOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashJob"];
                 };
             };
             /** @description Error */
@@ -5501,6 +5926,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TracklistSubmitted"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_import_roots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportRoots"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_imports_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportFolder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_imports_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportFolder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportQueued"];
                 };
             };
             /** @description Error */

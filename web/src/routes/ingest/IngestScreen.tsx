@@ -50,6 +50,7 @@ import {
   type SubscriptionOut,
 } from "./calls";
 import { clearDraft, readDraft, writeDraft, type Draft } from "./draft";
+import { ImportForm } from "./ImportForm";
 import { SubscribeForm } from "./SubscribeForm";
 import { TracklistForm } from "./TracklistForm";
 import { scheduleWhen } from "./subscription";
@@ -298,6 +299,7 @@ export function IngestScreen() {
       {subscribed && <SubscribedView subscription={subscribed} library={library} />}
 
       {!(libraries.kind === "loaded" && list.length === 0) && <TracklistForm libraries={list} attach={ingestAttachOf(path)} />}
+      {libraries.kind === "loaded" && list.length > 0 && <ImportForm libraries={list} />}
     </Page>
   );
 }

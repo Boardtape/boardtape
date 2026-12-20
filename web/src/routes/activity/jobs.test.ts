@@ -107,6 +107,7 @@ test("a queued job says what it waits for (ACT-8)", () => {
 test("the pipeline's job kinds have labels", () => {
   expect(kindLabel("pipeline.ingest")).toBe("Add recording");
   expect(kindLabel("pipeline.download")).toBe("Download");
+  expect(kindLabel("pipeline.import")).toBe("Import file");
   expect(kindLabel("pipeline.probe")).toBe("Read audio");
   expect(kindLabel("pipeline.plan")).toBe("Plan files");
   expect(kindLabel("pipeline.render")).toBe("Make files");

@@ -11,8 +11,9 @@
 #   reaches it at http://receiver:8080/hooks/boardtape on the Compose network;
 #   the test reads what it received through a port published on 127.0.0.1.
 #
-# A later check that needs another mount (work package 6.7's import root, for
-# example) adds it to compose.yaml itself, or here if only the test needs it.
+# The import root, /import, is compose.yaml's own mount (work package 6.7):
+# the test only sets BT_IMPORT. A later check that needs another mount adds it
+# to compose.yaml itself, or here if only the test needs it.
 
 services:
   boardtape:

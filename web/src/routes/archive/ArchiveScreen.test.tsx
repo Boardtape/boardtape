@@ -133,6 +133,15 @@ test("an empty archive offers Ingest (ARC-2)", async () => {
   expect(window.location.pathname).toBe(url("/ingest"));
 });
 
+test("an empty archive explains import-dir (ARC-2)", async () => {
+  await open("/archive");
+  const sentence = document.querySelector(".archive-empty-import")!;
+  expect(sentence.textContent).toContain("boardtape import-dir");
+  expect(sentence.textContent).toContain("Title [id].m4a");
+  expect(sentence.textContent).toContain("import root");
+  expect(await violations()).toEqual([]);
+});
+
 test("the state filter asks the server, and deleted performances are shown only when chosen", async () => {
   await open("/archive", {
     performances: [performance(1), performance(2, { state: "queued" }), performance(3, { state: "deleted" })],

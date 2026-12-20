@@ -44,6 +44,7 @@ from pipeline_harness import (
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from boardtape.builtin.setlist_manual import ManualImporter
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
@@ -545,6 +546,30 @@ async def test_a_third_party_importer_needs_an_instance(world: World):
         db.add(PluginInstance(kind=PluginKind.SETLIST, plugin="fake", name="Synthetic Setlists"))
         await db.commit()
     assert (await run_directly(world, request))["added"] == 1
+
+
+MANUAL_IMPORTER = LoadedPlugin(
+    "boardtape.setlists", "manual", ManualImporter, "boardtape", first_party=True
+)
+
+
+@pytest.mark.parametrize("plugins", [[*PLUGINS, MANUAL_IMPORTER]])
+async def test_a_cue_sheet_is_imported_for_the_recording_it_names(world: World):
+    """ING-14 and ING-9: the manual provider, with no instance, reads a sheet's REM SOURCE."""
+    performance_id = await world.add(CLOSING)
+    sheet = (
+        f'REM SOURCE "fake"\nREM SOURCE_ID "{CLOSING}"\nPERFORMER "DJ Synthetic"\n'
+        'TITLE "Synthetic Sheet"\nFILE "synthetic.m4a" WAVE\n'
+        '  TRACK 01 AUDIO\n    PERFORMER "Synthetic One"\n    TITLE "First Tune"\n'
+        "    INDEX 01 00:00:00\n"
+        '  TRACK 02 AUDIO\n    PERFORMER "Synthetic Two"\n    TITLE "Second Tune"\n'
+        "    INDEX 01 00:01:00\n"
+    )
+    payload = ImportPayload(filename="synthetic.cue", content=sheet.encode())
+    result = await run_directly(world, ImportRequest(payload=payload))
+    assert result["provider"] == "manual" and result["added"] == 1
+    (tracklist,) = await tracklists_of(world.engine, performance_id)
+    assert tracklist.provider == "manual"
 
 
 async def test_a_built_in_importer_runs_without_an_instance(world: World):

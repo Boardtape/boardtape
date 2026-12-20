@@ -7,7 +7,8 @@ ING-8, ING-10, ING-11, ING-12, SEC-4 and API-5. The app is driven over ASGI
 with ``httpx``, with a fake actor source in place of a session. Its library is
 a temporary folder with the local storage driver, its source the SDK's
 ``FakeSource``, and its setlist importer the built-in 1001tracklists one,
-which reads the bookmarklet's export, with no instance. Nothing here uses the
+which reads the bookmarklet's export, and the manual one, which reads a CUE
+sheet, both with no instance. Nothing here uses the
 network. Tests run on SQLite, and on PostgreSQL when
 ``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
 """
@@ -38,6 +39,7 @@ from boardtape.api.v1 import ingest_tracklists as module
 from boardtape.auth.authorize import Actor, Via
 from boardtape.builtin.setlist_1001tl import TracklistImporter
 from boardtape.builtin.setlist_1001tl.parser import MAX_TEXT_CHARS, MAX_TRACKS
+from boardtape.builtin.setlist_manual import ManualImporter
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
@@ -107,6 +109,7 @@ PLUGINS = [
     LoadedPlugin(
         "boardtape.setlists", "1001tracklists", TracklistImporter, "boardtape", first_party=True
     ),
+    LoadedPlugin("boardtape.setlists", "manual", ManualImporter, "boardtape", first_party=True),
     LoadedPlugin("boardtape.setlists", "lock_probe", LockProbe, "boardtape", first_party=True),
     LoadedPlugin("boardtape.setlists", "broken", Broken, "boardtape", first_party=True),
     LoadedPlugin("boardtape.setlists", "slow", Slow, "boardtape", first_party=True),
@@ -396,6 +399,83 @@ async def test_a_preview_can_send_the_document_as_json(client: httpx.AsyncClient
     r = await preview(client, world, {"data": short_set()})
     assert r.status_code == 200, r.text
     assert r.json()["tracklists"][0]["row_count"] == 6
+
+
+#: The short set as a CUE sheet: track 03 has no INDEX, and 04 one that cannot be read.
+SHORT_SHEET = f"""REM SOURCE "fake"
+REM SOURCE_ID "{CLOSING}"
+PERFORMER "DJ Synthetic"
+TITLE "Short Synthetic Sheet"
+FILE "short.m4a" WAVE
+  TRACK 01 AUDIO
+    PERFORMER "Alpha Synth"
+    TITLE "First"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    PERFORMER "Beta Synth"
+    TITLE "Second"
+    INDEX 01 00:02:00
+  TRACK 03 AUDIO
+    PERFORMER "Delta Synth"
+    TITLE "Unknown"
+  TRACK 04 AUDIO
+    PERFORMER "Epsilon Synth"
+    TITLE "Third"
+    INDEX 01 00:04:99
+  TRACK 05 AUDIO
+    PERFORMER "Zeta Synth"
+    TITLE "Late"
+    INDEX 01 00:09:00
+""".encode()
+
+
+async def test_a_cue_sheet_has_the_same_preview(client: httpx.AsyncClient, world: World):
+    """ING-14: a CUE file, through the manual provider, previews as a JSON tracklist does."""
+    performance_id = await world.add(CLOSING)
+    r = await preview(client, world, draft(SHORT_SHEET, filename="short.cue"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["importer"] == "manual"
+    assert body["target"]["performance"]["id"] == performance_id
+    [tracklist] = body["tracklists"]
+    assert (tracklist["provider"], tracklist["title"], tracklist["performer"]) == (
+        "manual",
+        "Short Synthetic Sheet",
+        "DJ Synthetic",
+    )
+    assert tracklist["recording"]["id"] == CLOSING
+    assert (tracklist["row_count"], tracklist["timed"]) == (5, True)
+    rows = tracklist["rows"]
+    assert [(r["number"], r["status"], r["chapter"], r["timecode"]) for r in rows] == [
+        ("01", "chapter", 1, "00:00:00"),
+        ("02", "chapter", 2, "00:02:00"),
+        ("03", "skipped", None, None),
+        ("04", "skipped", None, "00:04:99"),
+        ("05", "chapter", 3, "00:09:00"),
+    ]
+    assert rows[2]["skip_reason"] == "no timestamp"
+    assert rows[3]["skip_reason"] == "unparseable timestamp '00:04:99'"
+    plan = tracklist["plan"]
+    assert plan["available"] is True
+    assert [(c["number"], c["start_ms"], c["performer"], c["title"]) for c in plan["chapters"]] == [
+        (1, 0, "Alpha Synth", "First"),
+        (2, 2000, "Beta Synth", "Second"),
+        (3, 9000, "Zeta Synth", "Late"),
+    ]
+
+    r = await submit(client, world, draft(SHORT_SHEET, filename="short.cue"))
+    assert r.status_code == 202, r.text
+    assert r.json()["target"]["performance"]["id"] == performance_id
+
+
+async def test_a_broken_cue_sheet_is_refused_with_the_rule_it_broke(
+    client: httpx.AsyncClient, world: World
+):
+    sheet = SHORT_SHEET + b'FILE "second.m4a" WAVE\n'
+    r = await preview(client, world, draft(sheet, filename="short.cue"))
+    body = refused(r, "setlist.invalid")
+    assert "second audio file" in body["message"], body
+    assert body["hint"] == "Import a sheet with one FILE line, for the whole recording."
 
 
 async def test_the_preview_says_which_performance_the_draft_is_for(

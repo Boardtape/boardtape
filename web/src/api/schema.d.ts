@@ -479,6 +479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/music-assistant/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Music Assistant
+         * @description The Music Assistant app in this Home Assistant, to offer without its address (PLY-6).
+         */
+        get: operations["music_assistant_find"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -1548,6 +1568,60 @@ export interface components {
              * @description What is wrong with it, for a program ("missing", "string_too_long"). New values may be added.
              */
             code: string;
+        };
+        /**
+         * FoundMusicAssistant
+         * @description A Music Assistant app that Boardtape found inside Home Assistant (PLY-6).
+         */
+        FoundMusicAssistant: {
+            /**
+             * Url
+             * @description The address to put in a Music Assistant player's url setting. Seen from Boardtape's app; it is not the address of Music Assistant's interface.
+             */
+            url: string;
+            /**
+             * Name
+             * @description What Music Assistant calls itself, if it says.
+             */
+            name: string | null;
+            /**
+             * Version
+             * @description Its version, such as 2.10.16, if it says.
+             */
+            version: string | null;
+            /**
+             * Base Url
+             * @description The address Music Assistant gives for itself, as people open its interface, if it says. For people only: use url in the player's settings.
+             */
+            base_url: string | null;
+            /**
+             * Supported
+             * @description Whether Boardtape's Music Assistant player works with this version.
+             */
+            supported: boolean;
+            /**
+             * Ready
+             * @description Whether Music Assistant's own setup is finished.
+             */
+            ready: boolean;
+            /**
+             * Hint
+             * @description What to do before it can be used, when it is not supported or not ready.
+             */
+            hint: string | null;
+        };
+        /** FoundMusicAssistantList */
+        FoundMusicAssistantList: {
+            /**
+             * Searched
+             * @description Whether Boardtape looked: only when it runs as a Home Assistant app.
+             */
+            searched: boolean;
+            /**
+             * Items
+             * @description The Music Assistant apps found: none or one.
+             */
+            items: components["schemas"]["FoundMusicAssistant"][];
         };
         /** Health */
         Health: {
@@ -3373,6 +3447,8 @@ export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
+export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];
+export type FoundMusicAssistantList = components['schemas']['FoundMusicAssistantList'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
 export type IngestAdded = components['schemas']['IngestAdded'];
@@ -4282,6 +4358,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibrarySourceList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    music_assistant_find: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundMusicAssistantList"];
                 };
             };
             /** @description Error */

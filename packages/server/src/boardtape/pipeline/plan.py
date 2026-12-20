@@ -14,9 +14,9 @@ publishes to is refused here, before anything is written, naming both
 **Renditions** (PUB-1). Always the audio. With an active tracklist, a CUE
 sheet, and the chapters to embed. A tracklist with no usable timings still
 publishes (SET-8): its rows are in the CUE sheet as skipped, each with its
-reason, and the audio gets no chapters. With the source's thumbnail, a
-cover. The CUE sheet is rendered here, whole, so the
-render job only writes it.
+reason, and the audio gets no chapters. With an image the operator
+uploaded, or else the source's thumbnail, a cover (PUB-3). The CUE sheet is
+rendered here, whole, so the render job only writes it.
 
 **Tags** (PUB-4, PUB-5) are the performance's values, the library's genre, and
 the source item, named neutrally (``PublicationTags``).
@@ -42,7 +42,7 @@ from ..renditions.cue import CueError, CueHeader, render_cue
 from .core import Services, load
 from .errors import PipelineInputMissing, PlanInvalid
 from .layout import LayoutFields, case_normalised, check_paths_free, publication_keys, render_key
-from .media import thumbnail_of
+from .media import cover_image
 
 __all__ = ["run_plan"]
 
@@ -110,7 +110,7 @@ async def run_plan(services: Services, job: JobRecord, ctx: JobContext) -> dict[
             except CueError as exc:
                 raise _invalid(str(exc)) from exc
             renditions["cue"] = keys["cue"]
-        if thumbnail_of(services.work_dir, recording.id) is not None:
+        if cover_image(services.work_dir, services.data_dir, performance, recording) is not None:
             renditions["cover"] = keys["cover"]
         await check_paths_free(db, library.id, performance.id, renditions.values())
         tags = {

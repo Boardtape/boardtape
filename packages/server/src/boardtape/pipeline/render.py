@@ -16,9 +16,12 @@ hash it was stored with (PUB-11), and works in its own work directory:
   stopped embedding the source's chapters does, or a file imported from a
   folder. Its tags are the plan's only, written ``exclusive``.
 - **cue**: the plan's CUE sheet, as UTF-8.
-- **cover**: the source's thumbnail, normalised to a square JPEG (PUB-3). An
-  image that cannot be read leaves the performance without a cover, with a
-  warning on the job, rather than stopping it.
+- **cover**: the image the operator uploaded as the performance's artwork, or
+  else the source's thumbnail, normalised to a square JPEG the same way
+  (PUB-3). An upload whose file is gone, or no longer has the hash it was
+  stored with, is not used: the cover comes from the thumbnail, with a warning
+  on the job. An image that cannot be read leaves the performance without a
+  cover, with a warning on the job, rather than stopping it.
 
 Each file is then renamed into ``work_dir/media/recording-<id>/render/`` as
 ``<rendition>-<first 16 hex digits of its hash>.<ext>``, and the job's result
@@ -49,7 +52,7 @@ from ..renditions.tags import PublicationTags, TagError, write_publication_tags
 from .core import PLAN, Services, load, upstream_result
 from .errors import PipelineInputMissing, RenderFailed
 from .files import move_into, recording_dir, relative, sha256_file
-from .media import thumbnail_of, working_copy
+from .media import read_cover, working_copy
 
 __all__ = ["RENDER_DIR", "SUFFIXES", "run_render"]
 
@@ -60,6 +63,8 @@ SUFFIXES: Final[Mapping[str, str]] = {"audio": ".m4a", "cue": ".cue", "cover": "
 
 #: A warning's code, when the thumbnail could not be made into a cover.
 COVER_SKIPPED: Final = "pipeline.cover_skipped"
+#: A warning's code, when the uploaded artwork is gone or changed, and the thumbnail is used.
+ARTWORK_GONE: Final = "pipeline.artwork_gone"
 
 
 def _tags(plan: Mapping[str, Any]) -> PublicationTags:
@@ -126,7 +131,8 @@ async def run_render(services: Services, job: JobRecord, ctx: JobContext) -> dic
             hint="Retry the performance's plan job.",
         )
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
-        recording = (await load(db, job.performance_id)).recording
+        loaded = await load(db, job.performance_id)
+    performance, recording = loaded.performance, loaded.recording
     ctx.progress(stage="render", message="Checking the downloaded audio.")
     source = await working_copy(services.work_dir, recording, verify=True)
     made: dict[str, Path] = {}
@@ -139,16 +145,24 @@ async def run_render(services: Services, job: JobRecord, ctx: JobContext) -> dic
         await asyncio.to_thread(cue.write_text, plan["cue"], "utf-8")
         made["cue"] = cue
     if "cover" in keys:
-        thumbnail = thumbnail_of(services.work_dir, recording.id)
+        what = "source's thumbnail"
         try:
-            if thumbnail is None:
+            data, what, passed_over = await asyncio.to_thread(
+                read_cover, services.work_dir, services.data_dir, performance, recording
+            )
+            if passed_over:
+                ctx.emit_warning(
+                    ARTWORK_GONE,
+                    "The uploaded artwork is gone, or is no longer the file that was uploaded.",
+                    hint="The source's thumbnail is used instead. Upload the artwork again.",
+                )
+            if data is None:
                 raise ArtworkError("the source's thumbnail is gone")
-            data = await asyncio.to_thread(thumbnail.read_bytes)
             artwork = await asyncio.to_thread(normalize_artwork, data)
         except (ArtworkError, OSError) as exc:
             ctx.emit_warning(
                 COVER_SKIPPED,
-                f"The source's thumbnail could not be used as the cover: {printable(str(exc))}",
+                f"The {what} could not be used as the cover: {printable(str(exc))}",
                 hint="The performance is published without a cover.",
             )
         else:

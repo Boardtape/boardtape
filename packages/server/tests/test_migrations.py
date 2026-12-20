@@ -264,6 +264,76 @@ def test_0007_never_gives_out_a_purged_job_s_id_again(settings: Settings, left: 
         engine.dispose()
 
 
+_STAMP = "'2026-03-02 10:00:00.000000'"
+
+
+def _performance_rows(conn) -> None:
+    """A storage instance and a library for performances to belong to: synthetic."""
+    conn.execute(
+        text(
+            "INSERT INTO plugin_instances (id, kind, plugin, name, config, enabled, created_at,"
+            f" updated_at) VALUES (1, 'storage', 'local', 'Synthetic Folder', '{{}}', 1, {_STAMP},"
+            f" {_STAMP})"
+        )
+    )
+    conn.execute(
+        text(
+            "INSERT INTO libraries (id, name, storage_instance_id, path_layout, genre,"
+            " created_at, updated_at) VALUES (1, 'Synthetic Library', 1,"
+            f" '{{performer}}/{{title}}.m4a', 'DJ Set', {_STAMP}, {_STAMP})"
+        )
+    )
+
+
+def _insert_performance(conn, performance_id: int | None = None) -> int:
+    columns = "library_id, state, tracklist_chosen, created_at, updated_at"
+    values = f"1, 'published', 0, {_STAMP}, {_STAMP}"
+    if performance_id is not None:
+        columns, values = f"id, {columns}", f"{performance_id}, {values}"
+    return conn.execute(
+        text(f"INSERT INTO performances ({columns}) VALUES ({values}) RETURNING id")
+    ).scalar_one()
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_0008_round_trip_keeps_performances_and_never_reuses_their_ids(
+    settings: Settings, left: int
+):
+    """5.8: the artwork columns come and go; SQLite's rebuild keeps AUTOINCREMENT, counter too."""
+    assert migrate.upgrade("0007", settings) == "0007"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            _performance_rows(conn)
+            for performance_id in (1, 9):
+                _insert_performance(conn, performance_id)
+            conn.execute(text("DELETE FROM performances WHERE id > :left"), {"left": left})
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.begin() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("performances")}
+            assert {"artwork", "artwork_hash"} <= columns
+            conn.execute(
+                text(
+                    "UPDATE performances SET artwork = 'artwork/performance-1/artwork-00',"
+                    " artwork_hash = 'sha256:00'"
+                )
+            )
+        migrate.downgrade("0007", settings)
+        with engine.begin() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("performances")}
+            assert not {"artwork", "artwork_hash"} & columns
+            assert conn.execute(text("SELECT count(*) FROM performances")).scalar() == left
+            table = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'performances'")
+            ).scalar_one()
+            assert "AUTOINCREMENT" in table
+            assert _insert_performance(conn) > 9
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
 def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
     db = tmp_path / "elsewhere" / "deep" / "bt.db"
     settings = Settings(

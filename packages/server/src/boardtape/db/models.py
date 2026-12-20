@@ -558,6 +558,13 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     the operator's once edited (PUB-5). ``tracklist_chosen`` is true once the
     operator has picked or edited the active tracklist (SET-2). ``deleted_at``
     is when it moved to the trash (REC-7), for the 30 days of REC-8.
+
+    ``artwork`` is the image the operator uploaded to replace the source's
+    thumbnail as the cover (PUB-3), as a path inside the data directory, and
+    ``artwork_hash`` that file's content hash, recorded when it was put there
+    (revision ``0008``). Both are NULL while the cover comes from the source's
+    thumbnail. The image outlasts every publish, as the working copy does, and
+    goes when the performance is purged (REC-8).
     """
 
     __tablename__ = "performances"
@@ -575,6 +582,8 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     )
     tracklist_chosen: Mapped[bool] = mapped_column(Boolean, default=False)
     deleted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    artwork: Mapped[str | None] = mapped_column(Text)
+    artwork_hash: Mapped[str | None] = mapped_column(String(80))
 
 
 class Recording(_Library, _Timestamps, _CreatedBy, Base):

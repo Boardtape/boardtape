@@ -59,6 +59,7 @@ __all__ = [
     "LIBRARIES_READ",
     "LIBRARIES_UPDATE",
     "LIBRARY_OR_INSTANCE",
+    "PERFORMANCES_EDIT",
     "PERFORMANCES_LIST",
     "PERFORMANCES_READ",
     "PLUGINS_READ",
@@ -243,6 +244,10 @@ PERFORMANCES_LIST = Action("performances.list", Instance)
 #: Read one performance, with its recordings, tracklists, chapter plan,
 #: publication and jobs (ARC-3). The resource is its library.
 PERFORMANCES_READ = Action("performances.read", InLibrary)
+#: Edit one performance's title, performer and date (PUB-5), or replace or
+#: remove its uploaded artwork (PUB-3), each of which queues a republish
+#: (PIPE-4; work package 5.8). The resource is its library.
+PERFORMANCES_EDIT = Action("performances.edit", InLibrary)
 #: Make one of a performance's tracklists the active one, as the operator's
 #: choice, which queues a republish (SET-2, PD-6, PIPE-4; work package 5.2).
 #: The resource is its library. Listing them is ``PERFORMANCES_READ``.

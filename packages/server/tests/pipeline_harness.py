@@ -271,6 +271,7 @@ def reopen(
         backend,
         instances,
         work_dir=work_dir,
+        data_dir=work_dir.with_name(f"{work_dir.name}-data"),  # beside it, as in a server
         tools=tools or ToolsSettings(),
         notify_debounce=notify_debounce or NOTIFY_DEBOUNCE_IN_TESTS,
     )

@@ -15,7 +15,9 @@ hash recorded. A crash before that leaves no recorded working copy, so the
 next attempt downloads again; one after it finds the copy in place.
 
 The source's thumbnail, when the download fetched one, is kept beside it as
-``thumbnail``, for the cover (PUB-3). The metadata the download learned
+``thumbnail``, for the cover (PUB-3). An image the operator uploaded in its
+place (``performances.artwork``, revision ``0008``) is the cover instead while
+it is in place (``cover_image``). The metadata the download learned
 replaces what was fetched before (ADR-0012). Then the tracklists in that
 metadata, the recording's chapters and the timestamps in its description,
 are read again (``boardtape.pipeline.tracklists.import_source_tracklists``,
@@ -32,18 +34,19 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from boardtape_sdk import JobContext
 
-from ..db.models import Recording
+from ..db.models import Performance, Recording
 from ..jobs.backend import JobRecord
 from ..media.probe import ProbeError, printable, probe
 from .core import Services, load, source_for, source_item, write_session
-from .errors import UnreadableAudio, WorkingCopyMissing
+from .errors import UnreadableAudio, UnsafeMediaPath, WorkingCopyMissing
 from .files import (
     empty_dir,
     file_in_job,
@@ -51,12 +54,23 @@ from .files import (
     move_into,
     recording_dir,
     relative,
+    sha256_bytes,
     sha256_file,
 )
 from .ingest import apply_metadata
 from .tracklists import import_source_tracklists
 
-__all__ = ["THUMBNAIL_NAME", "run_download", "run_probe", "thumbnail_of", "working_copy"]
+__all__ = [
+    "THUMBNAIL_NAME",
+    "CoverImage",
+    "cover_image",
+    "read_cover",
+    "run_download",
+    "run_probe",
+    "thumbnail_of",
+    "uploaded_artwork",
+    "working_copy",
+]
 
 #: The source's thumbnail in the recording's folder, whatever its format.
 THUMBNAIL_NAME = "thumbnail"
@@ -102,6 +116,70 @@ def thumbnail_of(work_dir: Path, recording_id: int) -> Path | None:
     """The source's thumbnail of the recording, if the download kept one."""
     path = work_dir / "media" / f"recording-{int(recording_id)}" / THUMBNAIL_NAME
     return path if path.is_file() and not path.is_symlink() else None
+
+
+#: Where a cover comes from: the operator's upload, or the source's thumbnail.
+CoverOrigin = Literal["upload", "source"]
+UPLOAD: Final = "upload"
+SOURCE: Final = "source"
+
+
+@dataclass(frozen=True)
+class CoverImage:
+    """The image a performance's cover is made from (PUB-3)."""
+
+    origin: CoverOrigin
+    path: Path
+    #: The upload's recorded hash, which its bytes must still have; None for the thumbnail.
+    content_hash: str | None
+
+
+def uploaded_artwork(data_dir: Path, performance: Performance) -> Path | None:
+    """The image the operator uploaded as the performance's artwork, if it is recorded and in place.
+
+    Its hash is not checked here: a reader checks the bytes it read.
+    """
+    if performance.artwork is None or performance.artwork_hash is None:
+        return None
+    try:
+        path = file_in_work_dir(data_dir, performance.artwork)
+    except UnsafeMediaPath:
+        return None
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def cover_image(
+    work_dir: Path, data_dir: Path, performance: Performance, recording: Recording
+) -> CoverImage | None:
+    """What the cover is made from: the uploaded artwork, else the source's thumbnail, else none."""
+    uploaded = uploaded_artwork(data_dir, performance)
+    if uploaded is not None:
+        return CoverImage(UPLOAD, uploaded, performance.artwork_hash)
+    thumbnail = thumbnail_of(work_dir, recording.id)
+    return CoverImage(SOURCE, thumbnail, None) if thumbnail is not None else None
+
+
+def read_cover(
+    work_dir: Path, data_dir: Path, performance: Performance, recording: Recording | None
+) -> tuple[bytes | None, str, bool]:
+    """The bytes the cover is made from, what they are, and whether an upload was passed over.
+
+    The uploaded artwork, if its bytes still have the hash it was stored with;
+    else the source's thumbnail. An upload that is gone or changed is passed
+    over. The bytes are None when there is no image to make the cover from.
+    """
+    uploaded = uploaded_artwork(data_dir, performance)
+    passed_over = performance.artwork is not None
+    if uploaded is not None:
+        try:
+            data: bytes | None = uploaded.read_bytes()
+        except OSError:
+            data = None
+        if data is not None and sha256_bytes(data) == performance.artwork_hash:
+            return data, "uploaded artwork", False
+    thumbnail = thumbnail_of(work_dir, recording.id) if recording is not None else None
+    data = thumbnail.read_bytes() if thumbnail is not None else None
+    return data, "source's thumbnail", passed_over
 
 
 def _store(

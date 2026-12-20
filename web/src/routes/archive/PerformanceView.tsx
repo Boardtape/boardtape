@@ -7,9 +7,10 @@
 // publication, each file at its path in the library with what the last check
 // found; each player's latest result; and its latest jobs. From it the
 // operator opens the chapter editor and switches the active tracklist (ARC-4,
-// work package 5.7), and attaches a tracklist, on the Ingest screen with the
-// performance chosen (ARC-4, work package 5.5). Editing metadata, republishing, checking and deleting
-// come with later work.
+// work package 5.7), edits the title, performer and date and replaces the
+// artwork (PUB-3, PUB-5, work package 5.8, PerformanceEdits.tsx), and attaches
+// a tracklist, on the Ingest screen with the performance chosen (ARC-4, work
+// package 5.5). Republishing, checking and deleting come with later work.
 
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -23,6 +24,8 @@ import { Page } from "../../shell/Page";
 import { JobStatus, Time } from "../activity/format";
 import { kindLabel } from "../activity/jobs";
 import { activateTracklist, getPerformance } from "./calls";
+import { editable } from "./edits";
+import { ArtworkSection, DetailsForm, Republished } from "./PerformanceEdits";
 import {
   attentionText,
   dateText,
@@ -91,7 +94,8 @@ export function PerformanceView({ id }: { id: number }) {
   return (
     <Page title={performanceTitle(p)} className="archive archive-performance">
       <BackLink />
-      <Summary performance={p} />
+      <Summary performance={p} onChanged={() => setAttempt((n) => n + 1)} />
+      <ArtworkSection performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       {p.problems.length > 0 && <Problems problems={p.problems} />}
       <Sources performance={p} />
       <Tracklists performance={p} onChanged={() => setAttempt((n) => n + 1)} />
@@ -123,11 +127,43 @@ function Fact({ term, children, numeric = false }: { term: string; children: Rea
   );
 }
 
-function Summary({ performance: p }: { performance: PerformanceDetail }) {
+function Summary({ performance: p, onChanged }: { performance: PerformanceDetail; onChanged(): void }) {
   const state = stateName(p.state);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<{ changed: boolean; republish: JobSummary | null } | null>(null);
   return (
     <section className="archive-section" aria-labelledby="archive-details">
       <h2 id="archive-details">Details</h2>
+      {saved && (
+        <Republished
+          what={saved.changed ? "The details are saved." : "The details were already these."}
+          republish={saved.republish}
+        />
+      )}
+      {editing && (
+        <DetailsForm
+          performance={p}
+          onCancel={() => setEditing(false)}
+          onSaved={(result) => {
+            setEditing(false);
+            setSaved(result);
+            if (result.changed) onChanged();
+          }}
+        />
+      )}
+      {!editing && editable(p) && (
+        <p className="archive-edit">
+          <button
+            type="button"
+            onClick={() => {
+              setSaved(null);
+              setEditing(true);
+            }}
+          >
+            Edit the details
+          </button>
+        </p>
+      )}
       <dl className="archive-facts">
         <Fact term="State">
           <span className="archive-state">

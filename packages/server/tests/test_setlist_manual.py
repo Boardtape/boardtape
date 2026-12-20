@@ -6,7 +6,8 @@
 The round trip: every golden CUE sheet (``golden/*.cue``, rendered from the
 JSON fixtures by ``test_render.py``) reads back as a tracklist that plans and
 renders to the same sheet, less its ``REM SKIPPED`` lines, and to the same
-MP4 chapters. All data is synthetic.
+MP4 chapters. A sheet for a tracklist with no usable times (SET-8) reads back
+as its rows, and renders to the same sheet. All data is synthetic.
 """
 
 from __future__ import annotations
@@ -41,11 +42,14 @@ from boardtape.chapters.timecode import (
 )
 from boardtape.renditions.cue import CueHeader, cue_quote, render_cue
 from boardtape_sdk import (
+    EntryTime,
     ImportPayload,
     InvalidSetlistError,
     JobContext,
     SetlistCandidate,
+    SetlistEntry,
     SourceRef,
+    TrackRef,
 )
 from boardtape_sdk.testing import FakeJobContext, FakePluginContext
 from boardtape_sdk.testing.contracts import SetlistImporterContract
@@ -393,6 +397,90 @@ def test_a_golden_sheet_gives_the_chapters_its_tracklist_gave(
     assert [(t.number, t.credited, format_hms(t.original)) for t in read.tracks] == [
         (t.number, t.credited, format_hms(t.original)) for t in original.tracks
     ]
+
+
+#: An untimed tracklist's rows: an artist and a title, a title alone, a title
+#: holding the separator, and a row that names nothing.
+UNTIMED_ROWS = (
+    TrackRef(artist="Synthetic One", title="Opener"),
+    TrackRef(title="Synthetic Interlude"),
+    TrackRef(artist="Synthetic Two", title="Closer - Extended Mix"),
+    TrackRef(title="ID"),
+)
+
+
+def untimed(*rows: TrackRef, times: Sequence[EntryTime] = ()) -> SetlistCandidate:
+    return SetlistCandidate(
+        provider="synthetic",
+        title="Closing Set",
+        performer="Synthetic Artist",
+        recording=SourceRef(source="youtube", id="SyntheticU1"),
+        entries=tuple(SetlistEntry(position=i, track=row) for i, row in enumerate(rows)),
+        times=tuple(times),
+    )
+
+
+def published(candidate: SetlistCandidate) -> str:
+    """The sheet as publishing renders it: a plan with no tracks is allowed (SET-8)."""
+    plan = plan_chapters(group_entries(candidate.entries, candidate.times), 1800, allow_empty=True)
+    return rendered(candidate, plan)
+
+
+def test_an_untimed_sheet_reads_back_as_its_rows():
+    sheet = published(untimed(*UNTIMED_ROWS))
+    assert "    REM WHOLE_RECORDING" in sheet.splitlines()
+    found = parse_cue(sheet.encode())
+    assert [entry.track for entry in found.entries] == list(UNTIMED_ROWS)
+    assert found.times == ()
+    assert (found.title, found.performer) == ("Closing Set", "Synthetic Artist")
+    assert found.recording == SourceRef(source="youtube", id="SyntheticU1")
+
+
+def test_an_untimed_sheet_plans_and_renders_to_the_same_sheet():
+    sheet = published(untimed(*UNTIMED_ROWS))
+    found = parse_cue(sheet.encode())
+    with pytest.raises(ValueError, match="no usable timestamps"):
+        plan_of(found, 1800, 99)
+    plan = plan_chapters(group_entries(found.entries, found.times), 1800, allow_empty=True)
+    assert plan.chapters() == []
+    assert published(found) == sheet
+
+
+def test_an_untimed_sheet_s_rows_come_back_without_the_times_they_could_not_use():
+    rows = UNTIMED_ROWS[:2]
+    times = [
+        EntryTime(position=0, start_ms=None, raw="?"),
+        EntryTime(position=1, start_ms=3_600_000),
+    ]
+    sheet = published(untimed(*rows, times=times))
+    assert "(unparseable timestamp '?')" in sheet and "(beyond end 1:00:00 >= 0:30:00)" in sheet
+    found = parse_cue(sheet.encode())
+    assert [entry.track for entry in found.entries] == list(rows) and found.times == ()
+
+
+def test_the_mark_is_only_read_on_a_sheet_s_only_track():
+    marked = "  TRACK 01 AUDIO\n    REM WHOLE_RECORDING\n    INDEX 01 00:00:00\n"
+    skipped = '    REM SKIPPED "Synthetic One - Opener" (no timestamp)\n'
+    found = parse_cue(minimal(marked + skipped, track(2, "Timed", "01:00:00")))
+    assert [entry.track.title for entry in found.entries] == [None, "Timed"]
+    assert len(found.times) == 2
+
+
+def test_a_marked_track_with_no_rows_is_refused():
+    with pytest.raises(CueSheetError, match="Line 2: the track for the whole recording lists no"):
+        parse_cue(minimal("  TRACK 01 AUDIO\n    REM WHOLE_RECORDING\n    INDEX 01 00:00:00\n"))
+
+
+def test_a_marked_track_s_rows_keep_the_limits():
+    head = "  TRACK 01 AUDIO\n    REM WHOLE_RECORDING\n    INDEX 01 00:00:00\n"
+    long_title = f'    REM SKIPPED "Synthetic - {"x" * (MAX_TEXT_CHARS + 1)}" (no timestamp)\n'
+    with pytest.raises(CueSheetError, match="Line 5: the title is 1,001 characters long"):
+        parse_cue(minimal(head + long_title))
+    rows = '    REM SKIPPED "Synthetic Row" (no timestamp)\n' * (MAX_TRACKS + 1)
+    with pytest.raises(CueSheetError, match="more than 1,000 rows"):
+        parse_cue(minimal(head + rows))
+    found = parse_cue(minimal(head + "    REM SKIPPED Unquoted Row (no timestamp)\n"))
+    assert found.entries[0].track == TrackRef(title="Unquoted Row (no timestamp)")
 
 
 # ---------------------------------------------------------------- CUE times

@@ -5,7 +5,8 @@
 // tracklist as rows of timecode, artist and title, each of which the operator
 // can change, add, delete and move (SET-4). The rules are checked as the
 // operator types, and each problem is marked on its row; saving is refused
-// while any row has one, and a failed save keeps every edit (SET-5). Beside
+// while any row has one, a failed save keeps every edit, and closing or
+// reloading the tab with unsaved edits asks first (SET-5). Beside
 // each row is what the chapter plan does with it, and below the rows the
 // chapters it gives: the server's own plan, from the preview route, so the
 // operator checks the planner's answer, not a copy of it (SET-6). Saving
@@ -224,6 +225,20 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   const focusNext = useRef<string | null>(null);
 
   const changed = !sameRows(rows, base.rows);
+
+  // Closing or reloading the tab with unsaved edits asks first (SET-5, UI-6).
+  // The listener is there only while there are some, so the page can still go
+  // into the back/forward cache otherwise. A move inside the app does not ask:
+  // that guard is shared with other forms, and comes later (#250).
+  const unsaved = changed && saved === null;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 
   // SET-5: the rules as the operator types; then what the server named, on a
   // row the operator has not changed since.

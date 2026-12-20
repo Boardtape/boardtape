@@ -15,7 +15,8 @@ import { PREVIEW_DELAY_MS } from "./ChapterEditor";
 // tracklist's rows, each rule marked on its row as the operator types, saving
 // refused while a row is invalid, edits kept through a failed save, adding,
 // deleting and moving rows, the plan preview from the server, a saved edit,
-// and the accessibility scan. From the performance's page: opening the editor
+// the warning on closing the tab with unsaved edits, and the accessibility
+// scan. From the performance's page: opening the editor
 // and switching the active tracklist (ARC-4).
 
 const PREFIX = "/boardtape";
@@ -250,6 +251,54 @@ test("discarding asks first, then puts the rows back as they were saved", async 
   expect(document.querySelector("dialog")?.hasAttribute("open")).toBe(true);
   await click(byText("dialog button", "Discard changes"));
   expect(values().map((r) => r[2])).toEqual(["First Track", "Second Track", "No Time"]);
+});
+
+// ---------------------------------------------------------------- closing the tab with unsaved edits (SET-5, UI-6)
+
+// Whether closing or reloading the tab now would ask first: a listener that
+// cancels the event is what makes the browser ask.
+function closingAsks(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("closing the tab asks first while there are unsaved edits, and not once they are undone or discarded", async () => {
+  await open();
+  expect(closingAsks()).toBe(false);
+  await type(input("Title", 1), "First Track (edited)");
+  expect(closingAsks()).toBe(true);
+  await type(input("Title", 1), "First Track");
+  expect(closingAsks()).toBe(false);
+  await click(button("Delete row 2"));
+  expect(closingAsks()).toBe(true);
+  await click(button("Discard changes"));
+  await click(byText("dialog button", "Discard changes"));
+  expect(closingAsks()).toBe(false);
+});
+
+test("closing the tab does not ask once the edits are saved", async () => {
+  await open();
+  await type(input("Title", 2), "Second Track (edited)");
+  expect(closingAsks()).toBe(true);
+  await click(button("Save the edit"));
+  await settle();
+  expect(document.querySelector(".editor-saved")).not.toBeNull();
+  expect(closingAsks()).toBe(false);
+});
+
+test("a failed save keeps the warning, and leaving the editor removes it", async () => {
+  await open();
+  server.refuseSave = {
+    status: 503,
+    body: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+  };
+  await type(input("Title", 2), "Second Track (edited)");
+  await click(button("Save the edit"));
+  await settle();
+  expect(closingAsks()).toBe(true);
+  unmount();
+  expect(closingAsks()).toBe(false);
 });
 
 test("a performance with no tracklist has nothing to edit", async () => {

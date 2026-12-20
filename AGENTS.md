@@ -45,6 +45,7 @@ Never infer a decision from a chat message, an emoji reaction, a pull request ap
 ## Rules for every change
 
 - **One pull request per piece of work,** from a branch, never a push to `main`. Fill in the template's *Requirements and decisions* section: the requirement IDs it works towards (for example `PRD-0001 ING-6`) and the ADRs it implements.
+- **Update your branch only when it conflicts with `main`,** or when something it depends on has merged. Pull requests merge through a merge queue that tests each one on the latest `main` ([What is enforced](docs/process.md#what-is-enforced)), so a branch that is merely behind needs nothing, and each update runs CI again.
 - **Close the issue you deliver** with `Closes #123` in the pull request, and name the same requirement IDs as the issue's Requirements field. If you open an issue, set its type, and its Feature Area if it is in the project; a change to what every plugin shares is **SDK**, not one plugin type.
 - **To change a requirement,** open an issue with the *Requirement change request* form. Do not edit the PRD to match what you built.
 - **Sign off every commit** (`git commit -s`) and use Conventional Commits. CI rejects a pull request with an unsigned commit.

@@ -208,9 +208,11 @@ GitHub enforces some of this page and not the rest. The `protect-main` ruleset o
 
 | Enforced on `main` | Not enforced |
 |---|---|
-| Every change arrives through a pull request, merged by squash, with linear history. | An approving review: the ruleset requires none. |
-| All thirteen CI checks pass on the latest commit, and stale reviews are dismissed by a new push. | A Code Owner review: CODEOWNERS is in place but the ruleset does not require it. |
+| Every change arrives through a pull request, merged by squash through the merge queue, with linear history. | An approving review: the ruleset requires none. |
+| All fifteen required CI checks pass on the pull request's latest commit, and again in the merge queue, on the pull request merged onto the latest `main`. Stale reviews are dismissed by a new push. | A Code Owner review: CODEOWNERS is in place but the ruleset does not require it. |
 | `main` cannot be deleted or force-pushed, and no one bypasses the ruleset. | Who may set a document's status to accepted. That is a rule for authors and reviewers ([`AGENTS.md`](../AGENTS.md)), checked in review. |
+
+**The merge queue.** A pull request does not have to be up to date with `main` to merge. Whoever merges it adds it to the queue, and the queue runs the required checks on it merged onto the latest `main`, together with any pull request ahead of it, before it merges. A pull request that has no conflicts with `main` therefore never needs updating: update a branch only when it conflicts, or when something it depends on has merged. Conflicts that git does not see, such as two Alembic heads, fail the queue's checks, and the pull request leaves the queue for its author to fix.
 
 Branch protection is set per repository, because organisation-wide rulesets need a GitHub plan the organisation does not have. Each Boardtape repository therefore carries its own ruleset, and a new repository needs one before agents work in it.
 

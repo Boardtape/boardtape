@@ -14,6 +14,13 @@
 # package 6.10): deploy/compose/compose.yaml with the stand-in source, from an
 # added item to the published files and a received, correctly signed webhook.
 # CI never contacts YouTube or 1001tracklists.
+#
+# It also runs for the merge queue (merge_group): the queue tests each pull
+# request merged onto the latest main, with any ahead of it in the queue, before
+# it merges. That replaces the ruleset's "up to date before merging" rule, so a
+# pull request with no conflicts never needs updating (docs/process.md, "What is
+# enforced"). Every required check must run on merge_group, or the queue waits
+# until it times out.
 
 name: CI
 
@@ -21,6 +28,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
 
 permissions:
   contents: read
@@ -111,9 +121,10 @@ jobs:
           persist-credentials: false
       - name: Home Assistant theme variables exist in that release
         run: python3 scripts/check_home_assistant_theme.py --frontend .home-assistant-frontend
-      # Pull requests only: on main the commits were already checked in their PR
-      # (merges keep the sign-offs, see CONTRIBUTING.md), and a push's "before"
-      # commit can be unfetchable after a force-push.
+      # Pull requests only: on main and in the merge queue the commits were
+      # already checked in their PR (merges keep the sign-offs, see
+      # CONTRIBUTING.md), and a push's "before" commit can be unfetchable after
+      # a force-push.
       - name: DCO sign-off
         if: github.event_name == 'pull_request'
         env:

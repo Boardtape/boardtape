@@ -1,6 +1,12 @@
 {
-  "schema": "superset.tracklist/1",
-  "youtube_id": "SyntheticB2",
+  "schema": "boardtape.tracklist/1",
+  "media": [
+    {
+      "source": "youtube",
+      "id": "SyntheticB2",
+      "url": "https://www.youtube.com/watch?v=SyntheticB2"
+    }
+  ],
   "source_url": "https://www.1001tracklists.com/tracklist/synthetic/synthetic-set.html",
   "set_title": "DJ Placeholder @ Synthetic Hall",
   "dj": "DJ Placeholder",

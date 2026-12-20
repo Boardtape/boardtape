@@ -4,8 +4,11 @@
 """The bookmarklet's export, as its node tests produce it, loads in the parser.
 
 clients/bookmarklet/test/extract.test.mjs checks that the extractor still emits
-exactly fixtures/tracklists/bookmarklet_export.json; this side checks that the
-server reads that file the way the bookmarklet means it.
+exactly fixtures/tracklists/bookmarklet_export.json, a ``boardtape.tracklist/1``
+document; this side checks that the server reads that file the way the
+bookmarklet means it. fixtures/tracklists/superset_export.json is the same set
+as the bookmarklet exported it before ADR-0010, in ``superset.tracklist/1``: it
+must still import as before.
 """
 
 from datetime import UTC, datetime
@@ -14,12 +17,15 @@ from pathlib import Path
 from boardtape.builtin.setlist_1001tl.parser import load_tracklist
 
 FIXTURE = Path(__file__).parent / "fixtures" / "tracklists" / "bookmarklet_export.json"
+LEGACY = FIXTURE.with_name("superset_export.json")
 
 
 def test_bookmarklet_export_header():
     t = load_tracklist(FIXTURE)
     assert t.recording is not None
+    assert t.recording.source == "youtube"
     assert t.recording.id == "SyntheticB2"
+    assert t.recording.url == "https://www.youtube.com/watch?v=SyntheticB2"
     assert t.title == "DJ Placeholder @ Synthetic Hall"
     assert t.performer == "DJ Placeholder"
     assert t.source_url == "https://www.1001tracklists.com/tracklist/synthetic/synthetic-set.html"
@@ -47,3 +53,13 @@ def test_bookmarklet_export_entry_times():
         (1, 270_000, "4:30"),
         (3, 3_753_000, "1:02:33"),
     ]
+
+
+def test_the_superset_export_of_the_same_set_imports_as_before():
+    legacy = load_tracklist(LEGACY)
+    current = load_tracklist(FIXTURE)
+    assert legacy.recording is not None and current.recording is not None
+    # The same recording: a ref's identity is its source, kind and id, never its link.
+    assert legacy.recording == current.recording
+    assert legacy.recording.url is None
+    assert legacy.model_dump(exclude={"recording"}) == current.model_dump(exclude={"recording"})

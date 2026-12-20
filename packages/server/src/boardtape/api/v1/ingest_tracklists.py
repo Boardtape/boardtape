@@ -401,7 +401,7 @@ def _looks_like(payload: ImportPayload) -> str | None:
             doc = json.loads(text)
         except (ValueError, RecursionError):
             return export.DAMAGED  # JSON, cut short or changed on the way
-    if isinstance(doc, dict) and doc.get("schema") == export.SCHEMA_ID:
+    if isinstance(doc, dict) and doc.get("schema") in export.SCHEMA_IDS:
         return None
     return export.NOT_AN_EXPORT
 

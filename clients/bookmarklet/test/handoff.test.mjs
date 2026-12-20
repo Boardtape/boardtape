@@ -55,7 +55,7 @@ test("run opens the tab synchronously, before any await", async () => {
   assert.equal(result.method, "open");
   assert.ok(tab.location.href.startsWith("https://bt.example/ingest#tracklist="));
   const doc = JSON.parse(decode(tab.location.href.split("#tracklist=")[1]));
-  assert.equal(doc.youtube_id, "SyntheticB2");
+  assert.deepEqual(doc.media, [{ source: "youtube", id: "SyntheticB2", url: "https://www.youtube.com/watch?v=SyntheticB2" }]);
   assert.equal(doc.tracks.length, 4);
   assert.ok(!events.includes("tab.close"), "the Ingest tab must stay open");
 });
@@ -84,7 +84,7 @@ test("when no copy works, the alert still says the file was downloaded", async (
 test("oversized payload falls back, downloads and points the tab at paste", async () => {
   const { env, tab, events } = fakeEnv();
   const padding = noise(MAX_URL_CHARS + 60_000);
-  const result = await deliver(env, tab, { youtube_id: "SyntheticB2", tracks: [], padding }, "https://bt.example");
+  const result = await deliver(env, tab, { media: [{ source: "youtube", id: "SyntheticB2" }], tracks: [], padding }, "https://bt.example");
   assert.deepEqual([result.method, result.reason], ["fallback", "too-long"]);
   assert.ok(events.includes("click:SyntheticB2.json"));
   assert.equal(tab.location.href, "https://bt.example/ingest#paste=too-long");
@@ -150,13 +150,13 @@ test("a tab that refuses navigation is closed, not left blank", async () => {
     location: { set href(_) { throw new Error("SecurityError"); } },
     close() { events.push("tab.close"); this.closed = true; },
   };
-  const result = await deliver(env, tab, { youtube_id: "SyntheticB2", tracks: [] }, "https://bt.example");
+  const result = await deliver(env, tab, { media: [{ source: "youtube", id: "SyntheticB2" }], tracks: [] }, "https://bt.example");
   assert.deepEqual([result.method, result.reason], ["fallback", "tab-closed"]);
   assert.ok(events.includes("click:SyntheticB2.json"));
   assert.ok(events.includes("tab.close"));
 });
 
-const DOC = { youtube_id: "SyntheticB2", tracks: [] };
+const DOC = { media: [{ source: "youtube", id: "SyntheticB2" }], tracks: [] };
 
 test("missing CompressionStream falls back with no-compression", async (t) => {
   const { env, tab, events } = fakeEnv();
@@ -286,7 +286,7 @@ test("several ids prompt, re-prompt on a bad answer, and accept a URL", async ()
   assert.equal(prompts.length, 2);
   assert.match(prompts[0], /Several YouTube videos found: SyntheticB2, SyntheticC3/);
   assert.match(prompts[1], /'nope' is not a valid YouTube ID/);
-  assert.equal(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).youtube_id, "SyntheticC3");
+  assert.equal(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media[0].id, "SyntheticC3");
 });
 
 /** A clock that moves only while prompt() is open, as a real one would. */
@@ -467,7 +467,7 @@ function baseForLength(payload, length) {
 
 test("a link of exactly MAX_URL_CHARS characters opens; one more falls back as too-long", async () => {
   assert.equal(MAX_URL_CHARS, 200_000); // the largest hand-off verified end to end (ADR-0004 spike)
-  const doc = { youtube_id: "SyntheticB2", tracks: [], noise: noise(20000) };
+  const doc = { media: [{ source: "youtube", id: "SyntheticB2" }], tracks: [], noise: noise(20000) };
   const payload = await encodePayload(JSON.stringify(doc));
 
   const atLimit = fakeEnv();

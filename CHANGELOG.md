@@ -46,6 +46,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- CI runs for GitHub's merge queue (`merge_group`), so pull requests can merge through a queue that tests each one on the latest `main`, in place of the rule that a branch be up to date before it merges. `docs/process.md`, `AGENTS.md` and `CONTRIBUTING.md` say a branch is updated only when it conflicts.
 - `main` carries the development version `0.1.0a3.dev0` after the `0.1.0a2` release. `BT_VERSION` in `.env.example` stays `0.1.0a2`.
 - Release workflow runs are listed as *Release v<version>*, whatever the tagged commit's title. `docs/releasing.md` gives the titles of the release and post-release pull requests, and says what to expect when a maintainer deletes a tag after a failed `check`.
 - `scripts/sync_brand.py` keeps the UI's copy of boardtape.org's tokens, fonts and mark at a pinned commit, and CI checks the copy against that commit.

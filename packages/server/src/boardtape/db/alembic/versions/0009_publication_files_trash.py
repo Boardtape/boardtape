@@ -45,15 +45,69 @@ _INDEX = "uq_publication_files_key"
 _NOT_TRASHED = "status <> 'trashed'"
 
 
+def _as_of_0008() -> sa.Table:
+    """``publication_files`` as revision ``0008`` leaves it.
+
+    The upgrade rebuilds the table from this on SQLite instead of reflecting
+    it: every test database is migrated from scratch, and reflection was most
+    of this revision's cost there.
+    """
+    return sa.Table(
+        _TABLE,
+        sa.MetaData(),
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
+        sa.Column(
+            "library_id",
+            sa.Integer(),
+            sa.ForeignKey(
+                "libraries.id",
+                name="fk_publication_files_library_id_libraries",
+                ondelete="RESTRICT",
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "publication_id",
+            sa.Integer(),
+            sa.ForeignKey(
+                "publications.id",
+                name="fk_publication_files_publication_id_publications",
+                ondelete="CASCADE",
+            ),
+            nullable=False,
+        ),
+        sa.Column("rendition", sa.String(64), nullable=False),
+        sa.Column("key", sa.Text(), nullable=False),
+        sa.Column("key_folded", sa.Text(), nullable=False),
+        sa.Column("content_hash", sa.String(80), nullable=False),
+        sa.Column("size", sa.BigInteger(), nullable=False),
+        sa.Column("status", sa.String(64), nullable=False),
+        sa.Column("checked_at", sa.DateTime()),
+        sa.Column("trash_key", sa.Text()),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.UniqueConstraint("library_id", "key_folded", name=_CONSTRAINT),
+        sa.Index("ix_publication_files_library_id", "library_id"),
+        sa.Index("ix_publication_files_publication_id", "publication_id"),
+        sqlite_autoincrement=True,
+    )
+
+
 @contextmanager
-def _altering() -> Iterator[Any]:
-    """``batch_alter_table`` on the table, keeping AUTOINCREMENT and its counter on SQLite."""
+def _altering(copy_from: sa.Table | None = None) -> Iterator[Any]:
+    """``batch_alter_table`` on the table, keeping AUTOINCREMENT and its counter on SQLite.
+
+    Without ``copy_from`` the table is reflected.
+    """
     bind = op.get_bind()
     sqlite = bind.dialect.name == "sqlite"
     counter = f"SELECT seq FROM sqlite_sequence WHERE name = '{_TABLE}'"
     before = bind.execute(sa.text(counter)).scalar() if sqlite else None
     with op.batch_alter_table(
-        _TABLE, schema=None, table_kwargs={"sqlite_autoincrement": True}
+        _TABLE,
+        schema=None,
+        copy_from=copy_from,
+        table_kwargs={} if copy_from is not None else {"sqlite_autoincrement": True},
     ) as batch_op:
         yield batch_op
     if sqlite and before is not None:
@@ -66,20 +120,19 @@ def _altering() -> Iterator[Any]:
 
 
 def upgrade() -> None:
-    with _altering() as batch_op:
+    with _altering(_as_of_0008()) as batch_op:
         batch_op.drop_constraint(_CONSTRAINT, type_="unique")
-    with op.batch_alter_table(_TABLE, schema=None) as batch_op:
-        batch_op.create_index(
-            _INDEX,
-            ["library_id", "key_folded"],
-            unique=True,
-            sqlite_where=sa.text(_NOT_TRASHED),
-            postgresql_where=sa.text(_NOT_TRASHED),
-        )
+    op.create_index(
+        _INDEX,
+        _TABLE,
+        ["library_id", "key_folded"],
+        unique=True,
+        sqlite_where=sa.text(_NOT_TRASHED),
+        postgresql_where=sa.text(_NOT_TRASHED),
+    )
 
 
 def downgrade() -> None:
-    with op.batch_alter_table(_TABLE, schema=None) as batch_op:
-        batch_op.drop_index(_INDEX)
+    op.drop_index(_INDEX, table_name=_TABLE)
     with _altering() as batch_op:
         batch_op.create_unique_constraint(_CONSTRAINT, ["library_id", "key_folded"])

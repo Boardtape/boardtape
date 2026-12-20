@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import typer
 
-from . import create_admin, migrate, reset_password, serve, version
+from . import create_admin, import_dir, migrate, reset_password, serve, version
 
 # For tests, which read these and replace ``run_server`` here: ``serve`` calls it
 # through this package.
@@ -50,3 +50,4 @@ app.command(cls=migrate.MigrateCommand)(migrate.migrate)
 app.command()(version.version)
 app.command("create-admin")(create_admin.create_admin)
 app.command("reset-password")(reset_password.reset_password)
+app.command("import-dir")(import_dir.import_dir)

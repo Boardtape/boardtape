@@ -217,6 +217,7 @@ async def make_world(
     tools: ToolsSettings | None = None,
     name: str = "Synthetic",
     notify_debounce: dt.timedelta | None = None,
+    import_roots: Sequence[Path] = (),
 ) -> World:
     """A library at ``root``, with its marker, and a fake source instance, named ``name``."""
     root.mkdir(parents=True, exist_ok=True)
@@ -244,7 +245,7 @@ async def make_world(
     await live.create_marker()
     return reopen(
         engine, instances, root, work_dir, library.id, source.id, storage.id,
-        tools=tools, notify_debounce=notify_debounce,
+        tools=tools, notify_debounce=notify_debounce, import_roots=import_roots,
     )  # fmt: skip
 
 
@@ -260,6 +261,7 @@ def reopen(
     tools: ToolsSettings | None = None,
     lease_for: dt.timedelta | None = None,
     notify_debounce: dt.timedelta | None = None,
+    import_roots: Sequence[Path] = (),
 ) -> World:
     backend = DatabaseJobBackend(
         engine,
@@ -274,6 +276,7 @@ def reopen(
         data_dir=work_dir.with_name(f"{work_dir.name}-data"),  # beside it, as in a server
         tools=tools or ToolsSettings(),
         notify_debounce=notify_debounce or NOTIFY_DEBOUNCE_IN_TESTS,
+        import_roots=import_roots,
     )
     return World(
         engine, backend, instances, pipeline, root, work_dir,

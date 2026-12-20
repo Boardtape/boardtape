@@ -529,7 +529,7 @@ def test_compose_interpolation_vars_are_not_passed_to_the_container():
     text = _deploy_file("compose.yaml")
     assert "env_file" not in text
     used = set(re.findall(r"\$\{(BT_[A-Z0-9_]+)", text))
-    assert used and used <= set(settings_module.RENAMED_ENV.values())
+    assert used and used <= set(settings_module.RENAMED_ENV.values()) | NEW_COMPOSE_VARIABLES
     keys = re.findall(r"^\s+-?\s*((?:BOARDTAPE_(?!_)|BT_)[A-Z0-9_]*)\s*[:=]", text, re.MULTILINE)
     assert keys == []
 
@@ -858,6 +858,8 @@ def test_compose_variables_are_never_read(monkeypatch: pytest.MonkeyPatch, caplo
 DEPLOY = Path(__file__).resolve().parents[3] / "deploy" / "compose"
 #: Compose variables that are not Boardtape's own and keep their names.
 OTHER_COMPOSE_VARIABLES = {"PUID", "PGID", "TZ", "BGUTIL_IMAGE_TAG"}
+#: Compose variables added after 0.1.0a1, so never renamed from a BOARDTAPE_* name.
+NEW_COMPOSE_VARIABLES = {"BT_IMPORT"}
 _INTERPOLATION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -897,7 +899,8 @@ def test_every_renamed_compose_variable_exists():
         for new in settings_module.RENAMED_ENV.values()
         if new.startswith(settings_module.COMPOSE_ENV_PREFIX)
     }
-    assert renamed == _env_example_names() - OTHER_COMPOSE_VARIABLES
+    assert renamed == _env_example_names() - OTHER_COMPOSE_VARIABLES - NEW_COMPOSE_VARIABLES
+    assert all(n.startswith(settings_module.COMPOSE_ENV_PREFIX) for n in NEW_COMPOSE_VARIABLES)
 
 
 def test_the_compose_prefix_is_outside_the_servers():

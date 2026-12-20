@@ -1,0 +1,41 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * The local import half of the Ingest screen (work package 6.7): its own
+ * part of the page, apart from the address and the tracklist, as the
+ * tracklist half is. Paths wrap, so a long one never scrolls the page
+ * sideways (UI-2).
+ */
+
+.ingest-import {
+  display: grid;
+  gap: var(--bt-space-3);
+  padding-block-start: var(--bt-space-4);
+  border-block-start: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+}
+.ingest-import > h2,
+.ingest-import > p { margin: 0; }
+
+.ingest-import-report {
+  display: grid;
+  gap: var(--bt-space-2);
+  padding: var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-radius: var(--bt-radius);
+}
+.ingest-import-report h3,
+.ingest-import-report h4,
+.ingest-import-report p { margin: 0; overflow-wrap: anywhere; }
+
+.ingest-import-files {
+  margin: 0;
+  padding-inline-start: var(--bt-space-4);
+  display: grid;
+  gap: var(--bt-space-1);
+}
+.ingest-import-files li { display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-2); }
+.ingest-import-path { font-family: var(--bt-font-mono); overflow-wrap: anywhere; }
+.ingest-import-detail { color: var(--bt-muted); }
+.ingest-import-root code { overflow-wrap: anywhere; }

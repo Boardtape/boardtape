@@ -941,6 +941,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingest/import-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Import Roots
+         * @description The import roots files can be imported from (IMP-1, ING-15).
+         */
+        get: operations["ingest_import_roots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/imports/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Import
+         * @description What importing the folder would do with each file: the dry run (IMP-2, ING-15).
+         */
+        post: operations["ingest_imports_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/ingest/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue Import
+         * @description Queue one import job per file the scan accepts (IMP-3). Idempotent (IMP-5, API-5).
+         */
+        post: operations["ingest_imports_queue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/subscriptions/schedule-check": {
         parameters: {
             query?: never;
@@ -1691,6 +1751,147 @@ export interface components {
              * Format: date-time
              */
             checked_at: string;
+        };
+        /**
+         * ImportAccepted
+         * @description A file that would be imported, and the performance it would become (IMP-2).
+         */
+        ImportAccepted: {
+            /**
+             * Path
+             * @description The file, relative to the root.
+             */
+            path: string;
+            /**
+             * Source
+             * @description The source its identifier belongs to.
+             */
+            source: string;
+            /**
+             * Source Id
+             * @description The identifier its name carries.
+             */
+            source_id: string;
+            /**
+             * Title
+             * @description The performance's title, from the file's name.
+             */
+            title: string | null;
+            /**
+             * Performer
+             * @description Its performer, from the folder it is in.
+             */
+            performer: string | null;
+        };
+        /**
+         * ImportFailure
+         * @description A file whose import job could not be queued.
+         */
+        ImportFailure: {
+            /** Path */
+            path: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * ImportFolder
+         * @description A folder to import from: an import root, or a folder inside one.
+         */
+        ImportFolder: {
+            /**
+             * Root
+             * @description The import root, as ``GET /api/v1/ingest/import-roots`` lists it.
+             */
+            root: string;
+            /**
+             * Directory
+             * @description A folder inside the root, relative to it; "." for the root itself.
+             * @default .
+             */
+            directory: string;
+        };
+        /**
+         * ImportQueued
+         * @description What a real run did: the report, the jobs it queued, and any it could not (IMP-3).
+         */
+        ImportQueued: {
+            report: components["schemas"]["ImportReport"];
+            /** Queued */
+            queued: components["schemas"]["QueuedImport"][];
+            /** Failed */
+            failed: components["schemas"]["ImportFailure"][];
+        };
+        /**
+         * ImportReport
+         * @description What importing a folder does with each file in it (IMP-2).
+         */
+        ImportReport: {
+            /** Library Id */
+            library_id: number;
+            /** Root */
+            root: string;
+            /** Directory */
+            directory: string;
+            /**
+             * Accepted
+             * @description The files imported, or to import.
+             */
+            accepted: components["schemas"]["ImportAccepted"][];
+            /**
+             * Skipped
+             * @description The files skipped, with the reason.
+             */
+            skipped: components["schemas"]["ImportSkipped"][];
+        };
+        /**
+         * ImportRoot
+         * @description An import root: a folder on the server that files may be imported from (IMP-1).
+         */
+        ImportRoot: {
+            /**
+             * Path
+             * @description The folder, as the server sees it.
+             */
+            path: string;
+        };
+        /**
+         * ImportRoots
+         * @description The import roots that ``imports.roots`` names.
+         */
+        ImportRoots: {
+            /** Roots */
+            roots: components["schemas"]["ImportRoot"][];
+            /**
+             * Hint
+             * @description How to set one up; null when there is one.
+             */
+            hint: string | null;
+        };
+        /**
+         * ImportSkipped
+         * @description A file that would be skipped, and why (IMP-2).
+         */
+        ImportSkipped: {
+            /**
+             * Path
+             * @description The file, relative to the root.
+             */
+            path: string;
+            /**
+             * Reason
+             * @description unsupported_type, no_identifier, ambiguous_identifier, in_library or queued. More values may be added within v1.
+             */
+            reason: string;
+            /**
+             * Message
+             * @description The reason, in words.
+             */
+            message: string;
+            /**
+             * Performance Id
+             * @description The performance it already is in the library; null when it is not.
+             */
+            performance_id: number | null;
         };
         /**
          * IngestAdded
@@ -2769,6 +2970,17 @@ export interface components {
             deliveries: components["schemas"]["DeliveryOut"][];
         };
         /**
+         * QueuedImport
+         * @description A file whose import job was queued.
+         */
+        QueuedImport: {
+            /** Path */
+            path: string;
+            /** Performance Id */
+            performance_id: number;
+            job: components["schemas"]["JobSummary"];
+        };
+        /**
          * Recognised
          * @description What a source made of a URL (ING-2).
          */
@@ -3485,6 +3697,14 @@ export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];
 export type FoundMusicAssistantList = components['schemas']['FoundMusicAssistantList'];
 export type Health = components['schemas']['Health'];
 export type HealthResult = components['schemas']['HealthResult'];
+export type ImportAccepted = components['schemas']['ImportAccepted'];
+export type ImportFailure = components['schemas']['ImportFailure'];
+export type ImportFolder = components['schemas']['ImportFolder'];
+export type ImportQueued = components['schemas']['ImportQueued'];
+export type ImportReport = components['schemas']['ImportReport'];
+export type ImportRoot = components['schemas']['ImportRoot'];
+export type ImportRoots = components['schemas']['ImportRoots'];
+export type ImportSkipped = components['schemas']['ImportSkipped'];
 export type IngestAdded = components['schemas']['IngestAdded'];
 export type IngestPreview = components['schemas']['IngestPreview'];
 export type IngestUrl = components['schemas']['IngestUrl'];
@@ -3534,6 +3754,7 @@ export type PluginList = components['schemas']['PluginList'];
 export type Problem = components['schemas']['Problem'];
 export type PublicationFileOut = components['schemas']['PublicationFileOut'];
 export type PublicationOut = components['schemas']['PublicationOut'];
+export type QueuedImport = components['schemas']['QueuedImport'];
 export type Recognised = components['schemas']['Recognised'];
 export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
@@ -5304,6 +5525,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TracklistSubmitted"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_import_roots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportRoots"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_imports_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportFolder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingest_imports_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportFolder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportQueued"];
                 };
             };
             /** @description Error */

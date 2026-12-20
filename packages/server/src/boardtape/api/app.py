@@ -318,6 +318,7 @@ def _create_pipeline(
         work_dir=settings.work_dir,
         data_dir=settings.data_dir,
         tools=settings.tools,
+        import_roots=settings.imports.roots,
     )
     app.state.pipeline = pipeline
     return pipeline

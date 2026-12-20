@@ -10,6 +10,11 @@
 # test receiver (compose-smoke/receiver.py), add one stand-in recording, and
 # check the published .m4a, its tags and its cover in ./library, and that the
 # receiver got one correctly signed delivery naming them (PLY-1, PLY-3).
+# Last, a local import through the import root that compose.yaml mounts
+# read-only at /import (IMP-1 to IMP-5, CLI-6, CLI-8): `boardtape import-dir`
+# run with `docker compose exec`, the Ingest routes' scan of the same mount,
+# the imported file published, the original untouched, and a second run that
+# queues nothing.
 # Nothing reaches beyond the machine: the stand-in's addresses are
 # https://fake.invalid/..., and the YouTube profile's sidecar is not started.
 #
@@ -37,6 +42,7 @@ export SMOKE_RECEIVER_PORT="${SMOKE_RECEIVER_PORT:-18011}"
 SMOKE_WEBHOOK_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d " \n")"
 export SMOKE_WEBHOOK_SECRET
 export BT_DATA="$work/data" BT_LIBRARY="$work/library" BT_BIND=127.0.0.1 BT_PORT="$port"
+export BT_IMPORT="$work/import"
 PUID="$(id -u)"
 PGID="$(id -g)"
 export PUID PGID TZ=UTC
@@ -47,6 +53,9 @@ compose=(docker compose --project-name "boardtape-smoke-$$"
 item_url="https://fake.invalid/item/SyntheticC3"
 item_title="Synthetic Artist - Closing Set"
 item_artist="Synthetic Channel"
+# The file to import, named as yt-dlp names a download, and one it skips.
+import_file="Synthetic Channel/Synthetic Artist - Imported Set [SyntheticI7].m4a"
+import_skipped="notes.txt"
 
 cleanup() {
   local status=$?
@@ -102,6 +111,19 @@ install_stand_in_source() {
   cp "$root/e2e/harness/plugins/$module.py" "$plugins/"
   printf 'Metadata-Version: 2.1\nName: boardtape-e2e-source\nVersion: 0\n' >"$dist/METADATA"
   printf '[boardtape.sources]\nfake = %s:StandInSource\n' "$module" >"$dist/entry_points.txt"
+}
+
+prepare_import_root() {
+  step "the import root, with a synthetic .m4a written by the image's SDK"
+  mkdir -p "$BT_IMPORT/Synthetic Channel"
+  printf 'synthetic notes\n' >"$BT_IMPORT/$import_skipped"
+  docker run --rm --user "$PUID:$PGID" --network none --read-only \
+    -v "$BT_IMPORT:/out" --entrypoint python "$image" -I -c '
+import sys
+from boardtape_sdk.testing import synthetic_m4a
+open("/out/" + sys.argv[1], "xb").write(synthetic_m4a(6000))
+' "$import_file"
+  import_sum="$(sha256sum "$BT_IMPORT/$import_file" 2>/dev/null || shasum -a 256 "$BT_IMPORT/$import_file")"
 }
 
 start_stack() {
@@ -209,7 +231,51 @@ check_plugin_directory() {
   fi
 }
 
+import_dir() {
+  step "the Ingest routes see /import, and its dry run"
+  expect 200 GET /api/v1/ingest/import-roots | jq -e '.roots == [{"path": "/import"}]' >/dev/null \
+    || fail "the import root is not /import"
+  local scanned
+  scanned="$(expect 200 POST "/api/v1/libraries/$library_id/ingest/imports/scan" '{"root": "/import"}')"
+  echo "$scanned"
+  jq -e --arg file "$import_file" --arg skipped "$import_skipped" '
+    (.accepted | map(.path)) == [$file]
+    and (.skipped | map([.path, .reason])) == [[$skipped, "unsupported_type"]]
+  ' <<<"$scanned" >/dev/null || fail "the scan of /import is not what it holds"
+
+  step "boardtape import-dir /import, through docker compose exec"
+  local output job_id performance_id
+  output="$("${compose[@]}" exec -T boardtape boardtape import-dir /import --library "Synthetic Sets")" \
+    || fail "import-dir failed: $output"
+  echo "$output"
+  grep -qF "Importing 1 file:" <<<"$output" || fail "import-dir did not accept the file"
+  grep -qF "One is running at http://127.0.0.1:8000" <<<"$output" \
+    || fail "import-dir did not find the running server"
+  job_id="$(sed -n 's/^  job \([0-9]*\): .*$/\1/p' <<<"$output")"
+  [[ "$job_id" =~ ^[0-9]+$ ]] || fail "import-dir printed no job id"
+  performance_id="$(expect 200 GET "/api/v1/jobs/$job_id" | jq -er .performance_id)"
+  step "performance $performance_id: waiting for the imported file to be published"
+  imported() {
+    [[ "$(expect 200 GET "/api/v1/performances/$performance_id" | jq -r .state)" == published ]]
+  }
+  within 120 imported || fail "the imported performance $performance_id was not published"
+  local files
+  files="$(cd "$BT_LIBRARY" && find . -type f -name '*.m4a' -not -path '*/.*' | sed 's|^\./||' | sort)"
+  echo "$files"
+  grep -q 'Synthetic Artist - Imported Set\.m4a$' <<<"$files" || fail "the imported file is not in ./library"
+  local now
+  now="$(sha256sum "$BT_IMPORT/$import_file" 2>/dev/null || shasum -a 256 "$BT_IMPORT/$import_file")"
+  [[ "$now" == "$import_sum" ]] || fail "the original in ./import changed"
+
+  step "import-dir again queues nothing (IMP-5)"
+  output="$("${compose[@]}" exec -T boardtape boardtape import-dir /import --library "Synthetic Sets")" \
+    || fail "the second import-dir failed: $output"
+  echo "$output"
+  grep -qF "Nothing to queue." <<<"$output" || fail "the second import-dir queued something"
+}
+
 install_stand_in_source
+prepare_import_root
 start_stack
 set_up
 create_library
@@ -217,5 +283,6 @@ add_item
 check_published_files
 check_delivery
 check_plugin_directory
+import_dir
 
 echo "compose smoke test passed"

@@ -60,6 +60,7 @@ const KIND_LABELS: Record<string, string> = {
   "development.fake": "Fake job (development)",
   "ingest.preview": "Preview address",
   "pipeline.ingest": "Add recording",
+  "pipeline.import": "Import file",
   "pipeline.download": "Download",
   "pipeline.probe": "Read audio",
   "pipeline.plan": "Plan files",

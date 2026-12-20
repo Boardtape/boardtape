@@ -25,7 +25,8 @@ import logging
 import os
 import stat
 from collections.abc import Iterable, Iterator
-from pathlib import Path, PurePath
+from dataclasses import dataclass
+from pathlib import Path, PurePath, PurePosixPath
 
 from ...storage.atomic import UnsafePathError
 
@@ -157,6 +158,96 @@ def open_import_file(root: Path, path: Path | str) -> int:
         os.close(leaf)
         raise
     return leaf
+
+
+@dataclass(frozen=True)
+class ScannedFile:
+    """A regular file an import scan found, and what it was when the scan saw it.
+
+    ``path`` is relative to the import root. ``device``, ``inode``, ``size`` and
+    ``mtime_ns`` let the import job tell the file it opens from one that
+    replaced it since (IMP-4).
+    """
+
+    path: PurePosixPath
+    size: int
+    mtime_ns: int
+    device: int
+    inode: int
+
+
+def _open_dir(root: Path, parts: tuple[str, ...]) -> int:
+    """An fd on ``root``/``parts``: the root may be a symlink, nothing below it may be."""
+    shown = "/".join(parts) or "."
+    fd = os.open(root, _DIR_FLAGS & ~os.O_NOFOLLOW)
+    try:
+        for name in parts:
+            try:
+                child = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                raise _open_error(fd, name, shown, exc) from None
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _scanned(dir_fd: int, name: str, path: PurePosixPath) -> ScannedFile | None:
+    try:
+        st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError as exc:
+        log.debug("skipping %r: %s", str(path), exc.strerror or exc)
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None  # swapped for something else since it was listed
+    return ScannedFile(path, st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino)
+
+
+def scan_import_dir(root: Path, directory: PurePath | str = ".") -> list[ScannedFile]:
+    """The regular, non-hidden files in ``directory`` of the import root, and one level below.
+
+    ``directory`` is relative to ``root`` (``"."`` for the root itself); it is
+    opened from the root one directory at a time without following a link, so
+    a directory swapped for a symlink is refused with
+    :class:`~boardtape.storage.atomic.UnsafePathError`. Symlinks, special files
+    and hidden entries in it are skipped, as :func:`index_by_source_id` skips
+    them, and so are hidden directories. A subdirectory that can't be listed is
+    skipped with a warning; ``directory`` itself unreadable raises ``OSError``.
+    Sorted by path.
+    """
+    parts = () if PurePath(directory) == PurePath(".") else _import_parts(root, str(directory))
+    start = PurePosixPath(*parts)
+    found: list[ScannedFile] = []
+    fd = _open_dir(root, parts)
+    try:
+        for name, is_dir in _entries(fd):
+            if name.startswith("."):
+                continue
+            if not is_dir:
+                if (file := _scanned(fd, name, start / name)) is not None:
+                    found.append(file)
+                continue
+            try:
+                sub = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            except OSError as exc:
+                log.warning("skipping unreadable directory %r: %s", name, exc.strerror or exc)
+                continue
+            try:
+                for entry, entry_is_dir in _entries(sub):
+                    if entry_is_dir or entry.startswith("."):
+                        continue
+                    if (file := _scanned(sub, entry, start / name / entry)) is not None:
+                        found.append(file)
+            except OSError as exc:
+                log.warning("skipping unreadable directory %r: %s", name, exc.strerror or exc)
+            finally:
+                os.close(sub)
+    finally:
+        os.close(fd)
+    found.sort(key=lambda file: str(file.path))
+    return found
 
 
 def _normalise(suffixes: str | Iterable[str]) -> tuple[str, ...]:

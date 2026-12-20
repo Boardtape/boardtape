@@ -18,6 +18,13 @@ in one is retried without repeating the ones before it:
 ``pipeline.publish``   Write them into the library, each atomically, and record them.
 =====================  ==========================================================
 
+A file imported from an import root (``boardtape.pipeline.import_dir``,
+IMP-3) starts with ``pipeline.import`` instead of ingest and download: it
+copies the file into the recording's working copy, then queues probe, plan,
+render and publish as ingest queues the rest of the chain. It is a step
+(``STEPS``, ``STATE_DURING``) but not in ``CHAIN``: a retry of it runs it
+again, and it queues the steps after it when it succeeds.
+
 A publish that changed a file then queues the library's notify job,
 ``player.notify`` (``boardtape.pipeline.notify``). That job is not a step:
 it is about a library, not a performance, and is not in ``CHAIN`` or
@@ -141,6 +148,7 @@ log = logging.getLogger(__name__)
 __all__ = [
     "CHAIN",
     "DOWNLOAD",
+    "IMPORT_FILE",
     "INGEST",
     "NOTIFY_DEBOUNCE",
     "PLAN",
@@ -149,6 +157,7 @@ __all__ = [
     "RENDER",
     "REPUBLISH",
     "STATE_DURING",
+    "STEPS",
     "Loaded",
     "Services",
     "after_cancel",
@@ -179,9 +188,15 @@ REPUBLISH: Final = "pipeline.republish"
 #: Every step, in the order it runs.
 CHAIN: Final = (INGEST, DOWNLOAD, PROBE, PLAN, RENDER, PUBLISH)
 
+#: The first step of an imported file, in place of ingest and download (IMP-3).
+IMPORT_FILE: Final = "pipeline.import"
+#: Every kind of step: the chain, and the import that can start it.
+STEPS: Final = (IMPORT_FILE, *CHAIN)
+
 #: The performance's state while each step runs (PIPE-1).
 STATE_DURING: Final[Mapping[str, str]] = {
     INGEST: PerformanceState.QUEUED,
+    IMPORT_FILE: PerformanceState.PROCESSING,
     DOWNLOAD: PerformanceState.DOWNLOADING,
     PROBE: PerformanceState.PROCESSING,
     PLAN: PerformanceState.PROCESSING,
@@ -208,6 +223,9 @@ class Services:
 
     ``notify_debounce`` is how long after a library's first published change
     its players are told (``boardtape.pipeline.notify``).
+
+    ``import_roots`` are the configured import roots (``imports.roots``): an
+    import job reads only from one of them (IMP-1, SEC-8).
     """
 
     engine: AsyncEngine
@@ -218,6 +236,7 @@ class Services:
     tools: ToolsSettings
     limiter: SourceLimiter
     notify_debounce: dt.timedelta = NOTIFY_DEBOUNCE
+    import_roots: tuple[Path, ...] = ()
 
 
 @asynccontextmanager
@@ -565,7 +584,7 @@ async def _carry_on(services: Services, job: JobRecord, kind: str) -> None:
     performance *needs attention* (``held_by``).
     """
     assert job.performance_id is not None
-    if job.retried_at is not None and job.library_id is not None:
+    if job.retried_at is not None and job.library_id is not None and kind in CHAIN:
         await _resume(services.backend, services.engine, job, None)
     async with AsyncSession(services.engine) as db:
         held = await held_by(db, job)

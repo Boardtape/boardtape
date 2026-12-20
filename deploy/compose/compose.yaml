@@ -28,6 +28,12 @@
 # inside /library itself, so nothing is ever renamed across them (ADR-0001).
 # Downloads go to /data/work (work_dir), on disk: /tmp is a small tmpfs.
 #
+# /import is the import root (imports.roots): `boardtape import-dir /import
+# --library NAME`, run with `docker compose exec`, and the Ingest screen
+# import the .m4a files in it (BT_IMPORT, ./import by default). It is mounted
+# read-only, because an import only ever copies from it. Docker creates an
+# empty ./import if it is missing, which is harmless.
+#
 # The BT_* variables come from .env and are for Compose only; the server
 # never reads them (ADR-0019). Up to 0.1.0a1 they were called BOARDTAPE_*.
 
@@ -52,9 +58,11 @@ services:
       TZ: ${TZ:-UTC}
       BOARDTAPE__SERVER__BASE_URL: ${BT_BASE_URL:-}
       BOARDTAPE__SERVER__ALLOWED_HOSTS: ${BT_ALLOWED_HOSTS:-[]}
+      BOARDTAPE__IMPORTS__ROOTS: '["/import"]'
     volumes:
       - ${BT_DATA:-./data}:/data
       - ${BT_LIBRARY:-./library}:/library
+      - ${BT_IMPORT:-./import}:/import:ro
     # Scratch space only (chapter metadata files and the like), in memory.
     tmpfs:
       - /tmp:rw,size=256m,noexec,nosuid,nodev

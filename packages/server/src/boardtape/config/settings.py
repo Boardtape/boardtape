@@ -325,6 +325,37 @@ class ToolsSettings(_Section):
         return value
 
 
+class ImportSettings(_Section):
+    #: The import roots (IMP-1): directories on this machine that ``import-dir``
+    #: and the Ingest screen may scan and copy ``.m4a`` files from. Nothing
+    #: outside them is ever read for an import, and nothing in them is ever
+    #: changed. Empty (the default), local import is off. Each must be an
+    #: absolute path; the container's Compose file mounts one at ``/import``.
+    #: From the environment or a secret: a JSON list (``["/import"]``) or
+    #: comma-separated (``/import,/music/incoming``).
+    roots: Annotated[list[Path], NoDecode] = []
+
+    @field_validator("roots", mode="before")
+    @classmethod
+    def _list_from_text(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        if value.lstrip().startswith("["):
+            with suppress(ValueError):
+                return json.loads(value)
+        return [part for part in (p.strip() for p in value.split(",")) if part]
+
+    @field_validator("roots")
+    @classmethod
+    def _absolute_and_distinct(cls, value: list[Path]) -> list[Path]:
+        roots: list[Path] = []
+        for path in value:
+            if not path.is_absolute():
+                raise ValueError(f"{str(path)!r} is not an absolute path")
+            roots.append(Path(os.path.normpath(path)))
+        return list(dict.fromkeys(roots))
+
+
 class DevelopmentSettings(_Section):
     #: For development and the browser end-to-end tests only; never turn it on
     #: in an install that keeps real recordings. On, the server runs a fake job
@@ -551,6 +582,8 @@ class Settings(BaseSettings):
     web: WebSettings = WebSettings()
     home_assistant: HomeAssistantSettings = HomeAssistantSettings()
     tools: ToolsSettings = ToolsSettings()
+    #: ``imports.roots`` in config.yaml, ``BOARDTAPE__IMPORTS__ROOTS`` in the environment.
+    imports: ImportSettings = ImportSettings()
     development: DevelopmentSettings = DevelopmentSettings()
 
     @field_validator("data_dir", "work_dir", mode="before")

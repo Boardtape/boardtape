@@ -21,7 +21,11 @@ then the source's chapters, then timestamps in its description; among those
 of the same rank, the newest. Once the operator has chosen or edited one
 (``performances.tracklist_chosen``), that one stays active whatever is
 imported later, and a retry changes nothing (PD-6). ``settle_active``
-applies the rule; ``choose_tracklist`` records the operator's choice.
+applies the rule; ``choose_tracklist`` records the operator's choice. Both,
+through ``store_tracklists`` and ``choose_tracklist``, then credit the active
+tracklist's performer when the operator has not set one
+(``boardtape.pipeline.performer``, PUB-5), and a performer that changes is a
+change to republish, as a new active tracklist is.
 
 **The import job** (``tracklist.import``). It runs a setlist importer on what
 was handed in (``ImportRequest``), finds the performance its tracklist is for,
@@ -108,6 +112,7 @@ from ..jobs.backend import JobRecord, JobSpec
 from .core import Services, write_session
 from .errors import TracklistImporterMissing, TracklistTargetMissing
 from .ingest import add_item
+from .performer import settle_performer
 from .republish import request_republish
 
 __all__ = [
@@ -211,7 +216,8 @@ async def settle_active(
 async def choose_tracklist(db: AsyncSession, performance_id: int, tracklist_id: int) -> bool | None:
     """Make ``tracklist_id`` the performance's active tracklist, as the operator's choice.
 
-    Returns whether the active tracklist changed, or ``None`` when the
+    Returns whether what is published changed: the active tracklist, or the
+    performer it credits (``settle_performer``, PUB-5); ``None`` when the
     performance has no such tracklist. From then on it stays active until the
     operator chooses another (PD-6). The caller commits, then republishes if
     it changed.
@@ -224,11 +230,12 @@ async def choose_tracklist(db: AsyncSession, performance_id: int, tracklist_id: 
     if chosen is None:
         return None
     performance.tracklist_chosen = True
-    if chosen.is_active:
+    changed = not chosen.is_active
+    if changed:
+        await _activate(db, tracklists, chosen)
+    else:
         await db.flush()
-        return False
-    await _activate(db, tracklists, chosen)
-    return True
+    return await settle_performer(db, performance) or changed
 
 
 # ---------------------------------------------------------------- storage
@@ -244,13 +251,21 @@ class Stored:
 
     ``tracklist_ids`` are the candidates' tracklists, in the order given,
     whether added now or found. ``active_changed`` says whether the active
-    tracklist is another one now.
+    tracklist is another one now, and ``performer_changed`` whether the
+    performer is another one now (``settle_performer``, PUB-5). Either is
+    ``changed``: the performance is republished.
     """
 
     tracklist_ids: tuple[int, ...]
     added: int
     active_id: int | None
     active_changed: bool
+    performer_changed: bool = False
+
+    @property
+    def changed(self) -> bool:
+        """Whether what the performance publishes changed: it is to be republished."""
+        return self.active_changed or self.performer_changed
 
 
 async def store_tracklists(
@@ -316,6 +331,7 @@ async def store_tracklists(
         added=added,
         active_id=active.id if active else None,
         active_changed=changed,
+        performer_changed=await settle_performer(db, performance),
     )
 
 
@@ -644,7 +660,7 @@ async def run_import(services: Services, job: JobRecord, ctx: JobContext) -> dic
     # An attempt after the first may be one whose predecessor stored the
     # tracklists and stopped before it asked for the republish.
     ours = stored.active_id in stored.tracklist_ids
-    if stored.active_changed or (ours and job.attempts > 1):
+    if stored.changed or (ours and job.attempts > 1):
         republish = await request_republish(
             services.backend,
             services.engine,
@@ -708,7 +724,7 @@ async def import_source_tracklists(
     """Store the tracklists in the recording's own metadata (SET-3). See the module docstring.
 
     Returns what the last store did, or ``None`` when nothing was read. When
-    the active tracklist changed, a republish is requested
+    the active tracklist, or the performer with it, changed, a republish is requested
     (``request_republish``): during the performance's chain, that is the plan
     still to come.
     """
@@ -753,7 +769,7 @@ async def import_source_tracklists(
                 origin=origin,
                 created_by=created_by,
             )
-            changed = changed or stored.active_changed
+            changed = changed or stored.changed
     if changed:
         await request_republish(
             services.backend, services.engine, performance_id=performance_id, created_by=created_by

@@ -54,7 +54,8 @@ When there is no plan, ``available`` is false and ``reason`` says why.
   out is kept. ``null``, or text that is empty once cleaned, clears it: it
   takes the source's value again in the same save, from the metadata stored
   on the performance's first recording, and stays empty only if the source
-  gave none. An edit that would put
+  gave none. A cleared performer takes the active tracklist's performer
+  first, when it names one (``boardtape.pipeline.performer``). An edit that would put
   the performance's files at a path another performance of the library
   publishes to is refused before anything is stored, naming both
   (``409 publish.path_taken``, PUB-7).
@@ -139,6 +140,7 @@ from ...pipeline.layout import (
     render_key,
 )
 from ...pipeline.media import read_cover, thumbnail_of, uploaded_artwork
+from ...pipeline.performer import credited_performer
 from ...pipeline.reconcile import source_audio
 from ...pipeline.runner import Pipeline
 from ...renditions.artwork import ArtworkError, normalize_artwork
@@ -429,7 +431,8 @@ class PerformanceEdit(BaseModel):
 
     A field left out is kept. ``null``, or text that is empty once cleaned,
     clears it: it takes the source's value again, and is empty only if the
-    source gave none.
+    source gave none. A cleared performer takes the active tracklist's
+    performer first, when it names one (PUB-5).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1012,13 +1015,15 @@ async def edit_performance(
     A field that is cleared (``null``, or text that is empty once cleaned)
     takes the source's value again at once, from the metadata stored on the
     performance's first recording; it is empty only if the source has none.
+    A cleared performer takes the active tracklist's performer when it names
+    one, before the source's. A performer the operator sets is kept whatever
+    the tracklists or the source say later; the same text as now is not an
+    edit, so saving the form unchanged leaves the performer to the tracklist.
     """
     performance = await _locked(db, performance_id)
     wanted: dict[str, Any] = {}
     if "title" in edit.model_fields_set:
         wanted["title"] = _cleaned(edit.title)
-    if "performer" in edit.model_fields_set:
-        wanted["performer"] = _cleaned(edit.performer)
     if "performed_on" in edit.model_fields_set:
         wanted["performed_on"] = edit.performed_on
     if any(value is None for value in wanted.values()):
@@ -1026,10 +1031,24 @@ async def edit_performance(
         wanted = {
             name: from_source[name] if value is None else value for name, value in wanted.items()
         }
+    edited = performance.performer_edited
+    if "performer" in edit.model_fields_set:
+        performer = _cleaned(edit.performer)
+        if performer is None:  # nobody's again: the active tracklist's, else the source's
+            edited = False
+            wanted["performer"] = await credited_performer(db, performance)
+        elif performer != performance.performer:  # the same text again is not an edit
+            edited = True
+            wanted["performer"] = performer
     changed = sorted(name for name, value in wanted.items() if getattr(performance, name) != value)
     if not changed:
-        await db.rollback()
+        if edited != performance.performer_edited:
+            performance.performer_edited = edited  # the same performer, no longer the operator's
+            await db.commit()
+        else:
+            await db.rollback()
         return await _republished(pipeline, performance_id, actor, False)
+    performance.performer_edited = edited
     for name in changed:
         setattr(performance, name, wanted[name])
     await db.flush()

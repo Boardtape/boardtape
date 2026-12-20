@@ -406,6 +406,50 @@ def test_0009_lets_a_trashed_file_share_its_path_and_keeps_the_counter(settings:
     migrate.check(settings)
 
 
+def test_0010_keeps_every_performer_and_records_it_as_the_source_s(settings: Settings):
+    """#261: the upgrade changes no performer, so nothing is republished; the downgrade loses
+    only where each came from, and SQLite's rebuild keeps AUTOINCREMENT, counter too."""
+    assert migrate.upgrade("0009", settings) == "0009"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            _performance_rows(conn)
+            for performance_id in (1, 2, 9):
+                _insert_performance(conn, performance_id)
+            conn.execute(text("UPDATE performances SET performer = 'DJ A b2b DJ B' WHERE id = 1"))
+            conn.execute(text("DELETE FROM performances WHERE id = 9"))
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.begin() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT id, performer, source_performer, performer_edited FROM performances"
+                    " ORDER BY id"
+                )
+            ).all()
+            assert [tuple(row) for row in rows] == [
+                (1, "DJ A b2b DJ B", "DJ A b2b DJ B", False),
+                (2, None, None, False),
+            ]
+            assert conn.execute(text("SELECT count(*) FROM jobs")).scalar() == 0
+            assert _insert_performance(conn) > 9  # a row added later is not the operator's
+        migrate.downgrade("0009", settings)
+        with engine.begin() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("performances")}
+            assert not {"performer_edited", "source_performer"} & columns
+            assert conn.execute(
+                text("SELECT performer FROM performances WHERE id = 1")
+            ).scalar_one() == ("DJ A b2b DJ B")
+            table = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'performances'")
+            ).scalar_one()
+            assert "AUTOINCREMENT" in table
+            assert _insert_performance(conn) > 10
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
 def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
     db = tmp_path / "elsewhere" / "deep" / "bt.db"
     settings = Settings(

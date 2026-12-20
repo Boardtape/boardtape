@@ -12,7 +12,7 @@ first call died between creating the rows and queueing the job, the next one
 queues it.
 
 The **ingest job** fills in the performance from the source's metadata (its
-title, performer and date, PUB-5, where nobody has set them yet), then queues
+title, performer and date, PUB-5, where nothing has set them yet), then queues
 the rest of the chain (``boardtape.pipeline.core``). It asks the source for
 the metadata only when ``add_item`` was not given it, so a route that already
 fetched it to show it (ING-3) does not fetch it twice (ADR-0012). An item the
@@ -108,12 +108,18 @@ def apply_metadata(
     """Store ``metadata`` on ``recording``, and fill the performance's empty fields from it.
 
     A field that is already set, by an earlier fetch or by the operator
-    (PUB-5), is kept.
+    (PUB-5), is kept; so is a performer from the active tracklist
+    (``boardtape.pipeline.performer``). The source's performer is also kept
+    apart, the first time, as ``source_performer``: the performer falls back
+    to it when no tracklist names one.
     """
     recording.metadata_ = metadata.model_dump(mode="json")
     if metadata.duration_ms is not None:
         recording.duration_ms = metadata.duration_ms
-    for name, value in source_fields(metadata).items():
+    fields = source_fields(metadata)
+    if not performance.source_performer:
+        performance.source_performer = fields["performer"]
+    for name, value in fields.items():
         if getattr(performance, name) is None or getattr(performance, name) == "":
             setattr(performance, name, value)
 

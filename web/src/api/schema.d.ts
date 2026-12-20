@@ -640,6 +640,10 @@ export interface paths {
          *     A field that is cleared (``null``, or text that is empty once cleaned)
          *     takes the source's value again at once, from the metadata stored on the
          *     performance's first recording; it is empty only if the source has none.
+         *     A cleared performer takes the active tracklist's performer when it names
+         *     one, before the source's. A performer the operator sets is kept whatever
+         *     the tracklists or the source say later; the same text as now is not an
+         *     edit, so saving the form unchanged leaves the performer to the tracklist.
          */
         patch: operations["performances_edit"];
         trace?: never;
@@ -2819,7 +2823,8 @@ export interface components {
          *
          *     A field left out is kept. ``null``, or text that is empty once cleaned,
          *     clears it: it takes the source's value again, and is empty only if the
-         *     source gave none.
+         *     source gave none. A cleared performer takes the active tracklist's
+         *     performer first, when it names one (PUB-5).
          */
         PerformanceEdit: {
             /** Title */

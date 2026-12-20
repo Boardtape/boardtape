@@ -48,6 +48,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -549,13 +550,23 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     baseline_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
 
 
+def _given_performer(context: Any) -> Any:
+    """A new performance's ``source_performer``: the ``performer`` it was created with."""
+    return context.get_current_parameters().get("performer")
+
+
 class Performance(_Library, _Timestamps, _CreatedBy, Base):
     """One recorded event, the unit the Archive lists (ARC-1).
 
     ``state`` is PIPE-1's one visible state; a failed step's job is the
     performance's latest failed job of that kind (``jobs.performance_id``).
     ``title``, ``performer`` and ``performed_on`` start as the source's and are
-    the operator's once edited (PUB-5). ``tracklist_chosen`` is true once the
+    the operator's once edited (PUB-5). Until the operator edits it, the
+    performer is the active tracklist's when that names one, otherwise the
+    source's (``boardtape.pipeline.performer``): ``performer_edited`` says the
+    operator set it, and ``source_performer`` keeps the source's, or an
+    import's, so that it comes back when no tracklist names one (revision
+    ``0010``). ``tracklist_chosen`` is true once the
     operator has picked or edited the active tracklist (SET-2). ``deleted_at``
     is when it moved to the trash (REC-7), for the 30 days of REC-8.
 
@@ -576,6 +587,10 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     state: Mapped[str] = mapped_column(Value, default=PerformanceState.QUEUED)
     title: Mapped[str | None] = mapped_column(Text)
     performer: Mapped[str | None] = mapped_column(Text)
+    #: True once the operator has set the performer; a cleared one is theirs no longer.
+    performer_edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    #: The performer the source's metadata, or an import, gave; by default the first ``performer``.
+    source_performer: Mapped[str | None] = mapped_column(Text, default=_given_performer)
     performed_on: Mapped[dt.date | None] = mapped_column(Date)
     subscription_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("subscriptions.id", ondelete="SET NULL"), index=True

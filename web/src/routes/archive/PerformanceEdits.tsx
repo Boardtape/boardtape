@@ -144,7 +144,8 @@ export function DetailsForm({
       <p className="field-hint">
         Tags, the CUE sheet and the paths in the library use these values. Saving publishes the performance again, and
         its files move if their path changes. A field you leave empty takes the source&apos;s value again when you save,
-        and stays empty only if the source has none.
+        and stays empty only if the source has none; an empty performer takes the active tracklist&apos;s performer
+        first, when it names one.
       </p>
       <div className="form-actions">
         <button type="submit" className="primary" disabled={busy} aria-busy={busy || undefined}>

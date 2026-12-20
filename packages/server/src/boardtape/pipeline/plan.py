@@ -21,6 +21,12 @@ rendered here, whole, so the render job only writes it.
 **Tags** (PUB-4, PUB-5) are the performance's values, the library's genre, and
 the source item, named neutrally (``PublicationTags``).
 
+**The performer** (PUB-5). Before anything is planned, a performer the
+operator has not set is brought up to date (``settle_performer``): the active
+tracklist's when it names one, otherwise the source's. So every publish and
+republish credits it, and a performance published before that rule existed
+takes it up at its next republish; nothing republishes them all at once.
+
 The plan is the job's result: render reads it from there.
 """
 
@@ -36,13 +42,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from boardtape_sdk import JobContext, SetlistCandidate, load_stored
 
 from ..chapters.planner import PlanError, group_entries, plan_chapters
-from ..db.models import Tracklist
+from ..db.models import Performance, Tracklist
 from ..jobs.backend import JobRecord
 from ..renditions.cue import CueError, CueHeader, render_cue
-from .core import Services, load
+from .core import Services, load, write_session
 from .errors import PipelineInputMissing, PlanInvalid
 from .layout import LayoutFields, case_normalised, check_paths_free, publication_keys, render_key
 from .media import cover_image
+from .performer import settle_performer
 
 __all__ = ["run_plan"]
 
@@ -57,6 +64,10 @@ def _invalid(detail: str) -> PlanInvalid:
 async def run_plan(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
     """The plan job. See the module docstring."""
     ctx.progress(stage="plan", message="Planning the files to publish.")
+    async with write_session(services.engine) as db:
+        performance = await db.get(Performance, job.performance_id or 0, with_for_update=True)
+        if performance is not None:
+            await settle_performer(db, performance)
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
         loaded = await load(db, job.performance_id)
         performance, recording, library = loaded.performance, loaded.recording, loaded.library

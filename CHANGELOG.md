@@ -43,7 +43,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `scripts/check_home_assistant_theme.py` checks the Home Assistant theme variables the UI reads against the Home Assistant frontend release they name; CI runs it, and Renovate moves the release.
 - Four intermittent server test failures in CI, from three causes, are fixed: a job worker test moved its fake clock before the worker was waiting on it; test helpers read and then wrote on SQLite beside a running app without taking the write lock first; and the pipeline fault tests gave the restarted server a one-second lease, which a runner stall could outlast.
 - S2's browser test goes on from the published file to the webhook player's delivery, which a test receiver checks as the README tells a receiver to. A new CI job, `compose`, is the Compose smoke test: it starts `deploy/compose/compose.yaml` on the image CI builds, with the stand-in source in the plugin install directory, adds one item, and checks the published files and a received, correctly signed webhook.
-- Four tracklist tests that waited a fixed 0.2 seconds for a republish to be published now wait until every job of the performance has finished; one failed now and then on a slow CI runner.
+- The pipeline tests' `wait_for` no longer takes a performance as settled while a step queued behind one that has succeeded is still to run. Between two steps of a republish it returned early, so a tracklist test failed now and then on a slow CI runner. The fixed 0.2-second sleeps before it, in the pipeline, notify and tracklist tests, are gone.
 
 ## [0.1.0a2] - 2026-12-19
 

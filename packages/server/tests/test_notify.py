@@ -161,7 +161,6 @@ async def republish(world: World, performance_id: int) -> None:
             world.backend, performance_id=performance_id, library_id=world.library_id,
             kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
         )  # fmt: skip
-        await asyncio.sleep(0.2)
         await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
         await asyncio.sleep(0.5)  # longer than the debounce: a notify job would have run
         await wait_for_job(

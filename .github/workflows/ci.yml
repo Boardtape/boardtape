@@ -21,6 +21,19 @@
 # pull request with no conflicts never needs updating (docs/process.md, "What is
 # enforced"). Every required check must run on merge_group, or the queue waits
 # until it times out.
+#
+# A change to prose only (docs/ and a few top-level Markdown files, as
+# .github/scripts/code-changed.sh lists them) runs lint and clients and skips
+# the rest: the `changes` job decides. A skipped job still satisfies a required
+# check. Matrix jobs skip their steps instead of the whole job, because a job
+# skipped before its matrix expands reports under the unexpanded name
+# ("test (py${{ matrix.python }}, ...)"), which never matches the required
+# check, and the merge queue would wait for it.
+#
+# A push to main runs only what refreshes main's caches (lint, clients and the
+# docker builds' cache), since the merge queue already tested that exact
+# commit. Pull requests read main's caches; without these runs every pull
+# request's image build would start cold.
 
 name: CI
 
@@ -44,6 +57,22 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+        run: .github/scripts/code-changed.sh
+
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -133,6 +162,7 @@ jobs:
         run: .github/scripts/check-dco.sh "$BASE" "$HEAD"
 
   test:
+    needs: changes
     name: test (py${{ matrix.python }}, ${{ matrix.db }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -145,7 +175,7 @@ jobs:
       postgres:
         # An empty image skips the service on the SQLite legs. tag@digest:
         # Renovate's regex manager bumps both (scripts/check_pins.py).
-        image: ${{ matrix.db == 'postgres' && 'postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9' || '' }}
+        image: ${{ matrix.db == 'postgres' && needs.changes.outputs.code == 'true' && 'postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9' || '' }}
         env:
           POSTGRES_USER: boardtape
           POSTGRES_PASSWORD: boardtape
@@ -157,10 +187,12 @@ jobs:
     env:
       BOARDTAPE_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://boardtape:boardtape@127.0.0.1:5432/boardtape' || '' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: ffmpeg
+      - if: needs.changes.outputs.code == 'true'
+        name: ffmpeg
         # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
         # connection that sends nothing for 30 s and tries again; the step's own
         # limit stops a download that trickles, so a re-run can start sooner.
@@ -170,13 +202,17 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: needs.changes.outputs.code == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync --all-extras
-      - run: uv run pytest
+      - if: needs.changes.outputs.code == 'true'
+        run: uv sync --all-extras
+      - if: needs.changes.outputs.code == 'true'
+        run: uv run pytest
 
   migrations:
+    needs: changes
     name: migrations (${{ matrix.db }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -186,7 +222,7 @@ jobs:
         db: [sqlite, postgres]
     services:
       postgres:
-        image: ${{ matrix.db == 'postgres' && 'postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9' || '' }}
+        image: ${{ matrix.db == 'postgres' && needs.changes.outputs.code == 'true' && 'postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9' || '' }}
         env:
           POSTGRES_USER: boardtape
           POSTGRES_PASSWORD: boardtape
@@ -199,17 +235,22 @@ jobs:
       BOARDTAPE__DATA_DIR: ${{ github.workspace }}/.ci-data
       BOARDTAPE__DATABASE__URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://boardtape:boardtape@127.0.0.1:5432/boardtape' || '' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --all-extras
-      - name: upgrade -> test-only reset -> upgrade (SQLite runs in batch mode)
+      - if: needs.changes.outputs.code == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: needs.changes.outputs.code == 'true'
+        run: uv sync --all-extras
+      - if: needs.changes.outputs.code == 'true'
+        name: upgrade -> test-only reset -> upgrade (SQLite runs in batch mode)
         run: |
           uv run boardtape migrate head
           uv run python .github/scripts/reset-database.py
           uv run boardtape migrate head
-      - name: migrate --down refuses a full reset (exit code 2)
+      - if: needs.changes.outputs.code == 'true'
+        name: migrate --down refuses a full reset (exit code 2)
         run: |
           # The relative step from head that reaches the empty baseline 0000. Revision
           # ids are sequential from 0000 (test_migrations.py), so it is one less than
@@ -221,10 +262,13 @@ jobs:
             uv run boardtape migrate --down "$target" || status=$?
             test "$status" -eq 2
           done
-      - name: autogenerate drift check
+      - if: needs.changes.outputs.code == 'true'
+        name: autogenerate drift check
         run: uv run boardtape migrate --check
 
   web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -259,6 +303,8 @@ jobs:
   # change without `pnpm --dir web generate:api` and the regenerated
   # web/src/api/schema.d.ts fails here.
   api-client:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -292,7 +338,8 @@ jobs:
   # schemas come from this branch's scripts/openapi_schema.py, run once in
   # each checkout.
   openapi-diff:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -338,7 +385,8 @@ jobs:
   # index.html, and serving it under a path prefix), which skip elsewhere;
   # BOARDTAPE_REQUIRE_WEB_DIST turns a missing web/dist into a failure instead.
   web-ui-tests:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -361,7 +409,8 @@ jobs:
   # browser build is the one the locked @playwright/test names: downloaded by
   # Playwright once per version and cached under that version.
   e2e:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -420,7 +469,8 @@ jobs:
   # The wheels and sdists, built as release.yml builds them (web UI included)
   # and checked the same way, so a packaging mistake shows up before a tag.
   package:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -456,6 +506,7 @@ jobs:
 
   # Both release arches, on native runners, as image.yml builds them.
   docker:
+    needs: changes
     name: docker (${{ matrix.platform }})
     strategy:
       fail-fast: false
@@ -468,13 +519,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/docker/Dockerfile
@@ -483,7 +537,8 @@ jobs:
           load: true
           cache-from: type=gha,scope=ci-${{ matrix.platform }}
           cache-to: type=gha,scope=ci-${{ matrix.platform }},mode=max
-      - run: .github/scripts/smoke-test.sh boardtape:ci
+      - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
+        run: .github/scripts/smoke-test.sh boardtape:ci
 
   # The Compose smoke test (.github/scripts/compose-smoke-test.sh): the real
   # deploy/compose/compose.yaml, on the image this commit builds, with the
@@ -494,6 +549,8 @@ jobs:
   # arm64 image itself. It reads the docker job's amd64 build cache, and writes
   # none, so the two never race over it.
   compose:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

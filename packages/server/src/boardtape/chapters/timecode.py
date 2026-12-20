@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Timestamp parsing and CUE MM:SS:FF formatting (moved from the SDK, ADR-0013).
+"""Timestamp parsing, and CUE MM:SS:FF reading and formatting (moved from the SDK, ADR-0013).
 
 CUE sheets address audio in minutes:seconds:frames with 75 frames per second.
 Minutes are unbounded (a 2h set's last track is e.g. ``143:12:00``); the
@@ -131,6 +131,30 @@ def format_cue_time(seconds: float) -> str:
     minutes, rem = divmod(frames, FRAMES_PER_MINUTE)
     secs, ff = divmod(rem, FRAMES_PER_SECOND)
     return f"{minutes:02d}:{secs:02d}:{ff:02d}"
+
+
+_CUE_TIME_RE = re.compile(r"^([0-9]{1,8}):([0-9]{2}):([0-9]{2})$")
+
+
+def parse_cue_time(value: str) -> int:
+    """``MM:SS:FF`` -> CUE frames: the inverse of :func:`format_cue_time`.
+
+    Minutes are unbounded in the format, as there; seconds are below 60 and
+    frames below 75. Raises :class:`TimecodeError` for anything else, and for a
+    time past :data:`MAX_TIMESTAMP_SECONDS`.
+    """
+    match = _CUE_TIME_RE.match(value.strip()) if len(value) <= _MAX_LEN else None
+    if match is None:
+        raise TimecodeError(f"not a CUE time (MM:SS:FF): {value!r}")
+    minutes, seconds, frames = (int(part) for part in match.groups())
+    if seconds >= 60:
+        raise TimecodeError(f"seconds out of range in {value!r}")
+    if frames >= FRAMES_PER_SECOND:
+        raise TimecodeError(f"frames out of range in {value!r} (75 to a second)")
+    total = minutes * FRAMES_PER_MINUTE + seconds * FRAMES_PER_SECOND + frames
+    if total > MAX_TIMESTAMP_SECONDS * FRAMES_PER_SECOND:
+        raise TimecodeError(f"timestamp beyond {MAX_TIMESTAMP_SECONDS // 3600} hours: {value!r}")
+    return total
 
 
 def format_hms(seconds: float) -> str:

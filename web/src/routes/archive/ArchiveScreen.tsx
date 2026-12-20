@@ -4,8 +4,10 @@
 // The Archive screen, where the UI opens once signed in (S1): every
 // performance, newest added first, searched by title and performer, filtered
 // by state and library, and paged (ARC-1), with what to do when it is empty
-// (ARC-2). Each performance has its own read-only page at archive/<id>
-// (PerformanceView, ARC-3, ARC-5). Long titles wrap rather than hide (ARC-6).
+// (ARC-2). Each performance has its own page at archive/<id>
+// (PerformanceView, ARC-3 to ARC-5), and its chapter editor at
+// archive/<id>/editor (ChapterEditor, SET-4 to SET-7). Long titles wrap
+// rather than hide (ARC-6).
 
 import "./archive.css";
 
@@ -19,11 +21,12 @@ import { useLibraries } from "../../lib/libraries";
 import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
+import { activityJobPath, archiveEditorOf, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { Time } from "../activity/format";
 import { isFiltered, listPerformances, NO_FILTERS, type Filters } from "./calls";
+import { ChapterEditor } from "./editor/ChapterEditor";
 import { attentionText, dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";
 import { PerformanceView } from "./PerformanceView";
 
@@ -34,6 +37,8 @@ export function ArchiveScreen() {
   const { path } = useRouter();
   const id = archivePerformanceOf(path);
   if (id !== null) return <PerformanceView key={id} id={id} />;
+  const edited = archiveEditorOf(path);
+  if (edited !== null) return <ChapterEditor key={edited} performanceId={edited} />;
   return <PerformanceList />;
 }
 

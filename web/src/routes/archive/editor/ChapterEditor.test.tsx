@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+import { afterEach, beforeAll, expect, test } from "vitest";
+
+import type { EditedRow } from "../../../api/schema";
+import { App } from "../../../App";
+import { url } from "../../../lib/prefix";
+import { byText, click, queryText, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
+import { mockServer } from "../../../test/mock-server";
+import { archiveServer, detail, tracklistContent, type ArchiveServer } from "../test-support";
+import { PREVIEW_DELAY_MS } from "./ChapterEditor";
+
+// The chapter editor against an in-memory server (SET-4 to SET-7): the active
+// tracklist's rows, each rule marked on its row as the operator types, saving
+// refused while a row is invalid, edits kept through a failed save, adding,
+// deleting and moving rows, the plan preview from the server, a saved edit,
+// and the accessibility scan. From the performance's page: opening the editor
+// and switching the active tracklist (ARC-4).
+
+const PREFIX = "/boardtape";
+const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
+const PERFORMANCE = 5;
+const ACTIVE = 25; // detail(5)'s active tracklist
+// detail(5)'s recording is 1:02:03 long.
+
+let server: ArchiveServer;
+
+beforeAll(() => servePage(PREFIX));
+afterEach(() => unmount());
+
+const ROWS: [string | null, string | null, string | null][] = [
+  ["0:00", "Synthetic Artist B", "First Track"],
+  ["4:30", "Synthetic Artist C", "Second Track"],
+  [null, "Synthetic Artist D", "No Time"],
+];
+
+async function open(path: `/${string}` = `/archive/${PERFORMANCE}/editor`) {
+  const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  server = archiveServer([], {
+    details: [detail(PERFORMANCE)],
+    contents: [[ACTIVE, tracklistContent(ROWS)]],
+    fallback: session.fetch,
+    prefix: PREFIX,
+  });
+  window.history.replaceState(null, "", url(path));
+  await render(<App fetch={server.fetch} />);
+}
+
+function input(what: "Timecode" | "Artist" | "Title", row: number): HTMLInputElement {
+  const label = byText<HTMLLabelElement>("label", `${what} of row ${row}`);
+  return document.getElementById(label.htmlFor) as HTMLInputElement;
+}
+
+function values(): string[][] {
+  return [...document.querySelectorAll(".editor-rows tbody tr")].map((tr) =>
+    [...tr.querySelectorAll("input")].map((i) => i.value),
+  );
+}
+
+function errorOf(row: number): string | null {
+  const timecode = input("Timecode", row);
+  const id = timecode.getAttribute("aria-describedby");
+  return id ? (document.getElementById(id)?.textContent?.replace(/^Error: /, "") ?? null) : null;
+}
+
+function planColumn(): string[] {
+  return [...document.querySelectorAll(".editor-rows tbody tr")].map(
+    (tr) => tr.querySelectorAll("td")[4]?.querySelector(".data-table-value")?.textContent?.trim() ?? "",
+  );
+}
+
+function button(name: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find(
+    (b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
+  );
+  if (!found) throw new Error(`no button ${name}`);
+  return found;
+}
+
+async function waitForPreview() {
+  await new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS + 50));
+  await settle();
+}
+
+function saves() {
+  return server.posted.filter((p) => p.path.endsWith("/edits"));
+}
+
+function previews() {
+  return server.posted.filter((p) => p.path.endsWith("/edits/preview"));
+}
+
+test("the editor shows the active tracklist as rows of timecode, artist and title, with the plan beside them", async () => {
+  await open();
+  expect(document.querySelector("h1")?.textContent).toBe("Edit chapters: Synthetic Set 5");
+  expect(values()).toEqual([
+    ["0:00", "Synthetic Artist B", "First Track"],
+    ["4:30", "Synthetic Artist C", "Second Track"],
+    ["", "Synthetic Artist D", "No Time"],
+  ]);
+  expect(planColumn()).toEqual(["Chapter 1 from 0:00", "Chapter 2 from 4:30", "Skipped no timestamp"]);
+  expect(queryText(".editor-plan caption", "2 chapters")).toBeDefined();
+  expect(previews()).toEqual([]); // the tracklist's own plan came with it
+  expect(button("Save the edit").disabled).toBe(true);
+  expect(await violations()).toEqual([]);
+});
+
+test("a timecode that cannot be read is marked on its row as the operator types", async () => {
+  await open();
+  await type(input("Timecode", 2), "soon");
+  expect(errorOf(2)).toBe("This is not a timecode. Use H:MM:SS, MM:SS or seconds.");
+  expect(input("Timecode", 2).getAttribute("aria-invalid")).toBe("true");
+  expect(errorOf(1)).toBeNull();
+  await type(input("Timecode", 2), "4:31");
+  expect(errorOf(2)).toBeNull();
+});
+
+test("a timecode beyond the recording's duration is marked on its row", async () => {
+  await open();
+  await type(input("Timecode", 3), "1:02:03");
+  expect(errorOf(3)).toBe("This is not before the end of the recording, at 1:02:03.");
+  await type(input("Timecode", 3), "1:02:02");
+  expect(errorOf(3)).toBeNull();
+});
+
+test("a row out of time order is marked, on the row that goes back in time", async () => {
+  await open();
+  await type(input("Timecode", 3), "2:00");
+  expect(errorOf(3)).toBe("This is earlier than row 2, at 4:30.");
+  expect(errorOf(2)).toBeNull();
+  expect(await violations()).toEqual([]);
+});
+
+test("saving is refused while any row is invalid, and nothing is sent", async () => {
+  await open();
+  await type(input("Timecode", 2), "soon");
+  await click(button("Save the edit"));
+  expect(saves()).toEqual([]);
+  const summary = document.querySelector(".error-summary");
+  expect(summary?.textContent).toContain("The edit was not saved: correct the rows marked first.");
+  expect(summary?.textContent).toContain("Row 2: This is not a timecode.");
+  expect(document.activeElement).toBe(input("Timecode", 2));
+  expect(values()[1]).toEqual(["soon", "Synthetic Artist C", "Second Track"]);
+});
+
+test("rows are added, deleted and moved, and the edit is saved in their new order", async () => {
+  await open();
+  await click(button("Move row 3 up"));
+  expect(values().map((r) => r[2])).toEqual(["First Track", "No Time", "Second Track"]);
+  expect(document.activeElement).toBe(button("Move row 2 up"));
+  await click(button("Delete row 1"));
+  expect(values().map((r) => r[2])).toEqual(["No Time", "Second Track"]);
+  await click(button("Add a row"));
+  expect(document.activeElement).toBe(input("Timecode", 3));
+  await type(input("Timecode", 3), "10:00");
+  await type(input("Artist", 3), "Synthetic Artist E");
+  await type(input("Title", 3), "Added Track");
+  await type(input("Timecode", 1), "0:00");
+  await click(button("Save the edit"));
+
+  expect(saves()).toHaveLength(1);
+  const sent = saves()[0]!.body as { rows: EditedRow[] };
+  expect(sent.rows).toEqual([
+    { from_position: 2, timecode: "0:00", artist: "Synthetic Artist D", title: "No Time" },
+    { from_position: 1, timecode: "4:30", artist: "Synthetic Artist C", title: "Second Track" },
+    { from_position: null, timecode: "10:00", artist: "Synthetic Artist E", title: "Added Track" },
+  ]);
+  expect(saves()[0]!.path).toBe(`api/v1/performances/${PERFORMANCE}/tracklists/${ACTIVE}/edits`);
+});
+
+test("the plan beside the rows is the server's, for the rows as they are now", async () => {
+  await open();
+  await type(input("Timecode", 3), "4:30");
+  expect(document.querySelector(".editor-plan-state")?.textContent).toBe("Updating the plan for your changes.");
+  await waitForPreview();
+  expect(previews()).toHaveLength(1);
+  expect(planColumn()).toEqual(["Chapter 1 from 0:00", "Chapter 2 from 4:30", "Merged into chapter 2: same time as row 2"]);
+  expect(document.querySelector(".editor-plan-state")?.textContent).toBe("The plan your edit gives.");
+});
+
+test("a problem only the server finds is marked on its row", async () => {
+  await open();
+  server.previewProblems = [
+    { field: "rows.0.timecode", message: "More than 33 rows would share one chapter.", code: "tracklist.group_too_large" },
+  ];
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  expect(errorOf(1)).toBe("More than 33 rows would share one chapter.");
+  // Once the row changes, the problem the server named for it no longer holds,
+  // and saving is not refused for it before the next preview comes.
+  server.previewProblems = [];
+  await type(input("Timecode", 1), "0:01");
+  expect(errorOf(1)).toBeNull();
+  await click(button("Save the edit"));
+  expect(saves()).toHaveLength(1);
+});
+
+test("a failed save keeps every edit, and marks what the server refused on its row", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  server.refuseSave = {
+    status: 422,
+    body: {
+      code: "tracklist.edit_invalid",
+      message: "The edit has rows to correct before it can be saved.",
+      hint: "Correct the rows marked, then save again.",
+      retryable: false,
+      fields: [{ location: "body", field: "rows.1.timecode", message: "Refused by the server.", code: "timecode.beyond_end" }],
+    },
+  };
+  await click(button("Save the edit"));
+  expect(saves()).toHaveLength(1);
+  expect(errorOf(2)).toBe("Refused by the server.");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
+
+  server.refuseSave = {
+    status: 503,
+    body: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+  };
+  await type(input("Timecode", 2), "4:31");
+  await click(button("Save the edit"));
+  expect(document.querySelector(".error-summary")?.textContent).toContain("The server is busy. Try again.");
+  expect(values()).toEqual([
+    ["0:00", "Synthetic Artist B", "First Track (edited)"],
+    ["4:31", "Synthetic Artist C", "Second Track"],
+    ["", "Synthetic Artist D", "No Time"],
+  ]);
+  expect(button("Save the edit").disabled).toBe(false);
+});
+
+test("a saved edit becomes the tracklist the editor starts from, and names its republish", async () => {
+  await open();
+  await type(input("Title", 2), "Second Track (edited)");
+  await click(button("Save the edit"));
+  await settle();
+  const notice = document.querySelector(".editor-saved");
+  expect(notice?.textContent).toContain("Saved. Your edit is now the active tracklist, and the original is kept.");
+  expect(notice?.querySelector("a")?.textContent).toMatch(/^job \d+$/);
+  expect(document.querySelector(".page-lead")?.textContent).toContain("Editing the tracklist from synthetic-import (Edited)");
+  expect(values()[1]).toEqual(["4:30", "Synthetic Artist C", "Second Track (edited)"]);
+  expect(button("Save the edit").disabled).toBe(true);
+  expect(await violations()).toEqual([]);
+});
+
+test("discarding asks first, then puts the rows back as they were saved", async () => {
+  await open();
+  await click(button("Delete row 2"));
+  await click(button("Discard changes"));
+  expect(document.querySelector("dialog")?.hasAttribute("open")).toBe(true);
+  await click(byText("dialog button", "Discard changes"));
+  expect(values().map((r) => r[2])).toEqual(["First Track", "Second Track", "No Time"]);
+});
+
+test("a performance with no tracklist has nothing to edit", async () => {
+  const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  server = archiveServer([], { details: [detail(6, { tracklists: [] })], fallback: session.fetch, prefix: PREFIX });
+  window.history.replaceState(null, "", url("/archive/6/editor"));
+  await render(<App fetch={server.fetch} />);
+  expect(document.body.textContent).toContain("This performance has no tracklist to edit yet.");
+});
+
+// ---------------------------------------------------------------- the performance's page (ARC-4)
+
+test("the performance's page opens the chapter editor", async () => {
+  await open(`/archive/${PERFORMANCE}`);
+  await click(byText("a", "Edit the chapters"));
+  expect(window.location.pathname).toBe(`${PREFIX}/archive/${PERFORMANCE}/editor`);
+  expect(document.querySelector("h1")?.textContent).toBe("Edit chapters: Synthetic Set 5");
+});
+
+test("the performance's page switches the active tracklist, and says what it queued", async () => {
+  const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  const performance = detail(PERFORMANCE);
+  performance.tracklists.push({
+    ...performance.tracklists[0]!,
+    id: 40,
+    provider: "youtube",
+    origin: "source_chapters",
+    is_active: false,
+  });
+  server = archiveServer([], {
+    details: [performance],
+    contents: [
+      [ACTIVE, tracklistContent(ROWS)],
+      [40, tracklistContent(ROWS)],
+    ],
+    fallback: session.fetch,
+    prefix: PREFIX,
+  });
+  window.history.replaceState(null, "", url(`/archive/${PERFORMANCE}`));
+  await render(<App fetch={server.fetch} />);
+
+  await click(button("Make the tracklist from youtube active (Chapters from the source)"));
+  await settle();
+  expect(server.posted.map((p) => p.path)).toEqual([`api/v1/performances/${PERFORMANCE}/tracklists/40/activate`]);
+  const notice = document.querySelector(".archive-notice");
+  expect(notice?.textContent).toContain("The tracklist from youtube (Chapters from the source) is active now.");
+  expect(notice?.querySelector("a")?.textContent).toMatch(/^job \d+$/);
+  // The page reloaded: the chosen one is first and active; the other can be chosen again.
+  expect(button("Make the tracklist from synthetic-import active (Imported)")).toBeDefined();
+  expect(await violations()).toEqual([]);
+});

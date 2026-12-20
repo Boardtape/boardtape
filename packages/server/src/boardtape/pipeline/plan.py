@@ -11,9 +11,11 @@ already spells them (``case_normalised``, PUB-9). The sidecars sit beside it
 publishes to is refused here, before anything is written, naming both
 (``check_paths_free``, PUB-7).
 
-**Renditions** (PUB-1). Always the audio. With an active tracklist that gives
-at least one chapter, the chapters to embed and a CUE sheet. With the
-source's thumbnail, a cover. The CUE sheet is rendered here, whole, so the
+**Renditions** (PUB-1). Always the audio. With an active tracklist, a CUE
+sheet, and the chapters to embed. A tracklist with no usable timings still
+publishes (SET-8): its rows are in the CUE sheet as skipped, each with its
+reason, and the audio gets no chapters. With the source's thumbnail, a
+cover. The CUE sheet is rendered here, whole, so the
 render job only writes it.
 
 **Tags** (PUB-4, PUB-5) are the performance's values, the library's genre, and
@@ -89,27 +91,25 @@ async def run_plan(services: Services, job: JobRecord, ctx: JobContext) -> dict[
                 plan = plan_chapters(
                     group_entries(candidate.entries, candidate.times),
                     recording.duration_ms / 1000,
+                    allow_empty=True,  # SET-8: no timings is a CUE sheet of skipped rows
                 )
             except (PlanError, ValidationError, ValueError) as exc:
                 raise _invalid(str(exc).splitlines()[0]) from exc
             tracklist_url = candidate.source_url
-            if plan.tracks:
-                chapters = [
-                    {"start": c.start, "end": c.end, "title": c.title} for c in plan.chapters()
-                ]
-                header = CueHeader(
-                    performer=performance.performer or "",
-                    title=performance.title or "",
-                    source=recording.source,
-                    source_id=recording.external_id,
-                    tracklist_url=tracklist_url or "",
-                    genre=library.genre,
-                )
-                try:
-                    cue = render_cue(plan, header, PurePosixPath(audio_key).name)
-                except CueError as exc:
-                    raise _invalid(str(exc)) from exc
-                renditions["cue"] = keys["cue"]
+            chapters = [{"start": c.start, "end": c.end, "title": c.title} for c in plan.chapters()]
+            header = CueHeader(
+                performer=performance.performer or "",
+                title=performance.title or "",
+                source=recording.source,
+                source_id=recording.external_id,
+                tracklist_url=tracklist_url or "",
+                genre=library.genre,
+            )
+            try:
+                cue = render_cue(plan, header, PurePosixPath(audio_key).name)
+            except CueError as exc:
+                raise _invalid(str(exc)) from exc
+            renditions["cue"] = keys["cue"]
         if thumbnail_of(services.work_dir, recording.id) is not None:
             renditions["cover"] = keys["cover"]
         await check_paths_free(db, library.id, performance.id, renditions.values())

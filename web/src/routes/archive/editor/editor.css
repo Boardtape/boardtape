@@ -1,0 +1,37 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * The chapter editor (SET-4 to SET-6), on the shell's tokens and components
+ * (styles.css, archive.css). The rows are a DataTable, so below 40rem each row
+ * becomes a card with its column names beside its fields (UI-2); every
+ * button stays 44px (UI-3). An invalid timecode takes the field's error frame
+ * and its message (FormField's look), never the colour alone.
+ */
+
+.chapter-editor .editor-rows td { vertical-align: top; }
+.chapter-editor .editor-rows td input { width: 100%; min-width: 0; }
+.chapter-editor .editor-field { gap: var(--bt-space-1); }
+.chapter-editor .editor-field .field-error { font-size: var(--bt-text-sm); }
+
+/* As a table: wide enough to read a timecode, and the words get the rest. */
+@container (width > 40rem) {
+  .chapter-editor .editor-rows th:nth-child(1) { width: 3rem; }
+  .chapter-editor .editor-rows th:nth-child(2) { width: 11rem; }
+  .chapter-editor .editor-rows th:nth-child(5) { width: 14rem; }
+}
+.chapter-editor .data-table caption { white-space: nowrap; }
+
+.editor-plan-status { display: grid; gap: var(--bt-space-1); justify-items: start; }
+.editor-plan-detail { overflow-wrap: anywhere; }
+
+.editor-row-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-1); }
+.editor-row-actions button { padding: 0 var(--bt-space-2); }
+
+.editor-plan[aria-busy="true"] .data-table { opacity: 0.6; }
+.editor-plan-state { color: var(--bt-muted); font-size: var(--bt-text-sm); }
+
+.editor-actions { align-items: center; }
+.editor-unchanged { color: var(--bt-muted); }
+
+.editor-saved { border-color: var(--bt-ok); }

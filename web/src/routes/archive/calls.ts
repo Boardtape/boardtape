@@ -11,6 +11,7 @@ import type {
   PagePerformanceSummary,
   PerformanceDetail,
   PerformanceState,
+  TracklistActivated,
 } from "../../api/schema";
 import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../session/http";
 
@@ -33,7 +34,7 @@ export function isFiltered(filters: Filters): boolean {
   return filters.search.trim() !== "" || filters.states.length > 0 || filters.libraryId !== null;
 }
 
-async function attempt<T>(call: () => Promise<{ data?: T; error?: unknown; response: Response }>): Promise<Result<T>> {
+export async function attempt<T>(call: () => Promise<{ data?: T; error?: unknown; response: Response }>): Promise<Result<T>> {
   try {
     const { data, error, response } = await call();
     if (response.ok && data !== undefined) return { ok: true, data };
@@ -69,6 +70,20 @@ export function getPerformance(fetchFn: Fetch, id: number): Promise<Result<Perfo
   return attempt(() =>
     clientFor(fetchFn).GET("/api/v1/performances/{performance_id}", {
       params: { path: { performance_id: id } },
+    }),
+  );
+}
+
+// Make one of a performance's tracklists the active one, as the operator's
+// choice (ARC-4, SET-2): the answer names the republish it queued, if any.
+export function activateTracklist(
+  fetchFn: Fetch,
+  performanceId: number,
+  tracklistId: number,
+): Promise<Result<TracklistActivated>> {
+  return attempt(() =>
+    clientFor(fetchFn).POST("/api/v1/performances/{performance_id}/tracklists/{tracklist_id}/activate", {
+      params: { path: { performance_id: performanceId, tracklist_id: tracklistId } },
     }),
   );
 }

@@ -70,6 +70,20 @@ export function archivePerformancePath(id: number): string {
   return `archive/${id}`;
 }
 
+// A performance's chapter editor: archive/<performance id>/editor (SET-4).
+const ARCHIVE_EDITOR = /^archive\/([1-9][0-9]{0,15})\/editor$/;
+
+// The performance whose chapter editor a path names, or null for none.
+export function archiveEditorOf(path: string): number | null {
+  const match = ARCHIVE_EDITOR.exec(path);
+  return match ? Number(match[1]) : null;
+}
+
+// The path of a performance's chapter editor.
+export function archiveEditorPath(id: number): string {
+  return `archive/${id}/editor`;
+}
+
 // A subscription's own address on the Settings screen: settings/subscriptions/<id>.
 const SETTINGS_SUBSCRIPTION = /^settings\/subscriptions\/([1-9][0-9]{0,15})$/;
 
@@ -86,7 +100,7 @@ export function settingsSubscriptionPath(id: number): string {
 
 // The page a path names. A screen has its own path, and some have addresses
 // below it: a job on the Activity screen (activity/<id>), a performance on the
-// Archive screen (archive/<id>), a subscription on the Settings screen
+// Archive screen (archive/<id>) and its chapter editor (archive/<id>/editor), a subscription on the Settings screen
 // (settings/subscriptions/<id>). The screens that gain more (the Ingest
 // bookmarklet hand-off) add them here.
 export function pageOf(path: string): Page {
@@ -95,7 +109,7 @@ export function pageOf(path: string): Page {
   if (path === SETUP_LIBRARY) return "setup-library";
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
-  if (archivePerformanceOf(path) !== null) return "archive";
+  if (archivePerformanceOf(path) !== null || archiveEditorOf(path) !== null) return "archive";
   if (settingsSubscriptionOf(path) !== null) return "settings";
   return "not-found";
 }

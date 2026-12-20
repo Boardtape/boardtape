@@ -22,7 +22,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. The YouTube source does not use it by default ([#202](https://github.com/Boardtape/boardtape/issues/202)): to use it, set the instance's `pot_base_url` to `http://pot:4416` with `PATCH /api/v1/plugins/instances/{id}`. Downloads worked without it in the `0.1.0a2` release checks.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
-  - Today a YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request. A 1001tracklists export can be previewed and imported through the API; the Ingest screen does not take one yet, and tracklist files come later in Phase 1.
+  - Today a YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request. A 1001tracklists export, or a tracklist file in CUE format, can be previewed and imported through the API; the Ingest screen does not take one yet. CSV files are not read yet.
   - `w/` mashup rows are merged into one chapter.
   - Rows whose timestamps can't be used are kept as `REM SKIPPED` lines in the CUE file, with the reason.
 - **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and cover art, written into a library layout you control.
@@ -46,8 +46,7 @@ flowchart LR
     end
 
     src{{"Source plugin<br/>YouTube"}} --> jobs
-    set{{"Setlist plugins<br/>1001tracklists · YouTube"}} --> core
-    setp{{"Setlist plugin<br/>manual"}}:::planned --> core
+    set{{"Setlist plugins<br/>1001tracklists · YouTube · manual"}} --> core
     core --> sto{{"Storage plugin<br/>local"}} --> lib[("Your library")]
     sto --> ply{{"Player plugin<br/>webhook"}} --> srv["Your media<br/>server"]
     sto --> plyp{{"Player plugin<br/>Music Assistant"}}:::planned --> srv
@@ -55,7 +54,7 @@ flowchart LR
     classDef planned stroke-dasharray: 6 4
 ```
 
-Hexagons are plugins. Solid shapes exist today. Dashed ones are planned for Phase 1 and not built yet: the manual setlist importer, for tracklist files, and the Music Assistant player. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins. Solid shapes exist today. Dashed ones are planned for Phase 1 and not built yet: the Music Assistant player. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 

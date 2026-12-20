@@ -7,7 +7,8 @@ The list and the page only read (ARC-1, ARC-3, ARC-5). From the page the
 operator edits the performance's title, performer and date (PUB-5) and
 replaces its artwork (PUB-3), each of which queues a republish (ARC-4,
 PIPE-4; work package 5.8). The pipeline (``boardtape.pipeline``) writes the
-rest; republishing on demand, checking and deleting come with M6.
+rest. Republishing on demand and checking, with their repairs, are in
+``api.v1.reconcile`` (work package 6.5); deleting comes with 6.6.
 
 - ``GET /api/v1/performances``: the Archive's list, newest added first, paged
   (``limit``, ``cursor``). ``q`` searches title and performer, ignoring letter
@@ -29,9 +30,17 @@ rest; republishing on demand, checking and deleting come with M6.
 give its own next step: ``files_missing``, ``files_changed`` and
 ``path_conflict`` (what the last reconciliation found, REC-1),
 ``storage_unreachable`` (the last health check of the library's storage
-instance failed, CFG-5) and ``notification_failed`` (a player's latest result
-for the publication failed, PLY-2). Like every stored value, the set may grow
-(ADR-0007): a reader shows a code it does not know as it is.
+instance failed, CFG-5; every check of the library or of one of its
+performances runs it first, ``pipeline.reconcile``) and
+``notification_failed`` (a player's latest result for the publication failed,
+PLY-2). Each says when it was observed (``observed_at``): when the files were
+last checked, when the health check ran, when the player was last tried. Like
+every stored value, the set may grow (ADR-0007): a reader shows a code it does
+not know as it is.
+
+**The source audio** (``source_audio``, REC-6): whether the working copy is
+still there, which a republish renders from, and if not, whether the source
+item is known, so that the recording can be downloaded again.
 
 **The chapter plan** is what ``boardtape.chapters.planner`` makes of the active
 tracklist's rows and times against the recording's duration, with the
@@ -82,7 +91,7 @@ http.not_found``.
 import asyncio
 import datetime as dt
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Final, Literal, cast
 
 from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
@@ -130,6 +139,7 @@ from ...pipeline.layout import (
     render_key,
 )
 from ...pipeline.media import read_cover, thumbnail_of, uploaded_artwork
+from ...pipeline.reconcile import source_audio
 from ...pipeline.runner import Pipeline
 from ...renditions.artwork import ArtworkError, normalize_artwork
 from ..deps import DbSession, require
@@ -159,6 +169,7 @@ __all__ = [
     "PublicationOut",
     "RecordingOut",
     "SkippedRow",
+    "SourceAudioOut",
     "TracklistOut",
     "performance_resource",
     "router",
@@ -364,6 +375,20 @@ class Problem(BaseModel):
     )
     items: list[str] = Field(description="The files' paths, or the players' names, it concerns.")
     message: str | None = Field(description="What the storage or the player said, if anything.")
+    observed_at: dt.datetime | None = Field(
+        default=None,
+        description="When it was observed: the files' last check, the storage's last health "
+        "check, or the player's last attempt.",
+    )
+
+
+class SourceAudioOut(BaseModel):
+    """Whether the performance can be published again from its downloaded audio (REC-6)."""
+
+    kept: bool = Field(description="The working copy is there, so a republish can render.")
+    downloadable: bool = Field(
+        description="The source item is known, so the recording can be downloaded again."
+    )
 
 
 #: Where the cover comes from: an image the operator uploaded, or the source's thumbnail.
@@ -396,6 +421,7 @@ class PerformanceDetail(PerformanceSummary):
     publication: PublicationOut | None = Field(description="Null until it is published.")
     jobs: list[JobRef] = Field(description="The latest job of each kind, newest first.")
     problems: list[Problem]
+    source_audio: SourceAudioOut
 
 
 class PerformanceEdit(BaseModel):
@@ -643,9 +669,16 @@ async def _publication(
 
     problems: list[Problem] = []
     for status, code in _FILE_PROBLEMS.items():
-        keys = [f.key for f in files if f.status == status]
-        if keys:
-            problems.append(Problem(code=code, items=keys, message=None))
+        found = [f for f in files if f.status == status]
+        if found:
+            problems.append(
+                Problem(
+                    code=code,
+                    items=[f.key for f in found],
+                    message=None,
+                    observed_at=_latest(f.checked_at for f in found),
+                )
+            )
     failed = [d for d in deliveries if d.status == DeliveryStatus.FAILED]
     if failed:
         details = [d.detail for d in failed if d.detail]
@@ -654,6 +687,7 @@ async def _publication(
                 code=ProblemCode.NOTIFICATION_FAILED,
                 items=[d.player_name for d in failed],
                 message=details[0] if len(details) == 1 else None,
+                observed_at=_latest(d.attempted_at or d.created_at for d in failed),
             )
         )
     out = PublicationOut(
@@ -673,6 +707,11 @@ async def _publication(
         deliveries=deliveries,
     )
     return out, problems
+
+
+def _latest(times: Iterable[dt.datetime | None]) -> dt.datetime | None:
+    known = [t for t in times if t is not None]
+    return max(known) if known else None
 
 
 def _artwork_out(
@@ -702,7 +741,9 @@ async def _storage_problem(db: AsyncSession, library_id: int) -> Problem | None:
     """``storage_unreachable`` when the library's storage instance last failed its check."""
     row = (
         await db.execute(
-            select(PluginInstance.name, PluginInstance.last_health)
+            select(
+                PluginInstance.name, PluginInstance.last_health, PluginInstance.health_checked_at
+            )
             .join(Library, Library.storage_instance_id == PluginInstance.id)
             .where(Library.id == library_id)
         )
@@ -716,6 +757,7 @@ async def _storage_problem(db: AsyncSession, library_id: int) -> Problem | None:
         code=ProblemCode.STORAGE_UNREACHABLE,
         items=[row.name],
         message=message if isinstance(message, str) else None,
+        observed_at=row.health_checked_at,
     )
 
 
@@ -828,6 +870,7 @@ async def get_performance(
     if storage is not None:
         problems.append(storage)
     problems.sort(key=lambda p: _PROBLEM_ORDER.index(p.code))
+    audio = await source_audio(db, work_dir, performance_id)
 
     return PerformanceDetail(
         **_summary_fields(row, attention),
@@ -874,6 +917,7 @@ async def get_performance(
         publication=publication,
         jobs=list(latest_jobs.values()),
         problems=problems,
+        source_audio=SourceAudioOut(kept=audio.kept, downloadable=audio.downloadable),
     )
 
 

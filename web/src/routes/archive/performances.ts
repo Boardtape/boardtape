@@ -142,27 +142,30 @@ const PROBLEMS: Record<string, ProblemText> = {
   files_missing: {
     title: "Missing files",
     items: "Not found in the library",
-    next: "Republishing the performance writes these files again from its recording.",
+    next: "Republishing the performance writes these files again from its downloaded audio.",
   },
   files_changed: {
     title: "Changed files",
     items: "Changed outside Boardtape",
     next:
-      "Republishing replaces these files with Boardtape's version, and asks before overwriting each one. " +
-      "If the change was deliberate, edit the performance in Boardtape instead, so a republish keeps it.",
+      "Boardtape never overwrites a changed file unless you choose it: choose each one to replace with " +
+      "Boardtape's version, then republish. If the change was deliberate, edit the performance in Boardtape " +
+      "instead, so a republish keeps it.",
   },
   path_conflict: {
     title: "Path conflict",
-    items: "Another file is at",
+    items: "Something else is at",
     next:
-      "Move or rename the other file, or change the library's path layout, then republish the performance.",
+      "Something Boardtape did not publish is where the file should be: a file, a folder, or a file whose " +
+      "name differs only in letter case. Move or rename it, or change the library's path layout. Then, if " +
+      "putting the files back from the trash stopped on it, retry that job; otherwise check the files again.",
   },
   storage_unreachable: {
     title: "Storage unreachable",
     items: "Storage",
     next:
-      "The library's storage failed its last health check. Check that its folder or share is mounted and " +
-      "readable by Boardtape, then run the storage's health check again.",
+      "The library's storage failed its last health check, which every check of the files runs first. Check " +
+      "that its folder or share is mounted and readable by Boardtape, then check again.",
   },
   notification_failed: {
     title: "Notification failed",

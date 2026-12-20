@@ -10,9 +10,10 @@
 // work package 5.7), edits the title, performer and date and replaces the
 // artwork (PUB-3, PUB-5, work package 5.8, PerformanceEdits.tsx), and attaches
 // a tracklist, on the Ingest screen with the performance chosen (ARC-4, work
-// package 5.5), and deletes it to the library's trash or restores it from
-// there (REC-7, REC-8, work package 6.6, PerformanceTrash.tsx). Republishing
-// and checking come with later work.
+// package 5.5), deletes it to the library's trash or restores it from
+// there (REC-7, REC-8, work package 6.6, PerformanceTrash.tsx), and checks and
+// republishes it, each repair beside the problem it repairs (ARC-4, work
+// package 6.5, PerformanceRepairs.tsx).
 
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -28,6 +29,7 @@ import { kindLabel } from "../activity/jobs";
 import { activateTracklist, getPerformance } from "./calls";
 import { editable } from "./edits";
 import { ArtworkSection, DetailsForm, Republished } from "./PerformanceEdits";
+import { ProblemAction, PublicationActions } from "./PerformanceRepairs";
 import { DeleteSection, TrashState } from "./PerformanceTrash";
 import {
   attentionText,
@@ -100,7 +102,7 @@ export function PerformanceView({ id }: { id: number }) {
       <Summary performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       <TrashState performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       <ArtworkSection performance={p} onChanged={() => setAttempt((n) => n + 1)} />
-      {p.problems.length > 0 && <Problems problems={p.problems} />}
+      {p.problems.length > 0 && <Problems performance={p} />}
       <Sources performance={p} />
       <Tracklists performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       <ChapterPlan performance={p} />
@@ -206,7 +208,8 @@ function Summary({ performance: p, onChanged }: { performance: PerformanceDetail
 }
 
 // ARC-5: each problem by name, what it concerns, and what to do about it.
-function Problems({ problems }: { problems: Problem[] }) {
+function Problems({ performance: p }: { performance: PerformanceDetail }) {
+  const problems: Problem[] = p.problems;
   return (
     <section className="archive-section archive-problems" aria-labelledby="archive-problems">
       <h2 id="archive-problems">Needs your attention</h2>
@@ -234,6 +237,12 @@ function Problems({ problems }: { problems: Problem[] }) {
                   </ul>
                 </div>
               )}
+              {problem.observed_at && (
+                <p className="archive-problem-observed">
+                  Observed <Time value={problem.observed_at} />
+                </p>
+              )}
+              <ProblemAction performance={p} problem={problem} />
             </li>
           );
         })}
@@ -467,6 +476,7 @@ function Publication({ performance: p }: { performance: PerformanceDetail }) {
   return (
     <section className="archive-section" aria-labelledby="archive-publication">
       <h2 id="archive-publication">Publication</h2>
+      {publication !== null && <PublicationActions performance={p} />}
       {publication === null ? (
         <p className="archive-none">Not published yet.</p>
       ) : (

@@ -17,6 +17,7 @@ names one. They publish, so they need ffmpeg and ffprobe. All data is synthetic.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 from collections.abc import AsyncIterator
@@ -54,6 +55,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
     Delivery,
+    DeliveryStatus,
     FileStatus,
     Job,
     JobLog,
@@ -202,10 +204,34 @@ async def publish(world: World, *items: str) -> list[int]:
         async with AsyncSession(world.engine) as db:
             players = (await db.scalars(select(PlayerTarget.id))).all()
         if players:
-            await wait_for_job(world.engine, NOTIFY, JobStatus.SUCCEEDED, count=None)
+            await told(world.engine)
     finally:
         await worker.stop(dt.timedelta(seconds=2))
     return ids
+
+
+async def told(engine: AsyncEngine) -> None:
+    """Wait until every change is delivered and no notify job is left to run.
+
+    How many notify jobs that takes depends on timing: a change recorded while
+    a notify job is queued joins it, one recorded after it has started gets a
+    job of its own. Tests count the notify jobs that follow from here.
+    """
+    while True:
+        await wait_for_job(engine, NOTIFY, JobStatus.SUCCEEDED, count=None)
+        async with AsyncSession(engine) as db:
+            pending = await db.scalar(
+                select(Delivery.id).where(Delivery.status == DeliveryStatus.PENDING).limit(1)
+            )
+            jobs = (await db.scalars(select(Job.status).where(Job.kind == NOTIFY))).all()
+        if pending is None and all(status == JobStatus.SUCCEEDED for status in jobs):
+            return
+        await asyncio.sleep(0.05)
+
+
+async def notify_jobs(engine: AsyncEngine) -> int:
+    async with AsyncSession(engine) as db:
+        return len((await db.scalars(select(Job.id).where(Job.kind == NOTIFY))).all())
 
 
 async def keys_of(engine: AsyncEngine, performance_id: int) -> dict[str, str]:
@@ -294,6 +320,7 @@ async def test_the_move_tells_players_the_old_and_the_new_paths(
     ids = await publish(world, WARM_UP, OPENING)
     before = {pid: await keys_of(engine, pid) for pid in ids}
     hashes = library_files(world.root)
+    notified = await notify_jobs(engine)
     await set_layout(client, world, BY_PERFORMER)
 
     job = await relayout(client, world)
@@ -308,7 +335,7 @@ async def test_the_move_tells_players_the_old_and_the_new_paths(
     (done,) = await run_all(world, RELAYOUT, JobStatus.SUCCEEDED)
     assert done.dedupe_key == relayout_key(world.library_id)
     assert done.result == {"counts": {"moved": 2}, "left": []}
-    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=2)
+    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=notified + 1)
 
     files = library_files(world.root)
     for pid in ids:
@@ -355,6 +382,7 @@ async def test_a_file_changed_outside_boardtape_is_left_alone(
     player_id = await world.add_player()
     changed_id, moved_id = await publish(world, WARM_UP, OPENING)
     changed_keys = await keys_of(engine, changed_id)
+    notified = await notify_jobs(engine)
     (world.root / changed_keys["cover"]).write_bytes(b"a cover someone else made")
     await set_layout(client, world, BY_PERFORMER)
 
@@ -376,7 +404,7 @@ async def test_a_file_changed_outside_boardtape_is_left_alone(
     (warning,) = await warnings_of(engine, job["id"])
     assert "changed or removed outside Boardtape" in warning
 
-    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=2)
+    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=notified + 1)
     changes = await moved_changes(await world.player(player_id))
     assert [c.paths for c in changes] == [await keys_of(engine, moved_id)]
 

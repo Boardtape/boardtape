@@ -672,6 +672,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/performances/{performance_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Performance
+         * @description Check the performance's files against the library (REC-1, REC-2, ARC-4).
+         */
+        post: operations["performances_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/republish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Republish Performance
+         * @description Publish the performance again, restoring its missing files (ARC-4, REC-3, REC-6).
+         */
+        post: operations["performances_republish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performances/{performance_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Performance
+         * @description Download the recording again, then publish it (REC-6).
+         */
+        post: operations["performances_download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Library
+         * @description Check every published file of the library against it (REC-1, REC-2).
+         */
+        post: operations["libraries_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{library_id}/check-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Check Schedule
+         * @description The library's scheduled check (REC-9): off until it is turned on.
+         */
+        get: operations["libraries_check_schedule"];
+        /**
+         * Set Check Schedule
+         * @description Turn the library's scheduled check on or off, or change when it runs (REC-9).
+         */
+        put: operations["libraries_set_check_schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/performances/{performance_id}/restore": {
         parameters: {
             query?: never;
@@ -1354,6 +1458,53 @@ export interface components {
             chapters: components["schemas"]["PlannedChapter"][];
             /** Skipped */
             skipped: components["schemas"]["SkippedRow"][];
+        };
+        /**
+         * CheckSchedule
+         * @description Whether the library is checked on a schedule, and when (REC-9).
+         */
+        CheckSchedule: {
+            /**
+             * Preset
+             * @description hourly, every_6_hours or daily; null for ``cron``.
+             */
+            preset?: ("hourly" | "every_6_hours" | "daily") | null;
+            /**
+             * Cron
+             * @description Minute, hour, day of month, month, day of week.
+             */
+            cron?: string | null;
+            /**
+             * Timezone
+             * @description The IANA time zone the schedule is read in.
+             * @default UTC
+             */
+            timezone: string;
+            /**
+             * Enabled
+             * @description Whether the scheduled check runs.
+             */
+            enabled: boolean;
+        };
+        /**
+         * CheckScheduleOut
+         * @description The library's scheduled check (REC-9).
+         */
+        CheckScheduleOut: {
+            /**
+             * Enabled
+             * @description Off until it is turned on.
+             */
+            enabled: boolean;
+            /** @description When it runs; null if it was never set. */
+            schedule: components["schemas"]["ScheduleOut"] | null;
+            /**
+             * Next Run At
+             * @description Null while it is off.
+             */
+            next_run_at: string | null;
+            /** Last Run At */
+            last_run_at: string | null;
         };
         /**
          * CreateAdmin
@@ -2660,6 +2811,7 @@ export interface components {
             jobs: components["schemas"]["JobRef"][];
             /** Problems */
             problems: components["schemas"]["Problem"][];
+            source_audio: components["schemas"]["SourceAudioOut"];
         };
         /**
          * PerformanceEdit
@@ -2924,6 +3076,11 @@ export interface components {
              * @description What the storage or the player said, if anything.
              */
             message: string | null;
+            /**
+             * Observed At
+             * @description When it was observed: the files' last check, the storage's last health check, or the player's last attempt.
+             */
+            observed_at?: string | null;
         };
         /**
          * PublicationFileOut
@@ -3060,6 +3217,32 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * Republish
+         * @description A republish, with the changed files the operator confirms replacing (REC-3).
+         */
+        Republish: {
+            /**
+             * Overwrite
+             * @description The ids of the performance's files changed outside Boardtape that may be replaced with Boardtape's version, each as it is now. Any other changed file is left as it is, and the publish then stops before it writes anything.
+             */
+            overwrite?: number[];
+        };
+        /**
+         * Republished
+         * @description What a republish queued (ARC-4, REC-3).
+         */
+        Republished: {
+            /** Performance Id */
+            performance_id: number;
+            /** @description The job that will publish it; null when none could be queued: a cancel of one of its steps holds it until that step is retried. */
+            republish: components["schemas"]["JobSummary"] | null;
+            /**
+             * Overwrite
+             * @description The files taken for replacing: those of ``overwrite`` still changed outside Boardtape when asked.
+             */
+            overwrite: number[];
         };
         /**
          * RunCounts
@@ -3222,6 +3405,22 @@ export interface components {
             display: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * SourceAudioOut
+         * @description Whether the performance can be published again from its downloaded audio (REC-6).
+         */
+        SourceAudioOut: {
+            /**
+             * Kept
+             * @description The working copy is there, so a republish can render.
+             */
+            kept: boolean;
+            /**
+             * Downloadable
+             * @description The source item is known, so the recording can be downloaded again.
+             */
+            downloadable: boolean;
         };
         /**
          * SourceInstanceRef
@@ -3681,6 +3880,8 @@ export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
 export type BodyPerformancesReplaceArtwork = components['schemas']['Body_performances_replace_artwork'];
 export type ChangePassword = components['schemas']['ChangePassword'];
 export type ChapterPlan = components['schemas']['ChapterPlan'];
+export type CheckSchedule = components['schemas']['CheckSchedule'];
+export type CheckScheduleOut = components['schemas']['CheckScheduleOut'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type CreatedApiKey = components['schemas']['CreatedApiKey'];
 export type DeliveryOut = components['schemas']['DeliveryOut'];
@@ -3758,6 +3959,8 @@ export type QueuedImport = components['schemas']['QueuedImport'];
 export type Recognised = components['schemas']['Recognised'];
 export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
+export type Republish = components['schemas']['Republish'];
+export type Republished = components['schemas']['Republished'];
 export type RunCounts = components['schemas']['RunCounts'];
 export type SamplePerformance = components['schemas']['SamplePerformance'];
 export type ScheduleChoice = components['schemas']['ScheduleChoice'];
@@ -3768,6 +3971,7 @@ export type SettingProblem = components['schemas']['SettingProblem'];
 export type SetupStatus = components['schemas']['SetupStatus'];
 export type SignIn = components['schemas']['SignIn'];
 export type SkippedRow = components['schemas']['SkippedRow'];
+export type SourceAudioOut = components['schemas']['SourceAudioOut'];
 export type SourceInstanceRef = components['schemas']['SourceInstanceRef'];
 export type StorageRef = components['schemas']['StorageRef'];
 export type StreamReady = components['schemas']['StreamReady'];
@@ -5080,6 +5284,203 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PerformanceChanged"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_republish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Republish"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Republished"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    performances_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The performance's id. */
+                performance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobSummary"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_check_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckScheduleOut"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    libraries_set_check_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckSchedule"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckScheduleOut"];
                 };
             };
             /** @description Error */

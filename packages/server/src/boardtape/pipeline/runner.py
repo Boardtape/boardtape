@@ -13,9 +13,11 @@ follows a running chain (``boardtape.pipeline.republish``), the notify job
 ``add_item``, the job that moves a library's files after a layout change
 (``boardtape.pipeline.relayout``), the jobs that move a deleted
 performance's files to the trash, restore them and purge it
-(``boardtape.pipeline.trash``), and the import of a file from an import
-root (``boardtape.pipeline.import_dir``), which ``import_files`` queues. A
-route that adds a recording calls ``add_item``; one that changes what a
+(``boardtape.pipeline.trash``), the import of a file from an import
+root (``boardtape.pipeline.import_dir``), which ``import_files`` queues,
+and the check that compares a library's files with what was published
+(``boardtape.pipeline.reconcile``). A route that adds a recording calls
+``add_item``; one that changes what a
 performance publishes calls ``republish`` once its change is committed.
 """
 
@@ -53,6 +55,7 @@ from .notify import DEFAULT_DEBOUNCE, NOTIFY, run_notify
 from .plan import run_plan
 from .preview import PREVIEW, run_preview
 from .publish import run_publish
+from .reconcile import CHECK, run_check
 from .relayout import RELAYOUT, run_relayout
 from .render import run_render
 from .republish import REPUBLISH, request_republish, run_republish
@@ -112,6 +115,7 @@ class Pipeline:
         handlers[TRASH] = self._trash
         handlers[RESTORE] = self._restore
         handlers[PURGE] = self._purge
+        handlers[CHECK] = self._check
         return handlers
 
     async def _trash(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
@@ -122,6 +126,9 @@ class Pipeline:
 
     async def _purge(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_purge(self.services, job, context)
+
+    async def _check(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
+        return await run_check(self.services, job, context)
 
     async def _relayout(self, job: JobRecord, context: JobContext) -> dict[str, Any]:
         return await run_relayout(self.services, job, context)

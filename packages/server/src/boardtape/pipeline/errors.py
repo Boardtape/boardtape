@@ -11,9 +11,12 @@ false) unless it says so: the operator acts, then retries the job.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ..errors import BoardtapeError
 
 __all__ = [
+    "ChangedOutside",
     "ItemIsLive",
     "PerformanceGone",
     "PipelineInputMissing",
@@ -95,3 +98,62 @@ class TracklistImporterMissing(BoardtapeError):
     """No setlist importer can read what was handed in, or the one named cannot run."""
 
     code = "tracklist.no_importer"
+
+
+class ChangedOutside(BoardtapeError):
+    """A publish would replace a file Boardtape did not write there (REC-3, REC-4).
+
+    ``changed`` are this performance's own files, changed outside Boardtape:
+    the operator may confirm replacing each. ``foreign`` are files Boardtape
+    never published, at a path the performance is now published to: they are
+    never replaced. Each is a ``(rendition, key)`` pair, so the message names
+    which file it is and where it is in the library; that message, and the
+    hint saying what to do, are what Activity shows for the failed job.
+    """
+
+    code = "publish.changed_outside"
+
+    def __init__(
+        self,
+        changed: Sequence[tuple[str, str]],
+        foreign: Sequence[tuple[str, str]],
+        *,
+        performance_id: int,
+    ) -> None:
+        def named(files: Sequence[tuple[str, str]]) -> str:
+            return "; ".join(f"the {_FILE_NAMES.get(r, r)} at {key!r}" for r, key in files)
+
+        parts: list[str] = []
+        if changed:
+            parts.append(f"changed outside Boardtape: {named(changed)}")
+        if foreign:
+            parts.append(f"not published by Boardtape: {named(foreign)}")
+        hints: list[str] = []
+        if foreign:
+            hints.append(
+                f"Move {_them(foreign)} out of the library, or rename "
+                f"{'it' if len(foreign) == 1 else 'them'}, then retry this job."
+            )
+        if changed:
+            hints.append(
+                f"To keep {_them(changed)}, move {'it' if len(changed) == 1 else 'them'} out "
+                "of the library, then retry this job; to replace "
+                f"{'it' if len(changed) == 1 else 'them'} with Boardtape's version, confirm "
+                "on the performance's page and republish."
+            )
+        super().__init__(
+            f"Performance {performance_id} was not published, so as not to overwrite files "
+            f"{'; and '.join(parts)}.",
+            hint=" ".join(hints),
+        )
+        self.changed = [key for _, key in changed]
+        self.foreign = [key for _, key in foreign]
+
+
+# How a failed publish names each rendition (PUB-1).
+_FILE_NAMES = {"audio": "audio file", "cover": "cover", "cue": "CUE sheet"}
+
+
+def _them(files: Sequence[tuple[str, str]]) -> str:
+    keys = [repr(key) for _, key in files]
+    return keys[0] if len(keys) == 1 else ", ".join(keys[:-1]) + " and " + keys[-1]

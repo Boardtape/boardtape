@@ -166,6 +166,7 @@ async def add_library(
                     name=f"storage for {name}",
                     config={},
                     last_health=health,
+                    health_checked_at=T0 + dt.timedelta(hours=3) if health else None,
                 )
                 .returning(plugin_instances.c.id)
             )
@@ -781,21 +782,42 @@ async def test_a_performance_page_shows_what_arc_3_names(
 
     # ARC-5: five distinct states, each with what it concerns.
     folder = "Synthetic Artist A/2026-06-01 Synthetic Set One"
+    checked = "2026-11-02T12:00:00Z"
     assert body["problems"] == [
-        {"code": "files_missing", "items": [f"{folder}/a.cue"], "message": None},
-        {"code": "files_changed", "items": [f"{folder}/cover.jpg"], "message": None},
-        {"code": "path_conflict", "items": [f"{folder}/b.m4a"], "message": None},
+        {
+            "code": "files_missing",
+            "items": [f"{folder}/a.cue"],
+            "message": None,
+            "observed_at": checked,
+        },
+        {
+            "code": "files_changed",
+            "items": [f"{folder}/cover.jpg"],
+            "message": None,
+            "observed_at": checked,
+        },
+        {
+            "code": "path_conflict",
+            "items": [f"{folder}/b.m4a"],
+            "message": None,
+            "observed_at": checked,
+        },
         {
             "code": "storage_unreachable",
             "items": ["storage for Synthetic Library A"],
             "message": "The folder is not mounted.",
+            # When the health check that failed ran (#160).
+            "observed_at": "2026-11-01T15:00:00Z",
         },
         {
             "code": "notification_failed",
             "items": ["Synthetic Player B"],
             "message": "The player refused the request.",
+            "observed_at": "2026-11-01T12:02:00Z",
         },
     ]
+    # REC-6: no working copy was ever downloaded, and the source instance is gone.
+    assert body["source_audio"] == {"kept": False, "downloadable": False}
 
 
 async def test_a_new_performance_has_no_publication_plan_or_problems(

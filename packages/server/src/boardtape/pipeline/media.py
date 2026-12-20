@@ -70,6 +70,7 @@ __all__ = [
     "thumbnail_of",
     "uploaded_artwork",
     "working_copy",
+    "working_copy_in_place",
 ]
 
 #: The source's thumbnail in the recording's folder, whatever its format.
@@ -102,6 +103,11 @@ def _in_place(work_dir: Path, recording: Recording, *, verify: bool) -> Path | N
     except OSError:
         return None
     return path
+
+
+async def working_copy_in_place(work_dir: Path, recording: Recording) -> bool:
+    """Whether the recording's working copy is recorded and its file is there, unread (REC-6)."""
+    return await asyncio.to_thread(_in_place, work_dir, recording, verify=False) is not None
 
 
 async def working_copy(work_dir: Path, recording: Recording, *, verify: bool = False) -> Path:

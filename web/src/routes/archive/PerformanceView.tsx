@@ -1,25 +1,27 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// One performance, at archive/<id>, read-only (ARC-3, ARC-5, ARC-6): what is
-// wrong with its files, each problem named with its next step; its metadata;
-// the source item each recording came from; its tracklists; the chapter plan;
-// its publication, each file at its path in the library with what the last
-// check found; each player's latest result; and its latest jobs. Editing,
-// republishing, checking and deleting come with later work.
+// One performance, at archive/<id> (ARC-3, ARC-5, ARC-6): what is wrong with
+// its files, each problem named with its next step; its metadata; the source
+// item each recording came from; its tracklists; the chapter plan; its
+// publication, each file at its path in the library with what the last check
+// found; each player's latest result; and its latest jobs. From it the
+// operator opens the chapter editor and switches the active tracklist (ARC-4,
+// work package 5.7). Editing metadata, republishing, checking and deleting
+// come with later work.
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import type { ErrorResponse, PerformanceDetail, Problem } from "../../api/schema";
+import type { ErrorResponse, JobSummary, PerformanceDetail, Problem } from "../../api/schema";
 import { DataTable, type Column } from "../../components/DataTable";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Link } from "../../router/router";
-import { activityJobPath } from "../../router/routes";
+import { activityJobPath, archiveEditorPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { JobStatus, Time } from "../activity/format";
 import { kindLabel } from "../activity/jobs";
-import { getPerformance } from "./calls";
+import { activateTracklist, getPerformance } from "./calls";
 import {
   attentionText,
   dateText,
@@ -91,7 +93,7 @@ export function PerformanceView({ id }: { id: number }) {
       <Summary performance={p} />
       {p.problems.length > 0 && <Problems problems={p.problems} />}
       <Sources performance={p} />
-      <Tracklists performance={p} />
+      <Tracklists performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       <ChapterPlan performance={p} />
       <Publication performance={p} />
       <Jobs performance={p} />
@@ -243,30 +245,99 @@ function Sources({ performance: p }: { performance: PerformanceDetail }) {
 
 type TracklistRow = PerformanceDetail["tracklists"][number];
 
-const TRACKLIST_COLUMNS: Column<TracklistRow>[] = [
-  { key: "provider", header: "Provider", cell: (t) => t.provider },
-  { key: "origin", header: "Origin", cell: (t) => tracklistOrigin(t.origin) },
-  { key: "imported", header: "Imported", cell: (t) => <Time value={t.created_at} /> },
-  { key: "rows", header: "Rows", cell: (t) => t.row_count, numeric: true },
-  { key: "timed", header: "Timed", cell: (t) => (t.timed ? "Yes" : "No") },
-  {
-    key: "active",
-    header: "In use",
-    cell: (t) => (t.is_active ? <StatusBadge tone="success">Active</StatusBadge> : <NotKnown>Not active</NotKnown>),
-  },
-];
+// The last switch of the active tracklist, as the page reports it.
+type Switched =
+  | { kind: "done"; tracklist: TracklistRow; republish: JobSummary | null }
+  | { kind: "failed"; error: ErrorResponse };
 
-function Tracklists({ performance: p }: { performance: PerformanceDetail }) {
+// ARC-4: the tracklists, with the switch to make another one active, and the
+// way into the chapter editor for the active one (SET-4).
+function Tracklists({ performance: p, onChanged }: { performance: PerformanceDetail; onChanged(): void }) {
+  const fetchFn = useFetch();
+  const onDenied = useOnDenied();
+  const [switching, setSwitching] = useState<number | null>(null);
+  const [switched, setSwitched] = useState<Switched | null>(null);
+  const active = p.tracklists.find((t) => t.is_active);
+
+  async function activate(tracklist: TracklistRow) {
+    setSwitching(tracklist.id);
+    const result = await activateTracklist(fetchFn, p.id, tracklist.id);
+    setSwitching(null);
+    if (result.ok) {
+      setSwitched({ kind: "done", tracklist, republish: result.data.republish });
+      onChanged();
+    } else if (result.denied) {
+      onDenied();
+    } else {
+      setSwitched({ kind: "failed", error: result.error });
+    }
+  }
+
+  const columns: Column<TracklistRow>[] = [
+    { key: "provider", header: "Provider", cell: (t) => t.provider },
+    { key: "origin", header: "Origin", cell: (t) => tracklistOrigin(t.origin) },
+    { key: "imported", header: "Imported", cell: (t) => <Time value={t.created_at} /> },
+    { key: "rows", header: "Rows", cell: (t) => t.row_count, numeric: true },
+    { key: "timed", header: "Timed", cell: (t) => (t.timed ? "Yes" : "No") },
+    {
+      key: "active",
+      header: "In use",
+      cell: (t) =>
+        t.is_active ? (
+          <StatusBadge tone="success">Active</StatusBadge>
+        ) : (
+          <button
+            type="button"
+            className="archive-activate"
+            disabled={switching !== null}
+            aria-busy={switching === t.id || undefined}
+            aria-label={`Make the tracklist from ${t.provider} active (${tracklistOrigin(t.origin)})`}
+            onClick={() => void activate(t)}
+          >
+            {switching === t.id ? "Switching" : "Make active"}
+          </button>
+        ),
+    },
+  ];
+
   return (
     <section className="archive-section" aria-labelledby="archive-tracklists">
       <h2 id="archive-tracklists">Tracklists</h2>
+      {switched?.kind === "done" && (
+        <p className="archive-notice" role="status">
+          The tracklist from {switched.tracklist.provider} ({tracklistOrigin(switched.tracklist.origin)}) is active
+          now.{" "}
+          {switched.republish ? (
+            <>
+              The performance will be published again with it:{" "}
+              <Link to={activityJobPath(switched.republish.id)}>job {switched.republish.id}</Link>.
+            </>
+          ) : (
+            "Nothing had to be published again."
+          )}
+        </p>
+      )}
+      {switched?.kind === "failed" && (
+        <div className="archive-failed" role="alert">
+          <p>
+            The tracklist was not switched. {switched.error.message}
+            {switched.error.hint && ` ${switched.error.hint}`}
+          </p>
+        </div>
+      )}
       <DataTable
         caption="Tracklists, the active one first"
-        columns={TRACKLIST_COLUMNS}
+        columns={columns}
         rows={p.tracklists}
         rowKey={(t) => t.id}
         empty="No tracklist yet."
       />
+      {active && (
+        <p className="archive-edit">
+          <Link to={archiveEditorPath(p.id)}>Edit the chapters</Link> of the active tracklist: change, add, delete
+          or move its rows, and see the chapters they give before you save.
+        </p>
+      )}
     </section>
   );
 }

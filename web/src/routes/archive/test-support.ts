@@ -3,8 +3,9 @@
 
 // Stand-ins for the Archive screen's tests only; never part of a build: an
 // in-memory server for the performance routes of work package 4.8 (#144), the
-// tracklist routes of 5.2 and 5.7, and the library list of 4.3, answered as
-// the real ones are, and builders for their rows. All data is synthetic.
+// tracklist routes of 5.2 and 5.7, the edit routes of 5.8, and the library
+// list of 4.3, answered as the real ones are, and builders for their rows.
+// All data is synthetic.
 
 import type {
   DraftRow,
@@ -61,6 +62,7 @@ export function detail(id: number, fields: Partial<PerformanceDetail> = {}): Per
     subscription_id: null,
     tracklist_chosen: true,
     deleted_at: null,
+    artwork: { origin: "source", version: "source-1" },
     recordings: [
       {
         id: 10 + id,
@@ -233,6 +235,10 @@ export interface ArchiveServer {
   refuseSave: { status: number; body: unknown } | null;
   // Set, and a preview answers these problems.
   previewProblems: { field: string; message: string; code: string }[];
+  // The edit routes' requests (5.8): "PATCH 3 {...}", "PUT 3 cover.png", "DELETE 3".
+  edits: string[];
+  // Set, and an edit route answers this instead.
+  refuseEdit: { status: number; body: unknown } | null;
 }
 
 // The performance and library routes, in memory, over `fallback` for every
@@ -258,6 +264,8 @@ export function archiveServer(
     posted: [],
     refuseSave: null,
     previewProblems: [],
+    edits: [],
+    refuseEdit: null,
     fetch: async (input, init) => {
       const address = new URL(input, "http://mock.test");
       const path = address.pathname.slice(prefix.length).replace(/^\/+/, "");
@@ -360,6 +368,8 @@ export function archiveServer(
           });
         }
       }
+      const edited = editRoute(server, method, path, init);
+      if (edited) return edited;
       const match = /^api\/v1\/performances\/(\d+)$/.exec(path);
       const found = match ? server.details.get(Number(match[1])) : undefined;
       if (!found) return problem(404, "http.not_found", `There is no performance ${match?.[1]}.`);
@@ -367,4 +377,59 @@ export function archiveServer(
     },
   };
   return server;
+}
+
+
+// The edit routes of 5.8: PATCH a performance, and PUT or DELETE its artwork.
+// A change is applied to the stored detail, and answered with a republish.
+function editRoute(server: ArchiveServer, method: string, path: string, init?: RequestInit): Response | null {
+  const route = /^api\/v1\/performances\/(\d+)(\/artwork)?$/.exec(path);
+  if (!route || method === "GET") return null;
+  const performance = server.details.get(Number(route[1]));
+  if (!performance) return problem(404, "http.not_found", `There is no performance ${route[1]}.`);
+  const answer = (changed: boolean) =>
+    json(200, {
+      performance_id: performance.id,
+      changed,
+      republish: changed
+        ? {
+            id: 950 + server.edits.length,
+            kind: "pipeline.plan",
+            status: "queued",
+            library_id: performance.library.id,
+            performance_id: performance.id,
+            progress: null,
+            error: null,
+            created_at: at(0),
+            started_at: null,
+            finished_at: null,
+          }
+        : null,
+    });
+  if (!route[2] && method === "PATCH") {
+    const text = typeof init?.body === "string" ? init.body : "{}";
+    server.edits.push(`PATCH ${performance.id} ${text}`);
+    if (server.refuseEdit) return json(server.refuseEdit.status, server.refuseEdit.body);
+    const edit = JSON.parse(text) as Partial<Pick<PerformanceDetail, "title" | "performer" | "performed_on">>;
+    const changed = (["title", "performer", "performed_on"] as const).some(
+      (name) => name in edit && edit[name] !== performance[name],
+    );
+    Object.assign(performance, edit);
+    return answer(changed);
+  }
+  if (route[2] && method === "PUT") {
+    const image = init?.body instanceof FormData ? init.body.get("image") : null;
+    server.edits.push(`PUT ${performance.id} ${image instanceof File ? image.name : "(no image)"}`);
+    if (server.refuseEdit) return json(server.refuseEdit.status, server.refuseEdit.body);
+    performance.artwork = { origin: "upload", version: `upload-${server.edits.length}` };
+    return answer(true);
+  }
+  if (route[2] && method === "DELETE") {
+    server.edits.push(`DELETE ${performance.id}`);
+    if (server.refuseEdit) return json(server.refuseEdit.status, server.refuseEdit.body);
+    const changed = performance.artwork.origin === "upload";
+    performance.artwork = { origin: "source", version: "source-1" };
+    return answer(changed);
+  }
+  return null;
 }

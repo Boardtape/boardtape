@@ -38,7 +38,7 @@ cross-origin fetch can send without a preflight, are refused (415).
 Body size. A request body larger than ``MAX_BODY_BYTES`` is refused with 413,
 up front from ``Content-Length`` and otherwise once the bytes received pass the
 limit. Routes that take more raise it with ``BodyLimit(larger=...)``: the
-tracklist routes allow 3 MiB (SEC-4).
+tracklist routes allow 3 MiB, the artwork upload 10 MiB (SEC-4).
 
 HEAD. Wherever GET is served, HEAD is too (uptime checkers use it): a route
 without its own HEAD handler answers 405, and the request is then run again as

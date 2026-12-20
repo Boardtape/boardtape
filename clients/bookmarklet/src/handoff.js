@@ -18,6 +18,8 @@
  * why. (ADR-0004)
  */
 
+import { exportFileName } from "./extract.js";
+
 /**
  * Budget for the whole ingest URL: the largest hand-off the Phase 0 spike
  * (ADR-0004) verified end to end through the bookmarklet, in Chrome 158,
@@ -187,7 +189,7 @@ export async function deliver(env, tab, doc, base) {
   // copy is best effort and may wait on a permission prompt that never ends.
   var failure = null;
   try {
-    download(env, json, doc.youtube_id + ".json");
+    download(env, json, exportFileName(doc));
   } catch (e) {
     failure = e; // the copy may still save the export
   }

@@ -39,6 +39,17 @@ def _doc(**overrides):
     return base
 
 
+def _new(**overrides):
+    """A ``boardtape.tracklist/1`` document, which names its recording in ``media``."""
+    base = {
+        "schema": "boardtape.tracklist/1",
+        "media": [{"source": "youtube", "id": "SyntheticZ9"}],
+        "tracks": [{"number": "01", "artist": "A", "title": "B", "timestamp": "0:00"}],
+    }
+    base.update(overrides)
+    return base
+
+
 def test_load_unicode_fixture_is_nfc_and_clean():
     t = load_tracklist(TRACKLISTS / "unicode.json")
     first = t.entries[0].track
@@ -449,3 +460,141 @@ def test_booleans_are_not_strings(field: str, value: bool):
 def test_booleans_are_not_header_strings(field: str):
     with pytest.raises(TracklistError, match=r"header: .*expected a string, got bool"):
         parse_tracklist(_doc(**{field: True}))
+
+
+# ---------------------------------------------------------------- boardtape.tracklist/1 (ADR-0010)
+
+
+def test_both_schemas_are_read_and_only_the_new_one_is_written():
+    assert tl.SCHEMA_ID == "boardtape.tracklist/1"
+    assert {"boardtape.tracklist/1", "superset.tracklist/1"} == tl.SCHEMA_IDS
+
+
+def test_the_first_medium_is_the_recording():
+    t = parse_tracklist(
+        _new(
+            media=[
+                {"source": "fake", "id": "Synthetic Item 1", "url": "https://fake.invalid/item/1"},
+                {"source": "youtube", "id": "SyntheticZ9"},
+            ]
+        )
+    )
+    assert t.recording is not None
+    assert (t.recording.source, t.recording.kind, t.recording.id) == (
+        "fake",
+        "item",
+        "Synthetic Item 1",
+    )
+    assert t.recording.url == "https://fake.invalid/item/1"
+
+
+@pytest.mark.parametrize("media", ["absent", None, []])
+def test_a_document_that_names_no_recording_is_accepted(media):
+    """ING-9: the operator picks the performance, or enters its recording's address."""
+    doc = _new()
+    if media == "absent":
+        del doc["media"]
+    else:
+        doc["media"] = media
+    t = parse_tracklist(doc)
+    assert t.recording is None
+    assert [e.track.title for e in t.entries] == ["B"]
+
+
+def test_a_new_document_needs_no_youtube_id_and_ignores_one():
+    t = parse_tracklist(_new(media=[], youtube_id="SyntheticZ9"))
+    assert t.recording is None
+
+
+def test_a_legacy_document_still_needs_its_youtube_id():
+    doc = _doc()
+    del doc["youtube_id"]
+    with pytest.raises(TracklistError, match="youtube_id"):
+        parse_tracklist(doc)
+    # media is not part of superset.tracklist/1: its youtube_id names the recording.
+    t = parse_tracklist(_doc(media=[{"source": "fake", "id": "other"}]))
+    assert t.recording is not None and (t.recording.source, t.recording.id) == (
+        "youtube",
+        "SyntheticZ9",
+    )
+
+
+@pytest.mark.parametrize(
+    ("media", "msg"),
+    [
+        ("youtube", "media must be a list"),
+        ({"source": "youtube"}, "media must be a list"),
+        (["x"], r"media\[0\] must be an object"),
+        ([{"id": "SyntheticZ9"}], r"media\[0\]\.source"),
+        ([{"source": "YouTube", "id": "SyntheticZ9"}], r"media\[0\]\.source"),
+        ([{"source": "you tube", "id": "SyntheticZ9"}], r"media\[0\]\.source"),
+        ([{"source": "x" * 65, "id": "SyntheticZ9"}], r"media\[0\]\.source"),
+        ([{"source": "youtube"}], r"invalid media\[0\]\.id"),
+        ([{"source": "youtube", "id": "short"}], r"invalid media\[0\]\.id"),
+        ([{"source": "youtube", "id": "SyntheticZ9\n"}], r"invalid media\[0\]\.id"),
+        ([{"source": "fake"}], r"media\[0\]\.id must be a non-empty string"),
+        ([{"source": "fake", "id": ""}], r"media\[0\]\.id must be a non-empty string"),
+        ([{"source": "fake", "id": 7}], r"media\[0\]\.id must be a non-empty string"),
+        ([{"source": "fake", "id": " padded"}], r"media\[0\]\.id has spaces"),
+        ([{"source": "fake", "id": "a\x00b"}], r"media\[0\]\.id has spaces"),
+        (
+            [{"source": "fake", "id": "a", "url": "javascript:alert(1)"}],
+            r"media\[0\]\.url must be an http\(s\) URL",
+        ),
+        ([{"source": "fake", "id": "a", "url": ["x"]}], r"media\[0\]\.url: expected a string"),
+        (
+            [{"source": "youtube", "id": "SyntheticZ9"}, {"source": "fake"}],
+            r"media\[1\]\.id",
+        ),
+    ],
+)
+def test_a_damaged_medium_is_refused(media, msg):
+    with pytest.raises(TracklistError, match=msg) as err:
+        parse_tracklist(_new(media=media))
+    assert err.value.reason == tl.INVALID
+
+
+def test_media_is_capped():
+    media = [{"source": "fake", "id": f"item-{i}"} for i in range(tl.MAX_MEDIA)]
+    assert parse_tracklist(_new(media=media)).recording is not None
+    with pytest.raises(TracklistError, match="limit 16"):
+        parse_tracklist(_new(media=[*media, {"source": "fake", "id": "one-more"}]))
+
+
+def test_a_long_medium_id_is_a_field_too_long():
+    with pytest.raises(TracklistError, match="characters long") as err:
+        parse_tracklist(_new(media=[{"source": "fake", "id": "x" * (tl.MAX_TEXT_CHARS + 1)}]))
+    assert err.value.reason == tl.FIELD_TOO_LONG
+
+
+def test_the_file_name_check_reads_the_youtube_medium(tmp_path: Path):
+    p = tmp_path / "OtherIdXXXX.json"
+    p.write_text(json.dumps(_new()), encoding="utf-8")
+    with pytest.raises(TracklistError, match="does not match"):
+        load_tracklist(p)
+    right = tmp_path / "SyntheticZ9.json"
+    right.write_text(json.dumps(_new()), encoding="utf-8")
+    assert _yid(load_tracklist(right)) == "SyntheticZ9"
+
+
+@pytest.mark.parametrize(
+    "media", [[], [{"source": "fake", "id": "OtherIdXXXX"}]], ids=["none", "another source"]
+)
+def test_a_file_name_like_an_id_is_free_when_no_youtube_video_is_named(tmp_path: Path, media):
+    """An 11-character name is only checked against a YouTube recording (ING-9)."""
+    p = tmp_path / "set-of-2026.json"
+    p.write_text(json.dumps(_new(media=media)), encoding="utf-8")
+    assert load_tracklist(p).entries
+
+
+async def test_the_importer_takes_both_schemas_and_one_with_no_recording(tmp_path: Path):
+    plugin = TracklistImporter(NoConfig(), FakePluginContext())
+    ctx = FakeJobContext(workdir=tmp_path)
+    for doc in (_new(), _doc(), _new(media=[])):
+        for payload in (ImportPayload(data=doc), ImportPayload(content=json.dumps(doc).encode())):
+            assert plugin.accepts(payload)
+            (candidate,) = await plugin.import_(payload, ctx)
+            assert candidate.provider == "1001tracklists"
+    (none,) = await plugin.import_(ImportPayload(data=_new(media=[])), ctx)
+    assert none.recording is None
+    assert not plugin.accepts(ImportPayload(data={**_new(), "schema": "boardtape.tracklist/2"}))

@@ -374,7 +374,8 @@ class PathTaken(BoardtapeError):
             f"which {owner} already uses.",
             hint=(
                 "Edit the title, performer or date of one of them so their paths differ, "
-                "or change the library's layout, then publish again."
+                "with Edit the details on its page in the Archive, or change the library's "
+                "layout, then publish again."
             ),
         )
         self.key = key

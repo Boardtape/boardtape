@@ -14,7 +14,10 @@
 // leaves the performer out of the paths, so the files stay where they are and
 // the cover, whose content does not change, is not written again: a layout
 // with the performer would move the files to the DJ's folder, which
-// packages/server/tests/test_performer_credit.py checks. Then, from the
+// packages/server/tests/test_performer_credit.py checks. That layout is
+// temporary: under the default one, publish writes the unchanged cover again
+// at its new path, so S3 does not hold yet. Issue #274 makes publish move such
+// a file, and puts this check back on the default layout. Then, from the
 // performance's page, Attach a tracklist opens Ingest with the performance
 // chosen (ARC-4).
 //
@@ -111,7 +114,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   const library = await created(page.request, "/api/v1/libraries", {
     name: "Synthetic Sets",
     storage_instance_id: storage.id,
-    path_layout: "{date} {title}/{title}.m4a",
+    path_layout: "{date} {title}/{title}.m4a", // until #274: see the comment at the top
   });
   await created(page.request, "/api/v1/plugins/instances", {
     kind: "source",

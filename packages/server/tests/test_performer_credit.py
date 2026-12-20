@@ -31,6 +31,7 @@ from mutagen.mp4 import MP4
 from pipeline_harness import (
     CLOSING,
     PLUGINS,
+    WARM_UP,
     World,
     clear,
     library_files,
@@ -40,7 +41,7 @@ from pipeline_harness import (
     wait_for,
     wait_for_job,
 )
-from sqlalchemy import Table, delete, insert, select
+from sqlalchemy import Table, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
@@ -55,6 +56,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     Job,
     JobStatus,
+    Library,
     Performance,
     PerformanceState,
     Publication,
@@ -67,7 +69,9 @@ from boardtape.db.models import (
 )
 from boardtape.pipeline.core import PLAN, PUBLISH, RENDER, write_session
 from boardtape.pipeline.ingest import apply_metadata
+from boardtape.pipeline.layout import PathTaken, fold_key
 from boardtape.pipeline.notify import NOTIFY
+from boardtape.pipeline.plan import run_plan
 from boardtape.pipeline.tracklists import ImportRequest, import_spec, run_import
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
@@ -542,3 +546,50 @@ async def test_changing_the_active_tracklist_updates_the_performer_unless_the_op
     assert await performer(world, performance_id) == "Synthetic Operator Name"
     await import_now(world, performance_id, export("Synthetic DJ Three", title="Synthetic Three"))
     assert await performer(world, performance_id) == "Synthetic Operator Name"
+
+
+# ---------------------------------------------------------------- a collision
+
+
+async def test_a_tracklist_s_performer_that_collides_names_both_and_the_edit_form(world: World):
+    """Accepted on PR #273: the plan refuses the path (PUB-7), naming both performances,
+    and its hint says to change the title, performer or date with the edit form."""
+    mine, theirs = await world.add(CLOSING), await world.add(WARM_UP)
+    key = f"{B2B}/{B2B}.m4a"
+    async with AsyncSession(world.engine) as db:
+        await db.execute(
+            update(Library)
+            .where(Library.id == world.library_id)
+            .values(path_layout="{performer}/{performer}.m4a")
+        )
+        await db.execute(
+            update(Recording).where(Recording.performance_id == mine).values(duration_ms=9000)
+        )
+        await db.execute(update(Performance).where(Performance.id == theirs).values(performer=B2B))
+        publication = Publication(library_id=world.library_id, performance_id=theirs)
+        db.add(publication)
+        await db.flush()
+        db.add(
+            PublicationFile(
+                library_id=world.library_id, publication_id=publication.id, rendition="audio",
+                key=key, key_folded=fold_key(key), content_hash="sha256:" + "0" * 64, size=1,
+            )
+        )  # fmt: skip
+        await db.commit()
+    await published_once(world, mine)
+    result = await import_now(world, mine, export(B2B))
+    assert await performer(world, mine) == B2B
+    plan = await world.backend.get(result["republish_job_id"])
+    assert plan is not None and plan.kind == PLAN
+
+    with pytest.raises(PathTaken) as refused:
+        await run_plan(
+            world.pipeline.services, plan, FakeJobContext(workdir=world.work_dir / "plan")
+        )
+    error = refused.value
+    assert error.code == "publish.path_taken"
+    assert f"performance {mine}" in error.message.lower()
+    assert f"performance {theirs}" in error.message.lower()
+    assert error.hint is not None
+    assert "title, performer or date of one of them" in error.hint
+    assert "Edit the details" in error.hint

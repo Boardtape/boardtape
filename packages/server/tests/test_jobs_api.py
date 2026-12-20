@@ -58,7 +58,16 @@ from boardtape.db.models import (
 )
 from boardtape.jobs import DatabaseJobBackend, JobRecord
 from boardtape.jobs.events import JobChanged
-from boardtape.pipeline.core import CHAIN, DOWNLOAD, PROBE, PUBLISH, dedupe_key
+from boardtape.pipeline.core import (
+    CHAIN,
+    DOWNLOAD,
+    PLAN,
+    PROBE,
+    PUBLISH,
+    RENDER,
+    REPUBLISH,
+    dedupe_key,
+)
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 NOW = dt.datetime.now(dt.UTC).replace(microsecond=0)
@@ -474,7 +483,9 @@ async def add_chain(
 ) -> list[int]:
     """A performance's pipeline jobs: ingest succeeded, the download ``status``, then ``after``.
 
-    ``later``, when given, is the status of the steps after probe.
+    ``later``, when given, is the status of the steps after probe. A cancelled
+    step behind a cancelled one was taken along by the first of them
+    (``cancelled_with_id``), as ``JobBackend.cancel`` leaves them.
     """
     async with engine.begin() as conn:
         performance = (
@@ -485,22 +496,25 @@ async def add_chain(
             )
         ).scalar_one()
     ids: list[int] = []
+    root: int | None = None  # the cancelled step the ones behind it were taken along with
     for kind in CHAIN:
         state = {CHAIN[0]: JobStatus.SUCCEEDED, DOWNLOAD: status, PROBE: after}.get(
             kind, later or after
         )
-        ids.append(
-            await add_job(
-                engine,
-                kind=kind,
-                status=state,
-                library_id=library,
-                performance_id=performance,
-                dedupe_key=dedupe_key(kind, performance),
-                depends_on_id=ids[-1] if ids else None,
-                payload={},
-            )
+        cancelled = state == JobStatus.CANCELLED
+        job_id = await add_job(
+            engine,
+            kind=kind,
+            status=state,
+            library_id=library,
+            performance_id=performance,
+            dedupe_key=dedupe_key(kind, performance),
+            depends_on_id=ids[-1] if ids else None,
+            payload={},
+            cancelled_with_id=root if cancelled else None,
         )
+        root = (root or job_id) if cancelled else None
+        ids.append(job_id)
     return ids
 
 
@@ -598,6 +612,118 @@ async def test_retry_of_a_step_waiting_on_a_running_one_retries_it_alone(
     active = await active_jobs(engine)
     assert active[:2] == [(ids[2], PROBE, ids[1]), (plan, CHAIN[3], ids[2])]
     assert [kind for _, kind, _ in active[2:]] == list(CHAIN[4:])
+
+
+async def add_steps(
+    engine: AsyncEngine, library: int, steps: list[tuple[str, str, str | None]]
+) -> dict[str, int]:
+    """A performance's jobs, each waiting on the one before: (kind, status, taken along with).
+
+    The third item names the kind of the job whose cancel took this one along.
+    """
+    async with engine.begin() as conn:
+        performance = (
+            await conn.execute(
+                insert(performances)
+                .values(library_id=library, state="processing", created_at=NOW, updated_at=NOW)
+                .returning(performances.c.id)
+            )
+        ).scalar_one()
+    ids: dict[str, int] = {}
+    previous: int | None = None
+    for kind, status, taken_with in steps:
+        previous = ids[kind] = await add_job(
+            engine,
+            kind=kind,
+            status=status,
+            library_id=library,
+            performance_id=performance,
+            dedupe_key=dedupe_key(kind, performance),
+            depends_on_id=previous,
+            payload={},
+            cancelled_with_id=ids[taken_with] if taken_with else None,
+        )
+    return ids
+
+
+#: The render an operator cancelled while the plan ran, which then failed (#232).
+RENDER_CANCELLED_PLAN_FAILED = [
+    *[(kind, JobStatus.SUCCEEDED, None) for kind in CHAIN[:3]],
+    (PLAN, JobStatus.FAILED, None),
+    (RENDER, JobStatus.CANCELLED, None),
+    (PUBLISH, JobStatus.CANCELLED, RENDER),
+]
+
+
+async def test_retry_of_an_earlier_step_leaves_a_step_the_operator_cancelled(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """PIPE-1, #232: the operator retried the plan, not the render they cancelled."""
+    ids = await add_steps(engine, library, RENDER_CANCELLED_PLAN_FAILED)
+    r = await client.post(f"/api/v1/jobs/{ids[PLAN]}/retry")
+    assert r.status_code == 200, r.text
+    assert await active_jobs(engine) == [(ids[PLAN], PLAN, ids[PROBE])]
+    assert await status_of(engine, ids[RENDER]) == "cancelled"
+
+
+async def test_retry_of_a_step_the_operator_cancelled_lifts_its_cancel(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """#232: retried from the failed plan before it, the render and what it took along run."""
+    ids = await add_steps(engine, library, RENDER_CANCELLED_PLAN_FAILED)
+    r = await client.post(f"/api/v1/jobs/{ids[RENDER]}/retry")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == ids[PLAN]
+    active = await active_jobs(engine)
+    assert [kind for _, kind, _ in active] == [PLAN, RENDER, PUBLISH]
+    for (previous, _, _), (job_id, _, depends_on) in itertools.pairwise(active):
+        assert job_id > ids[PUBLISH] and depends_on == previous
+
+
+@pytest.mark.parametrize("taken_with", [RENDER, None])
+async def test_retry_queues_a_republish_again_only_when_a_cancel_took_it_along(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int, taken_with: str | None
+):
+    """#232: a republish waiting behind a cancelled render; the operator retries the render."""
+    ids = await add_steps(
+        engine,
+        library,
+        [
+            *[(kind, JobStatus.SUCCEEDED, None) for kind in CHAIN[:4]],
+            (RENDER, JobStatus.CANCELLED, None),
+            (PUBLISH, JobStatus.CANCELLED, RENDER),
+            (REPUBLISH, JobStatus.CANCELLED, taken_with),
+        ],
+    )
+    r = await client.post(f"/api/v1/jobs/{ids[RENDER]}/retry")
+    assert r.status_code == 200, r.text
+    active = await active_jobs(engine)
+    expected = [RENDER, PUBLISH, REPUBLISH] if taken_with else [RENDER, PUBLISH]
+    assert [kind for _, kind, _ in active] == expected
+    for (previous, _, _), (_, _, depends_on) in itertools.pairwise(active):
+        assert depends_on == previous
+    assert await status_of(engine, ids[REPUBLISH]) == "cancelled"
+
+
+async def test_retry_of_a_republish_behind_a_cancelled_step_retries_from_that_step(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+):
+    """A republish waiting on a cancelled publish would wait for good: the publish runs first."""
+    ids = await add_steps(
+        engine,
+        library,
+        [
+            *[(kind, JobStatus.SUCCEEDED, None) for kind in CHAIN[:5]],
+            (PUBLISH, JobStatus.CANCELLED, None),
+            (REPUBLISH, JobStatus.CANCELLED, None),  # the operator cancelled both
+        ],
+    )
+    r = await client.post(f"/api/v1/jobs/{ids[REPUBLISH]}/retry")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == ids[PUBLISH]
+    active = await active_jobs(engine)
+    assert active[0] == (ids[PUBLISH], PUBLISH, ids[RENDER])
+    assert [(kind, depends_on) for _, kind, depends_on in active[1:]] == [(REPUBLISH, ids[PUBLISH])]
 
 
 # ---------------------------------------------------------------- cancel

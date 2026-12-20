@@ -139,6 +139,9 @@ class JobRecord:
     updated_at: dt.datetime
     #: When ``retry`` last queued it again; None if it never has.
     retried_at: dt.datetime | None = None
+    #: The job whose cancel took this one along, as one queued behind it; None
+    #: for a job that was cancelled itself, or is not cancelled.
+    cancelled_with_id: int | None = None
 
     @property
     def active(self) -> bool:
@@ -274,7 +277,10 @@ class JobBackend(Protocol):
     async def cancel(self, job_id: int) -> JobRecord | None:
         """Cancel a queued job, or ask a running one to stop. None if there is no such job.
 
-        A job that has already finished is returned unchanged.
+        A queued job is cancelled with every queued job that waits on it, and on
+        those; a running one, with them, once its worker has stopped it. Each
+        job taken along records this one as ``cancelled_with_id``. A job that
+        has already finished is returned unchanged.
         """
         ...
 
@@ -282,6 +288,7 @@ class JobBackend(Protocol):
         """Queue a failed or cancelled job again, with its attempts reset.
 
         The job records when: ``retried_at`` is the time of its latest retry.
+        Its ``cancelled_with_id`` is cleared: it is no longer cancelled.
 
         Returns the job that will run: this one, or, if another active job now
         has its dedupe key, that one, leaving this one as it was. An active job

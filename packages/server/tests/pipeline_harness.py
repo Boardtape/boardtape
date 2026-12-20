@@ -43,8 +43,8 @@ from boardtape.db.models import (
     PluginKind,
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
-from boardtape.jobs.backend import DEFAULT_LEASE
-from boardtape.pipeline.core import after_lease_expired
+from boardtape.jobs.backend import DEFAULT_LEASE, JobRecord
+from boardtape.pipeline.core import after_cancel, after_lease_expired, after_retry, retry_target
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
 from boardtape.plugins.instances import PluginInstances
@@ -302,6 +302,28 @@ def make_worker(
         owner=owner,
         **kwargs,
     )
+
+
+async def retry_as_operator(world: World, job_id: int) -> int:
+    """Retry ``job_id`` as Activity's *Retry* does (``POST /api/v1/jobs/{id}/retry``).
+
+    Returns the id of the job the route would answer with.
+    """
+    current = await world.backend.get(job_id)
+    assert current is not None
+    target = await retry_target(world.backend, current)
+    job = await world.backend.retry(target.id)
+    assert job is not None
+    await after_retry(world.backend, world.engine, job, asked=current)
+    return job.id
+
+
+async def cancel_as_operator(world: World, job_id: int) -> JobRecord:
+    """Cancel ``job_id`` as Activity's *Cancel* does (``POST /api/v1/jobs/{id}/cancel``)."""
+    job = await world.backend.cancel(job_id)
+    assert job is not None
+    await after_cancel(world.engine, job)
+    return job
 
 
 async def wait_for(

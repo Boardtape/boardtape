@@ -445,6 +445,12 @@ class Job(_CreatedBy, Base):
     #: When an operator last queued it again after it failed or was cancelled
     #: (``JobBackend.retry``); NULL if never (revision 0005).
     retried_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    #: The job whose cancel took this one along, as one queued behind it
+    #: (``JobBackend.cancel``); NULL for a job cancelled itself, or not
+    #: cancelled (revision 0007).
+    cancelled_with_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
+    )
     #: What the job is about, for Activity's links (ACT-1).
     performance_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("performances.id", ondelete="SET NULL")

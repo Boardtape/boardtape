@@ -232,18 +232,20 @@ class DatabaseJobBackend:
 
     @staticmethod
     async def _cancel_waiting(
-        conn: AsyncConnection, job_ids: Iterable[int], now: dt.datetime, changed: list[Row[Any]]
+        conn: AsyncConnection, job_id: int, now: dt.datetime, changed: list[Row[Any]]
     ) -> None:
-        """Cancel every queued job that waits on one of ``job_ids``, and on those, and so on.
+        """Cancel every queued job that waits on ``job_id``, and on those, and so on.
 
-        ``depends_on`` names an existing, older job, so the chain always ends.
+        Each records ``job_id`` as ``cancelled_with_id``: the job whose cancel
+        took it along. ``depends_on`` names an existing, older job, so the
+        chain always ends.
         """
-        frontier = list(job_ids)
+        frontier = [job_id]
         while frontier:
             result = await conn.execute(
                 update(_table)
                 .where(jobs.depends_on_id.in_(frontier), jobs.status == JobStatus.QUEUED)
-                .values(**_finished(JobStatus.CANCELLED, now))
+                .values(**_finished(JobStatus.CANCELLED, now, cancelled_with_id=job_id))
                 .returning(*_table.c)
             )
             rows = list(result.all())
@@ -283,7 +285,8 @@ class DatabaseJobBackend:
                 failed = _finished(JobStatus.FAILED, now, error=error_fields(error))
                 ended.append(await self._set(conn, job_id, failed))
         changed.extend(ended)
-        await self._cancel_waiting(conn, cancelled, now, changed)
+        for job_id in cancelled:
+            await self._cancel_waiting(conn, job_id, now, changed)
         for row in ended:
             await self._lease_expired(conn, row)
 
@@ -513,7 +516,7 @@ class DatabaseJobBackend:
             row = await self._set(conn, lease.job_id, values)
             changed.append(row)
             if row.status == JobStatus.CANCELLED:
-                await self._cancel_waiting(conn, [lease.job_id], now, changed)
+                await self._cancel_waiting(conn, lease.job_id, now, changed)
         return row.status
 
     async def release(self, lease: Lease) -> str:
@@ -522,7 +525,7 @@ class DatabaseJobBackend:
             if job.status == JobStatus.CANCELLING:
                 row = await self._set(conn, lease.job_id, _finished(JobStatus.CANCELLED, now))
                 changed.append(row)
-                await self._cancel_waiting(conn, [lease.job_id], now, changed)
+                await self._cancel_waiting(conn, lease.job_id, now, changed)
             else:
                 values = {
                     "status": JobStatus.QUEUED,
@@ -546,7 +549,7 @@ class DatabaseJobBackend:
             if row.status == JobStatus.QUEUED:
                 row = await self._set(conn, job_id, _finished(JobStatus.CANCELLED, now))
                 changed.append(row)
-                await self._cancel_waiting(conn, [job_id], now, changed)
+                await self._cancel_waiting(conn, job_id, now, changed)
             elif row.status == JobStatus.RUNNING:
                 row = await self._set(
                     conn, job_id, {"status": JobStatus.CANCELLING, "updated_at": now}
@@ -572,6 +575,7 @@ class DatabaseJobBackend:
                 "lease_owner": None,
                 "lease_expires_at": None,
                 "retried_at": now,
+                "cancelled_with_id": None,
                 "updated_at": now,
             }
             for tries_left in reversed(range(_DEDUPE_TRIES)):

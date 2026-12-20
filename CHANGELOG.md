@@ -53,6 +53,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- A pull request or merge-queue group that changes only prose (`docs/` and a few top-level Markdown files, listed in `.github/scripts/code-changed.sh`) runs only CI's `lint` and `clients` jobs; the other required checks report as skipped. CI on a push to `main` runs only what refreshes the caches pull requests read (lint, clients and the image builds), since the merge queue already tested that commit. `docs/process.md` says so under *What is enforced*.
 - CI runs for GitHub's merge queue (`merge_group`), so pull requests can merge through a queue that tests each one on the latest `main`, in place of the rule that a branch be up to date before it merges. `docs/process.md`, `AGENTS.md` and `CONTRIBUTING.md` say a branch is updated only when it conflicts.
 - `main` carries the development version `0.1.0a3.dev0` after the `0.1.0a2` release. `BT_VERSION` in `.env.example` stays `0.1.0a2`.
 - Release workflow runs are listed as *Release v<version>*, whatever the tagged commit's title. `docs/releasing.md` gives the titles of the release and post-release pull requests, and says what to expect when a maintainer deletes a tag after a failed `check`.

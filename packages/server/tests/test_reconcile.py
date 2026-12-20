@@ -72,6 +72,7 @@ from boardtape.db.models import (
 )
 from boardtape.jobs.scheduler import Scheduler
 from boardtape.pipeline.core import DOWNLOAD, PUBLISH
+from boardtape.pipeline.errors import ChangedOutside
 from boardtape.pipeline.notify import NOTIFY
 from boardtape.pipeline.reconcile import CHECK, check_key
 from boardtape.plugins.instances import PluginInstances
@@ -463,6 +464,14 @@ async def test_a_changed_file_is_replaced_only_once_the_operator_confirms_it(
         )
         assert failed is not None and failed.error is not None
         assert failed.error["code"] == "publish.changed_outside"
+        assert (
+            f"changed outside Boardtape: the audio file at {audio.key!r}"
+            in (failed.error["message"])
+        )
+        assert (
+            f"To keep {audio.key!r}, move it out of the library, then retry"
+            in (failed.error["hint"])
+        )
     assert (await files_of(engine, performance_id))["audio"].status == "changed"
     problems = {p["code"] for p in (await page(client, performance_id))["problems"]}
     assert "files_changed" in problems
@@ -523,7 +532,14 @@ async def test_a_file_boardtape_did_not_publish_is_never_replaced(
         )
         assert failed is not None and failed.error is not None
         assert failed.error["code"] == "publish.changed_outside"
-        assert "not published by Boardtape" in failed.error["message"]
+        # Activity shows which file, where, and what to do.
+        assert (
+            f"not published by Boardtape: the audio file at {new_key!r}"
+            in (failed.error["message"])
+        )
+        assert failed.error["hint"] == (
+            f"Move {new_key!r} out of the library, or rename it, then retry this job."
+        )
     # Confirming cannot take it: it is not one of the performance's files.
     r = await republish(client, performance_id, [audio.id])
     assert r.json()["overwrite"] == []
@@ -647,3 +663,23 @@ async def test_checking_a_missing_library_or_performance_is_not_found(client: ht
     assert (await client.post(f"{LIBRARIES}/987654/check")).status_code == 404
     assert (await client.post(f"{PERFORMANCES}/987654/check")).status_code == 404
     assert (await client.get(f"{LIBRARIES}/987654/check-schedule")).status_code == 404
+
+
+def test_a_refused_publish_names_each_file_and_says_what_to_do():
+    error = ChangedOutside(
+        [("cover", "A/B/cover.jpg")],
+        [("audio", "A/B/set.m4a"), ("cue", "A/B/set.cue")],
+        performance_id=7,
+    )
+    assert error.message == (
+        "Performance 7 was not published, so as not to overwrite files changed outside "
+        "Boardtape: the cover at 'A/B/cover.jpg'; and not published by Boardtape: the audio "
+        "file at 'A/B/set.m4a'; the CUE sheet at 'A/B/set.cue'."
+    )
+    assert error.hint == (
+        "Move 'A/B/set.m4a' and 'A/B/set.cue' out of the library, or rename them, then retry "
+        "this job. To keep 'A/B/cover.jpg', move it out of the library, then retry this job; "
+        "to replace it with Boardtape's version, confirm on the performance's page and "
+        "republish."
+    )
+    assert (error.changed, error.foreign) == (["A/B/cover.jpg"], ["A/B/set.m4a", "A/B/set.cue"])

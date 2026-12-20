@@ -153,7 +153,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
     async with AsyncSession(services.engine) as db:
         await check_paths_free(db, library_id, performance_id, keys.values())
     ours = _ours(recorded, job.payload.get("previous"))
-    outside: list[str] = []
+    outside: list[tuple[str, str]] = []
     restored: list[str] = []
     for rendition, path in paths.items():
         key, content_hash = keys[rendition], str(files[rendition]["content_hash"])
@@ -166,7 +166,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
         elif current.content_hash != content_hash and current.content_hash not in ours.get(
             fold_key(key), ()
         ):
-            outside.append(key)
+            outside.append((rendition, key))
     if outside:
         await _refuse(services, performance_id, outside, recorded)
     to_write = {rendition: path for rendition, path in paths.items() if path is not None}
@@ -357,11 +357,11 @@ async def _keep_previous(
 async def _refuse(
     services: Services,
     performance_id: int,
-    outside: Sequence[str],
+    outside: Sequence[tuple[str, str]],
     recorded: Sequence[PublicationFile],
 ) -> NoReturn:
     """Mark the files changed outside Boardtape as *changed*, and stop (REC-3, REC-4)."""
-    folded = {fold_key(key) for key in outside}
+    folded = {fold_key(key) for _, key in outside}
     changed = [row for row in recorded if row.key_folded in folded]
     if changed:
         async with write_session(services.engine) as db:
@@ -372,8 +372,8 @@ async def _refuse(
             )
     ours = {row.key_folded for row in changed}
     raise ChangedOutside(
-        [key for key in outside if fold_key(key) in ours],
-        [key for key in outside if fold_key(key) not in ours],
+        [(rendition, key) for rendition, key in outside if fold_key(key) in ours],
+        [(rendition, key) for rendition, key in outside if fold_key(key) not in ours],
         performance_id=performance_id,
     )
 

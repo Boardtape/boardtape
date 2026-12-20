@@ -307,7 +307,73 @@ test("cancelling the prompt opens nothing", async () => {
   });
   promptTakes(env, SUPPRESSED_PROMPT_MS); // the fastest cancel that still counts as a person
   assert.equal(await run(env, "https://bt.example"), null);
-  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:")));
+  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:") || e.startsWith("click:")));
+});
+
+/** A page that shows no YouTube video, with the fake env's document parts. */
+function noVideoEnv(options) {
+  const fake = fakeEnv(options);
+  fake.env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: [] }), {
+    body: fake.env.document.body, createElement: fake.env.document.createElement,
+  });
+  return fake;
+}
+
+test("the prompt says an empty answer leaves the choice to Boardtape", async () => {
+  const { env, events } = noVideoEnv();
+  promptTakes(env, 2000); // read, then cancelled
+  assert.equal(await run(env, "https://bt.example"), null);
+  assert.deepEqual(events.filter((e) => e.startsWith("prompt:")), [
+    "prompt:No YouTube video found on this page.\n" +
+      "Enter the YouTube video ID or URL of this set, or leave it empty to choose the performance in Boardtape.|",
+  ]);
+});
+
+test("cancelling on a page with no video exports nothing", async () => {
+  const { env, events } = noVideoEnv();
+  promptTakes(env, 2000);
+  assert.equal(await run(env, "https://bt.example"), null);
+  assert.ok(!events.some((e) => e.startsWith("open:") || e.startsWith("alert:") || e.startsWith("click:")));
+});
+
+test("an empty answer exports a tracklist that names no recording", async () => {
+  for (const answer of ["", "   "]) {
+    const { env, tab, events } = noVideoEnv({ answers: [answer] });
+    const result = await run(env, "https://bt.example");
+    assert.equal(result.method, "open", JSON.stringify(answer));
+    assert.equal(events.filter((e) => e.startsWith("prompt:")).length, 1, "an empty answer is not asked again");
+    const doc = JSON.parse(decode(tab.location.href.split("#tracklist=")[1]));
+    assert.equal(doc.schema, "boardtape.tracklist/1");
+    assert.deepEqual(doc.media, []);
+    assert.equal(doc.tracks.length, 4);
+  }
+});
+
+test("clearing the suggested video on a page with several exports no recording", async () => {
+  const { env, tab, events } = fakeEnv({ answers: [""] });
+  env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
+    body: env.document.body, createElement: env.document.createElement,
+  });
+  const result = await run(env, "https://bt.example");
+  assert.equal(result.method, "open");
+  assert.match(events.find((e) => e.startsWith("prompt:")), /\|SyntheticB2$/); // suggested, then cleared
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
+});
+
+test("an empty answer after a bad one exports no recording", async () => {
+  const { env, tab, events } = noVideoEnv({ answers: ["nope", ""] });
+  assert.equal((await run(env, "https://bt.example")).method, "open");
+  const prompts = events.filter((e) => e.startsWith("prompt:"));
+  assert.match(prompts[1], /'nope' is not a valid YouTube ID .*\nEnter the YouTube video ID or URL of this set, or leave it empty/);
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
+});
+
+test("with no recording, the fallback file is tracklist.json", async () => {
+  const { env, events } = noVideoEnv({ blockPopup: true, answers: [""] });
+  const result = await run(env, "https://bt.example");
+  assert.deepEqual([result.method, result.reason], ["fallback", "popup-blocked"]);
+  assert.ok(events.includes("click:tracklist.json"));
+  assert.ok(events.some((e) => e.startsWith("alert:") && e.includes("downloaded as tracklist.json")));
 });
 
 /**
@@ -321,7 +387,7 @@ async function promptWithClocks(t, { perf, dateMs, answer = null }) {
   let wall = 1_000_000;
   Date.now = () => wall;
   Object.defineProperty(globalThis, "performance", { value: perf, configurable: true, writable: true });
-  const { env, events } = fakeEnv({ answers: answer === null ? [] : [answer] });
+  const { env, tab, events } = fakeEnv({ answers: answer === null ? [] : [answer] });
   env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
     body: env.document.body, createElement: env.document.createElement,
   });
@@ -329,7 +395,9 @@ async function promptWithClocks(t, { perf, dateMs, answer = null }) {
   env.window.prompt = (...args) => { wall += dateMs; return prompt(...args); };
   try {
     const result = await run(env, "https://bt.example");
-    return { result, alerted: events.some((e) => e.startsWith("alert:")) };
+    const exported = events.some((e) => e.startsWith("open:"));
+    const media = exported ? JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media : null;
+    return { result, exported, media, alerted: events.some((e) => e.startsWith("alert:")) };
   } finally {
     Date.now = realNow;
     Object.defineProperty(globalThis, "performance", realPerf);
@@ -346,31 +414,31 @@ test("a real cancel is never read as suppressed, whatever the page did to perfor
     frozen: { now: () => 0 }, // says "fast"; the wall clock disagrees
   };
   for (const [name, perf] of Object.entries(broken)) {
-    const { result, alerted } = await promptWithClocks(t, { perf, dateMs: 400 });
+    const { result, exported } = await promptWithClocks(t, { perf, dateMs: 400 });
     assert.equal(result, null, name);
-    assert.ok(!alerted, `performance ${name}: a 400 ms cancel must not read as suppressed`);
+    assert.ok(!exported, `performance ${name}: a 400 ms cancel must not read as suppressed`);
   }
   // A page that froze Date.now: performance still sees the 200 ms.
   let p = 5000;
   const frozenWall = await promptWithClocks(t, { perf: { now: () => (p += 100) }, dateMs: 0 });
-  assert.ok(!frozenWall.alerted, "a frozen wall clock must not make a cancel look instant");
+  assert.ok(!frozenWall.exported, "a frozen wall clock must not make a cancel look instant");
   // No performance, and the wall clock went back a minute during the prompt.
   const jumped = await promptWithClocks(t, { perf: undefined, dateMs: -60_000 });
-  assert.ok(!jumped.alerted, "a wall clock that went back must not read as fast");
+  assert.ok(!jumped.exported, "a wall clock that went back must not read as fast");
 });
 
 test("a performance.now that breaks after the first reading never says fast", async (t) => {
   let calls = 0;
   const flaky = { now: () => { calls += 1; if (calls === 2) throw new Error("gone"); return calls === 1 ? 5000 : 0; } };
-  const { alerted } = await promptWithClocks(t, { perf: flaky, dateMs: 0 });
-  assert.ok(!alerted, "an unreadable clock can't vouch for an instant null");
+  const { exported } = await promptWithClocks(t, { perf: flaky, dateMs: 0 });
+  assert.ok(!exported, "an unreadable clock can't vouch for an instant null");
   let reads = 0;
   const strings = { now: () => (++reads === 1 ? 5000 : "7") }; // a number, then strings
   const later = await promptWithClocks(t, { perf: strings, dateMs: 0 });
-  assert.ok(!later.alerted, "a clock that stops returning numbers can't vouch either");
+  assert.ok(!later.exported, "a clock that stops returning numbers can't vouch either");
 });
 
-test("an instant null is read as suppressed when the clocks agree", async (t) => {
+test("an instant null is read as suppressed when the clocks agree, and exports no recording", async (t) => {
   const cases = {
     missing: undefined,
     empty: {},
@@ -380,15 +448,24 @@ test("an instant null is read as suppressed when the clocks agree", async (t) =>
     working: { now: () => 5000 },
   };
   for (const [name, perf] of Object.entries(cases)) {
-    const { alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
-    assert.ok(alerted, `performance ${name}: an instant null should be explained`);
+    const { result, media, alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
+    assert.equal(result.method, "open", `performance ${name}: a prompt never shown is not a cancel`);
+    assert.deepEqual(media, [], `performance ${name}: it names no recording`);
+    assert.ok(!alerted, `performance ${name}: nothing to explain once the Ingest screen opens`);
   }
+});
+
+test("an instant empty answer is an answer, not a suppressed prompt", async (t) => {
+  // A suppressed prompt returns null, never "": only a null is timed.
+  const { result, alerted } = await promptWithClocks(t, { perf: { now: () => 5000 }, dateMs: 0, answer: "" });
+  assert.equal(result.method, "open");
+  assert.ok(!alerted);
 });
 
 test("a wall clock that jumps back can't fake a fast null", async (t) => {
   let p = 5000;
-  const { alerted } = await promptWithClocks(t, { perf: { now: () => (p += 200) }, dateMs: -60_000 });
-  assert.ok(!alerted, "performance says 200 ms: a cancel, even though Date.now went back a minute");
+  const { exported } = await promptWithClocks(t, { perf: { now: () => (p += 200) }, dateMs: -60_000 });
+  assert.ok(!exported, "performance says 200 ms: a cancel, even though Date.now went back a minute");
 });
 
 test("an answered prompt opens the tab with any performance", async (t) => {
@@ -398,17 +475,43 @@ test("an answered prompt opens the tab with any performance", async (t) => {
   }
 });
 
-test("a suppressed prompt says why nothing happened", async () => {
-  const { env, events } = fakeEnv();
+test("a suppressed prompt exports no recording, delivered as for an empty answer", async () => {
+  const { env, tab, events } = fakeEnv();
   env.document = Object.assign(tracklistPage(SELECTORS, { videoIds: ["SyntheticB2", "SyntheticC3"] }), {
     body: env.document.body, createElement: env.document.createElement,
   });
   promptTakes(env, SUPPRESSED_PROMPT_MS - 1); // null came back at once
-  assert.equal(await run(env, "https://bt.example"), null);
-  assert.ok(!events.some((e) => e.startsWith("open:")));
+  const result = await run(env, "https://bt.example");
+  assert.equal(result.method, "open");
+  assert.equal(events.filter((e) => e.startsWith("prompt:")).length, 1, "a suppressed prompt is not asked again");
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
+  assert.ok(!events.some((e) => e.startsWith("alert:")));
+});
+
+test("a suppressed prompt with the tab blocked downloads tracklist.json", async () => {
+  const { env, events } = noVideoEnv({ blockPopup: true });
+  promptTakes(env, 0);
+  const result = await run(env, "https://bt.example");
+  assert.deepEqual([result.method, result.reason], ["fallback", "popup-blocked"]);
+  assert.ok(events.includes("click:tracklist.json"));
   const alerts = events.filter((e) => e.startsWith("alert:"));
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /blocking dialogs on this page.*new tab/);
+  assert.match(alerts[0], /blocked the new tab.*downloaded as tracklist\.json/s);
+  assert.doesNotMatch(alerts[0], /could not ask/);
+});
+
+test("a suppressed prompt after a bad answer exports no recording", async () => {
+  const { env, tab } = noVideoEnv({ answers: ["nope"] });
+  let clock = 1000;
+  let calls = 0;
+  env.now = () => clock;
+  const prompt = env.window.prompt;
+  env.window.prompt = (...args) => {
+    if (++calls === 1) clock += 2000; // the first was answered by a person
+    return prompt(...args);
+  };
+  assert.equal((await run(env, "https://bt.example")).method, "open");
+  assert.deepEqual(JSON.parse(decode(tab.location.href.split("#tracklist=")[1])).media, []);
 });
 
 test("wrong page alerts and opens nothing", async () => {

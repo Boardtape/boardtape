@@ -40,7 +40,7 @@ export function tracklistPage(sel, { videoIds = ["SyntheticB2"] } = {}) {
       [sel.setTitle]: el({ attrs: { content: "DJ Placeholder @ Synthetic Hall" } }),
       [sel.dj]: el({ attrs: { content: "DJ Placeholder" } }),
       [sel.ldJson]: el({
-        text: JSON.stringify({ video: { embedUrl: `https://www.youtube.com/embed/${videoIds[0]}` } }),
+        text: JSON.stringify(videoIds.length ? { video: { embedUrl: `https://www.youtube.com/embed/${videoIds[0]}` } } : {}),
       }),
       [sel.links]: videoIds.slice(1).map((id) => el({ attrs: { href: `https://youtu.be/${id}` } })),
     },

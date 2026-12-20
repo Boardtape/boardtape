@@ -118,3 +118,27 @@ test("the shipped javascript: URL runs end to end in a sandbox", async () => {
   assert.equal(doc.media[0].id, "SyntheticB2");
   assert.equal(doc.tracks.length, 4);
 });
+
+test("the shipped javascript: URL exports no recording on an empty answer", async () => {
+  const { env, tab, events } = fakeEnv({ answers: [""] });
+  const document = Object.assign(tracklistPage(SELECTORS, { videoIds: [] }), {
+    body: env.document.body,
+    createElement: env.document.createElement,
+  });
+  const ctx = vm.createContext({
+    window: env.window, document, location: LOCATION, navigator: env.navigator,
+    Blob, CompressionStream, Response, URL, btoa, setTimeout, console, Date, performance,
+  });
+  vm.runInContext(decodeURIComponent(build(BASE).slice("javascript:".length)), ctx);
+  assert.ok(events[0].includes("or leave it empty to choose the performance in Boardtape."), events[0]);
+  for (let i = 0; i < 50 && tab.location.href === "about:blank"; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(tab.location.href.startsWith(`${BASE}/ingest#tracklist=`));
+  const payload = tab.location.href.split("#tracklist=")[1].replace(/-/g, "+").replace(/_/g, "/");
+  const doc = JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8"));
+  assert.equal(doc.schema, "boardtape.tracklist/1");
+  assert.deepEqual(doc.media, []);
+  assert.deepEqual(Object.keys(doc), ["schema", "media", "source_url", "set_title", "dj", "extracted_at", "tracks"]);
+  assert.equal(doc.tracks.length, 4);
+});

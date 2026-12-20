@@ -23,9 +23,13 @@ export var BASE = "__BOARDTAPE_BASE__";
 /**
  * A prompt() that returns null faster than this was never shown: Firefox
  * suppresses a tab's dialogs after several in a row (ADR-0004). No one
- * cancels a dialog that fast.
+ * cancels a dialog that fast, so it exports with no recording, not nothing.
  */
 export var SUPPRESSED_PROMPT_MS = 100;
+
+/** What the prompt asks, after a line that says what the page shows. */
+export var PROMPT =
+  "Enter the YouTube video ID or URL of this set, or leave it empty to choose the performance in Boardtape.";
 
 var REASONS = {
   "popup-blocked": "the browser blocked the new tab",
@@ -112,18 +116,17 @@ export function run(env, base) {
   var clocks = promptClocks(env);
   while (!youtubeId) {
     var asked = readClocks(clocks);
-    var answer = win.prompt(hint + "Enter the YouTube video ID or URL of this set:", found[0] || "");
+    var answer = win.prompt(hint + PROMPT, found[0] || "");
     if (answer === null) {
-      if (allFast(asked, readClocks(clocks))) {
-        // Without the video ID there is no valid export to download, so say
-        // what happened (this alert may be suppressed too).
-        win.alert(
-          "Boardtape: the browser is blocking dialogs on this page, so it could not ask " +
-            "which YouTube video this set is. Open the page in a new tab and click the bookmarklet again."
-        );
-      }
-      return Promise.resolve(null); // cancelled, or the dialog was suppressed
+      // A suppressed prompt was never shown, so no one cancelled it: export
+      // with no recording, as for an empty answer, and let the Ingest screen
+      // ask which performance it is for (ADR-0004). A real cancel exports nothing.
+      if (allFast(asked, readClocks(clocks))) break;
+      return Promise.resolve(null);
     }
+    // An empty answer names no recording: the export's media is [], and the
+    // Ingest screen asks which performance it is for (ING-9).
+    if (answer.trim() === "") break;
     youtubeId = parseYouTubeId(answer);
     if (!youtubeId) {
       hint = "'" + answer.trim() + "' is not a valid YouTube ID (11 characters: A-Z a-z 0-9 _ -).\n";

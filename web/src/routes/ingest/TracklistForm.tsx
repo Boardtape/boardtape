@@ -51,6 +51,7 @@ import { getJob, previewTracklist, submitTracklist, type TracklistBody, type Tra
 import {
   EMPTY_TRACKLIST_DRAFT,
   pastedBytes,
+  clearTracklistDraft,
   readTracklistDraft,
   toBase64,
   writeTracklistDraft,
@@ -96,7 +97,10 @@ type Refused =
   | { kind: "local"; reason: Refusal; message: string; from: DocumentFrom; filename: string | null }
   | { kind: "server"; error: ErrorResponse };
 
-type Previewed = { key: string; preview: TracklistPreview } | { key: string; failed: ErrorResponse };
+// `named` is the performance the tracklist's own recording is in, asked for
+// apart when the operator chose one: null when it names none, or one in no
+// performance of the library (ING-9).
+type Previewed = { key: string; preview: TracklistPreview; named: number | null } | { key: string; failed: ErrorResponse };
 
 type Chosen = { id: number; title: string; libraryId: number } | null;
 
@@ -241,10 +245,18 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     if (draft.document === null || libraryId === null || submitted) return;
     let current = true;
     const asked = keyOf(draft);
-    void previewTracklist(fetchFn, libraryId, bodyOf(draft)).then((result) => {
+    // With a performance chosen, also what the tracklist names by itself, so
+    // the preview can say when the two differ. It stores nothing either.
+    const naming =
+      draft.performanceId === null
+        ? Promise.resolve(null)
+        : previewTracklist(fetchFn, libraryId, { ...bodyOf(draft), performance_id: null, url: null }).then((named) =>
+            named.ok && named.data.tracklists.some((t) => t.recording !== null) ? (named.data.target.performance?.id ?? null) : null,
+          );
+    void Promise.all([naming, previewTracklist(fetchFn, libraryId, bodyOf(draft))]).then(([named, result]) => {
       if (!current) return;
       if (result.ok) {
-        setPreviewed({ key: asked, preview: result.data });
+        setPreviewed({ key: asked, preview: result.data, named });
       } else if (result.denied) {
         onDenied();
       } else if (refusesDocument(result.error)) {
@@ -330,6 +342,8 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     setPasted("");
     setChosen(null);
     setFellBack(null);
+    // Gone from the tab's storage at once, so a reload cannot bring it back.
+    clearTracklistDraft();
     startOver({ ...EMPTY_TRACKLIST_DRAFT, libraryId: draft.libraryId });
   };
 
@@ -344,6 +358,8 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
       setPreviewed(null);
       setPasted("");
       setChosen(null);
+      // Confirmed: gone from the tab's storage, so a reload cannot send it again.
+      clearTracklistDraft();
       setDraft({ ...EMPTY_TRACKLIST_DRAFT, libraryId });
     } else if (result.denied) {
       // The draft stays in session storage; signing in again brings it back (ING-13).
@@ -459,6 +475,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
               ))}
               <TargetView
                 target={preview.target}
+                named={shown && "preview" in shown ? shown.named : null}
                 draft={draft}
                 chosen={chosen}
                 library={library}
@@ -686,6 +703,7 @@ function TracklistView({ tracklist: t, index, count }: { tracklist: DraftTrackli
 
 interface TargetViewProps {
   target: TracklistTarget;
+  named: number | null;
   draft: TracklistDraft;
   chosen: Chosen;
   library: LibraryOut | null;
@@ -696,7 +714,7 @@ interface TargetViewProps {
 
 // The performance the tracklist is for (ING-9): the one it names or the
 // operator chose, the recording the import adds, or a choice to make.
-function TargetView({ target, draft, chosen, library, onChoose, onAddress, onClear }: TargetViewProps) {
+function TargetView({ target, named, draft, chosen, library, onChoose, onAddress, onClear }: TargetViewProps) {
   const [choosing, setChoosing] = useState(false);
   const found = target.performance !== null || target.adds_recording !== null;
   const open = choosing || !found;
@@ -711,6 +729,11 @@ function TargetView({ target, draft, chosen, library, onChoose, onAddress, onCle
             {chosen?.id === target.performance.id ? chosen.title : performanceTitle(target.performance)}
           </Link>
           {library ? `, in ${library.name}` : ""}. Its chapters are published again with this tracklist.
+        </p>
+      )}
+      {target.performance && draft.performanceId !== null && named !== null && named !== target.performance.id && (
+        <p className="ingest-mismatch">
+          This tracklist names a different recording from the performance you chose.
         </p>
       )}
       {target.adds_recording && (

@@ -80,6 +80,15 @@ async function payloadOf(doc: unknown): Promise<string> {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// The page loaded again in the same tab: what session storage still holds comes back.
+async function reload() {
+  window.history.replaceState(null, "", url("/ingest"));
+  await render(<App fetch={server.fetch} />);
+  await settle();
+}
+
+const MISMATCH = "This tracklist names a different recording from the performance you chose.";
+
 function cells(): string[][] {
   return [...section().querySelectorAll("tbody tr")].map((tr) =>
     [...tr.querySelectorAll(".data-table-value")].map((td) => td.textContent ?? ""),
@@ -152,8 +161,17 @@ test("the hand-off is read from the address, cleared from it, and previewed; not
   await until(() => text().includes("Its chapters are being published again."));
   expect(byText("a", "Import tracklist").getAttribute("href")).toBe(`${PREFIX}/activity/${IMPORT_JOB}`);
   expect(byText("a", "Synthetic Artist - Closing Set").getAttribute("href")).toBe(`${PREFIX}/archive/7`);
-  // The draft is done with.
+  // The draft is done with, and a reload cannot bring it back or send it again.
   expect(window.sessionStorage.getItem(TRACKLIST_DRAFT_KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(HANDOFF_KEY)).toBeNull();
+  const sends = server.posted.length;
+  await reload();
+  await sleep(50);
+  await settle();
+  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(section().querySelector(".ingest-preview")).toBeNull();
+  expect(text()).not.toContain("Synthetic One");
+  expect(server.posted).toHaveLength(sends);
 });
 
 test.each([
@@ -227,6 +245,8 @@ test("a CUE sheet that names no recording asks for the performance, and a picked
   await click(button("Choose performance Synthetic Artist - Opening Set"));
   await until(() => text().includes("You chose Synthetic Artist - Opening Set"));
   expect(server.posted.at(-1)?.body.performance_id).toBe(8);
+  // It names no recording, so there is nothing to differ from (ING-9).
+  expect(text()).not.toContain(MISMATCH);
 
   await click(button("Attach to Synthetic Artist - Opening Set"));
   await until(() => text().includes("Tracklist sent"));
@@ -253,6 +273,27 @@ test("Discard empties the draft and sends nothing", async () => {
   expect(section().querySelector(".ingest-preview")).toBeNull();
   expect(window.sessionStorage.getItem(TRACKLIST_DRAFT_KEY)).toBeNull();
   expect(server.posted.map((p) => p.route)).toEqual(["preview"]);
+  // A reload cannot bring back what was discarded.
+  await reload();
+  await sleep(50);
+  await settle();
+  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(section().querySelector(".ingest-preview")).toBeNull();
+  expect(server.posted.map((p) => p.route)).toEqual(["preview"]);
+});
+
+test("a discarded hand-off is gone from storage too, so a reload cannot bring it back", async () => {
+  const payload = await payloadOf(exportOf());
+  await open({ at: `/ingest#tracklist=${payload}` });
+  await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
+  await click(button("Discard"));
+  expect(window.sessionStorage.getItem(HANDOFF_KEY)).toBeNull();
+  expect(window.sessionStorage.getItem(TRACKLIST_DRAFT_KEY)).toBeNull();
+  await reload();
+  await sleep(50);
+  await settle();
+  expect(section().querySelector(".ingest-preview")).toBeNull();
+  expect(text()).not.toContain("A tracklist from the bookmarklet.");
 });
 
 test("a server that does not answer the submission keeps the draft on screen (ING-13)", async () => {
@@ -309,9 +350,12 @@ test("Attach a tracklist opens the screen with the performance chosen, at the sc
   await open({ at: "/ingest/attach/8" });
   await until(() => window.location.pathname === `${PREFIX}/ingest`);
   await pick(new File([JSON.stringify(exportOf())], "SyntheticC3.json", { type: "application/json" }));
-  // The performance chosen wins over the recording the tracklist names.
+  // The performance chosen wins over the recording the tracklist names, and
+  // the preview says the two differ, without blocking the confirmation.
   await until(() => text().includes("You chose Synthetic Artist - Opening Set"));
   expect(server.posted.at(-1)?.body).toMatchObject({ performance_id: 8, filename: "SyntheticC3.json" });
+  await until(() => text().includes(MISMATCH));
+  expect(button("Attach to Synthetic Artist - Opening Set").disabled).toBe(false);
   await click(button("Clear my choice"));
   await until(() => text().includes("It is for Synthetic Artist - Closing Set"));
 });
@@ -323,4 +367,19 @@ test("with more than one library, the tracklist's library is chosen apart", asyn
   expect(server.posted).toEqual([]);
   await choose(document.getElementById("ingest-tracklist-library") as HTMLSelectElement, "1");
   await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
+});
+
+test.each<[string, string, Record<string, unknown>]>([
+  ["names the chosen performance's own recording", "/ingest/attach/7", {}],
+  ["names a recording in no performance of the library", "/ingest/attach/8", { media: [{ source: "fake", id: "SyntheticZ9" }] }],
+  ["names no recording", "/ingest/attach/8", { media: [] }],
+])("no warning when the tracklist %s (ING-9)", async (_, at, fields) => {
+  await open({ at: at as `/${string}` });
+  await until(() => window.location.pathname === `${PREFIX}/ingest`);
+  await pasteText(JSON.stringify(exportOf(fields)));
+  await until(() => text().includes("You chose "));
+  await sleep(50);
+  await settle();
+  expect(text()).not.toContain(MISMATCH);
+  expect(byText<HTMLButtonElement>("button", /^Attach to /).disabled).toBe(false);
 });

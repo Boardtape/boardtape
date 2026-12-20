@@ -89,6 +89,16 @@ export function writeTracklistDraft(
   }
 }
 
+// Remove the draft from storage: once it is confirmed or discarded, a reload
+// must not bring it back.
+export function clearTracklistDraft(storage: Pick<Storage, "removeItem"> | null = sessionStorageOrNull()): void {
+  try {
+    storage?.removeItem(TRACKLIST_DRAFT_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
+
 // Bytes to base64, as the routes' `content` takes them.
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";

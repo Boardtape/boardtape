@@ -157,3 +157,4 @@
 .ingest-chooser-address { display: grid; gap: var(--bt-space-2); }
 .ingest-found { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--bt-space-1); }
 .ingest-found button { text-align: start; overflow-wrap: anywhere; }
+.ingest-mismatch { font-weight: var(--bt-weight-strong); }

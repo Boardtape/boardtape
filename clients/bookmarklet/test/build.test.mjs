@@ -20,7 +20,7 @@ test("built URL is a single encoded javascript: line", () => {
   assert.ok(url.startsWith("javascript:void%28"));
   assert.ok(!/[\s]/.test(url));
   const decoded = decodeURIComponent(url.slice("javascript:".length));
-  assert.ok(decoded.includes("superset.tracklist/1"));
+  assert.ok(decoded.includes("boardtape.tracklist/1"));
   assert.ok(decoded.includes(BASE) && !decoded.includes("__BOARDTAPE_BASE__"));
   assert.ok(!/^\s*(import|export)\b/m.test(decoded));
   new vm.Script(decoded); // parses
@@ -114,7 +114,7 @@ test("the shipped javascript: URL runs end to end in a sandbox", async () => {
   assert.ok(tab.location.href.startsWith(`${BASE}/ingest#tracklist=`));
   const payload = tab.location.href.split("#tracklist=")[1].replace(/-/g, "+").replace(/_/g, "/");
   const doc = JSON.parse(gunzipSync(Buffer.from(payload, "base64")).toString("utf8"));
-  assert.equal(doc.schema, "superset.tracklist/1");
-  assert.equal(doc.youtube_id, "SyntheticB2");
+  assert.equal(doc.schema, "boardtape.tracklist/1");
+  assert.equal(doc.media[0].id, "SyntheticB2");
   assert.equal(doc.tracks.length, 4);
 });

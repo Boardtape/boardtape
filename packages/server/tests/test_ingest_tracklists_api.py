@@ -47,12 +47,12 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import Base, Job, JobStatus, Recording, Role, Tracklist, User
 from boardtape.pipeline.core import write_session
-from boardtape.pipeline.tracklists import IMPORT
+from boardtape.pipeline.tracklists import IMPORT, ImportRequest, import_spec, run_import
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.secrets import SecretsKey
 from boardtape_sdk import ImportPayload, JobContext, SetlistCandidate
-from boardtape_sdk.testing import FakeSetlists
+from boardtape_sdk.testing import FakeJobContext, FakeSetlists
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 USERNAME = "synthetic-tracklist-admin"
@@ -737,6 +737,96 @@ async def test_a_submission_for_a_recording_not_yet_in_the_library_queues_the_im
     assert body["target"]["adds_recording"]["id"] == CLOSING
     assert body["target"]["performance"] is None
     assert [j.payload["url"] for j in await imports(world.engine)] == [url]
+
+
+# ------------------------------------------------------------ boardtape.tracklist/1 (5.1, ING-9)
+
+
+def source_neutral(*media: dict[str, Any]) -> dict[str, Any]:
+    """``export()``'s set as ``boardtape.tracklist/1``, naming its recording in ``media``."""
+    doc = export(2)
+    del doc["youtube_id"]
+    return {**doc, "schema": "boardtape.tracklist/1", "media": list(media)}
+
+
+async def run_queued(world: World, job_id: int) -> dict[str, Any]:
+    """Run a queued import's handler here, once, as the worker would."""
+    async with AsyncSession(world.engine) as db:
+        job = await db.get(Job, job_id)
+        assert job is not None
+        request = ImportRequest.model_validate(job.payload)
+    enqueued = await world.backend.enqueue(import_spec(request, library_id=world.library_id))
+    workdir = world.work_dir / f"job-{enqueued.job.id}"
+    workdir.mkdir(parents=True, exist_ok=True)
+    return await run_import(world.pipeline.services, enqueued.job, FakeJobContext(workdir=workdir))
+
+
+async def test_a_source_neutral_draft_finds_its_recording_on_any_source(
+    client: httpx.AsyncClient, world: World
+):
+    """ADR-0010: ``media`` names the recording by source and id, YouTube or not."""
+    performance_id = await world.add(CLOSING)
+    medium = {"source": "fake", "id": CLOSING, "url": f"https://fake.invalid/item/{CLOSING}"}
+    r = await preview(client, world, draft(source_neutral(medium)))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["importer"] == "1001tracklists"
+    assert body["tracklists"][0]["recording"] == {**medium, "kind": "item"}
+    assert body["target"]["performance"]["id"] == performance_id
+    r = await submit(client, world, {"data": source_neutral(medium)})
+    assert r.status_code == 202, r.text
+    assert r.json()["target"]["performance"]["id"] == performance_id
+
+
+async def test_a_draft_that_names_no_recording_is_accepted_and_imports_with_none(
+    client: httpx.AsyncClient, world: World
+):
+    """ING-9: accepted; the operator picks the performance, and the import names no recording."""
+    r = await preview(client, world, draft(source_neutral()))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["tracklists"][0]["recording"] is None
+    assert body["target"] == {
+        "performance": None,
+        "adds_recording": None,
+        "reason": "The tracklist does not say which recording it is for.",
+    }
+    refused(await submit(client, world, draft(source_neutral())), "tracklist.no_performance")
+    performance_id = await world.add(CLOSING)
+    r = await submit(client, world, draft(source_neutral(), performance_id=performance_id))
+    assert r.status_code == 202, r.text
+    result = await run_queued(world, r.json()["job"]["id"])
+    assert (result["performance_id"], result["added"]) == (performance_id, 1)
+    async with AsyncSession(world.engine) as db:
+        [stored] = list(await db.scalars(select(Tracklist)))
+    assert stored.provider == "1001tracklists"
+    assert stored.candidate["recording"] is None
+    assert stored.performance_id == performance_id
+
+
+async def test_a_superset_export_still_imports_as_before(client: httpx.AsyncClient, world: World):
+    """The prototype's schema still names its recording with ``youtube_id``."""
+    performance_id = await world.add(CLOSING)
+    r = await submit(client, world, draft(export(2), performance_id=performance_id))
+    assert r.status_code == 202, r.text
+    result = await run_queued(world, r.json()["job"]["id"])
+    assert result["added"] == 1
+    async with AsyncSession(world.engine) as db:
+        [stored] = list(await db.scalars(select(Tracklist)))
+    assert stored.candidate["recording"] == {
+        "source": "youtube",
+        "kind": "item",
+        "id": "SyntheticF6",
+        "url": None,
+    }
+
+
+async def test_a_damaged_medium_is_refused_as_invalid(client: httpx.AsyncClient, world: World):
+    body = refused(
+        await preview(client, world, draft(source_neutral({"source": "Not A Plugin", "id": "x"}))),
+        "tracklist.invalid",
+    )
+    assert "media[0].source must be a source plugin's id" in body["message"].lower()
 
 
 async def finish(world: World, job_id: int, status: str, performance_id: int | None) -> None:

@@ -7,7 +7,8 @@
 // publication, each file at its path in the library with what the last check
 // found; each player's latest result; and its latest jobs. From it the
 // operator opens the chapter editor and switches the active tracklist (ARC-4,
-// work package 5.7). Editing metadata, republishing, checking and deleting
+// work package 5.7), and attaches a tracklist, on the Ingest screen with the
+// performance chosen (ARC-4, work package 5.5). Editing metadata, republishing, checking and deleting
 // come with later work.
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -16,7 +17,7 @@ import type { ErrorResponse, JobSummary, PerformanceDetail, Problem } from "../.
 import { DataTable, type Column } from "../../components/DataTable";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Link } from "../../router/router";
-import { activityJobPath, archiveEditorPath } from "../../router/routes";
+import { activityJobPath, archiveEditorPath, ingestAttachPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { JobStatus, Time } from "../activity/format";
@@ -338,6 +339,9 @@ function Tracklists({ performance: p, onChanged }: { performance: PerformanceDet
           or move its rows, and see the chapters they give before you save.
         </p>
       )}
+      <p className="archive-edit">
+        <Link to={ingestAttachPath(p.id)}>Attach a tracklist</Link> on the Ingest screen, with this performance chosen.
+      </p>
     </section>
   );
 }

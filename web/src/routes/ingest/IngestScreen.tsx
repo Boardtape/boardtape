@@ -15,8 +15,11 @@
 // answered, leaves it on screen, and signing in again brings it back (ING-13).
 // A playlist or a channel also offers Subscribe, ING-4's second action
 // (SubscribeForm, work package 6.4), with its schedule, how far back it goes
-// and its count before confirmation. The tracklist half of the screen comes
-// with work package 5.5.
+// and its count before confirmation. The tracklist half of the screen, apart
+// from the address (ING-1), is TracklistForm (work package 5.5): the
+// bookmarklet's hand-off, a dropped, picked or pasted tracklist, its preview
+// and the performance it is for; a performance's page opens it at
+// ingest/attach/<id> with that performance chosen (ARC-4).
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -25,8 +28,9 @@ import { ErrorSummary, FormField } from "../../components/FormField";
 import { insideHomeAssistant } from "../../lib/home-assistant";
 import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useLibraries, type LibraryOut } from "../../lib/libraries";
+import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath, archivePerformancePath, SETUP_LIBRARY } from "../../router/routes";
+import { activityJobPath, archivePerformancePath, ingestAttachOf, SETUP_LIBRARY } from "../../router/routes";
 import { Time } from "../activity/format";
 import { fieldError, useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
@@ -47,6 +51,7 @@ import {
 } from "./calls";
 import { clearDraft, readDraft, writeDraft, type Draft } from "./draft";
 import { SubscribeForm } from "./SubscribeForm";
+import { TracklistForm } from "./TracklistForm";
 import { scheduleWhen } from "./subscription";
 
 import "./ingest.css";
@@ -73,6 +78,7 @@ export function IngestScreen() {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const libraries = useLibraries();
+  const { path } = useRouter();
   const [draft, setDraft] = useState<Draft>(() => readDraft());
   const [recognised, setRecognised] = useState<Recognised | null>(null);
   const [urlError, setUrlError] = useState<string | undefined>();
@@ -290,6 +296,8 @@ export function IngestScreen() {
 
       {added && <AddedView added={added.result} preview={added.preview} library={library} />}
       {subscribed && <SubscribedView subscription={subscribed} library={library} />}
+
+      {!(libraries.kind === "loaded" && list.length === 0) && <TracklistForm libraries={list} attach={ingestAttachOf(path)} />}
     </Page>
   );
 }

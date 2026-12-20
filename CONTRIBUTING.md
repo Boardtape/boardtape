@@ -24,7 +24,7 @@ CI rejects pull requests that contain any commit without the trailer. If you for
 git rebase --signoff origin/main
 ```
 
-The check runs on pull requests only. Sign-offs reach `main` because the repository's squash-merge setting keeps the commit messages: **Settings → General → Pull Requests → Allow squash merging → Default commit message** must be *Default to commit messages* or *Pull request title and commit details*, never *Pull request title and description*. Maintainers: keep the sign-offs in the message when you edit it at merge time.
+The check runs on pull requests only. Sign-offs reach `main` because the repository's squash-merge setting keeps the commit messages: **Settings → General → Pull Requests → Allow squash merging → Default commit message** must be *Default to commit messages* or *Pull request title and commit details*, never *Pull request title and description*. Pull requests merge through a merge queue ([What is enforced](docs/process.md#what-is-enforced)), and the queue gives no chance to edit the message at merge time, so this setting is what keeps the sign-offs.
 
 ## Ground rules
 

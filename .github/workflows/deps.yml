@@ -38,7 +38,8 @@ jobs:
   test:
     name: test (${{ matrix.resolution }}, py${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # As CI's test job (ci.yml), which runs the same suite.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

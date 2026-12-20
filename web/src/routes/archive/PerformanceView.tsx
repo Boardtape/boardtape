@@ -10,7 +10,9 @@
 // work package 5.7), edits the title, performer and date and replaces the
 // artwork (PUB-3, PUB-5, work package 5.8, PerformanceEdits.tsx), and attaches
 // a tracklist, on the Ingest screen with the performance chosen (ARC-4, work
-// package 5.5). Republishing, checking and deleting come with later work.
+// package 5.5), and deletes it to the library's trash or restores it from
+// there (REC-7, REC-8, work package 6.6, PerformanceTrash.tsx). Republishing
+// and checking come with later work.
 
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -26,6 +28,7 @@ import { kindLabel } from "../activity/jobs";
 import { activateTracklist, getPerformance } from "./calls";
 import { editable } from "./edits";
 import { ArtworkSection, DetailsForm, Republished } from "./PerformanceEdits";
+import { DeleteSection, TrashState } from "./PerformanceTrash";
 import {
   attentionText,
   dateText,
@@ -95,6 +98,7 @@ export function PerformanceView({ id }: { id: number }) {
     <Page title={performanceTitle(p)} className="archive archive-performance">
       <BackLink />
       <Summary performance={p} onChanged={() => setAttempt((n) => n + 1)} />
+      <TrashState performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       <ArtworkSection performance={p} onChanged={() => setAttempt((n) => n + 1)} />
       {p.problems.length > 0 && <Problems problems={p.problems} />}
       <Sources performance={p} />
@@ -102,6 +106,7 @@ export function PerformanceView({ id }: { id: number }) {
       <ChapterPlan performance={p} />
       <Publication performance={p} />
       <Jobs performance={p} />
+      <DeleteSection performance={p} onChanged={() => setAttempt((n) => n + 1)} />
     </Page>
   );
 }

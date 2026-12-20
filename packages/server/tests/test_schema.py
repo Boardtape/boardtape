@@ -29,6 +29,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     Base,
     Delivery,
+    FileStatus,
     Job,
     Library,
     Performance,
@@ -313,6 +314,45 @@ async def test_two_files_never_share_a_path_in_a_library(session):
         s.add(file(pubs[1], "dj test/set.M4A"))
         with pytest.raises(IntegrityError):
             await s.commit()
+
+
+async def test_a_trashed_file_holds_no_path(session):
+    """REC-7 and the preference on #81: a deleted performance never blocks a new one."""
+    library = await _library(session)
+    first, _ = await _performance(session, library, "BTsyn00001")
+    second, _ = await _performance(session, library, "BTsyn00002")
+
+    def file(publication: Publication, key: str, status: str) -> PublicationFile:
+        return PublicationFile(
+            library_id=library.id,
+            publication_id=publication.id,
+            rendition="audio",
+            key=key,
+            key_folded=key.casefold(),
+            content_hash="sha256:" + "0" * 64,
+            size=1,
+            status=status,
+            trash_key="opaque" if status == FileStatus.TRASHED else None,
+        )
+
+    async with session() as s:
+        pubs = [Publication(library_id=library.id, performance_id=p.id) for p in (first, second)]
+        s.add_all(pubs)
+        await s.flush()
+        s.add(file(pubs[0], "DJ Test/Set.m4a", FileStatus.TRASHED))
+        s.add(file(pubs[1], "dj test/set.M4A", FileStatus.UNCHECKED))
+        await s.commit()
+    async with session() as s:  # taking the trashed one out of the trash collides
+        trashed = await s.scalar(
+            select(PublicationFile).where(PublicationFile.status == FileStatus.TRASHED)
+        )
+        assert trashed is not None
+        trashed.status = FileStatus.UNCHECKED
+        with pytest.raises(IntegrityError):
+            await s.commit()
+    async with session() as s:  # revision 0009's downgrade refuses two such files
+        await s.execute(delete(PublicationFile))
+        await s.commit()
 
 
 async def test_purging_a_performance_removes_its_rows_and_keeps_history(session):

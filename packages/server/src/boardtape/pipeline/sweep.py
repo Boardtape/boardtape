@@ -30,7 +30,8 @@ has finished or no longer exists. The worker removes it when a job finishes, but
 not after a kill on a job's last attempt. Each is renamed aside while the job's
 row is locked, so the job can't be retried and leased into it meanwhile, and
 removed after the transaction ends. Working copies (``work_dir/media``) are not
-touched: nothing in v0.1 decides when one may go.
+touched: a performance's purge removes its recording's folder
+(``boardtape.pipeline.trash``).
 
 ``StagingSweep`` runs it in the background: once when started, which is the
 startup sweep; again ``AFTER_START`` later; then every ``RUN_EVERY``. The second

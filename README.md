@@ -8,8 +8,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 > **Status: Phase 1, in progress. The second pre-release, `0.1.0a2`, is an alpha for trying out, not for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
-> - Since `0.1.0a2`, on `main`: subscriptions to YouTube playlists and channels, offered on the Ingest screen and listed on the Settings screen. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player works, configured through the API until the Settings screen has a section for players; see [Players](#players).
-> - Not there yet: importing a tracklist from the Ingest screen (the API can already) and the chapter editor, CUE tracklist files, the Music Assistant player, importing existing files, the rest of the Settings screen and the Home Assistant app.
+> - Since `0.1.0a2`, on `main`: subscriptions to YouTube playlists and channels, offered on the Ingest screen and listed on the Settings screen. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, configured through the API until the Settings screen has a section for players; see [Players](#players).
+> - Not there yet: importing a tracklist from the Ingest screen (the API can already) and the chapter editor, CUE tracklist files, importing existing files, the rest of the Settings screen and the Home Assistant app.
 > - Alpha databases aren't kept: a later alpha may need a fresh data directory.
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
@@ -29,8 +29,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - Files only ever appear by atomic rename.
   - Unchanged files are never rewritten.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
-  - The webhook player works today: signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
-  - Music Assistant comes later in Phase 1.
+  - Both work today. The Music Assistant player rescans only the library folder Boardtape publishes to. The webhook player sends signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
 
 ## How it's built
 
@@ -48,13 +47,10 @@ flowchart LR
     src{{"Source plugin<br/>YouTube"}} --> jobs
     set{{"Setlist plugins<br/>1001tracklists · YouTube · manual"}} --> core
     core --> sto{{"Storage plugin<br/>local"}} --> lib[("Your library")]
-    sto --> ply{{"Player plugin<br/>webhook"}} --> srv["Your media<br/>server"]
-    sto --> plyp{{"Player plugin<br/>Music Assistant"}}:::planned --> srv
-
-    classDef planned stroke-dasharray: 6 4
+    sto --> ply{{"Player plugins<br/>Music Assistant · webhook"}} --> srv["Your media<br/>server"]
 ```
 
-Hexagons are plugins. Solid shapes exist today. Dashed ones are planned for Phase 1 and not built yet: the Music Assistant player. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins, and every shape in the diagram exists today. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Repository layout
 
@@ -216,6 +212,26 @@ A player tells your media server that Boardtape has published something, so that
 When a publish changes a library's files, each of its players is told, by a *Notify players* job in Activity. The first change waits 15 seconds for more, so a burst of publications makes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again later; a failure shows on the job and on the performance's page, and leaves the published files as they are.
 
 A player reaches only the address its instance is configured with, which is checked when the instance is saved, and never follows a redirect. Private addresses are allowed, since a media server at home is normally on one. So whoever can edit the settings can make the server send requests to any address on your local network.
+
+### The Music Assistant player
+
+The `music_assistant` player tells [Music Assistant](https://www.music-assistant.io/) to rescan the one library source that reads Boardtape's library folder, and no other. Music Assistant answers at once and scans in the background, skipping the files that did not change, so a new set shows up a moment after it is published. Boardtape was checked with Music Assistant 2.10, and refuses an older version.
+
+1. **Add the folder to Music Assistant** as a library source: in Music Assistant's settings, add a *Filesystem* music provider whose path is the folder Boardtape publishes the library to, as Music Assistant sees it. Leave its content type at *Music*. There, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
+2. **Create a token** in Music Assistant's own interface, signed in as an administrator: *Profile*, *Security*, *Long-lived access tokens*. A Home Assistant token is not a Music Assistant token, although Home Assistant's profile has a page with the same name, and Music Assistant refuses it. Music Assistant's tokens expire after a year, whatever its interface says: the player's health check warns 30 days before, and says when it has expired.
+3. **Create the player**, with Music Assistant's address as you open its interface, normally on port 8095:
+
+   ```json
+   {"kind": "player", "plugin": "music_assistant", "name": "Music Assistant",
+    "config": {"url": "http://192.168.1.20:8095"},
+    "secrets": {"token": "<your Music Assistant token>"}}
+   ```
+
+4. **Choose the library source.** `GET /api/v1/plugins/instances/{id}/library-sources` lists Music Assistant's file-based sources, each with its `id`, its `name` (with several folders, it ends with the folder's name in brackets), its `content_type` and the names of a few of its top-level folders, since Music Assistant does not say which path a source reads. Put the right one's `id` in `library_source` with `PATCH /api/v1/plugins/instances/{id}`, sending the whole `config`, then send a test notification: it rescans the source and says so.
+
+`timeout_seconds` (10 by default, at most 60) is how long to wait for each of Music Assistant's answers. A failed connection, a timeout and a busy Music Assistant are retried; a refused token, a token without administrator rights and a source that is gone are not, and the job says what to change.
+
+**Correct titles and other details in Boardtape, not in Music Assistant.** Music Assistant keeps its own edits to a track or an album only until the file changes, and Boardtape changes the file whenever it republishes a set, for a new tracklist or new artwork, for example. Edit the performance in Boardtape, and the change reaches Music Assistant with the next rescan.
 
 ### The webhook player
 

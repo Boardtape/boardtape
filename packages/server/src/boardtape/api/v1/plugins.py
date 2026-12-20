@@ -29,6 +29,16 @@
   the result, which is not kept (PLY-7). A result that was not delivered is
   still a ``200``: it is the answer the person asked for. ``409
   plugin_instance.not_a_player`` for an instance of another kind.
+- ``GET /api/v1/plugins/instances/{instance_id}/library-sources``: the
+  library sources of a player's media server, for a person to choose the one
+  Boardtape publishes to (PLY-6): today Music Assistant's file-based sources.
+  The chosen source's ``id`` goes in the instance's ``library_source`` setting.
+  The player asks its server each time, with the saved address and token, so a
+  disabled instance can be listed while it is set up. ``409
+  plugin_instance.no_library_sources`` for an instance whose plugin has none
+  to list, ``409 plugin_instance.unavailable`` for one that cannot run, and
+  ``502`` (``504`` for no answer in time) when the server cannot be reached or
+  refuses, with the player's message and hint.
 
 **Secrets are write-only** (CFG-6). An instance in an answer lists its secret
 fields with whether each has a value, never the value; ``config`` never holds
@@ -43,14 +53,17 @@ change.
 
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
 
+import asyncio
 import datetime as dt
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from boardtape_sdk import PluginError
 
 from ...auth import audit
 from ...auth.authorize import (
@@ -62,9 +75,11 @@ from ...auth.authorize import (
     Actor,
 )
 from ...db.models import PluginInstance, PluginKind, utcnow
+from ...jobs.redact import redact
 from ...plugins.instances import (
     ConfigInvalid,
     ConfigProblem,
+    InstanceUnavailable,
     PluginInstances,
     secret_fields,
     stored_config,
@@ -73,11 +88,13 @@ from ...plugins.instances import (
 from ...plugins.registry import LoadedPlugin
 from ...secrets import clear_secret, load_secrets, secret_fields_of, set_secret
 from ..deps import DbSession, require
-from ..errors import Conflict, FieldError, NotFound, ValidationFailed
+from ..errors import ApiError, Conflict, FieldError, NotFound, ValidationFailed
 from ..paging import Page, PageQuery, Sort, fetch_page
 
 __all__ = [
     "HealthResult",
+    "LibrarySource",
+    "LibrarySourceList",
     "NotificationResult",
     "PluginInfo",
     "PluginInstanceCreate",
@@ -167,6 +184,27 @@ class NotificationResult(BaseModel):
     retryable: bool = Field(description="Whether trying again later may succeed.")
     retry_after_ms: int | None = Field(description="How long the player asks to wait first.")
     sent_at: dt.datetime
+
+
+class LibrarySource(BaseModel):
+    """A library source of a player's media server, to choose from (PLY-6)."""
+
+    id: str = Field(description="The server's id for it: the value of ``library_source``.")
+    name: str = Field(description="Its name on the server.")
+    domain: str = Field(description="The kind of source, such as filesystem_local.")
+    available: bool = Field(description="Whether the server has it loaded and working.")
+    content_type: str | None = Field(
+        description="What the server files it as, such as music or audiobooks; null when it "
+        "does not say. More values may be added."
+    )
+    folders: list[str] = Field(
+        description="The names of some of its top-level folders, to tell it from the others."
+    )
+    chosen: bool = Field(description="Whether the instance's ``library_source`` names it.")
+
+
+class LibrarySourceList(BaseModel):
+    items: list[LibrarySource]
 
 
 class PluginInstanceOut(BaseModel):
@@ -598,3 +636,81 @@ async def send_test_notification(
         retry_after_ms=result.retry_after_ms,
         sent_at=sent_at,
     )
+
+
+class _SourcesUnavailable(ApiError):
+    status_code = 502
+    code = "plugin_instance.library_sources_unavailable"
+    default_message = "The player's server did not list its library sources."
+
+
+def _plugin_said(error: PluginError) -> ApiError:
+    """``error``, which a plugin raised, under its own code, redacted."""
+    return _SourcesUnavailable(
+        redact(error.message),
+        hint=redact(error.hint) if error.hint else None,
+        retryable=error.retryable,
+        code=error.code,
+    )
+
+
+@router.get(
+    "/instances/{instance_id}/library-sources",
+    operation_id="plugin_instances_list_library_sources",
+    dependencies=[require(PLUGINS_READ)],
+)
+async def list_library_sources(
+    instance_id: InstanceId, db: DbSession, instances: PluginInstancesDep
+) -> LibrarySourceList:
+    """The library sources of a player's media server, to choose from (PLY-6)."""
+    row = await _instance(db, instance_id)
+    plugin = instances.plugin(row.kind, row.plugin)
+    if (
+        row.kind != PluginKind.PLAYER
+        or plugin is None
+        or not callable(getattr(plugin.cls, "library_sources", None))
+    ):
+        raise Conflict(
+            f"Plugin instance {instance_id} has no library sources to list.",
+            code="plugin_instance.no_library_sources",
+            hint="Only a Music Assistant player lists library sources.",
+        )
+    try:
+        live = await instances.get(db, row, allow_disabled=True)
+    except InstanceUnavailable as exc:
+        raise ApiError.from_error(exc, status_code=409) from None
+    except Exception as exc:  # the plugin's constructor refused its settings
+        raise Conflict(
+            f"The plugin could not be started: {redact(str(exc)) or type(exc).__name__}",
+            code="plugin_instance.unavailable",
+            hint="Check the instance's settings.",
+        ) from None
+    await db.commit()  # hold no transaction while the server answers
+    try:
+        async with asyncio.timeout(instances.health_timeout):
+            found = await live.library_sources()  # type: ignore[attr-defined]  # checked above
+        items = [LibrarySource.model_validate(s, from_attributes=True) for s in found]
+    except TimeoutError:
+        raise _SourcesUnavailable(
+            f"The player did not answer within {instances.health_timeout:g} seconds.",
+            hint="Check that its server is reachable, then try again.",
+            retryable=True,
+            status_code=504,
+        ) from None
+    except PluginError as exc:
+        raise _plugin_said(exc) from None
+    except (TypeError, ValidationError):
+        raise _SourcesUnavailable(
+            "The player listed its library sources in a form Boardtape does not understand.",
+            hint="This is a bug in the plugin: report it to its authors.",
+        ) from None
+    except Exception as exc:  # the plugin's bug: say what it was, never a traceback
+        text = redact(str(exc))
+        raise _SourcesUnavailable(
+            f"{type(exc).__name__}: {text}" if text else type(exc).__name__,
+            hint="This is a bug in the plugin: report it to its authors.",
+        ) from None
+    finally:
+        if not row.enabled:  # built only for this list
+            await instances.forget(row.id)
+    return LibrarySourceList(items=items)

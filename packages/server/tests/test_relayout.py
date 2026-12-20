@@ -417,14 +417,26 @@ async def test_two_publications_the_layout_gives_one_path_are_refused(
     ids = await publish(world, WARM_UP, OPENING)
     before = {pid: await keys_of(engine, pid) for pid in ids}
     await set_layout(client, world, "{performer}/{performer}.m4a")  # one path for both
+    # The job takes publications in order of id. The two chains ran at once, so
+    # either may have published first: the second publication is the one refused.
+    async with AsyncSession(engine) as db:
+        first, second = (
+            await db.scalars(
+                select(Publication.performance_id)
+                .where(Publication.performance_id.in_(ids))
+                .order_by(Publication.id)
+            )
+        ).all()
 
     job = await relayout(client, world)
     (done,) = await run_all(world, RELAYOUT, JobStatus.SUCCEEDED)
     assert result_of(done)["counts"] == {"moved": 1, "path_taken": 1}
     (left,) = result_of(done)["left"]
-    assert left["reason"] == "path_taken" and left["performance_id"] == ids[1]
-    assert await keys_of(engine, ids[1]) == before[ids[1]]
-    assert all((world.root / key).exists() for key in before[ids[1]].values())
+    assert left["reason"] == "path_taken" and left["performance_id"] == second
+    assert await keys_of(engine, second) == before[second]
+    assert all((world.root / key).exists() for key in before[second].values())
+    moved = await keys_of(engine, first)
+    assert moved != before[first] and all((world.root / key).exists() for key in moved.values())
     (warning,) = await warnings_of(engine, job["id"])
     assert "Another performance already publishes" in warning
 

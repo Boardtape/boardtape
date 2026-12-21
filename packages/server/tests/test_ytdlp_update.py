@@ -376,7 +376,9 @@ async def test_an_index_that_does_not_answer_is_retryable(root: Path):
         502,
         True,
     )
-    assert "pypi.org" in (refused.value.hint or "")
+    assert refused.value.hint == (
+        "Check that this server can reach pypi.org over HTTPS, then try again."
+    )
 
 
 async def test_a_wheel_with_a_path_outside_it_is_refused(root: Path, index: PackageIndex):

@@ -3,13 +3,21 @@
 
 // The Settings screen's sources section (work package 7.3; CFG-8, CFG-9): each
 // YouTube source, with what it downloads with now (the versions, whether the
-// PO-token sidecar answers and fits, whether it has cookies), and its
-// settings. Another kind of source is set up under Plugins. The frame
+// PO-token sidecar answers and fits, whether it has cookies), Update yt-dlp
+// now (7.4, SRC-8), and its settings. Another kind of source is set up under
+// Plugins. The frame
 // (../SettingsScreen.tsx) gives it its heading.
 
 import { useEffect, useState } from "react";
 
-import type { Downloader, DownloaderComponent, ErrorResponse, PluginInfo, PluginInstanceOut } from "../../../api/schema";
+import type {
+  Downloader,
+  DownloaderComponent,
+  ErrorResponse,
+  PluginInfo,
+  PluginInstanceOut,
+  YtDlpUpdate,
+} from "../../../api/schema";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary } from "../../../components/FormField";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
@@ -21,7 +29,7 @@ import { InstanceForm } from "../forms/InstanceForm";
 import { instancePath, LISTS, newInstancePath } from "../plugins/addresses";
 import { readInstalled, type Installed } from "../plugins/calls";
 import { InstanceState } from "../plugins/PluginsSection";
-import { readDownloader } from "./calls";
+import { readDownloader, updateYtDlp } from "./calls";
 import { CookieFields } from "./CookieFields";
 import { COOKIE_SETTINGS, COOKIES, YOUTUBE } from "./names";
 
@@ -135,8 +143,11 @@ function YouTubeSource({
 // What was read last, and for which settings and which press of the button.
 type Read = { of: string } & ({ kind: "read"; downloader: Downloader } | { kind: "failed"; error: ErrorResponse });
 
+// What an update did, or why it did not.
+type Update = { kind: "updating" } | { kind: "done"; done: YtDlpUpdate } | { kind: "failed"; error: ErrorResponse };
+
 // What it downloads with, read again after a save, which may have changed the
-// sidecar's address.
+// sidecar's address, and after an update.
 function DownloadsWith({ source }: { source: PluginInstanceOut }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
@@ -145,6 +156,18 @@ function DownloadsWith({ source }: { source: PluginInstanceOut }) {
   const wanted = `${source.updated_at} ${again}`;
   const busy = read?.of !== wanted;
   const said = again === 0 ? "" : busy ? "Checking." : read.kind === "read" ? "Checked." : "";
+  const [update, setUpdate] = useState<Update | null>(null);
+  const updating = update?.kind === "updating";
+
+  const updateNow = () => {
+    setUpdate({ kind: "updating" });
+    void updateYtDlp(fetchFn).then((result) => {
+      if (result.ok) setUpdate({ kind: "done", done: result.data });
+      else if (result.denied) onDenied();
+      else setUpdate({ kind: "failed", error: result.error });
+      setAgain((n) => n + 1); // the yt-dlp row says which one is used now
+    });
+  };
 
   useEffect(() => {
     let current = true;
@@ -173,14 +196,26 @@ function DownloadsWith({ source }: { source: PluginInstanceOut }) {
         />
       )}
       <div className="settings-actions">
-        <button type="button" onClick={() => setAgain((n) => n + 1)} disabled={busy}>
+        <button type="button" onClick={() => setAgain((n) => n + 1)} disabled={busy || updating}>
           {busy ? "Checking" : "Check again"}
           <span className="visually-hidden"> what {source.name} downloads with</span>
+        </button>
+        <button type="button" onClick={updateNow} disabled={updating}>
+          {updating ? "Updating yt-dlp" : "Update yt-dlp now"}
         </button>
       </div>
       <p className="settings-said" role="status">
         {said}
       </p>
+      <p className="settings-muted">
+        Update yt-dlp now downloads the newest yt-dlp from the Python package index, pypi.org, for every YouTube
+        source. It is used once it passes a self-test, and only while it is newer than the one installed with
+        Boardtape. Boardtape never looks for one by itself.
+      </p>
+      <p className="settings-said" role="status">
+        {updating ? "Downloading and testing the newest yt-dlp." : update?.kind === "done" ? update.done.message : ""}
+      </p>
+      {update?.kind === "failed" && <Failure title="yt-dlp was not updated." error={update.error} />}
     </>
   );
 }

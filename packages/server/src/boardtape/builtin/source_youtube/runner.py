@@ -73,6 +73,7 @@ from pydantic import SecretStr
 from boardtape_sdk import JobContext, PluginError, RateLimitedError, RateLimitPolicy
 
 from .argv import StdoutMarkers, subprocess_env
+from .override import effective
 from .progress import Event, LineReader, LogLine, Progress, Stage, parse_line
 
 #: Seconds between SIGTERM and SIGKILL (ADR-0005: yt-dlp dies from SIGTERM at once).
@@ -107,12 +108,16 @@ def redact(line: str, secrets: Iterable[str] = ()) -> str:
 
 
 def find_ytdlp(base_path: str | None = None) -> Path | None:
-    """The ``yt-dlp`` to run: the one installed beside the server, else one on ``PATH``.
+    """The ``yt-dlp`` to run: an update's, the one installed beside the server, or one on ``PATH``.
 
-    The one beside ``sys.executable`` is the bundled version (the image's
-    virtual environment). ``PATH`` is searched as the subprocess will see it:
-    absolute entries only. The override of SRC-8 comes later.
+    First the one *Update yt-dlp now* installed, while it passed its self-test
+    and is newer than the bundled one (SRC-8, ``override.effective``). Else the
+    one beside ``sys.executable``, the bundled version (the image's virtual
+    environment). Else ``PATH``, searched as the subprocess will see it:
+    absolute entries only.
     """
+    if (installed := effective()) is not None:
+        return installed.executable
     beside = Path(sys.executable).parent / "yt-dlp"
     if beside.is_file() and os.access(beside, os.X_OK):
         return beside

@@ -68,6 +68,7 @@ __all__ = [
     "SIGN_IN",
     "SIGN_IN_FAILED",
     "SYSTEM",
+    "YT_DLP_SUPERSEDED",
     "ActorKind",
     "AuditActor",
     "Target",
@@ -142,6 +143,11 @@ PASSWORD_RESET: Final = "account.reset_password"
 #: An administrator was created: by the setup wizard, ``boardtape create-admin``, or a Home
 #: Assistant administrator's first visit through Ingress (``details["via"]`` is ``home_assistant``).
 ADMIN_CREATE: Final = "users.create_admin"
+
+#: The yt-dlp that *Update yt-dlp now* installed stopped being used at startup,
+#: because the image's own is as new or newer, and was deleted (SRC-8, ADR-0005).
+#: Updating it is recorded as ``plugins.update_yt_dlp``.
+YT_DLP_SUPERSEDED: Final = "plugins.yt_dlp_superseded"
 
 #: ``record`` refuses a ``details`` key that contains any of these (case-insensitive).
 SECRET_WORDS: Final = ("password", "secret", "token", "cookie", "hash", "credential")

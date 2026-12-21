@@ -70,6 +70,7 @@ __all__ = [
     "PERFORMANCES_REPUBLISH",
     "PERFORMANCES_RESTORE",
     "PLUGINS_READ",
+    "PLUGINS_UPDATE_YT_DLP",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
     "PLUGIN_INSTANCES_DELETE",
@@ -229,6 +230,9 @@ PLUGIN_INSTANCES_UPDATE = Action("plugin_instances.update", Instance)
 PLUGIN_INSTANCES_DELETE = Action("plugin_instances.delete", Instance)
 #: Run a plugin instance's health check now (CFG-5).
 PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance)
+#: *Update yt-dlp now*: install the newest yt-dlp from the Python package index,
+#: for every YouTube source (SRC-8). The one route that downloads code.
+PLUGINS_UPDATE_YT_DLP = Action("plugins.update_yt_dlp", Instance)
 #: Send a player instance a test notification now (PLY-7).
 PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION = Action(
     "plugin_instances.send_test_notification", Instance

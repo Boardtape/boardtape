@@ -14,12 +14,14 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
 from .. import __version__
+from ..auth import audit
 from ..auth.setup import SetupState
+from ..builtin.source_youtube import override
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..db.models import JobStatus, PluginKind
@@ -111,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _discover_plugins(app, settings)
             await _open_plugin_instances(app, settings, stack)
             await _create_default_instances(app, engine)
+            await _check_ytdlp_update(app, settings, engine, stack)
             backend = _create_job_backend(app, engine)
             _create_pipeline(app, settings, engine, backend)
             await _start_worker(app, settings, engine, backend, stack)
@@ -287,6 +290,48 @@ async def _create_default_instances(app: FastAPI, engine: AsyncEngine) -> list[i
     nothing else is writing yet.
     """
     return await create_default_instances(engine, app.state.plugin_instances)
+
+
+async def _check_ytdlp_update(
+    app: FastAPI, settings: Settings, engine: AsyncEngine, stack: AsyncExitStack
+) -> None:
+    """Where *Update yt-dlp now* installs, and whether the image has caught up (SRC-8).
+
+    The tools directory is ``<data_dir>/tools/yt-dlp``. A yt-dlp installed
+    there that the bundled one is as new as, or newer than, is deactivated and
+    deleted, and the audit log says so (ADR-0005). Contacts nothing. Before
+    the worker starts, so no download is running it.
+    """
+    root = settings.data_dir / override.TOOLS_DIR
+    override.configure(root)
+    stack.callback(override.configure, None)
+    index = settings.development.package_index
+    app.state.ytdlp_updater = override.Updater(root, index or override.PYPI)
+    if index:
+        log.warning(
+            "development.package_index is set: Update yt-dlp now downloads from %s, not "
+            "from the Python package index. For development and testing only.",
+            index,
+        )
+    gone = await override.supersede(root)
+    if gone is None:
+        return
+    bundled = override.bundled_version()
+    log.info(
+        "The yt-dlp installed by Update yt-dlp now (%s) is not newer than the one in this "
+        "image (%s), so it is no longer used, and was deleted.",
+        gone.version,
+        bundled,
+    )
+    async with AsyncSession(engine) as db:
+        await audit.record(
+            db,
+            audit.SYSTEM,
+            audit.YT_DLP_SUPERSEDED,
+            audit.Target("tool", override.YTDLP_PACKAGE),
+            details={"version": gone.version, "bundled_version": bundled},
+        )
+        await db.commit()
 
 
 def _create_job_backend(app: FastAPI, engine: AsyncEngine) -> DatabaseJobBackend:

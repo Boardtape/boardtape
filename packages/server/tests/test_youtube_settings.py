@@ -379,7 +379,6 @@ async def test_the_health_check_sums_it_up(
     tmp_path: Path, deno: Path, sidecar: Any, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(versions, "with_server", lambda _path: True)
-    monkeypatch.setattr("boardtape.builtin.source_youtube.with_server", lambda _path: True)
     plugin = versions.package_version("bgutil-ytdlp-pot-provider")
     assert plugin is not None
     major = int(plugin.split(".")[0])

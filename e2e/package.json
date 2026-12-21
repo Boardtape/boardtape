@@ -10,7 +10,7 @@
     "install-browser": "playwright install --only-shell chromium"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.0.0",
     "typescript": "~6.0.3"
   }

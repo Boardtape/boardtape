@@ -25,7 +25,7 @@ import { Link } from "../../router/router";
 import { activityJobPath, archiveEditorOf, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
-import { Time } from "../activity/format";
+import { Time } from "../../components/Time";
 import { isFiltered, listPerformances, NO_FILTERS, type Filters } from "./calls";
 import { ChapterEditor } from "./editor/ChapterEditor";
 import { attentionText, dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";

@@ -19,7 +19,8 @@ import { activityJobOf, activityJobPath } from "../../router/routes";
 import { useSession } from "../../session/context";
 import { Page } from "../../shell/Page";
 import { useJobFeed, type Feed } from "./feed";
-import { JobStatus, Progress, Time } from "./format";
+import { JobStatus, Progress } from "./format";
+import { Time } from "../../components/Time";
 import {
   attemptsText,
   kindLabel,
@@ -30,7 +31,6 @@ import {
   statusLabel,
   STATUSES,
   targetText,
-  timeText,
   waitingFor,
   type Filters,
   type JobSummary,
@@ -93,9 +93,15 @@ function StreamNotice({ feed }: { feed: Feed }) {
   else
     text = (
       <>
-        <strong>This view may be out of date.</strong> The live connection dropped at {timeText(stream.since)}; what
-        is shown is the last known state.{" "}
-        {stream.retryAt === null ? "Reconnecting when the page is visible." : `Reconnecting at ${timeText(stream.retryAt)}.`}
+        <strong>This view may be out of date.</strong> The live connection dropped at{" "}
+        <Time value={stream.since} timeOnly />; what is shown is the last known state.{" "}
+        {stream.retryAt === null ? (
+          "Reconnecting when the page is visible."
+        ) : (
+          <>
+            Reconnecting at <Time value={stream.retryAt} timeOnly />.
+          </>
+        )}
       </>
     );
   return (

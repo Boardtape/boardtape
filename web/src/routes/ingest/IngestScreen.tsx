@@ -38,7 +38,7 @@ import {
   settingsSectionPath,
   SETUP_LIBRARY,
 } from "../../router/routes";
-import { Time } from "../activity/format";
+import { Time } from "../../components/Time";
 import { fieldError, useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { JobStatus } from "../activity/format";

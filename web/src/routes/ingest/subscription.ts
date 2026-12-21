@@ -9,6 +9,9 @@
 
 import type { SubscriptionChoice } from "../../api/schema";
 
+// The time zone the schedule is read in: the browser's own, else UTC.
+export { browserTimeZone } from "../../lib/time";
+
 export type Preset = "hourly" | "every_6_hours" | "daily";
 export type ScheduleKind = Preset | "cron";
 export type Backfill = "new" | "recent" | "all";
@@ -42,15 +45,6 @@ export const DEFAULT_COUNT = "10";
 
 export function newDraft(): SubscriptionDraft {
   return { schedule: "hourly", cron: "", backfill: "new", count: DEFAULT_COUNT, filterMode: "none", filterText: "" };
-}
-
-// The time zone the schedule is read in: the browser's own, else UTC.
-export function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
 }
 
 // What is wrong with the draft before the server is asked, by field.

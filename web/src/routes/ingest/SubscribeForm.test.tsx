@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, click, field, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { byText, click, field, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { POLL_MS, RECOGNISE_DELAY_MS } from "./IngestScreen";
 import { CHECK_DELAY_MS } from "./SubscribeForm";
@@ -123,6 +123,8 @@ test("the form opens on every hour and new items only, shows the next three runs
   expect(field("New items only").checked).toBe(true);
   expect(field("Add every new item").checked).toBe(true);
   expect(nextRuns()).toEqual(["2026-11-01T13:00:00Z", "2026-11-01T14:00:00Z", "2026-11-01T15:00:00Z"]);
+  // UI-7: each time names its zone.
+  expect(timesWithoutZone(3)).toEqual([]);
   expect(text()).toContain("Next checks");
   expect(count()).toBe("Subscribing adds nothing now: only new items, as they appear.2 recordings in this library already.");
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;

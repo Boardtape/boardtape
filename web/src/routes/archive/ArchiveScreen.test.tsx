@@ -7,7 +7,7 @@ import { afterEach, beforeAll, expect, test } from "vitest";
 import type { LibraryOut, PerformanceDetail, PerformanceSummary } from "../../api/schema";
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, choose, click, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, queryText, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { SEARCH_DELAY_MS } from "./ArchiveScreen";
 import { archiveServer, detail, library, performance, type ArchiveServer } from "./test-support";
@@ -89,6 +89,8 @@ test("the list shows each performance's title, performer, date, duration, state 
   expect(job.getAttribute("href")).toBe(url("/activity/77"));
   // The title opens the performance's own page.
   expect(byText<HTMLAnchorElement>(".archive-list a", "Synthetic Set 1").getAttribute("href")).toBe(url("/archive/1"));
+  // UI-7: each time names its zone.
+  expect(timesWithoutZone(2)).toEqual([]);
   expect(await violations()).toEqual([]);
 });
 

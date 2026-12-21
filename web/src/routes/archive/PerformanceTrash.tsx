@@ -17,7 +17,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Link } from "../../router/router";
 import { activityJobPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
-import { Time } from "../activity/format";
+import { Time } from "../../components/Time";
 import { performanceTitle, useOnDenied } from "./performances";
 import { deleted, deletePerformance, latestJob, purgedAfter, restorePerformance, TRASH_DAYS } from "./trash";
 

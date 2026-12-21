@@ -198,12 +198,6 @@ export function waitingFor(job: JobSummary): Waiting | null {
   return null;
 }
 
-const TIME = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-
-export function timeText(ms: number): string {
-  return TIME.format(new Date(ms));
-}
-
 // What a job works on (ACT-1). Performances and subscriptions have no pages
 // until milestones M4 and M6, so they are named, not linked, for now.
 export function targetText(job: Pick<JobSummary, "performance_id" | "subscription_id">): string {

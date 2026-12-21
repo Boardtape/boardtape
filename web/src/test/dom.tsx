@@ -129,3 +129,19 @@ export async function violations(): Promise<string[]> {
   });
   return results.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(" ")}: ${n.failureSummary ?? v.help}`));
 }
+
+// UI-7: the times on the page that do not name their zone, or whose datetime
+// is not in UTC, by their text. A time the shared component shows
+// (components/Time.tsx) has both. Pass the number of times the page should
+// show, so a screen that shows none does not pass by showing nothing.
+export function timesWithoutZone(expected: number): string[] {
+  const times = [...document.querySelectorAll("time")];
+  const missing = times
+    .filter((el) => {
+      const zone = el.closest(".time")?.querySelector(":scope > .visually-hidden")?.textContent ?? "";
+      return !/^, \S/.test(zone) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/.test(el.dateTime);
+    })
+    .map((el) => el.textContent ?? "");
+  if (times.length < expected) missing.push(`only ${times.length} of ${expected} times shown`);
+  return missing;
+}

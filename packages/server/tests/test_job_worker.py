@@ -530,13 +530,14 @@ async def test_a_writer_that_waited_out_the_busy_timeout_is_retried(
         return {"written": True}
 
     job_id = await enqueue(backend)
-    await make_worker({"synthetic": writes})
+    worker = await make_worker({"synthetic": writes})
     job = await eventually(lambda: _queued_after(backend, job_id, 1))
     assert job.run_after == clock() + dt.timedelta(seconds=30)  # the first backoff
     assert job.error is not None
     assert (job.error["code"], job.error["retryable"]) == ("job.unexpected_error", True)
     assert "OperationalError" in job.error["message"]
     clock.advance(30)
+    worker.notify()  # due now, rather than at the next poll
     job = await eventually(status_is(backend, job_id, JobStatus.SUCCEEDED))
     assert (job.attempts, job.result) == (2, {"written": True})
 

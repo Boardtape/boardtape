@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 - **Status:** draft (2026-12-15). Owner and approver: the engineering lead ([planning process](../process.md#4-delivery)).
 - **Baseline:** `main` at `ad64e44`. Re-planned after M0 (2026-12-16) and after M1 (2026-12-18, against `main` at `6ac2c8c`). M4 re-planned after M3 (2026-12-18, against `main` at `917dfae`). M5 and M6 re-planned after M4 (2026-12-19, against `main` at `3a2d5b1`). M7 re-planned after M5 and M6 (2026-12-21, against `main` at `10b80b1`).
 - **Implements:** [PRD-0001](../prd/0001-phase1-v0.1.md), revision 15. Requirement IDs such as `ING-6` refer to it.
-- **Constrained by:** the accepted ADRs in [`docs/adr/`](../adr/), including ADR-0007 to ADR-0023, accepted on 2026-12-16, ADR-0024, accepted on 2026-12-18, and ADR-0025 and ADR-0026, accepted on 2026-12-19.
+- **Constrained by:** the accepted ADRs in [`docs/adr/`](../adr/), including ADR-0007 to ADR-0023, accepted on 2026-12-16, ADR-0024, accepted on 2026-12-18, ADR-0025 and ADR-0026, accepted on 2026-12-19, and ADR-0027, accepted on 2026-12-21.
 
 This plan orders the Phase 1 work into nine milestones. Each milestone lists its work packages, the files they touch, the requirements they satisfy and how to verify them. A work package is sized to be one pull request, or a short stack of them.
 
@@ -313,7 +313,7 @@ The re-plan after M4 also adds rules 11 to 13 to [How the work is organised](#ho
 - **SEC-5 and *Update yt-dlp now*.** SEC-5 lets the server contact only the hosts its plugin instances are configured for, and the PO-token sidecar. SRC-8 has to download yt-dlp from the Python package index. 7.4 waits for a change request that names it as an exception, only when the operator presses the button.
 - **If M7 runs long.** 7.4 and 7.18 meet a **Should** each, nothing else depends on them, and HA-11's bookmarklet does not need 7.18's port. They are the first to move to M8, and only if the product owner says so. 7.12 is a **Should** as well, but its schema revision has to come before 7.8.
 
-**Exit.** 7.19's list gives a check for every **Must**, except those that an M8 work package brings. S6 passes on the development VM with a stand-in source. Tag `0.1.0b1`; its release notes say that a database from an earlier alpha is not kept. The schema is frozen.
+**Exit.** 7.19's list gives a check for every **Must**, except those that an M8 work package brings. S6 passes on the development VM with a stand-in source. Tag `0.1.0b1`; its release notes say that a database from an earlier alpha is not kept, and that a library folder kept from an alpha needs its marker file removed once ([ADR-0027](../adr/0027-library-marker-and-crash-safe-trash.md) decision 5). The schema is frozen.
 
 ## M8. Hardening and release
 

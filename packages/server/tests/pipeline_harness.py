@@ -311,13 +311,21 @@ def make_worker(
     world: World,
     *,
     lease_for: dt.timedelta | None = None,
+    heartbeat_every: dt.timedelta | None = None,
     owner: str | None = None,
     without: frozenset[str] = frozenset(),
 ):
-    """A worker for ``world``'s pipeline; it runs no job of the kinds in ``without``."""
+    """A worker for ``world``'s pipeline; it runs no job of the kinds in ``without``.
+
+    A worker learns that its job was cancelled from a heartbeat or a progress
+    write. A test that cancels a job which reports nothing more needs a short
+    ``heartbeat_every``: the default is 5 seconds.
+    """
     kwargs: dict[str, Any] = {}
     if lease_for is not None:
         kwargs["lease_for"] = lease_for
+    if heartbeat_every is not None:
+        kwargs["heartbeat_every"] = heartbeat_every
     return Worker(
         world.backend,
         {kind: run for kind, run in world.pipeline.handlers().items() if kind not in without},

@@ -75,6 +75,7 @@ from boardtape.db.models import (
     User,
     utcnow,
 )
+from boardtape.jobs.context import WorkerJobContext
 from boardtape.pipeline import core
 from boardtape.pipeline import trash as trash_module
 from boardtape.pipeline.core import CHAIN
@@ -527,18 +528,27 @@ async def test_a_trash_job_stopped_while_it_moves_a_file_records_its_id(
     """REC-8, REL-3: a cancel or a shutdown between the move and the write loses no id."""
     (performance_id,) = await publish(world, WARM_UP)
     before = library_files(world.root)
-    moved = asyncio.Event()
-    trash = LocalStorage.trash
+    moved, cancelled_twice = asyncio.Event(), asyncio.Event()
+    trash, request_cancel = LocalStorage.trash, WorkerJobContext.request_cancel
+    cancels: list[WorkerJobContext] = []
 
     async def slow_trash(self: LocalStorage, key: str) -> str:
         trash_id = await trash(self, key)
         moved.set()
-        await asyncio.sleep(0.5)  # the job is stopped here
+        # The worker cancels a stopping job on every tick, not only once.
+        await asyncio.wait_for(cancelled_twice.wait(), 30)
         return trash_id
 
+    def counted(self: WorkerJobContext) -> None:
+        request_cancel(self)
+        cancels.append(self)
+        if len(cancels) == 2:
+            cancelled_twice.set()
+
     monkeypatch.setattr(LocalStorage, "trash", slow_trash)
+    monkeypatch.setattr(WorkerJobContext, "request_cancel", counted)
     answer = await delete_it(client, performance_id)
-    worker = make_worker(world)
+    worker = make_worker(world, heartbeat_every=dt.timedelta(milliseconds=100))
     await worker.start()
     try:
         await asyncio.wait_for(moved.wait(), 30)

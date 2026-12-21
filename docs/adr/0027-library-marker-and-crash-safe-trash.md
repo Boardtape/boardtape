@@ -1,13 +1,13 @@
 # ADR-0027: The library marker and a crash-safe trash in the storage contract
 
-- **Status:** proposed (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes two error codes that API clients see, stores a new identifier in the database, and decides which folders Boardtape refuses as another library's.
+- **Status:** accepted (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes two error codes that API clients see, stores a new identifier in the database, and decides which folders Boardtape refuses as another library's.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) PUB-8, REC-7, REC-8, with LIB-3 and CFG-10.
-- **Builds on:** [ADR-0009](0009-storage-driver-contract.md) (the storage contract), [ADR-0020](0020-library-safety.md) (the marker) and [ADR-0013](0013-sdk-public-surface.md) (the SDK's surface). If accepted, it changes one signature that ADR-0009 led to, `trash`. It supersedes none of them.
+- **Builds on:** [ADR-0009](0009-storage-driver-contract.md) (the storage contract), [ADR-0020](0020-library-safety.md) (the marker) and [ADR-0013](0013-sdk-public-surface.md) (the SDK's surface). It changes one signature that ADR-0009 led to, `trash`. It supersedes none of them.
 - **Deadline:** before work package 7.16, and so before `0.1.0b1`, when plugin authors are invited ([plan](../plans/phase1-implementation-plan.md#m7-settings-and-diagnostics)).
 - **Informed by:** the code at `db6bdce`, measurements on 2026-12-21, and Amazon's S3 documentation. [Evidence](#evidence) says which is which.
 
-One decision per ADR. See [How Boardtape plans work](../process.md#3-technical-decisions). Once accepted, an ADR changes only in its status line and for corrections of fact. This ADR holds two changes to one contract because the product owner [asked for one ADR](https://github.com/Boardtape/boardtape/pull/300#issuecomment-7918581708), so that plugin authors get one change. The two can still be decided differently: [Decision](#decision) keeps them apart.
+One decision per ADR. See [How Boardtape plans work](../process.md#3-technical-decisions). Once accepted, an ADR changes only in its status line and for corrections of fact. This ADR holds two changes to one contract because the product owner [asked for one ADR](https://github.com/Boardtape/boardtape/pull/300#issuecomment-7918581708), so that plugin authors get one change.
 
 ## Context
 
@@ -113,7 +113,13 @@ No run lost the file's content, today or with T1. What goes wrong is that a file
 
 ## Decision
 
-Proposed: **M2 with I2** for the marker, and **T1** for the trash. It is the recommended outcome, not yet decided: the product owner decides it on this ADR's Decision issue. Part A, decision 5 and part B can each be accepted or declined separately.
+Accepted on 2026-12-21 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #323](https://github.com/Boardtape/boardtape/issues/323#issuecomment-7920001487):
+
+> Accepted as recommended, all three parts: the library marker (decisions 1 to 4, 6 and 7), a marker unique to one installation (decision 5), and the trash that survives a crash (decisions 8 to 10), with the SDK and schema changes they need (decisions 11 and 12).
+>
+> I accept that an alpha tester who keeps their library folder must remove its marker file once. The release notes of 0.1.0b1 must say so.
+
+**M2 with I2** for the marker, and **T1** for the trash. The decisions below are the decision.
 
 M2 is chosen over M1 because a **Must** should not depend on code that Boardtape does not write, and because it asks less of an author. T1 is chosen over T4 because it is a small change that is free now and breaks plugins later, and it leaves an author with less to do, not more. T3 solves a wider problem that no requirement asks for.
 
@@ -159,7 +165,7 @@ M2 is chosen over M1 because a **Must** should not depend on code that Boardtape
     - A new hook, `remove_marker`, removes the marker behind the driver's back.
     - It tests that `check_marker` refuses before `create_marker`, accepts after it, and refuses again once the marker is removed; that creating twice changes nothing; that a second instance is refused; and that the marker is not listed.
     - It tests that an id can be used again after a restore and after a purge. It also builds the state that a killed copy leaves, with the object at both ends, and checks that `purge` and then `trash` clears it.
-12. **The schema.** Part B needs no revision: `publication_files.trash_key` holds the id and is only written earlier. Decision 5 needs one, for the new column. It merges in 7.16, before 7.8 squashes the migrations. If decision 5 is declined, 7.16 needs none.
+12. **The schema.** Part B needs no revision: `publication_files.trash_key` holds the id and is only written earlier. Decision 5 needs one, for the new column. It merges in 7.16, before 7.8 squashes the migrations.
 
 ## Consequences
 

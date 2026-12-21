@@ -219,7 +219,8 @@ def main() -> int:
     # yt-dlp reads the lower-case names; --verbose prints them.
     if proxy := os.environ.get("all_proxy"):  # noqa: SIM112
         err(f"[debug] Proxy map: {{'http': '{proxy}', 'https': '{proxy}'}}")
-        err(f"[debug] The proxy's password is {unquote(urlsplit(proxy).password or '')}")
+        # As an error of a library that has decoded the address would name it.
+        err(f"ERROR: Cannot connect to proxy {unquote(proxy)}")
     if cookies := value_after(argv, "--cookies"):
         for line in Path(cookies).read_text(encoding="utf-8").splitlines():
             err(f"WARNING: skipping cookie file entry due to invalid length: {line!r}")

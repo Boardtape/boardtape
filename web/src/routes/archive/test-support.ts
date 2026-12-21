@@ -289,7 +289,15 @@ export function archiveServer(
           .filter(
             (p) => q === "" || [p.title, p.performer].some((text) => (text ?? "").toLowerCase().includes(q)),
           )
-          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+          .sort((a, b) => {
+            const added = Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id;
+            if (query.get("sort") !== "performed") return added;
+            // Newest performed first, then those with no date, as the server orders them.
+            if (a.performed_on === b.performed_on) return added;
+            if (a.performed_on === null) return 1;
+            if (b.performed_on === null) return -1;
+            return b.performed_on.localeCompare(a.performed_on);
+          });
         const start = Number(query.get("cursor") ?? 0);
         const next = start + limit < all.length ? String(start + limit) : null;
         return json(200, { items: all.slice(start, start + limit), next_cursor: next });

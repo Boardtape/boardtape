@@ -153,6 +153,8 @@ class FakeSource:
     rate_limit: RateLimitPolicy = RateLimitPolicy(
         requests_per_minute=6000, min_interval_ms=0, max_concurrent_downloads=4
     )
+    #: What it contacts (ADR-0028): its synthetic service, which it never really does.
+    hosts: frozenset[str] = frozenset({FAKE_HOST})
     #: Where its thumbnails may be fetched from (PRD-0001 SEC-5).
     thumbnail_hosts: frozenset[str] = frozenset({FAKE_HOST})
 

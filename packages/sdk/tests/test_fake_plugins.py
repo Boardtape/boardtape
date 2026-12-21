@@ -18,6 +18,7 @@ from boardtape_sdk import (
     ImportPayload,
     NotifyResult,
     PerformanceQuery,
+    PluginContext,
     PluginError,
     RateLimitPolicy,
     Rendition,
@@ -49,8 +50,8 @@ from boardtape_sdk.testing.contracts import (
 
 
 class TestFakeSource(SourcePluginContract):
-    async def make_source(self, tmp_path: Path) -> FakeSource:
-        return FakeSource()
+    async def make_source(self, tmp_path: Path, context: PluginContext) -> FakeSource:
+        return FakeSource(context=context)
 
     def source_urls(self) -> list[str]:
         return [
@@ -70,7 +71,7 @@ class TestFakeSource(SourcePluginContract):
 class TestFakeSourceWithAnUnavailableRecording(SourcePluginContract):
     """A configured recording can be unavailable, as a removed video is."""
 
-    async def make_source(self, tmp_path: Path) -> FakeSource:
+    async def make_source(self, tmp_path: Path, context: PluginContext) -> FakeSource:
         return FakeSource(
             FakeSourceConfig(
                 recordings=(
@@ -87,7 +88,8 @@ class TestFakeSourceWithAnUnavailableRecording(SourcePluginContract):
                     ),
                 ),
                 playlists={},
-            )
+            ),
+            context,
         )
 
     def source_urls(self) -> list[str]:
@@ -102,8 +104,8 @@ class TestFakeSourceWithAnUnavailableRecording(SourcePluginContract):
 
 
 class TestFakeSetlists(SetlistImporterContract, SetlistSearcherContract):
-    async def make_provider(self, tmp_path: Path) -> FakeSetlists:
-        return FakeSetlists()
+    async def make_provider(self, tmp_path: Path, context: PluginContext) -> FakeSetlists:
+        return FakeSetlists(context=context)
 
     def sample_payloads(self) -> list[ImportPayload]:
         return [
@@ -128,11 +130,11 @@ class TestFakeSetlists(SetlistImporterContract, SetlistSearcherContract):
 
 
 class TestFakePlayer(PlayerAdapterContract):
-    async def make_player(self, tmp_path: Path) -> FakePlayer:
-        return FakePlayer()
+    async def make_player(self, tmp_path: Path, context: PluginContext) -> FakePlayer:
+        return FakePlayer(context=context)
 
-    async def make_unreachable_player(self, tmp_path: Path) -> FakePlayer:
-        player = FakePlayer()
+    async def make_unreachable_player(self, tmp_path: Path, context: PluginContext) -> FakePlayer:
+        player = FakePlayer(context=context)
         player.results.append(
             NotifyResult(
                 delivered=False, detail="connection refused", retryable=True, retry_after_ms=5000
@@ -381,10 +383,12 @@ class RefusesATest(FakePlayer):
 
 async def test_the_player_contract_catches_faults(tmp_path: Path):
     class Contract(PlayerAdapterContract):
-        async def make_player(self, tmp_path: Path) -> FakePlayer:
+        async def make_player(self, tmp_path: Path, context: PluginContext) -> FakePlayer:
             return FakePlayer()
 
-        async def make_unreachable_player(self, tmp_path: Path) -> FakePlayer:
+        async def make_unreachable_player(
+            self, tmp_path: Path, context: PluginContext
+        ) -> FakePlayer:
             return ClaimsToDeliver()
 
     contract = Contract()

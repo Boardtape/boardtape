@@ -91,7 +91,6 @@ from boardtape.logging import JsonFormatter, TextFormatter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape_sdk import HealthStatus, JobContext, PluginContext, PluginError, PluginHealth
-from boardtape_sdk.testing import offline_client
 
 #: Every table a secret must never reach. ``secrets`` holds plugin secrets
 #: encrypted: neither its rows nor any other may hold one in clear (CFG-6).
@@ -519,26 +518,24 @@ def a_job_that_logs_secrets(run: Run) -> None:
         job = (await backend.enqueue(JobSpec(kind="synthetic.sec7"))).job
         leased = await backend.lease("synthetic-host:1", kinds=["synthetic.sec7"])
         assert leased is not None
-        async with httpx.AsyncClient() as http:
-            context = WorkerJobContext(
-                job_id=job.id,
-                library_id=None,
-                attempt=leased.lease.attempt,
-                workdir=Path(run.app.state.settings.data_dir),
-                http=http,
-                clock=lambda: dt.datetime.now(dt.UTC),
-            )
-            for line in lines:
-                context.log.info(line)
-                context.log.info("%s", line)  # the same, as a format argument
-                context.emit_warning("synthetic.warning", line, hint=line)
-            try:
-                raise RuntimeError(lines[0])
-            except RuntimeError:
-                context.log.exception("The step failed: %s", lines[1])
-            for line in lines:  # what the worker adds about an attempt
-                context.add_log("error", line, code="synthetic.failed", hint=line)
-            await write_job_log(engine, context.take_log())
+        context = WorkerJobContext(
+            job_id=job.id,
+            library_id=None,
+            attempt=leased.lease.attempt,
+            workdir=Path(run.app.state.settings.data_dir),
+            clock=lambda: dt.datetime.now(dt.UTC),
+        )
+        for line in lines:
+            context.log.info(line)
+            context.log.info("%s", line)  # the same, as a format argument
+            context.emit_warning("synthetic.warning", line, hint=line)
+        try:
+            raise RuntimeError(lines[0])
+        except RuntimeError:
+            context.log.exception("The step failed: %s", lines[1])
+        for line in lines:  # what the worker adds about an attempt
+            context.add_log("error", line, code="synthetic.failed", hint=line)
+        await write_job_log(engine, context.take_log())
         await backend.fail(
             leased.lease,
             PluginError(code="synthetic.failed", message=" | ".join(lines), hint=lines[-1]),
@@ -580,7 +577,6 @@ def a_worker_whose_jobs_fail_with_secrets(run: Run) -> None:
             {"synthetic.coded": coded, "synthetic.unexpected": unexpected},
             work_dir=Path(run.app.state.settings.data_dir) / "work",
             write_log=job_log_writer(engine),
-            http=offline_client(),
             backoff=Backoff(first=dt.timedelta(milliseconds=10)),
             poll_every=dt.timedelta(milliseconds=10),
         )

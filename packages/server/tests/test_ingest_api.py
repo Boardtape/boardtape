@@ -152,8 +152,11 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture
-async def instances() -> AsyncIterator[PluginInstances]:
-    async with httpx.AsyncClient() as http:
+async def instances(
+    image_host: Callable[[httpx.Request], httpx.Response],
+) -> AsyncIterator[PluginInstances]:
+    """The plugin instances; the core's own client reaches only the fake image host."""
+    async with httpx.AsyncClient(transport=httpx.MockTransport(image_host)) as http:
         manager = make_instances(http, PLUGINS)
         yield manager
         await manager.aclose()
@@ -240,23 +243,21 @@ def image_host() -> Callable[[httpx.Request], httpx.Response]:
 async def worker(
     world: World, image_host: Callable[[httpx.Request], httpx.Response]
 ) -> AsyncIterator[Worker]:
-    """The job worker, whose jobs' HTTP client reaches only the fake image host."""
-    async with httpx.AsyncClient(transport=httpx.MockTransport(image_host)) as http:
-        worker = Worker(
-            world.backend,
-            world.pipeline.handlers(),
-            work_dir=world.work_dir,
-            write_log=job_log_writer(world.engine),
-            http=http,
-            poll_every=dt.timedelta(milliseconds=50),
-            progress_every=dt.timedelta(milliseconds=100),
-            backoff=Backoff(first=dt.timedelta(milliseconds=50), longest=dt.timedelta(seconds=1)),
-        )
-        await worker.start()
-        try:
-            yield worker
-        finally:
-            await worker.stop(dt.timedelta(seconds=5))
+    """The job worker."""
+    worker = Worker(
+        world.backend,
+        world.pipeline.handlers(),
+        work_dir=world.work_dir,
+        write_log=job_log_writer(world.engine),
+        poll_every=dt.timedelta(milliseconds=50),
+        progress_every=dt.timedelta(milliseconds=100),
+        backoff=Backoff(first=dt.timedelta(milliseconds=50), longest=dt.timedelta(seconds=1)),
+    )
+    await worker.start()
+    try:
+        yield worker
+    finally:
+        await worker.stop(dt.timedelta(seconds=5))
 
 
 def previews(world: World) -> str:

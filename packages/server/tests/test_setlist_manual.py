@@ -46,6 +46,7 @@ from boardtape_sdk import (
     ImportPayload,
     InvalidSetlistError,
     JobContext,
+    PluginContext,
     SetlistCandidate,
     SetlistEntry,
     SourceRef,
@@ -138,14 +139,12 @@ class Requests:
 class TestManualImporterContract(SetlistImporterContract):
     requests: Requests
 
-    async def make_provider(self, tmp_path: Path) -> ManualImporter:
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
         type(self).requests = Requests()
-        return ManualImporter(NoConfig(), FakePluginContext(http=self.requests.client()))
+        return FakePluginContext(http=self.requests.client())
 
-    def make_job_context(self, tmp_path: Path) -> JobContext:
-        workdir = tmp_path / "job"
-        workdir.mkdir(exist_ok=True)
-        return FakeJobContext(workdir=workdir, http=self.requests.client())
+    async def make_provider(self, tmp_path: Path, context: PluginContext) -> ManualImporter:
+        return ManualImporter(NoConfig(), context)
 
     def sample_payloads(self) -> Sequence[ImportPayload]:
         return (

@@ -20,10 +20,12 @@ from pydantic import BaseModel
 from ..context import PluginContext
 from ..errors import (
     HashMismatchError,
+    HostNotDeclaredError,
     KeyConflictError,
     ObjectExistsError,
     ObjectNotFoundError,
 )
+from ..hosts import host_declared
 from ..keys import check_key, check_prefix
 from ..marker import check_library_marker, library_marker
 from ..models import HealthStatus, ObjectMeta, PluginHealth, StoredObject
@@ -31,7 +33,7 @@ from ..models import HealthStatus, ObjectMeta, PluginHealth, StoredObject
 
 def _no_network(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError(
-        f"FakeJobContext has no network: {request.method} {request.url}. "
+        f"FakePluginContext has no network: {request.method} {request.url}. "
         "Pass http=httpx.AsyncClient(transport=httpx.MockTransport(handler)).",
         request=request,
     )
@@ -52,12 +54,44 @@ class FakeSecrets:
 
 @dataclass
 class FakePluginContext:
-    """A PluginContext for tests: offline HTTP, in-memory secrets."""
+    """A PluginContext for tests: offline HTTP, in-memory secrets.
+
+    ``http`` has no network unless you give it a client of your own, such as
+    ``httpx.AsyncClient(transport=httpx.MockTransport(handler))``. Either way the
+    fake checks its requests as the core does (ADR-0028): once :attr:`hosts` is
+    set to the plugin's declaration, a request to any other host, on the first
+    address or on a redirect, raises :class:`~boardtape_sdk.HostNotDeclaredError`
+    before it is sent. Until then every host is let through. The contract
+    suites set :attr:`hosts` after they build the plugin.
+
+    :attr:`requested_hosts` records the host of every request ``http`` was asked
+    to send, in order, and :attr:`refused_hosts` those it refused, so that a test
+    sees a refusal even when the plugin catches the error.
+    """
 
     instance_id: str = "test"
     log: logging.Logger = field(default_factory=lambda: logging.getLogger("boardtape.test"))
     http: httpx.AsyncClient = field(default_factory=offline_client)
     secrets: FakeSecrets = field(default_factory=FakeSecrets)
+    #: The plugin's declared hosts; None until a test sets them.
+    hosts: frozenset[str] | None = None
+    requested_hosts: list[str] = field(default_factory=list)
+    refused_hosts: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # Last, so that it sees the request as the client's own hooks left it.
+        hooks = self.http.event_hooks
+        self.http.event_hooks = {
+            **hooks,
+            "request": [*hooks.get("request", []), self._check_host],
+        }
+
+    async def _check_host(self, request: httpx.Request) -> None:
+        host = request.url.raw_host.decode("ascii", "replace")
+        self.requested_hosts.append(host)
+        if self.hosts is not None and not host_declared(host, self.hosts):
+            self.refused_hosts.append(host)
+            raise HostNotDeclaredError(host)
 
 
 class ProgressEvent(NamedTuple):
@@ -82,14 +116,15 @@ class WarningEvent(NamedTuple):
 class FakeJobContext:
     """A JobContext that records progress and warnings instead of persisting them.
 
-    :meth:`cancel` sets the ``cancelled`` flag. To test how a plugin call reacts
-    to the core cancelling it, cancel the task running the call, as the core does.
+    It has no HTTP client, as the core's has none (ADR-0028): a plugin uses its
+    :class:`FakePluginContext`'s. :meth:`cancel` sets the ``cancelled`` flag. To
+    test how a plugin call reacts to the core cancelling it, cancel the task
+    running the call, as the core does.
     """
 
     workdir: Path
     job_id: str = "job-test"
     log: logging.Logger = field(default_factory=lambda: logging.getLogger("boardtape.test"))
-    http: httpx.AsyncClient = field(default_factory=offline_client)
     progress_events: list[ProgressEvent] = field(default_factory=list)
     warnings: list[WarningEvent] = field(default_factory=list)
     _cancelled: bool = False

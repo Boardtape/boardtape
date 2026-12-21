@@ -258,8 +258,9 @@ async def _open_plugin_instances(
     """The plugin instances, on ``app.state.plugin_instances`` (work package 4.2).
 
     Reads the secrets key from the data directory, creating it there the
-    first time (``boardtape.secrets``), and opens the HTTP client the plugins
-    share. Shutdown closes every live plugin object, then the client. The
+    first time (``boardtape.secrets``), and opens the core's own HTTP client,
+    which no plugin gets: each instance has one of its own (ADR-0028).
+    Shutdown closes every live plugin object, then the client. The
     deployment's own defaults for a built-in plugin are passed here (#202).
     """
     key = load_or_create_key(settings.data_dir)

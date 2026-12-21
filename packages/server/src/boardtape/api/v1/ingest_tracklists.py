@@ -436,10 +436,7 @@ async def _run(
     try:
         with tempfile.TemporaryDirectory(prefix="boardtape-tracklist-draft-") as workdir:
             context = CallContext(
-                f"tracklist-draft-{provider}",
-                Path(workdir),
-                _call_logger(provider),
-                services.instances.http,
+                f"tracklist-draft-{provider}", Path(workdir), _call_logger(provider)
             )
             async with asyncio.timeout(IMPORT_TIMEOUT):
                 found = await importer.import_(payload, context)

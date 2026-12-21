@@ -6,15 +6,20 @@
 A subclass overrides the async :meth:`SourcePluginContract.make_source` hook and
 :meth:`SourcePluginContract.source_urls`, the URLs the source claims (each must
 expand to at least one item). The suite's ``source`` fixture awaits
-``make_source`` and calls ``aclose()`` exactly once after each test.
+``make_source`` with the ``PluginContext`` to build the source with, and calls
+``aclose()`` exactly once after each test.
 
-Every job-scoped call gets a :class:`~boardtape_sdk.testing.FakeJobContext`,
-whose HTTP client has no network. A source that talks to its service through
-``ctx.http`` overrides :meth:`SourcePluginContract.make_job_context` to hand it
-a client on an ``httpx.MockTransport``; one that runs a tool (yt-dlp) fakes
-the tool in ``make_source``.
+Every job-scoped call gets a :class:`~boardtape_sdk.testing.FakeJobContext`. A
+source that talks to its service through ``context.http`` overrides
+:meth:`SourcePluginContract.make_plugin_context` to return a
+:class:`~boardtape_sdk.testing.FakePluginContext` whose ``http`` is a client on
+an ``httpx.MockTransport``; one that runs a tool (yt-dlp) fakes the tool in
+``make_source``.
 
 What the suite checks, beyond the protocol's names:
+
+- ``hosts`` is a valid declaration (ADR-0028), and every request the source
+  sends through ``context.http`` goes to one of them;
 
 - ``claims`` is sync, recognises :meth:`~SourcePluginContract.source_urls`,
   returns the same ref every time, refuses
@@ -45,7 +50,7 @@ import pytest
 import pytest_asyncio
 
 from ...capabilities import SourceCapability
-from ...context import JobContext
+from ...context import JobContext, PluginContext
 from ...errors import PluginError
 from ...hosts import check_hosts, host_declared
 from ...models import (
@@ -57,7 +62,15 @@ from ...models import (
     SourceRef,
 )
 from ...protocols import SourcePlugin, SourceResolver
-from ._base import assert_stored, check_plugin_base, job_context, refuse_fixture_override
+from ..fakes import FakePluginContext
+from ._base import (
+    assert_stored,
+    check_context,
+    check_plugin_base,
+    job_context,
+    refuse_fixture_override,
+    under_test,
+)
 
 #: URLs no source should claim or resolve.
 FOREIGN_URLS = (
@@ -100,12 +113,16 @@ class SourcePluginContract:
 
     # ------------------------------------------------------------------ hooks
 
-    async def make_source(self, tmp_path: Path) -> SourcePlugin:
-        """Build the source under test; ``tmp_path`` is the test's own directory.
+    async def make_source(self, tmp_path: Path, context: PluginContext) -> SourcePlugin:
+        """Build the source under test with ``context``; ``tmp_path`` is the test's own directory.
 
         Don't close it: the contract calls ``aclose()`` exactly once.
         """
         raise NotImplementedError(f"{type(self).__name__} must override make_source()")
+
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        """The context a source is built with; override it to give ``http`` a mock transport."""
+        return FakePluginContext()
 
     def make_job_context(self, tmp_path: Path) -> JobContext:
         """The context for job-scoped calls. Its ``workdir`` must be an empty folder."""
@@ -131,11 +148,9 @@ class SourcePluginContract:
 
     @pytest_asyncio.fixture
     async def source(self, tmp_path: Path) -> AsyncIterator[SourcePlugin]:
-        source = await self.make_source(tmp_path)
-        try:
+        context = check_context(self.make_plugin_context(tmp_path))
+        async with under_test(lambda c: self.make_source(tmp_path, c), context) as source:
             yield source
-        finally:
-            await source.aclose()
 
     @pytest.fixture
     def ctx(self, tmp_path: Path) -> JobContext:

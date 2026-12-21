@@ -30,6 +30,16 @@ class PluginContext(Protocol):
     in its secret store, not with the rest of the configuration, and the plugin
     reads it with ``context.secrets.get(field_name)``.
 
+    **HTTP.** :attr:`http` is the one HTTP client a plugin gets (ADR-0028). It
+    belongs to this instance alone, so two instances of one plugin share no
+    cookies, and the core closes it after the plugin's ``aclose()``. It sends a
+    request only to a host the plugin declares in its ``hosts`` (see
+    :class:`~boardtape_sdk.PluginBase`), and checks the first address and every
+    redirect before it is sent: any other raises
+    :class:`~boardtape_sdk.HostNotDeclaredError`. It keeps the server's proxy
+    settings. A connection the plugin opens some other way, with a library or a
+    tool of its own, is not checked, but must be declared all the same.
+
     Each secret must be a top-level field typed ``SecretStr`` or
     ``SecretStr | None``. Boardtape cannot keep a secret apart from the rest of
     the settings anywhere else, so a ``SecretStr`` inside a list, a dict or a
@@ -49,7 +59,10 @@ class PluginContext(Protocol):
     @property
     def log(self) -> logging.Logger: ...
     @property
-    def http(self) -> httpx.AsyncClient: ...
+    def http(self) -> httpx.AsyncClient:
+        """This instance's HTTP client, which contacts only the plugin's ``hosts``."""
+        ...
+
     @property
     def secrets(self) -> SecretStore: ...
 
@@ -58,7 +71,8 @@ class PluginContext(Protocol):
 class JobContext(Protocol):
     """Per-job services. Plugins never touch the database or storage layout directly.
 
-    Secrets are not here: use the :class:`PluginContext` from the constructor.
+    Secrets and HTTP are not here: use the :class:`PluginContext` from the
+    constructor, ``self.context.secrets`` and ``self.context.http`` (ADR-0028).
 
     **Cancellation** is task cancellation only (ADR-0011): the core cancels the
     task running the plugin call, which raises :class:`asyncio.CancelledError` at
@@ -77,8 +91,6 @@ class JobContext(Protocol):
 
     @property
     def log(self) -> logging.Logger: ...
-    @property
-    def http(self) -> httpx.AsyncClient: ...
 
     def progress(
         self,

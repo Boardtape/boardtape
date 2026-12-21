@@ -24,6 +24,7 @@ from boardtape_sdk import (
     ImportPayload,
     InvalidSetlistError,
     JobContext,
+    PluginContext,
     SourceChapter,
     SourceMetadata,
     TimingSource,
@@ -79,14 +80,12 @@ class Requests:
 class TestYouTubeChaptersContract(SetlistImporterContract):
     requests: Requests
 
-    async def make_provider(self, tmp_path: Path) -> YouTubeChapters:
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
         type(self).requests = Requests()
-        return YouTubeChapters(NoConfig(), FakePluginContext(http=self.requests.client()))
+        return FakePluginContext(http=self.requests.client())
 
-    def make_job_context(self, tmp_path: Path) -> JobContext:
-        workdir = tmp_path / "job"
-        workdir.mkdir(exist_ok=True)
-        return FakeJobContext(workdir=workdir, http=self.requests.client())
+    async def make_provider(self, tmp_path: Path, context: PluginContext) -> YouTubeChapters:
+        return YouTubeChapters(NoConfig(), context)
 
     def sample_payloads(self) -> Sequence[ImportPayload]:
         return (

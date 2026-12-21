@@ -117,6 +117,30 @@ class RateLimitedError(_FixedCodeError):
         self.retry_after_ms = retry_after_ms
 
 
+class HostNotDeclaredError(_FixedCodeError):
+    """A request to a host that the plugin does not declare in its ``hosts`` (ADR-0028).
+
+    ``PluginContext.http`` raises it before the request is sent, on the first
+    address and on every redirect. Not retryable: the plugin's declaration, or
+    the address in its settings, has to change first. It is not an
+    :class:`httpx.HTTPError`, so code that handles network failures does not
+    take it for one. ``host`` is the host that was refused.
+    """
+
+    CODE = "plugin.host_not_declared"
+
+    def __init__(self, host: str, *, message: str | None = None, hint: str | None = None) -> None:
+        super().__init__(
+            message or f"The plugin may not contact {host!r}: it is not one of its hosts.",
+            hint=hint
+            or (
+                "Check the address in the instance's settings. If it is right, the plugin "
+                "must add the host to its `hosts`: report it to the plugin's authors."
+            ),
+        )
+        self.host = host
+
+
 # --------------------------------------------------------------------------- storage
 
 

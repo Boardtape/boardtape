@@ -27,7 +27,7 @@ from boardtape.db.models import JobLog
 from boardtape.jobs import DatabaseJobBackend, JobSpec, WorkerJobContext, write_job_log
 from boardtape.jobs.context import MAX_LOG_MESSAGE, MAX_PENDING_LOG_ENTRIES, PROGRESS_KEYS
 from boardtape_sdk import JobContext
-from boardtape_sdk.testing import FakeJobContext, offline_client
+from boardtape_sdk.testing import FakeJobContext
 
 START = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
 
@@ -38,7 +38,6 @@ def make_context(tmp_path: Path, **overrides: object) -> WorkerJobContext:
         "library_id": None,
         "attempt": 2,
         "workdir": tmp_path,
-        "http": offline_client(),
         "clock": lambda: START,
     }
     values.update(overrides)
@@ -56,9 +55,10 @@ def test_it_is_a_job_context_with_the_fakes_surface(tmp_path: Path):
     assert context.job_id == "7"
     assert context.workdir == tmp_path
     fake_names = set(dir(FakeJobContext)) | {f.name for f in fields(FakeJobContext)}
-    protocol_names = {"job_id", "workdir", "log", "http", "progress", "emit_warning", "cancelled"}
+    protocol_names = {"job_id", "workdir", "log", "progress", "emit_warning", "cancelled"}
     assert protocol_names <= fake_names
     assert protocol_names <= set(dir(context))
+    assert not hasattr(context, "http"), "a plugin uses its instance's client (ADR-0028)"
 
 
 def test_it_holds_no_secrets(tmp_path: Path):

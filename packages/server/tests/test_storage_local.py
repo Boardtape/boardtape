@@ -18,7 +18,7 @@ from boardtape.builtin.storage_local import (
     LocalStorage,
     LocalStorageConfig,
 )
-from boardtape_sdk import ObjectMeta, PluginError, StorageDriver, library_marker
+from boardtape_sdk import ObjectMeta, PluginContext, PluginError, StorageDriver, library_marker
 from boardtape_sdk.testing import FakePluginContext
 from boardtape_sdk.testing.contracts import StorageDriverContract
 
@@ -30,10 +30,10 @@ def make(root: Path, instance_id: str = "test") -> LocalStorage:
 
 
 class TestLocalStorageContract(StorageDriverContract):
-    async def make_driver(self, tmp_path: Path, instance_id: str) -> LocalStorage:
+    async def make_driver(self, tmp_path: Path, context: PluginContext) -> LocalStorage:
         library = tmp_path / "library"
         library.mkdir(exist_ok=True)
-        return make(library, instance_id)
+        return LocalStorage(LocalStorageConfig(root=library), context)
 
     async def remove_marker(self, driver: StorageDriver, tmp_path: Path) -> None:
         (tmp_path / "library" / MARKER_NAME).unlink()

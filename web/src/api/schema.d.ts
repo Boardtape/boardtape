@@ -681,7 +681,7 @@ export interface paths {
         };
         /**
          * List Performances
-         * @description Performances, newest added first (ARC-1).
+         * @description Performances, newest added first, or by the date performed (ARC-1).
          */
         get: operations["performances_list"];
         put?: never;
@@ -3106,6 +3106,12 @@ export interface components {
             title: string | null;
         };
         /**
+         * PerformanceSort
+         * @description The orders of the Archive's list (ARC-1). Both are newest first.
+         * @enum {string}
+         */
+        PerformanceSort: "added" | "performed";
+        /**
          * PerformanceState
          * @description ``performances.state``: the one visible state of PIPE-1.
          * @enum {string}
@@ -4225,6 +4231,7 @@ export type PerformanceChanged = components['schemas']['PerformanceChanged'];
 export type PerformanceDetail = components['schemas']['PerformanceDetail'];
 export type PerformanceEdit = components['schemas']['PerformanceEdit'];
 export type PerformanceRef = components['schemas']['PerformanceRef'];
+export type PerformanceSort = components['schemas']['PerformanceSort'];
 export type PerformanceState = components['schemas']['PerformanceState'];
 export type PerformanceSummary = components['schemas']['PerformanceSummary'];
 export type PlannedChapter = components['schemas']['PlannedChapter'];
@@ -5471,6 +5478,8 @@ export interface operations {
                 state?: components["schemas"]["PerformanceState"][] | null;
                 /** @description Only this library's performances. */
                 library_id?: number | null;
+                /** @description `added` (the default): newest added first. `performed`: by the date performed, newest first, then those whose date is not known, newest added first. A cursor works only with the sort it was made for. */
+                sort?: components["schemas"]["PerformanceSort"];
                 /** @description How many items to return at most. */
                 limit?: number;
                 /** @description A previous page's next_cursor; leave out for the first page. */

@@ -24,6 +24,11 @@ them is not caught here; the local driver checks once more for itself.
 ``StorageDriver``,** so that the type checker finds a call that goes round the
 check. Creating a library is the one exception (``api.v1.libraries``): there is
 no marker to check before ``create_marker`` has written it.
+
+**Free space.** The SDK's contract has no way for a driver to say how much
+space is free. ``LibraryStorage.space`` reads the disk under a driver's local
+folder (its ``root``, as the local driver has), for the download job's check
+(PERF-6) and the diagnostics report, and answers None for any other driver.
 """
 
 from __future__ import annotations
@@ -31,7 +36,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
-from typing import cast
+from shutil import disk_usage
+from typing import NamedTuple, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,7 +46,14 @@ from boardtape_sdk import ObjectMeta, ObjectNotFoundError, StorageDriver, Stored
 from ..db.models import Library, PluginInstance
 from ..plugins.instances import PluginInstances
 
-__all__ = ["LibraryStorage", "library_storage"]
+__all__ = ["DiskSpace", "LibraryStorage", "library_storage"]
+
+
+class DiskSpace(NamedTuple):
+    """The free and the total bytes of the disk a library is on."""
+
+    free: int
+    total: int
 
 
 class LibraryStorage:
@@ -105,6 +118,26 @@ class LibraryStorage:
 
     async def presign_get(self, key: str, ttl: timedelta) -> str | None:
         return await self.driver.presign_get(key, ttl)
+
+    def local_root(self) -> Path | None:
+        """The folder the library is in, for a driver that keeps it in one; else None."""
+        root = getattr(self.driver, "root", None)
+        return root if isinstance(root, Path) else None
+
+    def space(self) -> DiskSpace | None:
+        """The free space of the disk under ``local_root``; None if there is none, or unreadable.
+
+        It blocks while the disk answers: call it in a thread. It does not check
+        the marker: call ``check_marker`` first where the figures must be the library's.
+        """
+        root = self.local_root()
+        if root is None:
+            return None
+        try:
+            usage = disk_usage(root)
+        except OSError:
+            return None
+        return DiskSpace(free=usage.free, total=usage.total)
 
 
 async def library_storage(

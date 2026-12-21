@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
 import os
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 
 import httpx
 import pytest
@@ -59,6 +60,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     Job,
     JobStatus,
+    Library,
     Performance,
     PerformanceState,
     Publication,
@@ -70,6 +72,7 @@ from boardtape.db.models import (
 from boardtape.jobs import JobRecord, Worker
 from boardtape.media.probe import Chapter, probe
 from boardtape.pipeline import core
+from boardtape.pipeline import storage as storage_module
 from boardtape.pipeline import tracklists as tracklists_module
 from boardtape.pipeline.core import (
     CHAIN,
@@ -81,8 +84,11 @@ from boardtape.pipeline.core import (
     RENDER,
     enqueue_chain,
 )
+from boardtape.pipeline.errors import NotEnoughLibrarySpace
 from boardtape.pipeline.limits import SourceLimiter
+from boardtape.pipeline.media import check_library_space, library_bytes_needed
 from boardtape.pipeline.plan import run_plan
+from boardtape.pipeline.storage import LibraryStorage
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.renditions import tags as tagging
@@ -91,6 +97,7 @@ from boardtape_sdk import (
     DownloadedMedia,
     EntryTime,
     JobContext,
+    NotALibraryError,
     ObjectMeta,
     PluginError,
     RateLimitPolicy,
@@ -1385,6 +1392,126 @@ async def _ingest(services: Any, job: Any, ctx: JobContext) -> Any:
     from boardtape.pipeline.ingest import run_ingest
 
     return await run_ingest(services, job, ctx)
+
+
+# ---------------------------------------------------------------- PERF-6
+
+
+async def _ingested_download(world: World, performance_id: int, tmp_path: Path) -> JobRecord:
+    """The download job of ``performance_id``, once its ingest has run."""
+    async with AsyncSession(world.engine) as db:
+        ingest = await db.scalar(select(Job).where(Job.performance_id == performance_id))
+    assert ingest is not None
+    job = await world.backend.get(ingest.id)
+    assert job is not None
+    await core.pipeline_step("pipeline.ingest", world.pipeline.services, _ingest)(
+        job, FakeJobContext(workdir=tmp_path / "ingest")
+    )
+    download = next(
+        j for j in await jobs_of(world.engine, performance_id) if j.kind == "pipeline.download"
+    )
+    record = await world.backend.get(download.id)
+    assert record is not None
+    return record
+
+
+class _DiskUsage(NamedTuple):
+    total: int
+    used: int
+    free: int
+
+
+def _library_disk(monkeypatch: pytest.MonkeyPatch, root: Path, free: int) -> None:
+    """A stand-in for the library's disk: ``free`` bytes free under ``root``."""
+
+    def usage(path: Any) -> Any:
+        assert Path(path) == root, path  # only the library's own folder is asked
+        return _DiskUsage(total=100 * 2**30, used=100 * 2**30 - free, free=free)
+
+    monkeypatch.setattr(storage_module, "disk_usage", usage)
+
+
+async def test_a_full_library_fails_the_download_before_the_source_runs(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """PERF-6: the library's free space is checked first, and the error gives both figures."""
+    performance_id = await world.add(WARM_UP)
+    record = await _ingested_download(world, performance_id, tmp_path)
+    recording = await recording_of(world.engine, performance_id)
+    needed = library_bytes_needed(recording.duration_ms)
+    _library_disk(monkeypatch, world.root, free=10 * 2**20)
+    workdir = tmp_path / "download"
+    (workdir / "partial").mkdir(parents=True)
+    with pytest.raises(NotEnoughLibrarySpace) as info:
+        await world.pipeline.handlers()["pipeline.download"](
+            record, FakeJobContext(workdir=workdir)
+        )
+    assert info.value.code == "pipeline.not_enough_space" and not info.value.retryable
+    assert info.value.message == (
+        "The library Synthetic Library has 10.0 MiB free; this recording needs about "
+        f"{needed / 2**20:.1f} MiB there once published."
+    )
+    assert (await world.source()).downloads == []  # the source was never asked
+    assert (workdir / "partial").is_dir()  # nor was the work directory emptied
+    assert (await recording_of(world.engine, performance_id)).working_copy is None
+
+
+async def test_a_library_with_room_passes_the_check(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """PERF-6: with room enough, by a byte, the download goes ahead."""
+    performance_id = await world.add(WARM_UP)
+    record = await _ingested_download(world, performance_id, tmp_path)
+    recording = await recording_of(world.engine, performance_id)
+    _library_disk(monkeypatch, world.root, free=library_bytes_needed(recording.duration_ms))
+    (tmp_path / "download").mkdir()
+    result = await world.pipeline.handlers()["pipeline.download"](
+        record, FakeJobContext(workdir=tmp_path / "download")
+    )
+    assert result is not None and result["downloaded"] is True
+    assert (await world.source()).downloads == [WARM_UP]
+
+
+def test_the_library_space_a_download_needs():
+    assert library_bytes_needed(3_600_000) == 3600 * 40_000 + 64 * 2**20
+    assert library_bytes_needed(None) == library_bytes_needed(3 * 3_600_000)
+    assert library_bytes_needed(0) == library_bytes_needed(None)
+
+
+class _NoFolderDriver:
+    """A stand-in storage driver with no local folder, as an object store would be."""
+
+    def __init__(self) -> None:
+        self.marker_checks = 0
+
+    async def check_marker(self) -> None:
+        self.marker_checks += 1
+
+
+class _UnmountedDriver(_NoFolderDriver):
+    async def check_marker(self) -> None:
+        raise NotALibraryError("the library folder is not there")
+
+
+@pytest.mark.parametrize(
+    ("storage", "why"),
+    [
+        (None, "its storage cannot be reached now"),
+        (LibraryStorage(_NoFolderDriver()), "its storage does not say how much space is free"),  # type: ignore[arg-type]
+        (LibraryStorage(_UnmountedDriver()), "its storage cannot be reached now"),  # type: ignore[arg-type]
+    ],
+)
+async def test_a_library_that_cannot_say_its_free_space_is_logged_and_passed(
+    storage: LibraryStorage | None, why: str, caplog: pytest.LogCaptureFixture
+):
+    """PERF-6: where the free space cannot be known, the job says so and goes on."""
+    library = Library(name="Synthetic Library")
+    ctx = FakeJobContext(workdir=Path("."))
+    with caplog.at_level(logging.INFO, logger=ctx.log.name):
+        await check_library_space(storage, library, 10 * 2**30, ctx)
+    assert caplog.messages == [
+        f"Did not check the free space of the library Synthetic Library before the download: {why}."
+    ]
 
 
 # ---------------------------------------------------------------- the rate limit (ADR-0011)

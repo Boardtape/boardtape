@@ -66,6 +66,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The workflow steps that install ffmpeg (in `ci.yml`, `deps.yml` and `release.yml`) read package lists from Ubuntu's archive only. A fault in the Microsoft package source that GitHub's runner image adds, which ffmpeg does not need, no longer fails them.
 - CI runs the server tests in parallel, a worker per core of the runner (pytest-xdist, a new development dependency under the MIT licence). Each worker has its own PostgreSQL database. `CONTRIBUTING.md` says how to do the same locally.
 - The pipeline fault tests' killed server stops at the point it is killed. On macOS it could run on for a moment and publish the half-written file that the test had left there.
 - CI's server test jobs (`test` in `ci.yml`, and the dependency-range job in `deps.yml`) may run for 25 minutes, up from 15. The PostgreSQL legs had reached about 15 minutes, and the limit was cancelling runs in which every test passed.

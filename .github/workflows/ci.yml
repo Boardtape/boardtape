@@ -199,10 +199,14 @@ jobs:
         # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
         # connection that sends nothing for 30 s and tries again; the step's own
         # limit stops a download that trickles, so a re-run can start sooner.
+        # apt reads Ubuntu's own sources only: the runner image adds Microsoft's, which
+        # ffmpeg does not need, and apt-get update fails when any one source does.
         timeout-minutes: 5
         run: |
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
             | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+          printf 'Dir::Etc::SourceList "/etc/apt/sources.list.d/ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
       - if: needs.changes.outputs.code == 'true'
@@ -427,11 +431,13 @@ jobs:
           path: web/dist
       - name: ffmpeg
         # S2 runs the pipeline, which probes and renders with ffmpeg. The same
-        # step as the test job's, with its timeouts.
+        # step as the test job's, with its timeouts and its Ubuntu-only sources.
         timeout-minutes: 5
         run: |
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
             | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+          printf 'Dir::Etc::SourceList "/etc/apt/sources.list.d/ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
+            | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

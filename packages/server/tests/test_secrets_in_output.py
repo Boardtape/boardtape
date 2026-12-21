@@ -86,7 +86,6 @@ from boardtape.logging import JsonFormatter, TextFormatter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape_sdk import HealthStatus, JobContext, PluginContext, PluginError, PluginHealth
-from boardtape_sdk.testing import offline_client
 
 #: Every table a secret must never reach. ``secrets`` holds plugin secrets
 #: encrypted: neither its rows nor any other may hold one in clear (CFG-6).
@@ -571,7 +570,6 @@ def a_worker_whose_jobs_fail_with_secrets(run: Run) -> None:
             {"synthetic.coded": coded, "synthetic.unexpected": unexpected},
             work_dir=Path(run.app.state.settings.data_dir) / "work",
             write_log=job_log_writer(engine),
-            http=offline_client(),
             backoff=Backoff(first=dt.timedelta(milliseconds=10)),
             poll_every=dt.timedelta(milliseconds=10),
         )

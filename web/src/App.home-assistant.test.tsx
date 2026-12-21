@@ -297,3 +297,32 @@ test("the bookmarklet is made for Home Assistant's address and its panel's path"
   expect(asked).toEqual([`${window.location.origin} ${PANEL}`]);
   expect(byText("a", "Send to Boardtape").getAttribute("href")).toBe("javascript:void%280%29");
 });
+
+// As Home Assistant's page does: each subscribe-properties is answered with the
+// route as it is then, and each navigate changes the route and announces it,
+// in the order the messages came (#362).
+function answerAsHomeAssistant(start: string) {
+  let path = start;
+  homeAssistant.postMessage = (message: unknown) => {
+    posted.push(message);
+    const m = message as { type?: unknown; path?: unknown };
+    if (m.type === "home-assistant/navigate" && typeof m.path === "string") path = m.path.slice(PANEL.length);
+    if (m.type === "home-assistant/navigate" || m.type === "home-assistant/subscribe-properties") {
+      const now = path;
+      setTimeout(() => void answer(now), 0);
+    }
+  };
+}
+
+test("inside Home Assistant the Settings link to Bookmarklet opens it, and it stays open", async () => {
+  answerAsHomeAssistant("/settings/plugins");
+  await render(<App fetch={server().fetch} />);
+  await settle();
+  expect(window.location.pathname).toBe(`${INGRESS}/settings/plugins`);
+
+  await click(byText(".settings-nav a", "Bookmarklet"));
+  await settle();
+  expect(window.location.pathname).toBe(`${INGRESS}/settings/bookmarklet`);
+  expect(navigations().at(-1)).toBe(`${PANEL}/settings/bookmarklet`);
+  expect(document.querySelector("main")!.textContent).toContain("The browser must be signed in to Home Assistant");
+});

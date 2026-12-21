@@ -34,6 +34,12 @@ export interface Router {
   // after a sign-in or sign-out: 0 on the first page. Pages move focus to their
   // heading when it is not 0, so a change of page is announced (UI-3).
   changes: number;
+  // Inside Home Assistant, the path of Boardtape's panel (/<slug>, or
+  // /app/<slug>), once Home Assistant's page has said it; null until then, and
+  // always outside Home Assistant. The router is the only one that asks Home
+  // Assistant: a second subscription would be answered with the route as it
+  // was, and the router would follow that back (#362).
+  panel: string | null;
   // While something on the page is unsaved, asks before it moves to another path.
   navigate(path: string, options?: NavigateOptions): void;
   // Runs `action`, which leaves the page some other way (signing out), after

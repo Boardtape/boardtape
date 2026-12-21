@@ -93,7 +93,7 @@ The second `node` command gives the server its copy of the bookmarklet, which Gi
 |---|---|
 | `docs/roadmap.md` | What each phase is for |
 | `docs/prd/` | Product requirements |
-| `docs/adr/` | Technical decisions. ADR-0001 to ADR-0005 and ADR-0007 to ADR-0028 are accepted; ADR-0006 is superseded. |
+| `docs/adr/` | Technical decisions. ADR-0001 to ADR-0005 and ADR-0007 to ADR-0029 are accepted; ADR-0006 is superseded. |
 | `docs/plans/` | Implementation plans |
 | `docs/spikes/` | Spike reports (from now on; older ones are inside ADRs) |
 | `docs/templates/` | Templates for a brief, a PRD and an ADR |

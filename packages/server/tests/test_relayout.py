@@ -194,6 +194,16 @@ async def run_all(world: World, kind: str, *statuses: str, count: int = 1) -> li
         await worker.stop(dt.timedelta(seconds=2))
 
 
+async def tell_players(world: World) -> None:
+    """Run every job, until the players are told of every change, in however many batches."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await told(world.engine)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+
 async def publish(world: World, *items: str) -> list[int]:
     """Publish ``items``, and tell the players, so that what follows starts afresh."""
     worker = make_worker(world)
@@ -321,7 +331,6 @@ async def test_the_move_tells_players_the_old_and_the_new_paths(
     ids = await publish(world, WARM_UP, OPENING)
     before = {pid: await keys_of(engine, pid) for pid in ids}
     hashes = library_files(world.root)
-    notified = await notify_jobs(engine)
     await set_layout(client, world, BY_PERFORMER)
 
     job = await relayout(client, world)
@@ -336,7 +345,7 @@ async def test_the_move_tells_players_the_old_and_the_new_paths(
     (done,) = await run_all(world, RELAYOUT, JobStatus.SUCCEEDED)
     assert done.dedupe_key == relayout_key(world.library_id)
     assert done.result == {"counts": {"moved": 2}, "left": []}
-    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=notified + 1)
+    await tell_players(world)  # two moves: one notify job, or two when the second is slow
 
     files = library_files(world.root)
     for pid in ids:

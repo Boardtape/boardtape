@@ -196,18 +196,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(v1.router, prefix="/api/v1", responses=ERROR_RESPONSES)
 
-    @app.get(OPENAPI_PATH, include_in_schema=False)
-    async def openapi(request: Request) -> JSONResponse:
-        schema = app.openapi()
-        prefix = url_prefix(request.scope)
-        if prefix:  # the API is under the prefix too, for the docs page's "Try it out"
-            schema = {**schema, "servers": [{"url": prefix}]}
-        return JSONResponse(schema)
+    app.get(OPENAPI_PATH, include_in_schema=False)(_openapi)
 
     if server.api_docs:
         mount_api_docs(app)
     app.state.ui = mount_ui(app, settings.web.dist)
     return app
+
+
+async def _openapi(request: Request) -> JSONResponse:
+    """The OpenAPI schema, naming the prefix the request came under.
+
+    Not a closure over the app: FastAPI keeps every endpoint it has called in
+    process-wide caches, which would then keep the whole app alive too.
+    """
+    schema = request.app.openapi()
+    prefix = url_prefix(request.scope)
+    if prefix:  # the API is under the prefix too, for the docs page's "Try it out"
+        schema = {**schema, "servers": [{"url": prefix}]}
+    return JSONResponse(schema)
 
 
 def _add_fake_jobs(app: FastAPI, settings: Settings) -> None:

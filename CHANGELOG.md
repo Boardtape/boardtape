@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
+
 ## [0.1.0a3] - 2026-12-21
 
 Boardtape now gives your sets their tracklists: chapters with artist and title, from YouTube, from 1001tracklists or from a CUE file, and an editor to correct them. It also follows playlists and channels by itself, imports files you already have, and tells Music Assistant or another media server when something new is ready. It is still an alpha for trying out on a network you trust, not for real use.

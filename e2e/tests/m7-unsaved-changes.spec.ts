@@ -73,3 +73,27 @@ test("inside Home Assistant, a link and Home Assistant's Back ask, and Stay keep
   await expect(frame.getByRole("table", { name: "Installed plugins" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`${PANEL}/settings/plugins$`));
 });
+
+test("Stay finds the way back past the page the tab opened on, and a link to a place on it", async ({ page, signedIn }) => {
+  void signedIn;
+  await page.goto("/settings/plugins");
+  const place = async () => {
+    await page.getByRole("link", { name: "Skip to content" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#main$/);
+  };
+  await place();
+  await place(); // the browser replaces the entry this time
+  await page.goBack();
+  await page.goForward();
+  await page.getByRole("link", { name: "Set up webhook" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Receiver");
+  const question = page.getByRole("dialog", { name: "Leave without saving?" });
+  for (const by of [-1, -2]) {
+    await page.evaluate((n) => history.go(n), by);
+    await question.getByRole("button", { name: "Stay" }).click();
+    await expect(question).toBeHidden();
+    await expect(page).toHaveURL(new RegExp(`${FORM}$`));
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Synthetic Receiver");
+  }
+});

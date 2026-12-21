@@ -165,6 +165,21 @@ test("a link to a place on the page never asks, and Stay still finds the way bac
   expect([address(), window.location.hash, heading()]).toEqual([url("/settings/plugins/1"), "#main", "settings/plugins/1"]);
 });
 
+// The entry the UI loaded on, which Back reaches as it would one a link made.
+test("Stay finds the way back past the entry the UI loaded on", async () => {
+  await press("Main");
+  await go(-1);
+  await go(1);
+  await press("One");
+  await press("Edit");
+  await go(-2);
+  expect([asks(), address(), window.location.hash]).toEqual([true, url("/archive"), ""]);
+  await press("Stay");
+  await arrived();
+  expect([asks(), address()]).toEqual([false, url("/settings/plugins/1")]);
+  expect(queryText("button", "Undo")).toBeDefined();
+});
+
 test("a reload in the middle of the history changes nothing of it", async () => {
   await openForm();
   await render(

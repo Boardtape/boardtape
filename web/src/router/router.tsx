@@ -44,9 +44,9 @@ function noteOf(value: unknown): RouteNote {
   return note;
 }
 
-// The number of a history entry, counted from the page the UI loaded on. An
-// entry has none if a link to a place on the page (#main) made it, or if the
-// UI has just loaded there: undefined.
+// The number of a history entry, counted from the page the UI loaded on, which
+// is numbered as the router mounts. Only an entry that a link to a place on the
+// page (#main) has just made has none: undefined.
 function numberOf(value: unknown): number | undefined {
   const number = (value as { entry?: unknown } | null)?.entry;
   return typeof number === "number" ? number : undefined;
@@ -132,6 +132,9 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
   }, [base, win]);
 
   useEffect(() => {
+    if (numberOf(win.history.state) === undefined) {
+      win.history.replaceState({ ...(win.history.state as object | null), entry: entry.current }, "");
+    }
     const onPop = () => {
       const show = () => {
         entry.current = numberOf(win.history.state) ?? 0;

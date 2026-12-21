@@ -81,10 +81,11 @@ uv run zizmor --offline --min-severity medium .github
 uv run python scripts/check_pins.py
 pnpm --dir web install && pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 node --test 'clients/bookmarklet/test/*.test.mjs'
+node clients/bookmarklet/build.mjs --template packages/server/src/boardtape/bookmarklet.txt
 pnpm --dir e2e install && pnpm --dir e2e install-browser && pnpm --dir e2e typecheck && pnpm --dir e2e test
 ```
 
-Media tests need `ffmpeg` and `ffprobe`. PostgreSQL tests run only when `BOARDTAPE_TEST_DATABASE_URL` is set, and are skipped otherwise; say so if you did not run them. After editing any `pyproject.toml`, run `uv lock` and commit `uv.lock`.
+The second `node` command gives the server its copy of the bookmarklet, which Git ignores. Run it before the browser tests, and again after a change in `clients/bookmarklet`: without it, the ones that make a bookmarklet fail. Media tests need `ffmpeg` and `ffprobe`. PostgreSQL tests run only when `BOARDTAPE_TEST_DATABASE_URL` is set, and are skipped otherwise; say so if you did not run them. After editing any `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
 ## Where things are
 

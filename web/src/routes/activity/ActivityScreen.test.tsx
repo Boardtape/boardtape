@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, click, choose, queryText, render, servePage, settle, unmount, violations } from "../../test/dom";
+import { byText, choose, click, queryText, render, servePage, settle, timesWithoutZone, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { StreamEnvironmentContext } from "./environment";
 import { WATCH_EVERY_MS } from "./stream";
@@ -119,6 +119,8 @@ test("when the stream drops the rows stay as last known and the screen says they
   // A lost stream is never a failed job.
   expect(rowOf(1)).toContain("Running");
   expect(document.querySelector('.activity-notice[role="status"]')).not.toBeNull();
+  // UI-7: each time names its zone.
+  expect(timesWithoutZone(3)).toEqual([]);
   expect(await violations()).toEqual([]);
 });
 

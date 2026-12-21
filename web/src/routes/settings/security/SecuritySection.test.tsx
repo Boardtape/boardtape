@@ -7,7 +7,7 @@ import type { ApiKeyInfo, AuditEntryInfo } from "../../../api/schema";
 import { RouterProvider } from "../../../router/router";
 import { FetchContext, type Fetch } from "../../../session/http";
 import { SessionProvider } from "../../../session/session";
-import { byText, click, field, queryText, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
+import { byText, click, field, queryText, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../../test/dom";
 import { actionText, actorText, detailsOf, targetText } from "./audit";
 import { SecuritySection } from "./SecuritySection";
 
@@ -307,6 +307,8 @@ test("the audit log is newest first, and pages", async () => {
   await click(button("Show older entries"));
   expect(rowsText()).toContain("Revoked an API key");
   expect(queryText("button", "Show older entries")).toBeUndefined();
+  // UI-7: each time names its zone.
+  expect(timesWithoutZone(3)).toEqual([]);
   expect(await violations()).toEqual([]);
 });
 

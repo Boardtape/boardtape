@@ -19,7 +19,7 @@ import { StatusBadge, type Tone } from "../../../components/StatusBadge";
 import { useRouter } from "../../../router/context";
 import { Link } from "../../../router/router";
 import { useFetch } from "../../../session/http";
-import { Time } from "../../activity/format";
+import { Time } from "../../../components/Time";
 import { useOnDenied } from "../../archive/performances";
 import { deleteInstance, type LoadedPlugin } from "../forms/calls";
 import { InstanceForm } from "../forms/InstanceForm";

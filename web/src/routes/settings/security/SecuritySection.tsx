@@ -24,7 +24,7 @@ import { insideHomeAssistant } from "../../../lib/home-assistant";
 import { useRouter, useUnsavedChanges } from "../../../router/context";
 import { useSession } from "../../../session/context";
 import { fieldError, useFetch } from "../../../session/http";
-import { Time } from "../../activity/format";
+import { Time } from "../../../components/Time";
 import { useOnDenied } from "../../archive/performances";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_RULE } from "../../setup/SetupPage";
 import { actionText, actorText, detailsOf, targetText } from "./audit";

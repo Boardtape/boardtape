@@ -63,6 +63,38 @@ code { font-family: var(--bt-font-mono); font-size: 0.9375em; }
   border: 0;
 }
 
+/* A moment, in the browser's zone, with the zone named on hover and on focus
+   (UI-7, components/Time.tsx). The dotted underline says there is more to see.
+   The hint is fixed and placed by script; where the browser has popovers it is
+   one, in the top layer, so no scrolling table cuts it off. */
+.time {
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  cursor: help;
+}
+.time-none { color: var(--bt-muted); }
+.time-zone-hint {
+  display: none;
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  margin: 0;
+  max-width: min(24rem, calc(100vw - 2 * var(--bt-space-2)));
+  padding: var(--bt-space-1) var(--bt-space-2);
+  border: var(--bt-rule-width) solid var(--bt-frame);
+  border-radius: var(--bt-radius);
+  background: var(--bt-sheet);
+  color: var(--bt-ink);
+  font-family: var(--bt-font-sans);
+  font-size: var(--bt-text-sm);
+  font-variant-numeric: normal;
+  line-height: var(--bt-leading);
+  white-space: normal;
+  cursor: auto;
+}
+.time[data-open] .time-zone-hint { display: block; }
+
 /* --- Controls ------------------------------------------------------------ */
 
 button,

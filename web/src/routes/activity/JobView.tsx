@@ -18,7 +18,8 @@ import { activityJobPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { cancelJob, getJob, jobLogSince, retryJob, type Result } from "./calls";
 import type { Feed } from "./feed";
-import { JobStatus, Progress, Time } from "./format";
+import { JobStatus, Progress } from "./format";
+import { Time } from "../../components/Time";
 import {
   attemptsText,
   isNoOlder,

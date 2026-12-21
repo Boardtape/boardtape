@@ -11,7 +11,7 @@ import { useState } from "react";
 import type { ErrorResponse, NotificationResult, PluginInstanceOut } from "../../../api/schema";
 import { StatusBadge } from "../../../components/StatusBadge";
 import { useFetch } from "../../../session/http";
-import { Time } from "../../activity/format";
+import { Time } from "../../../components/Time";
 import { useOnDenied } from "../../archive/performances";
 import { sendTestNotification } from "./calls";
 

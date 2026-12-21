@@ -21,7 +21,7 @@ import type { LibraryOut } from "../../lib/libraries";
 import { Link } from "../../router/router";
 import { settingsSectionPath, settingsSubscriptionPath } from "../../router/routes";
 import { fieldError, useFetch } from "../../session/http";
-import { Time } from "../activity/format";
+import { Time } from "../../components/Time";
 import { useOnDenied } from "../archive/performances";
 import {
   checkSchedule,

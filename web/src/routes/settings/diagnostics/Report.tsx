@@ -14,7 +14,7 @@ import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary, Field } from "../../../components/FormField";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
 import { clientFor, useFetch } from "../../../session/http";
-import { Time } from "../../activity/format";
+import { Time } from "../../../components/Time";
 import { attempt } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
 

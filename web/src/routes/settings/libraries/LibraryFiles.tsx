@@ -14,7 +14,7 @@ import { useUnsavedChanges } from "../../../router/context";
 import { Link } from "../../../router/router";
 import { activityJobPath } from "../../../router/routes";
 import { fieldError, useFetch, type Fetch } from "../../../session/http";
-import { Time } from "../../activity/format";
+import { Time } from "../../../components/Time";
 import type { Result } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
 import { browserTimeZone, PRESETS, scheduleText, type Preset } from "../../ingest/subscription";

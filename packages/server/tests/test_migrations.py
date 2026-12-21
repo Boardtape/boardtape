@@ -450,6 +450,56 @@ def test_0010_keeps_every_performer_and_records_it_as_the_source_s(settings: Set
     migrate.check(settings)
 
 
+def _insert_instance(conn, name: str, *, instance_id: int | None = None, uid: str | None = None):
+    values = {"id": instance_id, "name": name, "uid": uid}
+    given = [key for key, value in values.items() if value is not None]
+    return conn.execute(
+        text(
+            f"INSERT INTO plugin_instances ({', '.join(given)}, kind, plugin, enabled, config,"
+            f" created_at, updated_at) VALUES ({', '.join(':' + key for key in given)},"
+            f" 'storage', 'local', 1, '{{\"root\": \"/synthetic\"}}', {_STAMP}, {_STAMP})"
+            " RETURNING id"
+        ),
+        {key: values[key] for key in given},
+    ).scalar_one()
+
+
+def test_0011_keeps_the_id_an_instance_is_known_by_and_never_reuses_a_row_s(settings: Settings):
+    """ADR-0027: the marker of a library that exists names its instance's row, so an
+    upgrade keeps that id; SQLite's rebuild keeps AUTOINCREMENT, counter too."""
+    assert migrate.upgrade("0010", settings) == "0010"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            for instance_id in (1, 2, 9):
+                _insert_instance(conn, f"Folder {instance_id}", instance_id=instance_id)
+            conn.execute(text("DELETE FROM plugin_instances WHERE id = 9"))
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.begin() as conn:
+            rows = conn.execute(text("SELECT id, uid, name FROM plugin_instances ORDER BY id"))
+            assert [tuple(row) for row in rows] == [(1, "1", "Folder 1"), (2, "2", "Folder 2")]
+            for name, uid in (("Same uid", "1"), ("No uid", None), ("Folder 1", "0" * 32)):
+                with pytest.raises(IntegrityError), conn.begin_nested():
+                    _insert_instance(conn, name, uid=uid)
+            assert _insert_instance(conn, "New", uid="ab" * 16) > 9
+        migrate.downgrade("0010", settings)
+        with engine.begin() as conn:
+            assert "uid" not in {c["name"] for c in inspect(conn).get_columns("plugin_instances")}
+            assert conn.execute(text("SELECT count(*) FROM plugin_instances")).scalar() == 3
+            table = conn.execute(
+                text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table'"
+                    " AND name = 'plugin_instances'"
+                )
+            ).scalar_one()
+            assert "AUTOINCREMENT" in table
+            assert _insert_instance(conn, "Newer") > 10
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
 def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
     db = tmp_path / "elsewhere" / "deep" / "bt.db"
     settings = Settings(

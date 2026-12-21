@@ -10,7 +10,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
 > - Subscriptions to YouTube playlists and channels are offered on the Ingest screen and listed on the Settings screen. `.m4a` files you already have can be imported. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, and are set up on the Settings screen; see [Players](#players). A tracklist from the bookmarklet, or a CUE file, attached on the Ingest screen, gives a set its chapters and a CUE sheet, and the chapter editor on a performance's page corrects them. That page also edits a set's details, checks and repairs its files, and deletes it to a trash that keeps it for 30 days.
 > - Not there yet: the rest of the Settings screen and the Home Assistant app.
-> - Alpha databases aren't kept: a later alpha may need a fresh data directory.
+> - Alpha databases aren't kept: a later alpha may need a fresh data directory. To keep your library folder then, remove its `.boardtape-library` file once ([how](docs/database.md#starting-again-with-a-library-folder-you-already-have)).
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
 > - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
@@ -158,7 +158,7 @@ The YouTube source does not use the sidecar unless its instance's `pot_base_url`
 
 The image can talk to PostgreSQL out of the box. It uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
 
-Back up before every upgrade, and read [Upgrades and backups](docs/database.md) first: 0.x releases may change the database.
+Back up before every upgrade, and read [Upgrades and backups](docs/database.md) first: 0.x releases may change the database. If you start with a fresh data directory and keep the library folder, [remove its `.boardtape-library` file once](docs/database.md#starting-again-with-a-library-folder-you-already-have), before you create the library again.
 
 ## Configuration
 

@@ -9,11 +9,12 @@
   (``storage_instance_id``), with a name, a path layout and a genre, each
   with its default when left out, and zero or more player targets (LIB-1).
   Before anything is saved, the storage instance must be ready and not hold
-  another library, and its driver writes its library marker where it has
-  one (``create_marker``, LIB-3, PUB-8): the local driver refuses a folder
-  that does not exist, cannot be written, or already holds another library's
-  marker, and the error carries the driver's code and hint
-  (``local.not_a_library``, ``local.other_library``). Nothing is saved then.
+  another library, and its driver writes its library marker
+  (``create_marker``, LIB-3, PUB-8, ADR-0027). A driver refuses a root that
+  does not exist (``storage.not_a_library``) or already holds another
+  library's marker (``storage.other_library``), and whatever else stops it
+  writing there; the error carries the driver's code and hint. Nothing is
+  saved then.
 - ``GET /api/v1/libraries/{library_id}``: one library.
 - ``PATCH /api/v1/libraries/{library_id}``: rename it (LIB-5), or change its
   layout, genre or player targets. Its storage instance cannot change
@@ -39,7 +40,7 @@ and changing a library are actions on that library (ADR-0003).
 # No ``from __future__ import annotations``: FastAPI reads these signatures.
 
 import datetime as dt
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, cast
 
 from fastapi import APIRouter, Path
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -47,7 +48,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boardtape_sdk import PluginError, clean_text
+from boardtape_sdk import PluginError, StorageDriver, clean_text
 
 from ...auth import audit
 from ...auth.authorize import (
@@ -420,7 +421,7 @@ async def create_library(
     # leaves no library behind. Writing it again for the same instance is harmless,
     # so a retry after a failed commit succeeds.
     try:
-        driver = await instances.get(db, storage)
+        driver = cast(StorageDriver, await instances.get(db, storage))
     except Exception as exc:
         raise _plugin_refusal(exc, storage) from None
     # End the checks' transaction before the driver writes: it holds the write
@@ -428,9 +429,7 @@ async def create_library(
     # storage instance another request took meanwhile (_commit).
     await db.commit()
     try:
-        create_marker = getattr(driver, "create_marker", None)
-        if create_marker is not None:
-            await create_marker()
+        await driver.create_marker()
     except Exception as exc:
         raise _plugin_refusal(exc, storage) from None
     row = Library(

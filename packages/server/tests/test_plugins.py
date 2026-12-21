@@ -331,8 +331,8 @@ MISSING_METHOD_CASES = [
     (
         "boardtape.storage",
         frozenset(),
-        "put, get, stat, move, delete, trash, restore, purge, iter_objects, local_path,"
-        " presign_get",
+        "create_marker, check_marker, put, get, stat, move, delete, trash, restore, purge,"
+        " iter_objects, local_path, presign_get",
     ),
     ("boardtape.players", frozenset(), "wants, notify"),
 ]

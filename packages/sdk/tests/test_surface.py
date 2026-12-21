@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""The SDK decisions: ADR-0007 to ADR-0009 and ADR-0011 to ADR-0013."""
+"""The SDK decisions: ADR-0007 to ADR-0009, ADR-0011 to ADR-0013 and ADR-0027."""
 
 from __future__ import annotations
 
@@ -67,16 +67,19 @@ PUBLIC = {
     "InvalidSetlistError",
     "JobContext",
     "KeyConflictError",
+    "LIBRARY_MARKER_NAME",
     "LiveStatus",
     "MAX_DURATION_MS",
     "MAX_KEY_BYTES",
     "MAX_SEGMENT_BYTES",
     "MAX_START_MS",
     "MediaUnavailableError",
+    "NotALibraryError",
     "NotifyResult",
     "ObjectExistsError",
     "ObjectMeta",
     "ObjectNotFoundError",
+    "OtherLibraryError",
     "PLACEHOLDER_SEGMENT",
     "PerformanceQuery",
     "PlayerAdapter",
@@ -118,9 +121,11 @@ PUBLIC = {
     "__version__",
     "check_hosts",
     "check_key",
+    "check_library_marker",
     "check_prefix",
     "clean_text",
     "host_declared",
+    "library_marker",
     "load_stored",
     "sanitize_segment",
 }
@@ -149,6 +154,8 @@ ERRORS = {
     "ObjectExistsError": ("storage.exists", False),
     "KeyConflictError": ("storage.conflict", False),
     "HashMismatchError": ("storage.hash_mismatch", False),
+    "NotALibraryError": ("storage.not_a_library", True),
+    "OtherLibraryError": ("storage.other_library", False),
     "MediaUnavailableError": ("source.unavailable", False),
     "InvalidSetlistError": ("setlist.invalid", False),
     "EmptyImportError": ("setlist.empty_payload", False),
@@ -393,6 +400,9 @@ def test_setlist_search_takes_no_job_context():
 def test_storage_protocol_has_trash_and_reserves_range_reads():
     for name in ("trash", "restore", "purge"):
         assert inspect.iscoroutinefunction(getattr(StorageDriver, name)), name
+    # The core chooses the trash id, and records it before the move (ADR-0027).
+    trash = inspect.signature(StorageDriver.trash)
+    assert list(trash.parameters) == ["self", "key", "trash_id"]
     assert not hasattr(StorageDriver, "open_range")
     assert StorageCapability.RANGE_READ == "range_read"
 

@@ -15,6 +15,8 @@ import { ADMINISTRATOR, expect, test } from "../harness/fixtures";
 
 // The library's marker file, which the local storage driver writes (PUB-8).
 const MARKER = ".boardtape-library";
+// It names the storage instance by its random id (ADR-0027).
+const INSTANCE_ID = /^[0-9a-f]{32}$/;
 
 // A folder for a library, on the server's filesystem: inside the instance's
 // temporary data directory, which goes when the instance stops.
@@ -60,7 +62,7 @@ test("a fresh instance is set up and opens on the empty Archive, signed in", asy
   expect(library.name).toBe("Synthetic Sets");
   expect(library.storage.plugin).toBe("local");
   const marker = JSON.parse(await readFile(join(folder, MARKER), "utf8")) as { instance: string };
-  expect(marker.instance).toBe(String(library.storage.id));
+  expect(marker.instance).toMatch(INSTANCE_ID);
 
   // Signed in for real: the session survives a reload.
   await page.reload();
@@ -125,7 +127,7 @@ test("a folder that holds another library is refused, and another folder is take
   expect(items.map((i) => i.config.root)).toEqual([free]);
   expect(await readFile(join(taken, MARKER), "utf8")).toBe(other);
   const marker = JSON.parse(await readFile(join(free, MARKER), "utf8")) as { instance: string };
-  expect(marker.instance).toBe(String(items[0].id));
+  expect(marker.instance).toMatch(INSTANCE_ID);
 });
 
 test("the administrator signs out and back in", async ({ page, administrator }) => {

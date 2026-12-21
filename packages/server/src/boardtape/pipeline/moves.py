@@ -23,10 +23,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from boardtape_sdk import ObjectExistsError, ObjectNotFoundError, StorageDriver
+from boardtape_sdk import ObjectExistsError, ObjectNotFoundError
 
 from ..db.models import PublicationFile
 from .layout import fold_key
+from .storage import LibraryStorage
 
 __all__ = ["Move", "move_file", "whole"]
 
@@ -44,11 +45,11 @@ class Move:
 
 
 async def move_file(
-    engine: AsyncEngine, storage: StorageDriver, library_id: int, move: Move
+    engine: AsyncEngine, storage: LibraryStorage, library_id: int, move: Move
 ) -> bool:
     """Move one file; ``False`` when someone else's file is at its new key.
 
-    The driver checks the library's marker (PUB-8) and never replaces a file.
+    The library's marker is checked first (PUB-8), and no file is ever replaced.
     A move that finds its file already at the new key (an earlier attempt
     moved it, or a publish wrote it there since) deletes the old copy only if
     it is still the one Boardtape wrote (REC-4). A file that is gone from its

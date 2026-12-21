@@ -44,9 +44,14 @@ export interface ConfigForm {
   control(name: string): (element: HTMLElement | null) => void;
 }
 
-export function useConfigForm(plugin: PluginInfo, instance?: PluginInstanceOut): ConfigForm {
+// What a new instance's fields start with, by setting: a suggestion, which is
+// not an unsaved change until it is edited.
+export type Offered = Readonly<Record<string, string>>;
+const NOTHING_OFFERED: Offered = {};
+
+export function useConfigForm(plugin: PluginInfo, instance?: PluginInstanceOut, offered = NOTHING_OFFERED): ConfigForm {
   const fields = useMemo(() => fieldsOf(plugin, instance), [plugin, instance]);
-  const [drafts, setDrafts] = useState<Drafts>(NO_DRAFTS);
+  const [drafts, setDrafts] = useState<Drafts>(() => (instance ? NO_DRAFTS : { text: offered, clear: {} }));
   // An instance whose saved settings are no longer valid opens with why.
   const [errors, setErrors] = useState<Errors>(() => placeProblems(fields, instance?.problems ?? []).errors);
   const controls = useRef(new Map<string, HTMLElement>());
@@ -71,7 +76,8 @@ export function useConfigForm(plugin: PluginInfo, instance?: PluginInstanceOut):
   }, []);
 
   const { submission } = submissionOf(plugin, fields, drafts, instance);
-  const typed = fields.some((f) => drafts.text[f.name] !== undefined && drafts.text[f.name] !== f.initial);
+  const start = (f: ConfigField) => (instance ? undefined : offered[f.name]) ?? f.initial;
+  const typed = fields.some((f) => drafts.text[f.name] !== undefined && drafts.text[f.name] !== start(f));
 
   const fail = (found: Errors) => {
     setErrors(found);

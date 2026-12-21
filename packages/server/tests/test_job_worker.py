@@ -635,7 +635,8 @@ async def test_a_cancel_sets_the_flag_cancels_the_task_and_records_cancelled(
     await make_worker({"synthetic": gate})
     await eventually(lambda: gate.entered)
     await backend.cancel(job_id)
-    await settle(clock, 5, 5)  # the next heartbeat brings the request
+    await eventually(lambda: clock.waits_for(TICK))  # an advance before this would wake nothing
+    clock.advance(5)  # the next heartbeat brings the request
     job = await eventually(status_is(backend, job_id, JobStatus.CANCELLED))
     assert gate.cancelled == [job_id]
     assert gate.contexts[job_id].cancelled is True

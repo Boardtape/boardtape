@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import type { LibraryOut } from "../../api/schema";
 import { App } from "../../App";
@@ -26,6 +26,12 @@ import {
 // its progress, cancel and failure, an item's details and a playlist's count,
 // a live item refused, confirming, and a draft that survives a session that
 // ended or a server that did not answer. All data is synthetic.
+
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
 
 const PREFIX = "/boardtape";
 const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
@@ -264,6 +270,16 @@ test("with no library, the screen says so and where to create one", async () => 
   expect(text()).toContain("There is no library to add recordings to yet.");
   expect(byText("a", "Create a library").getAttribute("href")).toBe(`${PREFIX}/setup/library`);
   expect(document.querySelector("form.ingest-form")).toBeNull();
+});
+
+test("inside Home Assistant, which has no setup wizard, the first library is made in Settings", async () => {
+  homeAssistant.inside = true;
+  try {
+    await open({ libraries: [] });
+    expect(byText("a", "Create a library").getAttribute("href")).toBe(`${PREFIX}/settings/libraries/new`);
+  } finally {
+    homeAssistant.inside = false;
+  }
 });
 
 test("a server that does not answer keeps the draft on screen (ING-13)", async () => {

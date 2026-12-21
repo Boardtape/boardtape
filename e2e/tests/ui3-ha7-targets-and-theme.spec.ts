@@ -32,7 +32,7 @@ const PHONE = { width: 360, height: 800 };
 type Screen = [path: `/${string}`, settled: string];
 
 // Each screen, and a text that is there once it has loaded.
-function screens({ performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
+function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
   return [
     ["/ingest", "Or paste the tracklist"],
     [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
@@ -42,6 +42,9 @@ function screens({ performanceId, waitingJobId, playerId }: FilledArchive): Scre
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
     ["/settings/subscriptions", "No subscriptions yet"],
+    ["/settings/libraries", "{performer}/{date}"],
+    ["/settings/libraries/new", "For example"],
+    [`/settings/libraries/${libraryId}`, "checked only when you ask"],
     ["/settings/players", "No library source"],
     ["/settings/players/new/music_assistant", "Add Music Assistant"],
     [`/settings/players/${playerId}`, "library sources could not be listed"],

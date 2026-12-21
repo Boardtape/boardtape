@@ -299,6 +299,20 @@ class Sec7Player:
 
 
 @case()
+def boot_time_settings(run: Run) -> None:
+    """The boot-time settings, with a password in the database's address (CFG-2)."""
+    password = run.secret("database password", synthetic("database"))
+    c = run.signed_in()
+    started_with = run.app.state.settings
+    url = f"postgresql+psycopg://boardtape:{password}@db.invalid/boardtape"
+    run.app.state.settings = Settings(database=DatabaseSettings(url=url))
+    try:
+        assert "db.invalid" in c.get("/api/v1/settings").text
+    finally:
+        run.app.state.settings = started_with
+
+
+@case()
 def plugin_secrets(run: Run) -> None:
     """A plugin instance's secrets: set, refused, listed, replaced, cleared, health-checked."""
     token = run.secret("plugin token", synthetic("plugin-token"))

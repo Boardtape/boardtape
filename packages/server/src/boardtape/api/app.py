@@ -136,6 +136,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    #: The settings ``serve`` was given as options, by name: they win over ``settings``.
+    app.state.command_line = {}
     #: Where a request's actor comes from, in order (see .deps).
     app.state.actor_sources = actor_sources(settings)
     #: Whether an administrator exists yet, and the setup token (see ..auth.setup).

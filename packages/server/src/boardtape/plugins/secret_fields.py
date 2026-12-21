@@ -18,7 +18,7 @@ import typing
 
 from pydantic import BaseModel, SecretBytes, SecretStr
 
-__all__ = ["secret_fields", "unsupported_secrets"]
+__all__ = ["holds_secret", "secret_fields", "unsupported_secrets"]
 
 
 def _is_secret_str(annotation: object) -> bool:
@@ -42,6 +42,11 @@ def _mentions_secret(annotation: object, seen: set[type]) -> bool:
     return any(_mentions_secret(arg, seen) for arg in typing.get_args(annotation))
 
 
+def holds_secret(annotation: object) -> bool:
+    """Whether a field of this type can hold a secret, at any depth."""
+    return _mentions_secret(annotation, set())
+
+
 def secret_fields(model: type[BaseModel]) -> tuple[str, ...]:
     """The names of ``model``'s secret fields: its top-level ``SecretStr`` fields, in order."""
     return tuple(
@@ -54,5 +59,5 @@ def unsupported_secrets(model: type[BaseModel]) -> tuple[str, ...]:
     return tuple(
         name
         for name, info in model.model_fields.items()
-        if not _is_secret_str(info.annotation) and _mentions_secret(info.annotation, set())
+        if not _is_secret_str(info.annotation) and holds_secret(info.annotation)
     )

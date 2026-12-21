@@ -4,9 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a *Diagnostics* section, at `settings/diagnostics`. So far it lists the boot-time settings the server started with, read-only: each one's name, its environment variable, its value, and whether that came from an option of `serve`, the environment, a Docker secret, `config.yaml` or the default (CFG-2). The API gives the same with `GET /api/v1/settings`, to administrators. A secret setting says only whether it is set, and the user name, password and query of a URL, such as `database.url`, are never sent (SEC-7).
+
 ### Changed
 
-- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). Subscriptions are still the only section; a section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
+- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). A section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
 
 ### Internal
 

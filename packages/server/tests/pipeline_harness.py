@@ -20,18 +20,20 @@ import io
 import json
 import os
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 from PIL import Image
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config.settings import ToolsSettings
+from boardtape.db.engine import immediate
 from boardtape.db.models import (
     Base,
     Job,
@@ -141,6 +143,27 @@ async def clear(engine: AsyncEngine) -> None:
         for table in reversed(Base.metadata.sorted_tables):
             if table.name not in _KEPT:
                 await conn.execute(delete(table))
+
+
+async def shorten_busy_timeout(engine: AsyncEngine, milliseconds: int = 200) -> None:
+    """Make ``engine``'s writers give up on SQLite's write lock after ``milliseconds``, not 5 s."""
+
+    def on_connect(dbapi_connection: Any, _record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute(f"PRAGMA busy_timeout={milliseconds}")
+        cursor.close()
+
+    event.listen(engine.sync_engine, "connect", on_connect)  # after the engine's own policy
+    await engine.dispose()  # connections already open keep the old timeout
+
+
+@asynccontextmanager
+async def holding_the_write_lock(engine: AsyncEngine) -> AsyncIterator[None]:
+    """Hold SQLite's write lock from a connection of its own, as a stalled writer does."""
+    async with engine.connect() as conn:
+        await immediate(conn)
+        async with conn.begin():
+            yield
 
 
 @dataclass

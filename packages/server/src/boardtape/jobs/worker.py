@@ -23,9 +23,10 @@ it whether someone has asked for the job to be cancelled.
 
 - The handler returns: ``complete``, with what it returned as the result.
 - The handler raises an error with ``retryable`` true (a ``PluginError`` or a
-  ``BoardtapeError``; ``ConnectionError``, ``TimeoutError`` and httpx's
-  transport errors count too): ``fail`` with ``retry_at`` from the backoff, so
-  the job runs again until it has used its attempts (REL-2).
+  ``BoardtapeError``; ``ConnectionError``, ``TimeoutError``, httpx's transport
+  errors and SQLite's ``database is locked`` count too, see ``is_retryable``):
+  ``fail`` with ``retry_at`` from the backoff, so the job runs again until it
+  has used its attempts (REL-2).
 - It raises any other error: ``fail`` with no ``retry_at``, so the job stays
   failed until the operator retries it.
 - A cancel was asked for: the worker sets the context's ``cancelled`` flag and
@@ -77,6 +78,7 @@ from typing import Any, Final, Protocol
 
 import httpx
 
+from boardtape.db.engine import is_write_lock_error
 from boardtape.db.models import JobStatus
 from boardtape.errors import BoardtapeError, CodedError
 from boardtape.private_files import make_private_dir
@@ -103,7 +105,8 @@ FINISHED_STATUSES: Final = frozenset({JobStatus.SUCCEEDED, JobStatus.FAILED, Job
 _LONG_WAIT: Final = 3600.0
 
 #: Errors without a code that are still worth retrying: the network or a timeout.
-TRANSIENT_ERRORS: Final = (ConnectionError, TimeoutError, httpx.TransportError)
+#: Not all of them: ask ``is_retryable``.
+_TRANSIENT_ERRORS: Final = (ConnectionError, TimeoutError, httpx.TransportError)
 
 
 # --------------------------------------------------------------------------- time
@@ -133,6 +136,18 @@ SYSTEM_CLOCK: Final = SystemClock()
 # --------------------------------------------------------------------------- errors
 
 
+def is_retryable(exc: BaseException) -> bool:
+    """Whether a job that stopped on ``exc`` runs again, if it has an attempt left (REL-2).
+
+    An error with a code says so itself. A handler that acts on its own final
+    failure, as a pipeline step does, must ask this too, so that it agrees with
+    the worker on which failure is final.
+    """
+    if isinstance(exc, CodedError):
+        return exc.retryable
+    return isinstance(exc, _TRANSIENT_ERRORS) or is_write_lock_error(exc)
+
+
 class UnexpectedJobError(BoardtapeError):
     """A job stopped on an error that carries no code: usually a bug in its handler.
 
@@ -144,7 +159,7 @@ class UnexpectedJobError(BoardtapeError):
 
     @classmethod
     def of(cls, exc: BaseException) -> UnexpectedJobError:
-        retryable = isinstance(exc, TRANSIENT_ERRORS)
+        retryable = is_retryable(exc)
         return cls(
             f"The job stopped on an unexpected error ({type(exc).__name__}).",
             hint=(
@@ -689,7 +704,6 @@ __all__ = [
     "DEFAULT_CANCEL_WAIT",
     "DEFAULT_GRACE",
     "SYSTEM_CLOCK",
-    "TRANSIENT_ERRORS",
     "Backoff",
     "Clock",
     "InvalidResultError",
@@ -700,4 +714,5 @@ __all__ = [
     "WorkdirError",
     "Worker",
     "WorkerState",
+    "is_retryable",
 ]

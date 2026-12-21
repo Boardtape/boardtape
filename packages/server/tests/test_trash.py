@@ -35,10 +35,12 @@ from pipeline_harness import (
     World,
     clear,
     hidden_files,
+    holding_the_write_lock,
     library_files,
     make_instances,
     make_worker,
     make_world,
+    shorten_busy_timeout,
     wait_for,
     wait_for_job,
 )
@@ -70,6 +72,7 @@ from boardtape.db.models import (
     User,
     utcnow,
 )
+from boardtape.pipeline import trash as trash_module
 from boardtape.pipeline.core import CHAIN
 from boardtape.pipeline.files import MEDIA_DIR, performance_dir
 from boardtape.pipeline.notify import NOTIFY
@@ -403,6 +406,34 @@ async def test_restore_puts_the_files_back_and_tells_the_players(
     assert back.paths == keys
     page = (await client.get(f"{PERFORMANCES}/{performance_id}")).json()
     assert page["deleted_at"] is None
+
+
+@pytest.mark.ffmpeg
+async def test_a_restore_that_waited_out_the_busy_timeout_runs_again(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REL-2: ``database is locked`` is retried, and does not make it need attention."""
+    if engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has a busy timeout")
+    (performance_id,) = await publish(world, WARM_UP)
+    await trashed(world, client, performance_id)
+    await shorten_busy_timeout(engine)
+    restore_files = trash_module._restore_files  # pyright: ignore[reportPrivateUsage]
+    states: list[str | None] = []
+
+    async def locked_once(*args: Any) -> None:
+        states.append(await state_of(engine, performance_id))
+        if len(states) == 1:
+            async with holding_the_write_lock(engine):
+                return await restore_files(*args)
+        return await restore_files(*args)
+
+    monkeypatch.setattr(trash_module, "_restore_files", locked_once)
+    await restore_it(client, performance_id)
+    (job,) = await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert job.attempts == 2
+    assert job.result == {"restored": 2, "missing": 0, "state": "published"}
+    assert states == [PerformanceState.PROCESSING, PerformanceState.PROCESSING]
 
 
 async def test_only_a_deleted_performance_is_restored(client: httpx.AsyncClient, world: World):

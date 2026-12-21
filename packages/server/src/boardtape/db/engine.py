@@ -50,6 +50,7 @@ that nothing else calls SQLAlchemy's engine factories.
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Awaitable
@@ -59,6 +60,7 @@ from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from ..private_files import create_private_file, make_private_dir
@@ -152,6 +154,24 @@ def install_sqlite_policy(engine: AsyncEngine, *, foreign_keys: bool = True) -> 
         if mode not in _BEGIN_MODES:
             raise ValueError(f"unsupported {SQLITE_BEGIN_OPTION}={mode!r}")
         conn.exec_driver_sql("BEGIN" if mode == "DEFERRED" else f"BEGIN {mode}")
+
+
+def is_write_lock_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is SQLite's ``database is locked``: a writer that did not get the lock.
+
+    Either it waited out ``busy_timeout`` behind another writer, or its deferred
+    transaction could not be upgraded. Its transaction did nothing, and may well
+    succeed if it is run again from the start. SQLAlchemy raises the same class
+    for a missing table or a full disk, so this reads SQLite's result code, whose
+    low byte is the same for every kind of ``SQLITE_BUSY``.
+
+    Always False on PostgreSQL, where a writer waits for a row's lock as long as
+    it takes: Boardtape sets no ``lock_timeout`` and never locks with ``NOWAIT``.
+    """
+    if not isinstance(exc, OperationalError):
+        return False
+    code = getattr(exc.orig, "sqlite_errorcode", None)
+    return isinstance(code, int) and code & 0xFF == sqlite3.SQLITE_BUSY
 
 
 def _postgres_connect_args(url: str, connect_args: dict[str, Any]) -> dict[str, Any]:

@@ -108,9 +108,9 @@ from ..db.models import (
     Recording,
     utcnow,
 )
-from ..errors import BoardtapeError, CodedError
+from ..errors import BoardtapeError
 from ..jobs.backend import ACTIVE_STATUSES, JobBackend, JobRecord, JobSpec
-from ..jobs.worker import SYSTEM_CLOCK, TRANSIENT_ERRORS, Clock
+from ..jobs.worker import SYSTEM_CLOCK, Clock, is_retryable
 from .core import REPUBLISH, STEPS, Services, dedupe_key, write_session
 from .files import MEDIA_DIR, performance_dir
 from .layout import PathOwner, fold_key
@@ -594,8 +594,7 @@ async def run_restore(services: Services, job: JobRecord, ctx: JobContext) -> di
 
 def _final(exc: BaseException, job: JobRecord) -> bool:
     """Whether the worker will record this failure as the job's last."""
-    retryable = exc.retryable if isinstance(exc, CodedError) else isinstance(exc, TRANSIENT_ERRORS)
-    return not retryable or job.attempts >= job.max_attempts
+    return not is_retryable(exc) or job.attempts >= job.max_attempts
 
 
 def _remove_tree(path: Path) -> None:

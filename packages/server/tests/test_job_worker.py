@@ -30,11 +30,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import Table, delete, select
+from pipeline_harness import holding_the_write_lock, shorten_busy_timeout
+from sqlalchemy import Table, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import Job, JobLog, JobStatus
 from boardtape.jobs import (
     Backoff,
@@ -502,6 +503,64 @@ async def test_a_connection_error_counts_as_transient(make_worker, backend: Coun
     job = await eventually(lambda: _queued_after(backend, job_id, 1))
     assert job.error is not None
     assert (job.error["code"], job.error["retryable"]) == ("job.unexpected_error", True)
+
+
+async def test_a_writer_that_waited_out_the_busy_timeout_is_retried(
+    make_worker, engine: AsyncEngine, backend: CountingBackend, clock: FakeClock
+):
+    """REL-2: SQLite's ``database is locked`` is transient. Whatever held the lock lets go."""
+    if engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has a busy timeout")
+    await shorten_busy_timeout(engine)
+    calls = 0
+
+    async def write() -> None:
+        async with engine.connect() as conn:
+            await immediate(conn)
+            async with conn.begin():
+                await conn.execute(select(jobs.c.id))
+
+    async def writes(job: JobRecord, context: JobContext) -> Mapping[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            async with holding_the_write_lock(engine):
+                await write()
+        await write()
+        return {"written": True}
+
+    job_id = await enqueue(backend)
+    worker = await make_worker({"synthetic": writes})
+    job = await eventually(lambda: _queued_after(backend, job_id, 1))
+    assert job.run_after == clock() + dt.timedelta(seconds=30)  # the first backoff
+    assert job.error is not None
+    assert (job.error["code"], job.error["retryable"]) == ("job.unexpected_error", True)
+    assert "OperationalError" in job.error["message"]
+    clock.advance(30)
+    worker.notify()  # due now, rather than at the next poll
+    job = await eventually(status_is(backend, job_id, JobStatus.SUCCEEDED))
+    assert (job.attempts, job.result) == (2, {"written": True})
+
+
+async def test_another_database_error_is_not_retried(
+    make_worker, engine: AsyncEngine, backend: CountingBackend, clock: FakeClock
+):
+    """The lock error alone is transient, not every error of its class."""
+    calls = 0
+
+    async def broken(job: JobRecord, context: JobContext) -> None:
+        nonlocal calls
+        calls += 1
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1 FROM synthetic_missing_table"))
+
+    job_id = await enqueue(backend)
+    await make_worker({"synthetic": broken})
+    job = await eventually(status_is(backend, job_id, JobStatus.FAILED))
+    assert job.error is not None
+    assert (job.error["code"], job.error["retryable"]) == ("job.unexpected_error", False)
+    await settle(clock, 3600, 4)
+    assert calls == 1
 
 
 async def test_a_rate_limit_waits_at_least_as_long_as_asked(

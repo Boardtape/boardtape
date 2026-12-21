@@ -38,6 +38,7 @@ function ScreenNav() {
 
 function Account() {
   const session = useSession();
+  const { leave } = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorResponse | null>(null);
   const username = session.state.kind === "signed-in" ? session.state.name : null;
@@ -58,7 +59,7 @@ function Account() {
         </p>
       )}
       <ThemeSelect />
-      <button type="button" onClick={() => void signOut()} disabled={busy} aria-busy={busy || undefined}>
+      <button type="button" onClick={() => leave(() => void signOut())} disabled={busy} aria-busy={busy || undefined}>
         Sign out
       </button>
       {error && <ErrorSummary title={`Could not sign out. ${error.message}`}>{error.hint && <p>{error.hint}</p>}</ErrorSummary>}

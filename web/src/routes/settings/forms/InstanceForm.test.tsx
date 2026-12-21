@@ -271,3 +271,32 @@ test("a plugin with no settings, and one that cannot describe them, still have a
   await settle();
   expect(sent).toEqual([]);
 });
+
+test("every kind of edit is unsaved until it is saved or undone (#250)", async () => {
+  const unsaved = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await open({ instance: lampInstance() });
+  expect(unsaved()).toBe(false);
+  for (const label of ["Name", "Lamp address"]) {
+    const before = field(label).value;
+    await type(field(label), "synthetic edit");
+    expect(unsaved(), label).toBe(true);
+    await type(field(label), before);
+    expect(unsaved(), label).toBe(false);
+  }
+  await click(control("Enabled"));
+  expect(unsaved()).toBe(true);
+  await click(control("Enabled"));
+  expect(unsaved()).toBe(false);
+  await type(field("Key"), SECRET);
+  expect(unsaved()).toBe(true);
+  answer = () => refusal("synthetic");
+  await click(byText("button", "Save"));
+  expect(unsaved()).toBe(true);
+  answer = () => json(200, lampInstance());
+  await click(byText("button", "Save"));
+  expect(unsaved()).toBe(false);
+});

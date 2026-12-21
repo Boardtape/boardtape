@@ -10,12 +10,15 @@
 // What it is not: Home Assistant. The server never sees an Ingress request
 // (only the Supervisor can send one), so the browser's session is the one the
 // `signedIn` fixture made, and the page has none of Home Assistant's own
-// toolbar, sidebar or messages.
+// toolbar or sidebar. With `address`, it keeps the screen in its own address
+// below PANEL as Home Assistant does (ADR-0023 decision 9): a new history entry
+// for each `home-assistant/navigate`, and a `home-assistant/properties` for
+// each change, the browser's Back and Forward included.
 
 import type { Frame, Page } from "@playwright/test";
 
 const INGRESS = "/api/hassio_ingress/Synthetic_Token-0123";
-const STAND_IN_PAGE = "/stand-in-home-assistant";
+export const PANEL = "/stand-in-home-assistant";
 
 export interface HomeAssistantTheme {
   dark: boolean;
@@ -99,7 +102,20 @@ export const DIM_SECONDARY_DARK: HomeAssistantTheme = {
   },
 };
 
-function standInPage(theme: HomeAssistantTheme, path: string): string {
+const ADDRESS_SCRIPT = `
+      const frame = document.querySelector("iframe");
+      const tell = () => frame.contentWindow.postMessage({
+        type: "home-assistant/properties",
+        narrow: false,
+        route: { prefix: "${PANEL}", path: location.pathname.slice("${PANEL}".length) },
+      }, location.origin);
+      addEventListener("popstate", tell);
+      addEventListener("message", ({ data }) => {
+        if (data.type === "home-assistant/navigate") history.pushState(null, "", data.path);
+        tell();
+      });`;
+
+function standInPage(theme: HomeAssistantTheme, path: string, address: boolean): string {
   const style = Object.entries(theme.variables)
     .map(([name, value]) => `${name}: ${value}`)
     .join("; ");
@@ -111,17 +127,23 @@ function standInPage(theme: HomeAssistantTheme, path: string): string {
     <home-assistant></home-assistant>
     <script>document.querySelector("home-assistant").hass = { themes: { darkMode: ${theme.dark} } };</script>
     <iframe title="Boardtape" src="${INGRESS}${path}"></iframe>
+    <script>${address ? ADDRESS_SCRIPT : ""}</script>
   </body>
 </html>`;
 }
 
 // Opens the UI at `path` inside the stand-in, with `theme`, and returns its
 // frame. The window's size is the frame's.
-export async function openInHomeAssistant(page: Page, path: `/${string}`, theme: HomeAssistantTheme): Promise<Frame> {
+export async function openInHomeAssistant(
+  page: Page,
+  path: `/${string}`,
+  theme: HomeAssistantTheme,
+  { address = false }: { address?: boolean } = {},
+): Promise<Frame> {
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.route(
-    (url) => url.pathname === STAND_IN_PAGE,
-    (route) => route.fulfill({ contentType: "text/html", body: standInPage(theme, path) }),
+    (url) => url.pathname === PANEL || url.pathname.startsWith(`${PANEL}/`),
+    (route) => route.fulfill({ contentType: "text/html", body: standInPage(theme, path, address) }),
   );
   await page.route(
     (url) => url.pathname.startsWith(`${INGRESS}/`),
@@ -150,7 +172,7 @@ export async function openInHomeAssistant(page: Page, path: `/${string}`, theme:
       await route.fulfill({ status: response.status(), headers, body });
     },
   );
-  await page.goto(STAND_IN_PAGE);
+  await page.goto(address ? PANEL + path : PANEL);
   const frame = page.frames().find((f) => f.parentFrame() === page.mainFrame());
   if (!frame) throw new Error("the stand-in page has no frame");
   await frame.locator('html[data-host="home-assistant"] h1').waitFor();

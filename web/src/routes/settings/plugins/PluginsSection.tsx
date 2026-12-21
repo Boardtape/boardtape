@@ -137,7 +137,7 @@ export function PluginsSection() {
                 setFailure(null);
                 setSaid(`Added ${saved.name}.`);
                 reload();
-                leave();
+                navigate(LISTS, { saved: true });
               }}
               onCancel={leave}
             />

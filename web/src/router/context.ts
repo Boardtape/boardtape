@@ -3,7 +3,7 @@
 
 // The router's state, for every page (router.tsx provides it).
 
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect } from "react";
 
 import type { Page } from "./routes";
 
@@ -21,6 +21,8 @@ export interface NavigateOptions {
   // root's on the first page.
   quiet?: boolean;
   note?: RouteNote;
+  // Never asks about unsaved edits: they have just been saved.
+  saved?: boolean;
 }
 
 export interface Router {
@@ -32,7 +34,14 @@ export interface Router {
   // after a sign-in or sign-out: 0 on the first page. Pages move focus to their
   // heading when it is not 0, so a change of page is announced (UI-3).
   changes: number;
+  // While something on the page is unsaved, asks before it moves to another path.
   navigate(path: string, options?: NavigateOptions): void;
+  // Runs `action`, which leaves the page some other way (signing out), after
+  // asking in the same case.
+  leave(action: () => void): void;
+  // Says that something on the page is unsaved, until the function it returns
+  // is called. For useUnsavedChanges.
+  hold(): () => void;
 }
 
 export const RouterContext = createContext<Router | null>(null);
@@ -41,4 +50,23 @@ export function useRouter(): Router {
   const router = useContext(RouterContext);
   if (!router) throw new Error("useRouter outside <RouterProvider>");
   return router;
+}
+
+// The one guard for unsaved edits (SET-5, #250). A form calls it with whether
+// it holds any. While one does, a link, the browser's Back and Forward, and
+// signing out ask first, and *Stay* keeps the edits (router.tsx); closing or
+// reloading the tab makes the browser ask. The `beforeunload` listener is there
+// only while something is unsaved, so the page can still go into the
+// back/forward cache otherwise.
+export function useUnsavedChanges(unsaved: boolean): void {
+  const { hold } = useRouter();
+  // Before the browser can deliver another event, and gone with the form, so a
+  // page that replaces it (the sign-in page) is not held.
+  useLayoutEffect(() => (unsaved ? hold() : undefined), [unsaved, hold]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
 }

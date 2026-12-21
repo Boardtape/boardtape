@@ -6,6 +6,16 @@
 // the screen (decision 9): it opens the screen Home Assistant's address names,
 // after a reload or from a link to <panel>/<screen>, and tells Home Assistant
 // each new screen. The messages themselves are in lib/home-assistant.ts.
+//
+// It also asks before the screen is left while something on it is unsaved
+// (useUnsavedChanges in context.ts). A link simply waits for the answer. Back
+// and Forward cannot be stopped: when the page hears of one the address has
+// already changed, so the screen stays while it asks, and *Stay* puts the
+// address back. Each history entry carries its number for that, and *Stay*
+// goes back by the difference, which leaves the history as it was. In Home
+// Assistant's frame the numbers do not serve, because Home Assistant's own
+// entries lie between the frame's: there *Stay* writes the screen's address
+// again, in the frame and in Home Assistant.
 
 import {
   useCallback,
@@ -19,6 +29,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { followHomeAssistantAddress, showScreenInAddress } from "../lib/home-assistant";
 import { prefix } from "../lib/prefix";
 import { RouterContext, useRouter, type NavigateOptions, type RouteNote, type Router } from "./context";
@@ -31,6 +42,20 @@ function noteOf(value: unknown): RouteNote {
   // Only a path that names a screen; nothing else is followed after sign-in.
   if (typeof v.from === "string" && isScreen(pageOf(pathOf(v.from)))) note.from = pathOf(v.from);
   return note;
+}
+
+// The number of a history entry, counted from the page the UI loaded on. An
+// entry has none if a link to a place on the page (#main) made it, or if the
+// UI has just loaded there: undefined.
+function numberOf(value: unknown): number | undefined {
+  const number = (value as { entry?: unknown } | null)?.entry;
+  return typeof number === "number" ? number : undefined;
+}
+
+// What the router asks about: what to do on *Leave*, and on *Stay*.
+interface Asking {
+  leave(): void;
+  stay(): void;
 }
 
 interface RouterState {
@@ -55,26 +80,83 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
   // overwritten before Home Assistant has said which screen that is.
   const panel = useRef<string | null>(null);
 
+  // The number of the history entry the screen on show belongs to.
+  const entry = useRef(numberOf(win.history.state) ?? 0);
+
+  // How many forms on the page hold unsaved edits.
+  const holds = useRef(0);
+  const hold = useCallback(() => {
+    holds.current += 1;
+    return () => {
+      holds.current -= 1;
+    };
+  }, []);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  // Mounted with the first question, and kept, so it can give the focus back.
+  const [asked, setAsked] = useState(false);
+  const ask = useCallback((question: Asking) => {
+    setAsked(true);
+    setAsking(question);
+  }, []);
+  const answer = (then: "leave" | "stay") => {
+    setAsking(null);
+    asking?.[then]();
+  };
+
   const go = useCallback(
     (path: string, { replace = false, quiet = false, note = {} }: NavigateOptions) => {
       const to = pathOf(path);
       const target = href(to, base);
-      if (replace) win.history.replaceState(note, "", target);
-      else win.history.pushState(note, "", target);
+      if (!replace) entry.current += 1;
+      const kept = { ...note, entry: entry.current };
+      if (replace) win.history.replaceState(kept, "", target);
+      else win.history.pushState(kept, "", target);
       setState((s) => ({ path: to, note: noteOf(note), changes: s.changes + (quiet || s.path === to ? 0 : 1) }));
     },
     [base, win],
   );
 
+  // *Stay*, after the address has changed: back to the screen on show.
+  const restore = useCallback(() => {
+    const { path, note } = current.current;
+    if (panel.current === null) {
+      const by = entry.current - (numberOf(win.history.state) ?? 0);
+      if (by !== 0) win.history.go(by);
+      return;
+    }
+    if (currentPath(win.location.pathname, base) !== path) {
+      win.history.replaceState({ ...note, entry: entry.current }, "", href(path, base));
+    }
+    // A new state, though equal: the effect below then tells Home Assistant.
+    setState((s) => ({ ...s }));
+  }, [base, win]);
+
   useEffect(() => {
-    const onPop = () =>
-      setState((s) => {
-        const path = currentPath(win.location.pathname, base);
-        return s.path === path ? s : { path, note: noteOf(win.history.state), changes: s.changes + 1 };
-      });
+    const onPop = () => {
+      const show = () => {
+        entry.current = numberOf(win.history.state) ?? 0;
+        setState((s) => {
+          const path = currentPath(win.location.pathname, base);
+          return s.path === path ? s : { path, note: noteOf(win.history.state), changes: s.changes + 1 };
+        });
+      };
+      if (currentPath(win.location.pathname, base) === current.current.path) {
+        // A place on the same screen, or back on it before the question was
+        // answered. A link to a place has just made its entry: number it.
+        setAsking(null);
+        if (numberOf(win.history.state) === undefined) {
+          win.history.replaceState({ ...current.current.note, entry: entry.current + 1 }, "");
+        }
+        show();
+      } else if (holds.current > 0) {
+        ask({ leave: show, stay: restore });
+      } else {
+        show();
+      }
+    };
     win.addEventListener("popstate", onPop);
     return () => win.removeEventListener("popstate", onPop);
-  }, [base, win]);
+  }, [ask, base, restore, win]);
 
   useEffect(
     () =>
@@ -86,12 +168,15 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
         // the screen already open needs nothing: keep it, and on the first
         // answer put it in Home Assistant's address.
         if (path === "" || path === current.current.path) {
+          setAsking(null);
           if (first) setState((s) => ({ ...s }));
           return;
         }
-        go(path, { replace: true, quiet: first });
+        const show = () => go(path, { replace: true, quiet: first });
+        if (holds.current > 0) ask({ leave: show, stay: restore });
+        else show();
       }, win),
-    [go, win],
+    [ask, go, restore, win],
   );
 
   useEffect(() => {
@@ -104,12 +189,40 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       page: pageOf(state.path),
       note: state.note,
       changes: state.changes,
-      navigate: (path, options = {}) => go(path, options),
+      navigate: (path, options = {}) => {
+        const move = () => go(path, options);
+        if (holds.current > 0 && !options.saved && pathOf(path) !== current.current.path) ask({ leave: move, stay() {} });
+        else move();
+      },
+      leave: (action) => {
+        if (holds.current > 0) ask({ leave: action, stay() {} });
+        else action();
+      },
+      hold,
     }),
-    [state, go],
+    [state, ask, go, hold],
   );
 
-  return <RouterContext.Provider value={router}>{children}</RouterContext.Provider>;
+  return (
+    <RouterContext.Provider value={router}>
+      {/* Before the page: closing the dialog gives the focus back, and only
+          then does a new screen take it for its heading. */}
+      {asked && (
+        <ConfirmDialog
+          open={asking !== null}
+          title="Leave without saving?"
+          files="Untouched."
+          confirmLabel="Leave"
+          cancelLabel="Stay"
+          onConfirm={() => answer("leave")}
+          onCancel={() => answer("stay")}
+        >
+          <p>This page has changes that are not saved. Leaving it loses them.</p>
+        </ConfirmDialog>
+      )}
+      {children}
+    </RouterContext.Provider>
+  );
 }
 
 // A link to a page of the UI. A plain click changes the page in place; a click

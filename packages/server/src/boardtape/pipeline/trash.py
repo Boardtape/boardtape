@@ -21,10 +21,14 @@ publication's files, each step safe to run again:
    ``trash(key)``. Its row records the id that ``trash`` returned in
    ``publication_files.trash_key``, with the status *trashed*. The id is
    opaque: it is stored and passed back to the driver as it is, never parsed
-   and never used as a path (ADR-0009);
+   and never used as a path (ADR-0009). The move and that write are not one
+   transaction, and the write lock is not held during the move, which a driver
+   may do by copying. If the write fails, the job puts the file back at its
+   key before it fails, so its next attempt finds it there. A cancel or a
+   shutdown waits for both (``_trash_and_record``);
 2. a file that is gone, or that someone changed outside Boardtape, is left
    where it is (REC-4), and its row is *trashed* with no trash id: there is
-   nothing of Boardtape's to put back. The job says so in a warning.
+   nothing of Boardtape's to put back. The job warns of a changed one.
 
 Then, in one transaction, the removal is recorded for each of the library's
 players (a ``publication.deleted`` change naming every path the publication
@@ -42,7 +46,8 @@ backstop), takes the performance out of the trash (state *processing*,
 ``deleted_at`` cleared), and the route queues ``performance.restore``. For
 each file with a trash id, the job calls ``restore(trash_id, key)``, then
 clears the id; a trash id the driver no longer knows, with the file not at
-its key, leaves the file *missing*. A file at the key that Boardtape did not
+its key, leaves the file *missing*, and so does having no trash id with
+nothing at the key. A file at the key that Boardtape did not
 put there stops the job (``RestoreBlocked``), the file *conflicting*: the
 operator moves it away and retries the job. Then the players are told the
 files are back (``publication.created``), and the performance is
@@ -66,9 +71,14 @@ not yet trashed, or a restored one with a file still in the trash, whose
 latest job of that kind did not fail or get cancelled (that waits for the
 operator's retry).
 
-**Known window.** A crash after the driver's ``trash`` returned and before its
-id was recorded loses the id: the file stays in the driver's trash, and the
-row is recorded as having nothing to restore.
+**Known window.** If the server is killed after the driver moved a file and
+before its id was recorded, the id is lost: the storage contract has no way to
+ask a driver for it again (ADR-0009). So it is if the write failed and the file
+could not be put back either; the job then warns, naming the file and the id.
+The file stays in the driver's trash, where no purge removes it, and its row
+is *trashed* with no trash id. A restore finds the file *missing*, so the
+performance *needs attention*, and a repair writes the file again from the
+working copy (REC-3).
 """
 
 from __future__ import annotations
@@ -114,6 +124,7 @@ from ..jobs.worker import SYSTEM_CLOCK, Clock, is_retryable
 from .core import REPUBLISH, STEPS, Services, dedupe_key, write_session
 from .files import MEDIA_DIR, performance_dir
 from .layout import PathOwner, fold_key
+from .moves import whole
 from .notify import queue_notify, record_change
 from .relayout import RELAYOUT
 
@@ -381,6 +392,46 @@ async def _mark_told(db: AsyncSession, job_id: int) -> None:
     await db.execute(update(Job).where(Job.id == job_id).values(payload=payload))
 
 
+async def _record_trashed(engine: AsyncEngine, file_id: int, trash_id: str | None) -> None:
+    async with write_session(engine) as db:
+        await db.execute(
+            update(PublicationFile)
+            .where(PublicationFile.id == file_id)
+            .values(status=FileStatus.TRASHED, trash_key=trash_id)
+        )
+
+
+async def _trash_and_record(
+    engine: AsyncEngine, storage: StorageDriver, row: PublicationFile, ctx: JobContext
+) -> bool:
+    """Trash the file at ``row.key`` and record its trash id. False if it has gone meanwhile.
+
+    If the id cannot be recorded, the file goes back to its key, which its row
+    still claims, and the error is raised: the job's next attempt starts afresh.
+    """
+    try:
+        trash_id = await storage.trash(row.key)
+    except ObjectNotFoundError:
+        trash_id = None
+    try:
+        await _record_trashed(engine, row.id, trash_id)
+    except Exception:
+        if trash_id is not None:
+            try:
+                await storage.restore(trash_id, row.key)
+            except Exception:
+                log.exception("could not put %s back from the trash (id %s)", row.key, trash_id)
+                ctx.emit_warning(
+                    "trash.id_lost",
+                    f"The file from {row.key} is in the library's trash with the id {trash_id}, "
+                    "but that could not be recorded, so a restore will not bring it back.",
+                    hint="If you restore the performance, republish it from its page to make "
+                    "the file again.",
+                )
+        raise
+    return trash_id is not None
+
+
 async def _trash_files(
     services: Services, storage: StorageDriver, performance_id: int, ctx: JobContext
 ) -> dict[str, int]:
@@ -389,34 +440,24 @@ async def _trash_files(
     async with AsyncSession(services.engine) as db:
         rows = [row for row in await _files(db, performance_id) if row.status != FileStatus.TRASHED]
     for row in rows:
-        trash_id = row.trash_key  # a restore that never ran: the file is still in the trash
-        if trash_id is None:
-            current = await storage.stat(row.key)
-            if current is not None and current.content_hash == row.content_hash:
-                ctx.progress(
-                    stage="trash", message=f"Moving the {row.rendition} file to the trash."
-                )
-                try:
-                    trash_id = await storage.trash(row.key)
-                except ObjectNotFoundError:
-                    trash_id = None
-            else:
-                counts["left"] += 1
-                if current is not None:
-                    ctx.emit_warning(
-                        "trash.changed_outside",
-                        f"The file at {row.key} was changed outside Boardtape, so it was left "
-                        "where it is.",
-                        hint="Remove it yourself if it should go.",
-                    )
-        if trash_id is not None:
+        if row.trash_key is not None:  # a restore that never ran: the file is still in the trash
+            await _record_trashed(services.engine, row.id, row.trash_key)
             counts["trashed"] += 1
-        async with write_session(services.engine) as db:
-            await db.execute(
-                update(PublicationFile)
-                .where(PublicationFile.id == row.id)
-                .values(status=FileStatus.TRASHED, trash_key=trash_id)
+            continue
+        current = await storage.stat(row.key)
+        if current is not None and current.content_hash == row.content_hash:
+            ctx.progress(stage="trash", message=f"Moving the {row.rendition} file to the trash.")
+            if await whole(_trash_and_record(services.engine, storage, row, ctx)):
+                counts["trashed"] += 1
+            continue
+        counts["left"] += 1
+        if current is not None:
+            ctx.emit_warning(
+                "trash.changed_outside",
+                f"The file at {row.key} was changed outside Boardtape, so it was left where it is.",
+                hint="Remove it yourself if it should go.",
             )
+        await _record_trashed(services.engine, row.id, None)
     return counts
 
 
@@ -493,9 +534,17 @@ async def _restore_files(
 ) -> None:
     """Put each file with a trash id back at its key; see the module docstring."""
     async with AsyncSession(services.engine) as db:
-        rows = [row for row in await _files(db, performance_id) if row.trash_key is not None]
+        rows = await _files(db, performance_id)
     for row in rows:
-        assert row.trash_key is not None
+        if row.trash_key is None:  # not trashed, or its id was lost: is it at its key?
+            if row.status != FileStatus.MISSING and await storage.stat(row.key) is None:
+                async with write_session(services.engine) as db:
+                    await db.execute(
+                        update(PublicationFile)
+                        .where(PublicationFile.id == row.id)
+                        .values(status=FileStatus.MISSING)
+                    )
+            continue
         ctx.progress(stage="restore", message=f"Putting the {row.rendition} file back.")
         status = FileStatus.UNCHECKED
         try:

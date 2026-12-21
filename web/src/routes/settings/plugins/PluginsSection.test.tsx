@@ -182,6 +182,25 @@ test("an instance is changed at an address of its own (UI-5)", async () => {
   expect(window.location.pathname).toBe(url("/settings/plugins"));
 });
 
+test("a form with unsaved edits is not left without asking, by a link or by Cancel (#250)", async () => {
+  instances = [lampInstance()];
+  await open("/settings/plugins/5");
+  await type(field("Lamp address"), "other.invalid");
+  for (const [selector, words] of [
+    ["a", "Subscriptions"],
+    ["a", "All plugins"],
+    ["button", "Cancel"],
+  ]) {
+    await click(byText(selector, words));
+    await click(byText("dialog button", "Stay"));
+    expect(window.location.pathname).toBe(url("/settings/plugins/5"));
+    expect(field("Lamp address").value).toBe("other.invalid");
+  }
+  await click(byText("button", "Cancel"));
+  await click(byText("dialog button", "Leave"));
+  expect(window.location.pathname).toBe(url("/settings/plugins"));
+});
+
 test("an instance whose plugin did not load says so, and has no form", async () => {
   plugins = [broken({ id: "synthetic_lamp" })];
   instances = [lampInstance({ state: "plugin_unavailable", message: "The plugin failed to load.", hint: "Reinstall it." })];

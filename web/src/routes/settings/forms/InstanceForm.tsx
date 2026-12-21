@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { ErrorResponse, PluginInstanceOut } from "../../../api/schema";
 import { ErrorSummary, FormField } from "../../../components/FormField";
+import { useUnsavedChanges } from "../../../router/context";
 import { fieldError, useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import { createInstance, updateInstance, type LoadedPlugin } from "./calls";
@@ -56,6 +57,7 @@ export function InstanceForm({
   const form = useConfigForm(plugin, saved);
   const [name, setName] = useState(instance?.name ?? "");
   const [enabled, setEnabled] = useState(instance?.enabled ?? true);
+  useUnsavedChanges(form.dirty || name !== (saved?.name ?? "") || enabled !== (saved?.enabled ?? true));
   const [nameError, setNameError] = useState<string>();
   const [refused, setRefused] = useState(() => invalid(form.fields, instance));
   const [said, setSaid] = useState("");

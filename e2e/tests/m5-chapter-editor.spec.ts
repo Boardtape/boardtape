@@ -107,6 +107,40 @@ test("the operator edits the active tracklist from the performance's page, and t
 
   // SET-5: past the end of the nine-second recording, marked on its row; saving refused.
   await page.getByLabel("Title of row 2").fill("Second Tune (edited)");
+
+  // Leaving asks first: by a link, and by the browser's Back and Forward. Stay keeps the edit.
+  const question = page.getByRole("dialog", { name: "Leave without saving?" });
+  const editor = page.url();
+  const kept = async () => {
+    await expect(question).toBeVisible();
+    await question.getByRole("button", { name: "Stay" }).click();
+    await expect(question).toBeHidden();
+    await expect(page).toHaveURL(editor);
+    await expect(page.getByLabel("Title of row 2")).toHaveValue("Second Tune (edited)");
+  };
+  await page.getByRole("link", { name: "Back to the performance" }).click();
+  await kept();
+  await page.goBack();
+  await kept();
+  // Leave goes, and the edit is gone; Forward returns to the editor, with a new one to keep.
+  await page.goBack();
+  await question.getByRole("button", { name: "Leave" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: STAND_IN.closingSet.title, exact: true })).toBeFocused();
+  await page.getByRole("link", { name: "Edit the chapters" }).click();
+  await expect(page.getByLabel("Title of row 2")).toHaveValue("Second Tune");
+  await page.getByRole("link", { name: "Back to the performance" }).click();
+  await page.goBack();
+  await page.getByLabel("Title of row 2").fill("Second Tune (edited)");
+  await page.goForward();
+  await kept();
+  // Closing the tab: the browser's own question.
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const browserQuestion = await asked;
+  expect(browserQuestion.type()).toBe("beforeunload");
+  await browserQuestion.dismiss();
+  await expect(page.getByLabel("Title of row 2")).toHaveValue("Second Tune (edited)");
+
   await page.getByLabel("Timecode of row 2").fill("0:20");
   await expect(page.getByText("This is not before the end of the recording, at 0:09.").first()).toBeVisible();
   await page.getByRole("button", { name: "Save the edit" }).click();

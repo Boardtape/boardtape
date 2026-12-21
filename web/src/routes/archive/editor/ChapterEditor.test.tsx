@@ -253,6 +253,34 @@ test("discarding asks first, then puts the rows back as they were saved", async 
   expect(values().map((r) => r[2])).toEqual(["First Track", "Second Track", "No Time"]);
 });
 
+// ---------------------------------------------------------------- leaving with unsaved edits (SET-5, #250)
+
+test("a link asks first while there are unsaved edits, Stay keeps them, and Leave follows it", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await click(byText("a", "Back to the performance"));
+  expect(byText("dialog h2", "Leave without saving?").closest("dialog")!.open).toBe(true);
+  expect(await violations()).toEqual([]);
+  await click(byText("dialog button", "Stay"));
+  expect(window.location.pathname).toBe(url(`/archive/${PERFORMANCE}/editor`));
+  expect(input("Title", 1).value).toBe("First Track (edited)");
+  await click(byText("a", "Back to the performance"));
+  await click(byText("dialog button", "Leave"));
+  expect(window.location.pathname).toBe(url(`/archive/${PERFORMANCE}`));
+});
+
+test("a link does not ask before an edit, or once it is saved", async () => {
+  await open();
+  await type(input("Title", 2), "Second Track (edited)");
+  await click(button("Save the edit"));
+  await settle();
+  await click(byText("a", "Back to the performance"));
+  expect(window.location.pathname).toBe(url(`/archive/${PERFORMANCE}`));
+  await open();
+  await click(byText("a", "Back to the performance"));
+  expect(window.location.pathname).toBe(url(`/archive/${PERFORMANCE}`));
+});
+
 // ---------------------------------------------------------------- closing the tab with unsaved edits (SET-5, UI-6)
 
 // Whether closing or reloading the tab now would ask first: a listener that

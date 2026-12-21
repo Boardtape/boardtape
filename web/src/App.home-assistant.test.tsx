@@ -5,6 +5,8 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "./App";
 import { url } from "./lib/prefix";
+import { useRouter, useUnsavedChanges } from "./router/context";
+import { RouterProvider } from "./router/router";
 import { mockServer } from "./test/mock-server";
 import { HOME_ASSISTANT_THEME_POLL_MS, THEME_KEY } from "./theme/theme";
 import { byText, click, queryText, render, servePage, settle, unmount } from "./test/dom";
@@ -113,6 +115,42 @@ test("it opens the screen Home Assistant's address names, and tells Home Assista
   await answer("/activity");
   expect(heading()).toBe("Activity");
   expect(document.activeElement).toBe(document.querySelector("h1"));
+});
+
+function Unsaved() {
+  useUnsavedChanges(true);
+  const { path } = useRouter();
+  return <p>{path}</p>;
+}
+
+test("with unsaved edits, Home Assistant's back button asks first, and Stay puts its address back", async () => {
+  window.history.replaceState(null, "", url("/settings/plugins"));
+  await render(
+    <RouterProvider>
+      <Unsaved />
+    </RouterProvider>,
+  );
+  await answer("/settings/plugins");
+  posted = [];
+  const shown = () => document.querySelector("#root > p")?.textContent;
+  await answer("/archive");
+  expect(shown()).toBe("settings/plugins");
+  await click(byText("dialog button", "Stay"));
+  expect(shown()).toBe("settings/plugins");
+  expect(navigations()).toEqual([`${PANEL}/settings/plugins`]);
+  await answer("/settings/plugins"); // its echo
+  expect(document.querySelector("dialog")!.open).toBe(false);
+
+  // Home Assistant's address back at the screen's before the answer: no question left.
+  await answer("/archive");
+  expect(document.querySelector("dialog")!.open).toBe(true);
+  await answer("/settings/plugins");
+  expect(document.querySelector("dialog")!.open).toBe(false);
+
+  await answer("/archive");
+  await click(byText("dialog button", "Leave"));
+  expect(shown()).toBe("archive");
+  expect(window.location.pathname).toBe(`${INGRESS}/archive`);
 });
 
 test("Home Assistant's address at the panel's root gets the screen that is open", async () => {

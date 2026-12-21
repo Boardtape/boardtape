@@ -339,12 +339,36 @@ def test_an_integration_switched_off_is_listed_as_off_and_is_no_failure(
 def test_each_problem_has_its_own_message(
     server: Server, settings: Settings, tmp_path: Path, fake_tools: dict[str, str | None]
 ):
-    """CFG-11: a missing tool and an unreachable library each say what they are."""
+    """CFG-11: a missing tool, an unreachable library and an unavailable player differ."""
     library = a_library(server, tmp_path / "library")
+    r = server.post(
+        INSTANCES,
+        json={
+            "kind": "player",
+            "plugin": "webhook",
+            "name": "Synthetic Hook",
+            "config": {"url": "https://hooks.example.test/synthetic"},
+            "secrets": {"secret": "synthetic-webhook-secret-for-7.2"},
+        },
+    )
+    assert r.status_code == 201, r.text
+    player = r.json()["id"]
     server.stop()
     (tmp_path / "library" / ".boardtape-library").unlink()
     (tmp_path / "library").rmdir()
     fake_tools["ffmpeg"] = None
+
+    async def unavailable(db: AsyncSession) -> None:
+        await db.execute(
+            update(PluginInstance)
+            .where(PluginInstance.id == player)
+            .values(
+                last_health={"status": "fail", "message": "The synthetic hook did not answer."},
+                health_checked_at=dt.datetime(2026, 3, 1, 12, tzinfo=dt.UTC),
+            )
+        )
+
+    in_db(settings, unavailable)
 
     code, _ = doctor()
     checks = doctor_checks(settings)
@@ -357,6 +381,10 @@ def test_each_problem_has_its_own_message(
     assert reached.status == "fail"
     assert reached.message is not None and reached.message.startswith("It cannot be reached: ")
     assert "does not exist" in reached.message
+    hook = checks[f"plugin.{player}"]
+    assert hook.status == "fail"
+    assert hook.message == "The synthetic hook did not answer. Last checked 2026-03-01T12:00:00Z."
+    assert len({ffmpeg.message, reached.message, hook.message}) == 3
     assert checks["tool.ffprobe"].status == "ok"
 
 

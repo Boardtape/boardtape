@@ -83,6 +83,9 @@ def _serve(settings: Settings, host: str | None, port: int | None) -> None:
     where = display_url(settings.database_url)
     _prepare_database(settings, where)
     options = server_options(settings, host, port)
+    # What these options win over is still in the settings: GET /api/v1/settings says which is used.
+    given = {"server.host": host, "server.port": port}
+    application.state.command_line = {k: v for k, v in given.items() if v is not None}
     _offer_setup(settings, application, options, where)
     run_server(application, options)
 

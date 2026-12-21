@@ -74,6 +74,7 @@ __all__ = [
     "PLUGIN_INSTANCES_CREATE",
     "PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION",
     "PLUGIN_INSTANCES_UPDATE",
+    "SETTINGS_READ",
     "SUBSCRIPTIONS_CHECK_SCHEDULE",
     "SUBSCRIPTIONS_CREATE",
     "SUBSCRIPTIONS_DELETE",
@@ -229,6 +230,10 @@ PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance
 PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION = Action(
     "plugin_instances.send_test_notification", Instance
 )
+
+#: Read the boot-time settings, a secret one only as set or not (``GET
+#: /api/v1/settings``, CFG-2). They are the instance's, and only read here.
+SETTINGS_READ = Action("settings.read", Instance)
 
 #: List the libraries (``GET /api/v1/libraries``, work package 4.3). Instance-wide
 #: in Phase 1, like the job list; Phase 2 filters the list by membership.

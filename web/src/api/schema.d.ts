@@ -499,6 +499,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Settings
+         * @description The boot-time settings in effect, and where each came from (CFG-2).
+         */
+        get: operations["settings_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -1428,6 +1448,52 @@ export interface components {
              * @description The image: JPEG, PNG, WebP or GIF, of at most 10 MiB.
              */
             image: string;
+        };
+        /**
+         * BootSetting
+         * @description A boot-time setting in effect, and where it came from.
+         */
+        BootSetting: {
+            /**
+             * Name
+             * @description Its name in config.yaml, dotted: `server.port`.
+             */
+            name: string;
+            /**
+             * Environment Variable
+             * @description The environment variable that sets it.
+             */
+            environment_variable: string;
+            /**
+             * Value
+             * @description The value in effect, with any password in a URL replaced; null when it has none, and always null for a secret.
+             */
+            value: unknown;
+            /**
+             * Secret
+             * @description Whether it is a secret, whose value is never sent.
+             */
+            secret: boolean;
+            /**
+             * Is Set
+             * @description Whether it has a value.
+             */
+            is_set: boolean;
+            /**
+             * Origin
+             * @description command_line, environment, secret_file, config_file or default; override when the program that started the server gave it. More values may be added.
+             */
+            origin: string;
+            /**
+             * Origin Name
+             * @description The option, environment variable or file it came from; null for a default.
+             */
+            origin_name: string | null;
+        };
+        /** BootSettingList */
+        BootSettingList: {
+            /** Items */
+            items: components["schemas"]["BootSetting"][];
         };
         /**
          * ChangePassword
@@ -3896,6 +3962,8 @@ export type ArtworkOut = components['schemas']['ArtworkOut'];
 export type AttentionStep = components['schemas']['AttentionStep'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
 export type BodyPerformancesReplaceArtwork = components['schemas']['Body_performances_replace_artwork'];
+export type BootSetting = components['schemas']['BootSetting'];
+export type BootSettingList = components['schemas']['BootSettingList'];
 export type ChangePassword = components['schemas']['ChangePassword'];
 export type ChapterPlan = components['schemas']['ChapterPlan'];
 export type CheckSchedule = components['schemas']['CheckSchedule'];
@@ -4865,6 +4933,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FoundMusicAssistantList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootSettingList"];
                 };
             };
             /** @description Error */

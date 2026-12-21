@@ -195,8 +195,10 @@
   align-self: stretch;
   padding-block-start: 22px;
 }
-/* A browser indents a select's text by 4px of its own. */
-:root[data-host="home-assistant"] select { padding-inline-start: calc(var(--bt-field-padding) - 4px); }
+/* A browser that draws the select itself indents its text by 4px of its own. */
+@media (forced-colors: active) {
+  :root[data-host="home-assistant"] select { padding-inline-start: calc(var(--bt-field-padding) - 4px); }
+}
 :root[data-host="home-assistant"] .field:has(> textarea) > label { margin-inline-end: var(--bt-space-3); padding-bottom: 0; background: var(--bt-field-bg); }
 :root[data-host="home-assistant"] .field > label ~ textarea { padding-block: 26px var(--bt-space-2); }
 :root[data-host="home-assistant"] input[type="file"] { min-height: var(--bt-target); padding: 0; border: 0; border-radius: 0; background: none; }

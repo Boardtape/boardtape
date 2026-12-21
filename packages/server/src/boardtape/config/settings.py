@@ -69,13 +69,21 @@ import os
 import re
 import stat
 from contextlib import suppress
+from contextvars import ContextVar
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     NestedSecretsSettingsSource,
@@ -566,6 +574,19 @@ def _warn_unknown_env() -> None:
             log.warning("ignoring environment variable %s: Boardtape has no such setting", name)
 
 
+def _names_in(value: object) -> dict[str, Any] | None:
+    """The names a source gives, nested, without a value: None for what is not a section."""
+    if isinstance(value, BaseModel):
+        value = {name: getattr(value, name) for name in value.model_fields_set}
+    if isinstance(value, dict):
+        return {str(name): _names_in(inner) for name, inner in value.items()}
+    return None
+
+
+#: The sources of the ``Settings`` being built, for its ``_given``.
+_SOURCES: ContextVar[list[tuple[str, str, PydanticBaseSettingsSource]]] = ContextVar("_SOURCES")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
@@ -580,6 +601,21 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
         yaml_file_encoding="utf-8",
     )
+
+    #: Which names each source gave, highest priority first, with the source's
+    #: kind and place, and never a value: ``config.effective`` says from it where
+    #: each setting came from (CFG-2).
+    _given: list[tuple[str, str, dict[str, Any]]] = PrivateAttr(default_factory=list)
+
+    def __init__(self, **values: Any) -> None:
+        sources: list[tuple[str, str, PydanticBaseSettingsSource]] = []
+        token = _SOURCES.set(sources)
+        try:
+            super().__init__(**values)
+        finally:
+            _SOURCES.reset(token)
+        # A source read its file or the environment when it was made: this reads nothing again.
+        self._given = [(kind, place, _names_in(source()) or {}) for kind, place, source in sources]
 
     data_dir: Path = Path("data")
     #: Where jobs work: scratch space for downloads, on disk rather than in
@@ -655,20 +691,24 @@ class Settings(BaseSettings):
         # directory named explicitly must exist; the default may be absent.
         init_dir = getattr(file_secret_settings, "secrets_dir", None)
         explicit = bool(init_dir or os.environ.get(SECRETS_ENV))
+        directory = init_dir or secrets_dir()
         secrets = _SecretsSource(
             file_secret_settings,
-            secrets_dir=init_dir or secrets_dir(),
+            secrets_dir=directory,
             secrets_dir_missing="error" if explicit else "ok",
             secrets_prefix="",
             secrets_nested_delimiter="__",
         )
+        file = config_file()
         # Highest priority first: explicit init values, env, Docker secrets, YAML.
-        return (
-            init_settings,
-            env_settings,
-            secrets,
-            _YamlSource(settings_cls, yaml_file=config_file()),
+        sources = (
+            ("override", "", init_settings),
+            ("environment", "", env_settings),
+            ("secret_file", str(directory), secrets),
+            ("config_file", str(file), _YamlSource(settings_cls, yaml_file=file)),
         )
+        _SOURCES.get([]).extend(sources)
+        return tuple(source for _, _, source in sources)
 
 
 @lru_cache(maxsize=1)

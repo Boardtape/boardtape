@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Leaving a page with unsaved changes asks first, in the chapter editor and in the forms for a plugin's settings ([#250](https://github.com/Boardtape/boardtape/issues/250)). It asks for a link inside Boardtape, *Cancel*, *Sign out* and the browser's Back and Forward, inside Home Assistant too, and *Stay* keeps the changes. Before, only closing or reloading the tab asked. Home Assistant's own sidebar still leaves without asking, because its page does not ask Boardtape.
+- Settings has a *Diagnostics* section, at `settings/diagnostics`. So far it lists the boot-time settings the server started with, read-only: each one's name, its environment variable, its value, and whether that came from an option of `serve`, the environment, a Docker secret, `config.yaml` or the default (CFG-2). The API gives the same with `GET /api/v1/settings`, to administrators. A secret setting says only whether it is set, and the user name, password and query of a URL, such as `database.url`, are never sent (SEC-7).
 - Settings has a *Plugins* section, at `settings/plugins`. It lists every installed plugin with its kind, version and state, and one that failed to load with the reason (CFG-4). It lists every plugin instance with the result of its last health check and when it ran, and checks one again on request (CFG-5). It can set up any plugin and change any instance, in a form made from the settings the plugin declares, so this works for third-party plugins too: each error is shown beside its field, and a secret can be replaced or cleared but is never shown (CFG-3, CFG-6). So a player can now be created without the API; adding it to a library still needs the API.
 - **Plugin authors:** the form names a setting by its `title` and explains it with its `description`. A string setting whose schema has a `contentMediaType` (in pydantic, `json_schema_extra={"contentMediaType": "text/plain"}`) gets a field of several lines, and a setting with no field of its own, such as a nested model, is edited as JSON.
 - **Operators:** the setting `log.format` (`BOARDTAPE__LOG__FORMAT`): `text`, the default, or `json`, which writes the server's log as one JSON object per line, for a log collector (PRD-0001 OPS-2). The README's [Logs](README.md#logs) section describes both.
@@ -22,9 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Inside Home Assistant, a theme whose secondary text colour is too faint on its own backgrounds no longer makes Boardtape's hints, table headings and tabs hard to read: the colour is darkened or lightened only as far as WCAG AA contrast needs, as the theme's other colours already were ([#263](https://github.com/Boardtape/boardtape/issues/263)).
 - Links are easier to hit, inside Home Assistant and outside it: every link has a target of at least 44 by 44 pixels, where a job's link in a table was 30 by 14 ([#264](https://github.com/Boardtape/boardtape/issues/264)). Table rows are a little taller for it.
-
-### Fixed
-
+- The arrow of a selector, such as the theme's, no longer touches its right border: it stands as far from the edge as the text does.
 - `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
 
 ### Security

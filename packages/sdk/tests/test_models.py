@@ -102,25 +102,25 @@ def test_plugin_error_pickles_with_all_fields():
     )
 
 
-def test_fake_job_context_has_no_network(tmp_path):
+def test_fake_plugin_context_has_no_network():
     import asyncio
 
     import httpx
 
-    from boardtape_sdk.testing import FakeJobContext
+    from boardtape_sdk.testing import FakePluginContext
 
-    ctx = FakeJobContext(workdir=tmp_path)
+    context = FakePluginContext()
 
     async def call():
-        async with ctx.http:
-            await ctx.http.get("https://example.invalid/")
+        async with context.http:
+            await context.http.get("https://example.invalid/")
 
     try:
         asyncio.run(call())
     except httpx.ConnectError as exc:
         assert "no network" in str(exc)
     else:
-        raise AssertionError("FakeJobContext reached the network")
+        raise AssertionError("FakePluginContext reached the network")
 
 
 def test_check_key():

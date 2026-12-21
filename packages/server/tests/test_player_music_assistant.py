@@ -29,7 +29,7 @@ from boardtape.builtin.player_music_assistant import (
     MusicAssistant,
     MusicAssistantConfig,
 )
-from boardtape_sdk import HealthStatus, NotifyResult, PluginError
+from boardtape_sdk import HealthStatus, NotifyResult, PluginContext, PluginError
 from boardtape_sdk.testing import FakeJobContext, FakePluginContext, FakeSecrets
 from boardtape_sdk.testing.contracts import PlayerAdapterContract
 
@@ -48,13 +48,16 @@ def make_player(
     token: str = TOKEN,
     url: str = URL,
     library_source: str | None = SOURCE,
+    context: FakePluginContext | None = None,
     **config: Any,
 ) -> MusicAssistant:
     """A player built as the server builds one: validated settings, the token apart."""
     validated = MusicAssistantConfig.model_validate(
         {"url": url, "library_source": library_source, "token": token, **config}
     )
-    player = MusicAssistant(validated, FakePluginContext(secrets=FakeSecrets({"token": token})))
+    context = context or FakePluginContext()
+    context.secrets = FakeSecrets({"token": token})
+    player = MusicAssistant(validated, context)
     if stand_in is not None:
         player.connect = stand_in.connect
     player.clock = lambda: NOW
@@ -84,13 +87,17 @@ def jwt(exp: float) -> str:
 
 
 class TestMusicAssistantContract(PlayerAdapterContract):
-    async def make_player(self, tmp_path: Path) -> MusicAssistant:
-        return make_player(StandIn(TOKEN))
+    async def make_player(self, tmp_path: Path, context: PluginContext) -> MusicAssistant:
+        assert isinstance(context, FakePluginContext)
+        return make_player(StandIn(TOKEN), context=context)
 
-    async def make_unreachable_player(self, tmp_path: Path) -> MusicAssistant:
+    async def make_unreachable_player(
+        self, tmp_path: Path, context: PluginContext
+    ) -> MusicAssistant:
+        assert isinstance(context, FakePluginContext)
         down = StandIn(TOKEN)
         down.down = True
-        return make_player(down)
+        return make_player(down, context=context)
 
 
 # ---------------------------------------------------------------- a delivery (PLY-5)

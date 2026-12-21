@@ -61,6 +61,7 @@ PUBLIC = {
     "EntryKind",
     "EntryTime",
     "HashMismatchError",
+    "HostNotDeclaredError",
     "HealthStatus",
     "ImportPayload",
     "InvalidKeyError",
@@ -128,6 +129,7 @@ PUBLIC = {
     "library_marker",
     "load_stored",
     "sanitize_segment",
+    "url_host",
 }
 
 
@@ -154,6 +156,7 @@ ERRORS = {
     "ObjectExistsError": ("storage.exists", False),
     "KeyConflictError": ("storage.conflict", False),
     "HashMismatchError": ("storage.hash_mismatch", False),
+    "HostNotDeclaredError": ("plugin.host_not_declared", False),
     "NotALibraryError": ("storage.not_a_library", True),
     "OtherLibraryError": ("storage.other_library", False),
     "MediaUnavailableError": ("source.unavailable", False),
@@ -165,7 +168,10 @@ ERRORS = {
 @pytest.mark.parametrize(("name", "expected"), sorted(ERRORS.items()))
 def test_error_subclasses_have_fixed_codes(name: str, expected: tuple[str, bool]):
     cls = getattr(boardtape_sdk, name)
-    err = cls("what happened", hint="what to do")
+    if cls is boardtape_sdk.HostNotDeclaredError:  # its first argument is the host
+        err = cls("h.example.invalid", message="what happened", hint="what to do")
+    else:
+        err = cls("what happened", hint="what to do")
     assert isinstance(err, PluginError)
     assert (err.code, err.retryable, err.message, err.hint) == (
         *expected,
@@ -428,7 +434,7 @@ def test_job_context_progress_is_sync_and_has_no_cancel_helpers():
         "message",
         "hint",
     ]
-    for gone in ("raise_if_cancelled", "secrets"):
+    for gone in ("raise_if_cancelled", "secrets", "http"):  # http: ADR-0028 decision 10
         assert not hasattr(JobContext, gone), gone
     assert not hasattr(boardtape_sdk, "Cancelled")
 

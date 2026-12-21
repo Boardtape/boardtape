@@ -14,6 +14,16 @@ driver yourself, and don't override the ``driver`` fixture. A subclass also
 overrides :meth:`StorageDriverContract.remove_marker`, which takes the marker
 away without the driver knowing, as an unmounted share would.
 
+``make_driver`` is given the ``PluginContext`` to build the driver with; its
+``instance_id`` is the one the driver's library marker must carry. A driver
+that talks to its service through ``context.http`` overrides
+:meth:`StorageDriverContract.make_plugin_context` to return a
+:class:`~boardtape_sdk.testing.FakePluginContext` whose ``http`` is a client on
+an ``httpx.MockTransport``. The suite checks that ``hosts`` is a valid
+declaration (ADR-0028), and that every request sent through ``context.http``
+goes to one of them. A connection the driver opens with a library of its own
+(an S3 or SMB client) is not seen: declare its hosts all the same.
+
 Trash ids are the core's (ADR-0027): :func:`new_trash_id` makes one as it does.
 The suite can't kill a driver between two of its own steps, so it builds what
 that leaves: an object at its key and under its trash id at once.
@@ -32,6 +42,7 @@ import inspect
 import re
 import secrets
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -39,10 +50,13 @@ from typing import Any, ClassVar
 import pytest
 import pytest_asyncio
 
+from ...context import PluginContext
 from ...errors import PluginError
 from ...marker import LIBRARY_MARKER_NAME
 from ...models import ObjectMeta
 from ...protocols import StorageDriver
+from ..fakes import FakePluginContext
+from ._base import check_context, declared_hosts, under_test
 
 BAD_KEYS = (
     "",
@@ -115,15 +129,16 @@ class StorageDriverContract:
         if "driver" in cls.__dict__:
             raise TypeError(
                 f"{cls.__name__} overrides the `driver` fixture: override the async "
-                "make_driver(tmp_path, instance_id) hook instead, and let the contract close "
+                "make_driver(tmp_path, context) hook instead, and let the contract close "
                 "the driver"
             )
 
-    async def make_driver(self, tmp_path: Path, instance_id: str) -> StorageDriver:
+    async def make_driver(self, tmp_path: Path, context: PluginContext) -> StorageDriver:
         """Build the driver under test, on an empty root without a library marker.
 
-        ``tmp_path`` is the test's own directory, and ``instance_id`` what the
-        driver's ``PluginContext.instance_id`` must be. One test asks for two
+        ``tmp_path`` is the test's own directory, and ``context`` the
+        ``PluginContext`` to build it with: its ``instance_id`` is the
+        instance's, which the driver writes into its marker. One test asks for two
         drivers: calls with the same ``tmp_path`` must give drivers on the same
         root, as two installations pointed at one share would be.
 
@@ -140,14 +155,25 @@ class StorageDriverContract:
         """
         raise NotImplementedError(f"{type(self).__name__} must override remove_marker()")
 
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        """The context a driver is built with; override it to give ``http`` a mock transport.
+
+        The suite sets its ``instance_id``.
+        """
+        return FakePluginContext()
+
+    def _built(
+        self, tmp_path: Path, instance_id: str
+    ) -> AbstractAsyncContextManager[StorageDriver]:
+        context = check_context(self.make_plugin_context(tmp_path))
+        context.instance_id = instance_id
+        return under_test(lambda c: self.make_driver(tmp_path, c), context)
+
     @pytest_asyncio.fixture
     async def unmarked(self, tmp_path: Path) -> AsyncIterator[StorageDriver]:
         """The driver before its root is a library."""
-        driver = await self.make_driver(tmp_path, INSTANCE)
-        try:
+        async with self._built(tmp_path, INSTANCE) as driver:
             yield driver
-        finally:
-            await driver.aclose()
 
     @pytest_asyncio.fixture
     async def driver(self, unmarked: StorageDriver) -> StorageDriver:
@@ -184,6 +210,7 @@ class StorageDriverContract:
             await aclose()
         assert not inspect.iscoroutinefunction(driver.local_path), "local_path must be sync"
         assert not hasattr(driver, "open_range"), "open_range is reserved for Phase 2 (ADR-0009)"
+        declared_hosts(driver)
 
     async def test_check_marker_refuses_a_root_without_a_marker(self, unmarked: StorageDriver):
         """PUB-8: the core asks before every write, and a mount may come back."""
@@ -215,15 +242,12 @@ class StorageDriverContract:
         self, driver: StorageDriver, tmp_path: Path
     ):
         """Two installations pointed at one place: the second is refused, the first kept."""
-        second = await self.make_driver(tmp_path, OTHER_INSTANCE)
-        try:
+        async with self._built(tmp_path, OTHER_INSTANCE) as second:
             for call in (second.create_marker, second.check_marker):
                 with pytest.raises(PluginError) as info:
                     await call()
                 assert info.value.code == "storage.other_library"
                 assert not info.value.retryable
-        finally:
-            await second.aclose()
         await driver.check_marker()
 
     async def test_the_marker_is_not_an_object(

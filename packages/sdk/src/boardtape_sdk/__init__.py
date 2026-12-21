@@ -30,6 +30,7 @@ from .errors import (
     AuthenticationError,
     EmptyImportError,
     HashMismatchError,
+    HostNotDeclaredError,
     InvalidKeyError,
     InvalidSetlistError,
     KeyConflictError,
@@ -46,6 +47,7 @@ from .errors import (
 from .hosts import (
     check_hosts,
     host_declared,
+    url_host,
 )
 from .keys import (
     MAX_KEY_BYTES,
@@ -130,6 +132,7 @@ __all__ = [
     "EntryTime",
     "HashMismatchError",
     "HealthStatus",
+    "HostNotDeclaredError",
     "ImportPayload",
     "InvalidKeyError",
     "InvalidSetlistError",
@@ -189,4 +192,5 @@ __all__ = [
     "library_marker",
     "load_stored",
     "sanitize_segment",
+    "url_host",
 ]

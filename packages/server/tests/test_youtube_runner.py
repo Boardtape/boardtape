@@ -43,6 +43,7 @@ from boardtape.builtin.source_youtube.runner import (
 from boardtape_sdk import (
     HealthStatus,
     LiveStatus,
+    PluginContext,
     PluginError,
     RateLimitPolicy,
     SourceItem,
@@ -74,8 +75,10 @@ def make_stand_in(directory: Path) -> Path:
     return launcher
 
 
-def make_youtube(bin_dir: Path, **config: Any) -> YouTubeSource:
-    source = YouTubeSource(YouTubeConfig(**config), FakePluginContext())
+def make_youtube(
+    bin_dir: Path, context: PluginContext | None = None, **config: Any
+) -> YouTubeSource:
+    source = YouTubeSource(YouTubeConfig(**config), context or FakePluginContext())
     source.ytdlp = make_stand_in(bin_dir)
     source.rate_limit = FAST
     source.grace = 2.0
@@ -145,8 +148,8 @@ def youtube(bin_dir: Path) -> YouTubeSource:
 
 
 class TestYouTubeSourceContract(SourcePluginContract):
-    async def make_source(self, tmp_path: Path) -> YouTubeSource:
-        return make_youtube(tmp_path / "bin")
+    async def make_source(self, tmp_path: Path, context: PluginContext) -> YouTubeSource:
+        return make_youtube(tmp_path / "bin", context)
 
     def source_urls(self) -> tuple[str, ...]:
         return (

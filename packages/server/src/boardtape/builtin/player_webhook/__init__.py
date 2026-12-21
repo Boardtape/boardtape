@@ -78,7 +78,7 @@ from boardtape_sdk import (
     PluginContext,
     PluginHealth,
     PublishedChange,
-    check_hosts,
+    url_host,
 )
 
 from .._skeleton import BuiltinPlugin
@@ -161,13 +161,15 @@ def origin_of(url: str) -> Origin:
         parsed = httpx.URL(f"{scheme}://{authority}/")
     except httpx.InvalidURL as exc:
         raise ValueError(f"has a host or port that is not valid ({exc})") from None
-    host = parsed.raw_host.decode("ascii").lower().removesuffix(".")
-    if not host:
+    if not parsed.raw_host.removesuffix(b"."):
         raise ValueError("must name a host")
     try:
-        check_hosts(frozenset({host}))
+        host = url_host(str(parsed))
     except ValueError:
-        raise ValueError(f"has a host that is not a host name or an IP address: {host!r}") from None
+        shown = parsed.raw_host.decode("ascii", "replace")
+        raise ValueError(
+            f"has a host that is not a host name or an IP address: {shown!r}"
+        ) from None
     port = parsed.port or {"http": 80, "https": 443}[scheme]
     if not 0 < port < 65536:
         raise ValueError(f"has a port that is not valid ({port})")
@@ -351,6 +353,8 @@ class Webhook(BuiltinPlugin):
             else WebhookConfig.model_validate(config.model_dump())
         )
         self.origin: Origin = origin_of(self.settings.url)
+        #: The one host it sends to (ADR-0028): its URL's, which a template may not change.
+        self.hosts: frozenset[str] = frozenset({self.origin.host})
         #: The clock deliveries are stamped with, in Unix seconds; tests replace it.
         self.clock: Callable[[], float] = time.time
         #: Makes each delivery's id; tests replace it.
@@ -383,7 +387,7 @@ class Webhook(BuiltinPlugin):
                 request = self._templated(payload, delivery_id, timestamp, len(changes))
         except _Refused as exc:
             return NotifyResult(delivered=False, detail=str(exc))
-        return await self._send(ctx.http, *request)
+        return await self._send(self.context.http, *request)
 
     # ------------------------------------------------------------ the request
 

@@ -12,7 +12,7 @@
   display: grid;
   gap: var(--bt-space-3);
   padding-block-start: var(--bt-space-4);
-  border-block-start: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-block-start: var(--bt-rule-strong-width) solid var(--bt-frame);
 }
 .ingest-import > h2,
 .ingest-import > p { margin: 0; }
@@ -22,7 +22,7 @@
   gap: var(--bt-space-2);
   padding: var(--bt-space-3);
   background: var(--bt-sheet);
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
 }
 .ingest-import-report h3,

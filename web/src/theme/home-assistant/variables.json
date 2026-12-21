@@ -42,6 +42,7 @@
     "--ha-font-weight-bold": "number",
     "--ha-line-height-condensed": "number",
     "--ha-line-height-normal": "number",
+    "--ha-border-radius-sm": "length",
     "--ha-border-radius-md": "length",
     "--ha-border-radius-lg": "length",
     "--ha-border-radius-3xl": "length",

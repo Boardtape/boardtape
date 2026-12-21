@@ -279,7 +279,7 @@ function QueuedView({ queued, library }: { queued: ImportQueued; library: Librar
           : "Nothing was queued"}
       </h3>
       {queued.queued.length > 0 ? (
-        <ul className="ingest-import-files ingest-import-jobs">
+        <ul className="ingest-import-files ingest-import-jobs link-list">
           {queued.queued.map((item) => (
             <li key={item.path}>
               <span className="ingest-import-path">{item.path}</span>

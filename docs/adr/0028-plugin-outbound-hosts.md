@@ -1,6 +1,6 @@
 # ADR-0028: How a plugin declares its outbound hosts
 
-- **Status:** proposed (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it decides how the security control in SEC-5 works, and where it stops.
+- **Status:** accepted (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it decides how the security control in SEC-5 works, and where it stops.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SEC-5, with SEC-10 for what `SECURITY.md` says.
 - **Builds on:** [ADR-0011](0011-job-context.md) (the contexts a plugin gets), [ADR-0013](0013-sdk-public-surface.md) (the SDK's surface) and [ADR-0024](0024-plugin-directory-writers.md) (a plugin is trusted code). It supersedes none of them.
@@ -11,7 +11,7 @@ One decision per ADR. See [How Boardtape plans work](../process.md#3-technical-d
 
 ## Context
 
-SEC-5, as [revision 16](https://github.com/Boardtape/boardtape/pull/302) left it, says that the server makes outbound requests only to hosts that a source, storage or player plugin instance is configured for, and to the PO-token sidecar. Its one exception is *Update yt-dlp now*, which is the core's own download and not a plugin's, so this ADR does not cover it.
+SEC-5, as [revision 16](https://github.com/Boardtape/boardtape/pull/302) left it, says that the server makes outbound requests only to hosts that a source, storage or player plugin instance is configured for, and to the PO-token sidecar. Its one exception is *Update yt-dlp now*, which is the core's own download and not a plugin's, so this ADR does not cover it. PRD-0001 [revision 17](https://github.com/Boardtape/boardtape/pull/331) has changed SEC-5 since this was drafted: see [Consequences](#consequences).
 
 The SDK has one declaration, and it covers thumbnails only. A source may declare `thumbnail_hosts`, and the core fetches the Ingest preview's image only from those hosts, over `https`, checking every redirect ([#181](https://github.com/Boardtape/boardtape/pull/181)). Nothing checks any other request that a plugin makes. The product owner [asked for this ADR](https://github.com/Boardtape/boardtape/pull/181#issuecomment-7867772920) before the SDK's first release, because what a plugin must declare cannot change afterwards without breaking plugins.
 
@@ -30,7 +30,7 @@ Read from the code.
 | Core, for the Ingest preview | the thumbnail's host | the core's HTTP client | Yes: `thumbnail_hosts`, on every redirect. |
 | Webhook player | the configured URL, often a private address | `ctx.http` | By the plugin itself. It never follows a redirect. |
 | Music Assistant player | the configured URL, often a private address | a WebSocket the plugin opens with the `websockets` library | By the plugin itself. |
-| Core, finding Music Assistant | `172.30.32.1:8095`, inside Home Assistant only | an HTTP client of its own | The address is fixed. SEC-5's wording does not allow for it; see [Consequences](#consequences). |
+| Core, finding Music Assistant | `172.30.32.1:8095`, inside Home Assistant only | an HTTP client of its own | The address is fixed. SEC-5 allows it since [revision 17](https://github.com/Boardtape/boardtape/pull/331). |
 | Local storage, and the three setlist plugins | nothing | | |
 
 So of the built-in plugins, only the webhook player uses the HTTP client that the core gives it. A third-party plugin is more likely to use it, because it is there and the SDK's fakes work with it. An S3 or SMB driver would probably use a library with connections of its own.
@@ -100,7 +100,13 @@ Measured on 2026-12-21 with httpx 0.29.0, the version in `uv.lock`, against a st
 
 ## Decision
 
-Proposed: **D1 with E1**, and **no hosts** for a plugin that declares none. It is the recommended outcome, not yet decided: the product owner decides it on this ADR's Decision issue.
+Accepted on 2026-12-21 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #328](https://github.com/Boardtape/boardtape/issues/328#issuecomment-7920007372):
+
+> Accepted as recommended.
+>
+> I accept the limit in decisions 11 and 12: requests that a plugin makes with its own tool or library are declared but not checked. SECURITY.md must say this plainly, so that the check is not taken for more than it is.
+
+**D1 with E1**, and **no hosts** for a plugin that declares none. The decisions below are the decision.
 
 D1 asks an author for one line and follows a pattern they already meet. E1 puts the check where it cannot be forgotten. E3 would cover yt-dlp too, but at a cost to every download, for a program whose arguments Boardtape already controls.
 
@@ -146,6 +152,6 @@ D1 asks an author for one line and follows a pattern they already meet. E1 puts 
 - **An operator** sees nothing new. The hosts a plugin declares are not shown in Settings; showing them would be a change request against CFG-4.
 - **Cookies are kept apart.** Two instances of one plugin share a client today, and with it any cookies a service sets. They no longer will.
 - **`SECURITY.md`** (SEC-10) says three things when it is next updated: what is checked, that a tool's or a library's connections are declared but not checked, and that the resolved address is not checked.
-- **SEC-5's wording needs two changes,** raised as [#327](https://github.com/Boardtape/boardtape/issues/327): it does not name setlist plugins, and it does not allow the search for Music Assistant that PLY-6 asks for. This ADR can be decided first. Until the change request is accepted, a setlist plugin may declare hosts, but the core's client lets it reach none.
-- **The plan.** 7.17 builds this after 7.16, as planned. No schema revision is needed. Besides the files the plan names, it touches `jobs/**`, `pipeline/**` and `api/**`, where the job context is made and the core's own client is used. The change to the suites' hooks fits the one that [#324](https://github.com/Boardtape/boardtape/pull/324) proposes for storage, and works without it.
+- **SEC-5's wording changed in two ways** while this ADR was open, through the change request [#327](https://github.com/Boardtape/boardtape/issues/327), accepted on 2026-12-21 as PRD-0001 [revision 17](https://github.com/Boardtape/boardtape/pull/331). It now names setlist plugins, so a setlist plugin's declaration counts as any other plugin's does. It also allows the search for Music Assistant that PLY-6 asks for, only when the operator starts it.
+- **The plan.** 7.17 builds this after 7.16, as planned. No schema revision is needed. Besides the files the plan names, it touches `jobs/**`, `pipeline/**` and `api/**`, where the job context is made and the core's own client is used. The change to the suites' hooks fits the one that [ADR-0027](0027-library-marker-and-crash-safe-trash.md) makes for storage, and works without it.
 - **Worth revisiting** if plugins that run a tool become common, which would bring back E3; if authors of feed plugins find the declaration unworkable; or if Boardtape starts running plugins in a process of their own, where the network could be closed properly.

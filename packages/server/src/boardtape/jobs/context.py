@@ -27,10 +27,12 @@ ACT-3, SEC-7). The context also redacts each entry before it clips it to
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import logging
 import math
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
@@ -45,6 +47,34 @@ from boardtape.jobs.redact import REDACTOR, RedactingFilter
 
 #: The parent of every job's logger, so a job's lines also reach the server log.
 JOB_LOGGER: Final = logging.getLogger("boardtape.jobs.job")
+
+#: The job whose events are being logged here (``logging_as_job``).
+_job_logged: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "boardtape_job_logged", default=None
+)
+
+
+@contextmanager
+def logging_as_job(job_id: int) -> Iterator[None]:
+    """Give every line of the server's log written inside ``job_id`` (OPS-2).
+
+    Whoever writes it: the worker, the pipeline, a plugin instance's logger or
+    a library. It reaches the tasks started inside and ``asyncio.to_thread``,
+    as context variables do, but not a thread a plugin starts by itself; the
+    job's own ``log`` carries the id there too.
+    """
+    token = _job_logged.set(job_id)
+    try:
+        yield
+    finally:
+        _job_logged.reset(token)
+
+
+def job_of(record: logging.LogRecord) -> int | None:
+    """The id of the job ``record`` is about: its own logger's, or ``logging_as_job``'s."""
+    job_id = getattr(record, "job_id", None)
+    return job_id if isinstance(job_id, int) else _job_logged.get()
+
 
 #: How many log entries an attempt holds between two writes. Past it, lines are
 #: counted and dropped, and one warning says how many: a job that logs in a
@@ -146,6 +176,18 @@ def _fraction(value: float | None) -> float | None:
     return min(1.0, max(0.0, float(value)))
 
 
+class _JobIdFilter(logging.Filter):
+    """Marks each record of a job's logger with the job's id, for ``job_of``."""
+
+    def __init__(self, job_id: int) -> None:
+        super().__init__()
+        self._job_id = job_id
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.job_id = self._job_id
+        return True
+
+
 class _ContextHandler(logging.Handler):
     """Hands each record of a job's logger to its context, as a job log entry."""
 
@@ -197,6 +239,7 @@ class WorkerJobContext:
         self._log = logging.Logger(f"{JOB_LOGGER.name}.{job_id}", level=logging.INFO)
         self._log.parent = JOB_LOGGER
         self._log.addFilter(RedactingFilter())
+        self._log.addFilter(_JobIdFilter(job_id))
         self._log.addHandler(_ContextHandler(self))
 
     # ------------------------------------------------------------- JobContext
@@ -317,5 +360,7 @@ __all__ = [
     "JobLogWriter",
     "WorkerJobContext",
     "job_log_writer",
+    "job_of",
+    "logging_as_job",
     "write_job_log",
 ]

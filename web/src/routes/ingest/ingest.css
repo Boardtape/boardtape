@@ -18,7 +18,7 @@
 .ingest-added {
   padding: var(--bt-space-3);
   background: var(--bt-sheet);
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
 }
 
@@ -51,8 +51,10 @@
 .ingest-refusal { margin: 0; font-weight: var(--bt-weight-strong); }
 .ingest-jobs { margin: 0; padding-inline-start: var(--bt-space-4); display: grid; gap: var(--bt-space-1); }
 
-/* Add and Subscribe side by side, wrapping on a narrow screen. */
+/* Add and Subscribe side by side, wrapping on a narrow screen, and clear of
+   the target of a link in the line above. */
 .ingest-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-2); margin: 0; }
+.ingest-preview > .ingest-actions { margin-block-start: var(--bt-space-1); }
 
 /* Subscribing (ING-4, SUB-1, SUB-2, SUB-7): a form inside the preview, its
    choices in framed groups, with what it would do shown as it changes. */
@@ -71,7 +73,7 @@
   gap: var(--bt-space-2);
   margin: 0;
   padding: var(--bt-space-2) var(--bt-space-3) var(--bt-space-3);
-  border: var(--bt-rule-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
   min-width: 0;
 }
@@ -103,7 +105,7 @@
   display: grid;
   gap: var(--bt-space-3);
   padding-block-start: var(--bt-space-4);
-  border-block-start: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-block-start: var(--bt-rule-strong-width) solid var(--bt-frame);
 }
 .ingest-tracklist > h2,
 .ingest-tracklist > p { margin: 0; }
@@ -128,7 +130,7 @@
   max-width: 48rem;
   padding: var(--bt-space-3);
   background: var(--bt-sheet);
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
 }
 .ingest-fell-back p { margin: 0; }

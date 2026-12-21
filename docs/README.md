@@ -10,7 +10,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
-- **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 16.
+- **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 17.
 - **[Phase 1 implementation plan](plans/phase1-implementation-plan.md):** engineering's milestones for delivering PRD-0001, with the checks for each. Draft.
 - **Versioning and stability** are covered in the [project README](../README.md#versioning-and-stability).
 - **[Architecture decision records](adr/):**
@@ -43,8 +43,8 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory |
   | [0025](adr/0025-design-system.md) | The web UI's design system comes from boardtape.org |
   | [0026](adr/0026-following-home-assistant-design.md) | Inside Home Assistant, the UI takes Home Assistant's design |
-  | [0027](adr/0027-library-marker-and-crash-safe-trash.md) | The library marker and a crash-safe trash in the storage contract (proposed) |
-  | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts (proposed) |
+  | [0027](adr/0027-library-marker-and-crash-safe-trash.md) | The library marker and a crash-safe trash in the storage contract |
+  | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts |
 
 ## Phase 0 spikes
 

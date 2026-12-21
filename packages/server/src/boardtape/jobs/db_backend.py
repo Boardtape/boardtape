@@ -86,6 +86,7 @@ from .backend import (
     LeaseExpiredError,
     LeaseLostError,
 )
+from .context import logging_as_job
 from .redact import REDACTOR
 
 _log = logging.getLogger(__name__)
@@ -202,10 +203,11 @@ class DatabaseJobBackend:
         for row in rows:
             latest[row.id] = row
         for row in latest.values():
-            try:
-                self._on_change(_record(row))
-            except Exception:
-                _log.exception("the job change hook failed for job %s", row.id)
+            with logging_as_job(row.id):
+                try:
+                    self._on_change(_record(row))
+                except Exception:
+                    _log.exception("the job change hook failed for job %s", row.id)
 
     async def _fenced(self, conn: AsyncConnection, lease: Lease, now: dt.datetime) -> Row[Any]:
         """The job's row, if ``lease`` still holds it at ``now``; otherwise ``LeaseLostError``."""
@@ -294,11 +296,12 @@ class DatabaseJobBackend:
         """Call the lease-expiry hook for ``row``, in a savepoint of this transaction."""
         if self._on_lease_expired is None:
             return
-        try:
-            async with conn.begin_nested():
-                await self._on_lease_expired(conn, _record(row))
-        except Exception:
-            _log.exception("the lease-expiry hook failed for job %s", row.id)
+        with logging_as_job(row.id):
+            try:
+                async with conn.begin_nested():
+                    await self._on_lease_expired(conn, _record(row))
+            except Exception:
+                _log.exception("the lease-expiry hook failed for job %s", row.id)
 
     # ------------------------------------------------------------- queueing
 

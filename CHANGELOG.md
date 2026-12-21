@@ -8,16 +8,32 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Settings has a *Plugins* section, at `settings/plugins`. It lists every installed plugin with its kind, version and state, and one that failed to load with the reason (CFG-4). It lists every plugin instance with the result of its last health check and when it ran, and checks one again on request (CFG-5). It can set up any plugin and change any instance, in a form made from the settings the plugin declares, so this works for third-party plugins too: each error is shown beside its field, and a secret can be replaced or cleared but is never shown (CFG-3, CFG-6). So a player can now be created without the API; adding it to a library still needs the API.
 - **Plugin authors:** the form names a setting by its `title` and explains it with its `description`. A string setting whose schema has a `contentMediaType` (in pydantic, `json_schema_extra={"contentMediaType": "text/plain"}`) gets a field of several lines, and a setting with no field of its own, such as a nested model, is edited as JSON.
+- **Operators:** the setting `log.format` (`BOARDTAPE__LOG__FORMAT`): `text`, the default, or `json`, which writes the server's log as one JSON object per line, for a log collector (PRD-0001 OPS-2). The README's [Logs](README.md#logs) section describes both.
 
 ### Changed
 
 - `GET /api/v1/plugins` also lists the plugins that failed to load, after the others, and gives each plugin a `state` (`ready`, `not_configured`, `invalid_configuration` or `failed_to_load`) and an `error`. `kind` and `version` are now null for a failed plugin that does not say them, and a failed plugin can have the same `kind` and `id` as one that loaded (CFG-4).
-
+- **Operators:** `boardtape serve` writes its whole log to standard output, one line per event, each with its time, level and logger and, for a job's event, the job's id (OPS-2). Before, uvicorn's lines had no time, warnings went to standard error as bare text, a traceback took many lines, and the server's, the jobs' and the plugins' informational lines were not shown at all. Anything that matches the old lines, such as an alert on uvicorn's `INFO:     ` prefix, needs changing. The setup token and the messages that stop startup are still plain text on standard error.
 - The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). A section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
+- Inside Home Assistant, Boardtape's cards, tables, tabs and fields look more like Home Assistant's own ([#265](https://github.com/Boardtape/boardtape/issues/265)): cards and tables are framed in the theme's divider colour, tables have all four rounded corners and Home Assistant's row heights, text size and spacing, tabs are 56 pixels high, and fields are filled, with the label inside and a line along the bottom. Nothing of this changes outside Home Assistant.
+
+### Fixed
+
+- Inside Home Assistant, a theme whose secondary text colour is too faint on its own backgrounds no longer makes Boardtape's hints, table headings and tabs hard to read: the colour is darkened or lightened only as far as WCAG AA contrast needs, as the theme's other colours already were ([#263](https://github.com/Boardtape/boardtape/issues/263)).
+- Links are easier to hit, inside Home Assistant and outside it: every link has a target of at least 44 by 44 pixels, where a job's link in a table was 30 by 14 ([#264](https://github.com/Boardtape/boardtape/issues/264)). Table rows are a little taller for it.
+
+### Fixed
+
+- `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
+
+### Security
+
+- Every line of the server's log is redacted as it is written, uvicorn's requests with their query strings and tracebacks included, and a value from outside, such as a title with a line break, cannot start a line of its own (SEC-7).
 
 ### Internal
 
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
+- A browser test measures every pointer target, and, in a stand-in for Home Assistant's page, the contrast of every text in Home Assistant's default themes and two synthetic ones.
 
 ## [0.1.0a3] - 2026-12-21
 

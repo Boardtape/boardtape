@@ -11,7 +11,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
-- **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 17.
+- **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 18.
 - **[Phase 1 implementation plan](plans/phase1-implementation-plan.md):** engineering's milestones for delivering PRD-0001, with the checks for each. Draft.
 - **[Requirements and their checks](requirement-checks.md):** every requirement of PRD-0001 with the test, CI job or manual release check that proves it, or the work package that brings one. CI fails when it falls out of step.
 - **Versioning and stability** are covered in the [project README](../README.md#versioning-and-stability).

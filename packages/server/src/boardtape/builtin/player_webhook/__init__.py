@@ -202,6 +202,7 @@ class WebhookConfig(BaseModel):
         ),
     )
     url: str = Field(
+        title="Address",
         description=(
             "Where requests go: an http or https URL. In template mode, ${name} variables "
             "may appear in its path and query, never in its host."
@@ -232,7 +233,11 @@ class WebhookConfig(BaseModel):
         ),
     )
     timeout_seconds: float = Field(
-        default=10, gt=0, le=60, description="How long to wait for an answer, in seconds."
+        title="Time limit in seconds",
+        default=10,
+        gt=0,
+        le=60,
+        description="How long to wait for an answer, in seconds.",
     )
 
     @field_validator("url")

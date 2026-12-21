@@ -3,10 +3,12 @@
 
 """The plugin routes: installed plugins, and plugin instances (CFG-3, CFG-5, CFG-6).
 
-- ``GET /api/v1/plugins``: every loaded plugin of the four kinds, with the
-  JSON Schema of its settings, so the UI can render a form for a plugin it has
-  never seen (CFG-3). A secret field is ``writeOnly`` in the schema and named
-  in ``secret_fields``.
+- ``GET /api/v1/plugins``: every installed plugin of the four kinds, with its
+  state (CFG-4) and the JSON Schema of its settings, so the UI can render a
+  form for a plugin it has never seen (CFG-3). A secret field is ``writeOnly``
+  in the schema and named in ``secret_fields``. A plugin that failed to load is
+  listed after the others, with the error; it may share the ``kind`` and ``id``
+  of one that loaded, when both claimed them.
 - ``GET /api/v1/plugins/instances``: the plugin instances, paged, by id,
   filtered by ``kind``.
 - ``POST /api/v1/plugins/instances``: create one. ``config`` holds the
@@ -55,7 +57,8 @@ change.
 
 import asyncio
 import datetime as dt
-from typing import Annotated, Any, cast
+from collections import defaultdict
+from typing import Annotated, Any, Final, cast
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError
@@ -79,6 +82,7 @@ from ...jobs.redact import redact
 from ...plugins.instances import (
     ConfigInvalid,
     ConfigProblem,
+    InstanceState,
     InstanceUnavailable,
     PluginInstances,
     secret_fields,
@@ -101,6 +105,7 @@ __all__ = [
     "PluginInstanceOut",
     "PluginInstanceUpdate",
     "PluginList",
+    "PluginState",
     "SecretFieldState",
     "SettingProblem",
     "get_plugin_instances",
@@ -130,17 +135,42 @@ InstanceName = Annotated[
 # ------------------------------------------------------------------ the models
 
 
-class PluginInfo(BaseModel):
-    """An installed plugin that loaded, and what configuring an instance of it takes."""
+class PluginState:
+    """Known values of a plugin's state (CFG-4). More may be added."""
 
-    kind: str = Field(description="source, setlist, storage or player. More may be added.")
-    id: str = Field(description="The plugin's id, which an instance's ``plugin`` names.")
-    version: str
+    READY: Final = "ready"
+    NOT_CONFIGURED: Final = "not_configured"
+    INVALID_CONFIGURATION: Final = "invalid_configuration"
+    FAILED_TO_LOAD: Final = "failed_to_load"
+
+
+class PluginInfo(BaseModel):
+    """An installed plugin, its state, and what configuring an instance of it takes."""
+
+    kind: str | None = Field(
+        description="source, setlist, storage or player. More may be added. Null for a package "
+        "that failed to load before it said what plugins it has."
+    )
+    id: str = Field(
+        description="The plugin's id, which an instance's ``plugin`` names. For one that failed "
+        "to load, the name its package gives it."
+    )
+    version: str | None = Field(
+        description="Null when a plugin that failed to load does not say its version."
+    )
+    state: str = Field(
+        description="ready; not_configured, when it needs an instance and has none; "
+        "invalid_configuration, when the saved settings of an instance are not valid; or "
+        "failed_to_load, when ``error`` says why. More values may be added."
+    )
+    error: str | None = Field(description="Why it failed to load; null when it loaded.")
     capabilities: list[str]
-    first_party: bool = Field(description="Whether it ships with Boardtape.")
+    first_party: bool = Field(
+        description="Whether it ships with Boardtape; false for one that failed to load."
+    )
     config_schema: dict[str, Any] | None = Field(
         description="The JSON Schema of its settings, secret fields included (``writeOnly``); "
-        "null when the plugin's settings cannot be described."
+        "null when the plugin's settings cannot be described, or it failed to load."
     )
     secret_fields: list[str] = Field(
         description="The settings that are secret: write-only, sent under ``secrets``."
@@ -279,6 +309,20 @@ def _config_schema(plugin: LoadedPlugin) -> dict[str, Any] | None:
         return None
 
 
+def _plugin_state(
+    instances: PluginInstances, kind: str, name: str, instance_states: set[str]
+) -> str:
+    """A loaded plugin's state (CFG-4), from the states of its instances."""
+    if InstanceState.INVALID_CONFIGURATION in instance_states:
+        return PluginState.INVALID_CONFIGURATION
+    # The pipeline runs a built-in setlist importer without an instance (work package 5.2).
+    if instance_states or (
+        kind == PluginKind.SETLIST and instances.runs_without_instance(kind, name)
+    ):
+        return PluginState.READY
+    return PluginState.NOT_CONFIGURED
+
+
 def _field_name(problem: ConfigProblem) -> str:
     return f"{problem.location}.{problem.field}" if problem.field else problem.location
 
@@ -395,22 +439,40 @@ async def _instance(db: AsyncSession, instance_id: int) -> PluginInstance:
 
 
 @router.get("", operation_id="plugins_list", dependencies=[require(PLUGINS_READ)])
-async def list_plugins(instances: PluginInstancesDep) -> PluginList:
-    """The installed plugins that loaded, with what configuring one takes (CFG-3)."""
-    return PluginList(
-        items=[
-            PluginInfo(
-                kind=kind,
-                id=plugin.name,
-                version=str(getattr(plugin.cls, "version", "")),
-                capabilities=sorted(getattr(plugin.cls, "capabilities", frozenset())),
-                first_party=plugin.first_party,
-                config_schema=_config_schema(plugin),
-                secret_fields=list(secret_fields(plugin.cls.config_model)),
-            )
-            for kind, plugin in instances.plugins()
-        ]
-    )
+async def list_plugins(db: DbSession, instances: PluginInstancesDep) -> PluginList:
+    """The installed plugins, with their states and what configuring one takes (CFG-3, CFG-4)."""
+    states: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in await db.scalars(select(PluginInstance)):
+        states[(row.kind, row.plugin)].add((await instances.check(db, row)).state)
+    loaded = [
+        PluginInfo(
+            kind=kind,
+            id=plugin.name,
+            version=str(getattr(plugin.cls, "version", "")),
+            state=_plugin_state(instances, kind, plugin.name, states[(kind, plugin.name)]),
+            error=None,
+            capabilities=sorted(getattr(plugin.cls, "capabilities", frozenset())),
+            first_party=plugin.first_party,
+            config_schema=_config_schema(plugin),
+            secret_fields=list(secret_fields(plugin.cls.config_model)),
+        )
+        for kind, plugin in instances.plugins()
+    ]
+    failed = [
+        PluginInfo(
+            kind=kind,
+            id=plugin.name,
+            version=plugin.version,
+            state=PluginState.FAILED_TO_LOAD,
+            error=redact(plugin.error),
+            capabilities=[],
+            first_party=False,
+            config_schema=None,
+            secret_fields=[],
+        )
+        for kind, plugin in instances.failed()
+    ]
+    return PluginList(items=[*loaded, *failed])
 
 
 @router.get(

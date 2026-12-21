@@ -3,9 +3,13 @@
 
 // Creating and changing a plugin instance, for every section's forms.
 
-import type { PluginInstanceCreate, PluginInstanceOut, PluginInstanceUpdate } from "../../../api/schema";
+import type { PluginInfo, PluginInstanceCreate, PluginInstanceOut, PluginInstanceUpdate } from "../../../api/schema";
 import { clientFor, type Fetch } from "../../../session/http";
 import { attempt, type Result } from "../../archive/calls";
+
+// A plugin that loaded, which alone can be configured: one that did not may
+// have no kind.
+export type LoadedPlugin = PluginInfo & { kind: string };
 
 export function createInstance(fetchFn: Fetch, body: PluginInstanceCreate): Promise<Result<PluginInstanceOut>> {
   return attempt(() => clientFor(fetchFn).POST("/api/v1/plugins/instances", { body }));

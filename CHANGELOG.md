@@ -4,9 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a *Plugins* section, at `settings/plugins`. It lists every installed plugin with its kind, version and state, and one that failed to load with the reason (CFG-4). It lists every plugin instance with the result of its last health check and when it ran, and checks one again on request (CFG-5). It can set up any plugin and change any instance, in a form made from the settings the plugin declares, so this works for third-party plugins too: each error is shown beside its field, and a secret can be replaced or cleared but is never shown (CFG-3, CFG-6). So a player can now be created without the API; adding it to a library still needs the API.
+- **Plugin authors:** the form names a setting by its `title` and explains it with its `description`. A string setting whose schema has a `contentMediaType` (in pydantic, `json_schema_extra={"contentMediaType": "text/plain"}`) gets a field of several lines, and a setting with no field of its own, such as a nested model, is edited as JSON.
+
 ### Changed
 
-- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). Subscriptions are still the only section; a section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
+- `GET /api/v1/plugins` also lists the plugins that failed to load, after the others, and gives each plugin a `state` (`ready`, `not_configured`, `invalid_configuration` or `failed_to_load`) and an `error`. `kind` and `version` are now null for a failed plugin that does not say them, and a failed plugin can have the same `kind` and `id` as one that loaded (CFG-4).
+
+- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). A section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
 
 ### Internal
 

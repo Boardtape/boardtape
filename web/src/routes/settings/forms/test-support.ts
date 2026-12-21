@@ -5,13 +5,16 @@
 // synthetic lamp, with a setting of every shape a plugin's model gives. Its
 // schema is as pydantic writes it.
 
-import type { PluginInfo, PluginInstanceOut } from "../../../api/schema";
+import type { PluginInstanceOut } from "../../../api/schema";
+import type { LoadedPlugin } from "./calls";
 
-export function lampPlugin(): PluginInfo {
+export function lampPlugin(): LoadedPlugin {
   return {
     kind: "player",
     id: "synthetic_lamp",
     version: "0.1",
+    state: "not_configured",
+    error: null,
     capabilities: [],
     first_party: false,
     secret_fields: ["key", "backup_key"],

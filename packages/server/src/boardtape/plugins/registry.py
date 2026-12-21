@@ -133,6 +133,8 @@ class QuarantinedPlugin:
     name: str
     value: str
     error: str
+    #: The class's version if it got that far, else its distribution's; None when unknown.
+    version: str | None = None
 
 
 class PluginRejected(Exception):
@@ -278,9 +280,28 @@ def is_first_party(ep_value: str, cls: type) -> bool:
     return os.path.realpath(file).startswith(directory + os.sep)
 
 
+def _version_of(ep: EntryPoint, obj: object) -> str | None:
+    """The version to report for a quarantined plugin: never raises, whatever is broken."""
+    for read in (
+        lambda: getattr(obj, "version", None),
+        lambda: ep.dist.version if ep.dist is not None else None,
+    ):
+        try:
+            version = read()
+        except KeyboardInterrupt:
+            raise
+        except BaseException:  # the plugin's own code, or unreadable metadata
+            continue
+        if isinstance(version, str) and version.strip():
+            return version
+    return None
+
+
 def _load(group: str, ep: EntryPoint) -> LoadedPlugin | QuarantinedPlugin:
+    obj: object = None
     try:
-        cls = _check(group, ep, ep.load())
+        obj = ep.load()
+        cls = _check(group, ep, obj)
         first_party = is_first_party(ep.value, cls)
         # Reads the distribution's METADATA, which may be missing or not UTF-8.
         dist = ep.dist.name if ep.dist is not None else None
@@ -288,7 +309,7 @@ def _load(group: str, ep: EntryPoint) -> LoadedPlugin | QuarantinedPlugin:
         raise
     except BaseException as exc:  # quarantine anything a plugin raises, SystemExit too
         log.warning("quarantined plugin %s:%s: %s", group, ep.name, exc)
-        return QuarantinedPlugin(group, ep.name, ep.value, _describe(exc))
+        return QuarantinedPlugin(group, ep.name, ep.value, _describe(exc), _version_of(ep, obj))
     return LoadedPlugin(group, ep.name, cls, dist, first_party)
 
 
@@ -314,7 +335,13 @@ def _dedupe(
                 continue
             log.warning("quarantined plugin %s:%s: %s", group, plugin_id, error)
             value = f"{plugin.cls.__module__}:{plugin.cls.__qualname__}"
-            out[index] = QuarantinedPlugin(group, plugin.name, value, f"PluginRejected: {error}")
+            out[index] = QuarantinedPlugin(
+                group,
+                plugin.name,
+                value,
+                f"PluginRejected: {error}",
+                getattr(plugin.cls, "version", None),
+            )
     return out
 
 

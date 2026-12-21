@@ -409,7 +409,12 @@ class PluginInstances:
         self.health_timeout = health_timeout
         self._plugins: dict[tuple[str, str], LoadedPlugin] = {}
         self._quarantined: dict[tuple[str, str], QuarantinedPlugin] = {}
+        # Each of them: two may claim one id, and an unreadable distribution has no kind.
+        self._failed: list[tuple[str | None, QuarantinedPlugin]] = []
         for plugin in plugins:
+            if isinstance(plugin, QuarantinedPlugin) and not plugin.group:
+                self._failed.append((None, plugin))
+                continue
             kind = GROUP_KINDS.get(plugin.group)
             if kind is None:
                 continue
@@ -417,6 +422,7 @@ class PluginInstances:
                 self._plugins[(kind, plugin.name)] = plugin
             else:
                 self._quarantined[(kind, plugin.name)] = plugin
+                self._failed.append((kind, plugin))
         self._live: dict[int, object] = {}
         self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._builtin: dict[tuple[str, str], object] = {}
@@ -431,6 +437,14 @@ class PluginInstances:
     def plugins(self) -> list[tuple[str, LoadedPlugin]]:
         """Every loaded plugin of the four kinds, with its kind, by kind and id."""
         return [(kind, self._plugins[(kind, name)]) for kind, name in sorted(self._plugins)]
+
+    def failed(self) -> list[tuple[str | None, QuarantinedPlugin]]:
+        """Every plugin that failed to load, with its kind, by kind and id.
+
+        The kind is None for a package whose metadata cannot be read, which
+        cannot say what plugins it has.
+        """
+        return sorted(self._failed, key=lambda f: (f[0] or "", f[1].name, f[1].value))
 
     # ------------------------------------------------------------ the state
 

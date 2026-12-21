@@ -4,13 +4,16 @@
 // The bookmarklet section (work package 7.5; CFG-7): make the 1001tracklists
 // bookmarklet for an address the operator confirms, and say how to install it.
 // The server makes the link and checks the address; the link holds nothing but
-// that address.
+// that address. Inside Home Assistant the address is Home Assistant's, with the
+// path of its panel for Boardtape, which Home Assistant's page reports (work
+// package 7.10; HA-11, ADR-0023 decision 23): never this frame's own, which ends
+// with the session (HA-12).
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import type { BookmarkletOut, ErrorResponse } from "../../../api/schema";
 import { ErrorSummary, Field, FormField } from "../../../components/FormField";
-import { insideHomeAssistant } from "../../../lib/home-assistant";
+import { followHomeAssistantAddress, insideHomeAssistant } from "../../../lib/home-assistant";
 import { clientFor, fieldError, useFetch } from "../../../session/http";
 import { attempt } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
@@ -19,15 +22,34 @@ import { defaultAddress, onlyThisComputer, opens } from "./address";
 import "./bookmarklet.css";
 
 export function BookmarkletSection() {
-  if (insideHomeAssistant()) {
-    return (
+  return (
+    <>
       <p>
-        A bookmarklet cannot be made from inside Home Assistant yet. On the Ingest screen, drop a tracklist file, or paste
-        a tracklist, instead.
+        The bookmarklet is a bookmark that reads the 1001tracklists page you have open and hands its tracklist to
+        Boardtape&rsquo;s Ingest screen. It is made for one address, and holds that address and no password.
       </p>
-    );
-  }
-  return <Generator />;
+      {insideHomeAssistant() ? <HomeAssistantGenerator /> : <Generator />}
+    </>
+  );
+}
+
+function HomeAssistantGenerator() {
+  const [panel, setPanel] = useState<string | null>(null);
+  useEffect(() => followHomeAssistantAddress((route) => setPanel(route.prefix)), []);
+  return (
+    <>
+      <p>
+        <strong>The browser must be signed in to Home Assistant when you click the bookmarklet.</strong> If it is not, Home
+        Assistant&rsquo;s sign-in page drops the tracklist: sign in, then click the bookmarklet again.
+      </p>
+      {panel === null ? (
+        <p className="empty">Asking Home Assistant for the address of Boardtape&rsquo;s panel.</p>
+      ) : (
+        // Another panel path is another bookmarklet.
+        <AddressForm key={panel} start={window.location.origin} panel={panel} />
+      )}
+    </>
+  );
 }
 
 function Generator() {
@@ -49,18 +71,12 @@ function Generator() {
     };
   }, [fetchFn, onDenied]);
 
-  return (
-    <>
-      <p>
-        The bookmarklet is a bookmark that reads the 1001tracklists page you have open and hands its tracklist to
-        Boardtape&rsquo;s Ingest screen. It is made for one address, and holds that address and no password.
-      </p>
-      {address === null ? <p className="empty">Reading this server&rsquo;s address.</p> : <AddressForm start={address} />}
-    </>
-  );
+  if (address === null) return <p className="empty">Reading this server&rsquo;s address.</p>;
+  return <AddressForm start={address} />;
 }
 
-function AddressForm({ start }: { start: string }) {
+// `panel` is the path of Home Assistant's panel, or empty outside it.
+function AddressForm({ start, panel = "" }: { start: string; panel?: string }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const [address, setAddress] = useState(start);
@@ -76,8 +92,9 @@ function AddressForm({ start }: { start: string }) {
     focus.current = null;
   });
 
-  const destination = opens(address);
+  const destination = opens(address, panel);
   const wrong = fieldError(error, "origin");
+  const host = panel ? "Home Assistant" : "Boardtape";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -85,7 +102,9 @@ function AddressForm({ start }: { start: string }) {
     setBusy(true);
     setError(null);
     const answer = await attempt(() =>
-      clientFor(fetchFn).GET("/api/v1/bookmarklet", { params: { query: { origin: address.trim() } } }),
+      clientFor(fetchFn).GET("/api/v1/bookmarklet", {
+        params: { query: { origin: address.trim(), ...(panel && { path: panel }) } },
+      }),
     );
     setBusy(false);
     if (answer.ok) {
@@ -103,11 +122,14 @@ function AddressForm({ start }: { start: string }) {
     <>
       <form className="form bookmarklet-form" onSubmit={(e) => void submit(e)} noValidate>
         {error && (
-          <ErrorSummary title={error.message}>{!wrong && error.hint && <p>{error.hint}</p>}</ErrorSummary>
+          <ErrorSummary title={error.message}>
+            {fieldError(error, "path") && <p>{fieldError(error, "path")}</p>}
+            {!wrong && error.hint && <p>{error.hint}</p>}
+          </ErrorSummary>
         )}
         <FormField
           ref={input}
-          label="Boardtape's address"
+          label={`${host}'s address`}
           hint="As the browser that will use the bookmarklet reaches it: http or https, a host and perhaps a port."
           name="origin"
           inputMode="url"
@@ -136,8 +158,8 @@ function AddressForm({ start }: { start: string }) {
         </p>
         {onlyThisComputer(address) && (
           <p className="bookmarklet-warning">
-            <strong>Only this computer can use this address.</strong> A browser on another device would look for Boardtape
-            on that device. To use the bookmarklet elsewhere, enter the name or IP address this server has on your network.
+            <strong>Only this computer can use this address.</strong> A browser on another device would look for {host} on
+            that device. To use the bookmarklet elsewhere, enter the name or IP address this server has on your network.
           </p>
         )}
         <div className="form-actions">

@@ -4,8 +4,10 @@
 // The bookmarklet's hand-off to the Ingest screen (ADR-0004, ING-6, ING-7).
 // The bookmarklet opens <base>/ingest#tracklist=<payload>, where the payload
 // is the export, gzip-compressed and base64url-encoded; or, when it fell back
-// to a download, <base>/ingest#paste=<reason>. Any site can link there, so the
-// fragment is untrusted input:
+// to a download, <base>/ingest#paste=<reason>. One made for Home Assistant opens
+// <panel>/ingest/bookmarklet instead, and the fragment is then on Home
+// Assistant's address, not this frame's (ADR-0023 decision 24). Any site can
+// link there, so the fragment is untrusted input:
 //
 //   - it is taken out of the address, and so out of the browser's history, as
 //     soon as the page loads, valid or not (takeHandoff, through
@@ -25,7 +27,7 @@
 // The opener is cut before any of this runs (public/cut-opener.js), so the
 // page that opened the tab cannot redirect it afterwards.
 
-import { takeFragment } from "./home-assistant";
+import { insideHomeAssistant, openedByBookmarklet, takeFragment } from "./home-assistant";
 import { prefix } from "./prefix";
 
 // The parser's limits (boardtape.builtin.setlist_1001tl.parser).
@@ -46,12 +48,15 @@ export const PASTE_REASONS = ["popup-blocked", "tab-closed", "no-compression", "
 export type PasteReason = (typeof PASTE_REASONS)[number];
 
 // What the fragment held: an export to read, or why the bookmarklet fell back
-// (`reason` null when it gave none, or one this page does not know). A
+// (`reason` null when it gave none, or one this page does not know). "dropped"
+// is a bookmarklet's address inside Home Assistant with neither: Home
+// Assistant's sign-in keeps the path and drops the fragment (HA-11). A
 // payload longer than MAX_PAYLOAD_CHARS is not kept: `payload` is then empty,
 // and `length` says how long it was.
 export type Handoff =
   | { kind: "tracklist"; payload: string; length: number }
-  | { kind: "paste"; reason: PasteReason | null };
+  | { kind: "paste"; reason: PasteReason | null }
+  | { kind: "dropped" };
 
 // Why a tracklist is refused, as the server's codes say it (ING-10), without
 // their "tracklist." prefix.
@@ -87,10 +92,14 @@ export function parseFragment(hash: string): Handoff | null {
   return null;
 }
 
-// The bookmarklet's destination (ADR-0004). Inside Home Assistant it opens
-// ingest/bookmarklet instead (ADR-0023 decision 24), which work package 7.10
-// adds here and to the router.
-const HANDOFF_PATHS = new Set(["ingest"]);
+// The bookmarklet's destinations outside Home Assistant: a bare origin's
+// (ADR-0004), and one with a path's (ADR-0023 decision 22).
+const HANDOFF_PATHS = new Set(["ingest", "ingest/bookmarklet"]);
+
+// Whether the address takeFragment() reads is one a bookmarklet opens.
+function atHandoffAddress(win: Window): boolean {
+  return insideHomeAssistant() ? openedByBookmarklet(win) : HANDOFF_PATHS.has(pathBelowPrefix(win));
+}
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -108,16 +117,27 @@ function pathBelowPrefix(win: Window): string {
   return (pathname.startsWith(base) ? pathname.slice(base.length) : pathname).replace(/^\/+|\/+$/g, "");
 }
 
-// On the Ingest screen's address, take the fragment out of the address at
+// On an address the bookmarklet opens, take the fragment out of the address at
 // once and keep a hand-off it held for the screen. Called as the page loads
-// (main.tsx), and by the Ingest screen when the fragment changes under it.
-// Anything else in the fragment is cleared and dropped. Returns the hand-off.
+// (takeHandoffOnLoad), and by the Ingest screen when the fragment changes under
+// it. Anything else in the fragment is cleared and dropped. Returns the hand-off.
 export function takeHandoff(win: Window = window, store: Store | null = sessionStore()): Handoff | null {
-  if (!HANDOFF_PATHS.has(pathBelowPrefix(win))) return null;
+  if (!atHandoffAddress(win)) return null;
   const hash = takeFragment(win);
   if (!hash) return null;
   const handoff = parseFragment(hash);
-  if (handoff === null) return null;
+  return handoff && keep(handoff, store);
+}
+
+// The same, as the page loads (main.tsx). Only then does a bookmarklet's address
+// inside Home Assistant with no hand-off mean that signing in dropped it: later,
+// the fragment is gone because this page took it.
+export function takeHandoffOnLoad(win: Window = window, store: Store | null = sessionStore()): Handoff | null {
+  const handoff = takeHandoff(win, store);
+  return handoff === null && openedByBookmarklet(win) ? keep({ kind: "dropped" }, store) : handoff;
+}
+
+function keep(handoff: Handoff, store: Store | null): Handoff {
   pending = handoff;
   try {
     store?.setItem(HANDOFF_KEY, JSON.stringify(handoff));
@@ -153,6 +173,7 @@ function storedHandoff(value: unknown): Handoff | null {
   if (v.kind === "tracklist" && typeof v.payload === "string" && typeof v.length === "number") {
     return { kind: "tracklist", payload: v.payload.slice(0, MAX_PAYLOAD_CHARS), length: v.length };
   }
+  if (v.kind === "dropped") return { kind: "dropped" };
   if (v.kind === "paste") {
     const reason = typeof v.reason === "string" && (PASTE_REASONS as readonly string[]).includes(v.reason) ? v.reason : null;
     return { kind: "paste", reason: reason as PasteReason | null };

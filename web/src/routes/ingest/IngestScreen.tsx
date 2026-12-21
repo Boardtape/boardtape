@@ -30,7 +30,14 @@ import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useLibraries, type LibraryOut } from "../../lib/libraries";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath, archivePerformancePath, ingestAttachOf, settingsSectionPath, SETUP_LIBRARY } from "../../router/routes";
+import {
+  activityJobPath,
+  archivePerformancePath,
+  INGEST_BOOKMARKLET,
+  ingestAttachOf,
+  settingsSectionPath,
+  SETUP_LIBRARY,
+} from "../../router/routes";
 import { Time } from "../activity/format";
 import { fieldError, useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
@@ -80,7 +87,7 @@ export function IngestScreen() {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const libraries = useLibraries();
-  const { path } = useRouter();
+  const { path, navigate } = useRouter();
   const [draft, setDraft] = useState<Draft>(() => readDraft());
   const [recognised, setRecognised] = useState<Recognised | null>(null);
   const [urlError, setUrlError] = useState<string | undefined>();
@@ -99,6 +106,11 @@ export function IngestScreen() {
   const libraryId = library?.id ?? null;
 
   useEffect(() => writeDraft(draft), [draft]);
+
+  // Opened by a bookmarklet at ingest/bookmarklet: on to the screen's own address.
+  useEffect(() => {
+    if (path === INGEST_BOOKMARKLET) navigate("ingest", { replace: true, quiet: true });
+  }, [path, navigate]);
 
   // Recognise the address once the typing pauses (ING-2).
   const address = draft.url.trim();

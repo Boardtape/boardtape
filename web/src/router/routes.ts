@@ -100,6 +100,11 @@ export function ingestAttachPath(id: number): string {
   return `ingest/attach/${id}`;
 }
 
+// The address a bookmarklet made with a path opens, such as one made inside Home
+// Assistant (ADR-0023 decision 24). The Ingest screen shows it, then moves to its
+// own address.
+export const INGEST_BOOKMARKLET = "ingest/bookmarklet";
+
 // The sections of the Settings screen (CFG-1), in its order, each with an
 // address of its own: settings/<id>. An id is also the section's folder under
 // routes/settings/, whose sections.ts says which of them are built.
@@ -149,15 +154,15 @@ export function settingsSubscriptionPath(id: number): string {
 // Archive screen (archive/<id>) and its chapter editor (archive/<id>/editor), a
 // section of the Settings screen (settings/<section>) and what the section has
 // below it (settings/subscriptions/<id>), and the Ingest screen opened to attach a
-// tracklist to a performance (ingest/attach/<id>). The screens that gain more
-// (the Ingest bookmarklet hand-off inside Home Assistant) add them here.
+// tracklist to a performance (ingest/attach/<id>) or by a bookmarklet
+// (ingest/bookmarklet).
 export function pageOf(path: string): Page {
   if (path === "") return "home";
   if (path === "sign-in" || path === "setup") return path;
   if (path === SETUP_LIBRARY) return "setup-library";
   if (isScreen(path)) return path;
   if (activityJobOf(path) !== null) return "activity";
-  if (ingestAttachOf(path) !== null) return "ingest";
+  if (path === INGEST_BOOKMARKLET || ingestAttachOf(path) !== null) return "ingest";
   if (archivePerformanceOf(path) !== null || archiveEditorOf(path) !== null) return "archive";
   if (settingsSectionOf(path) !== null) return "settings";
   return "not-found";

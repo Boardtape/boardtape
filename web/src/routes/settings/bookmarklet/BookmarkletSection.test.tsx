@@ -146,6 +146,7 @@ test("copying says whether it worked, and leaves the link selected when it did n
 
 test("what an address opens is the browser's own reading of it, and nothing for one with more than an origin", () => {
   expect(opens(" HTTP://NAS.local:80/ ")).toBe("http://nas.local/ingest");
+  expect(opens("http://ha.example:8123", "/app/a1b2_boardtape")).toBe("http://ha.example:8123/app/a1b2_boardtape/ingest/bookmarklet");
   for (const bad of ["", "nas", "ftp://nas", "https://bt.example/boardtape", "https://u:p@bt.example", "https://bt.example/?q", "https://bt.example/#x"]) {
     expect([bad, opens(bad)]).toEqual([bad, null]);
   }

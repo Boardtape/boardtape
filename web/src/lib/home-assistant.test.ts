@@ -6,6 +6,7 @@ import {
   followHomeAssistantAddress,
   homeAssistantDarkMode,
   insideHomeAssistant,
+  openedByBookmarklet,
   showScreenInAddress,
   takeFragment,
   type PanelRoute,
@@ -28,6 +29,7 @@ function fakeWindow({
   darkMode = undefined as unknown,
   hash = "",
   ownHash = "",
+  address = "/boardtape_panel/ingest",
 } = {}): Fake {
   const page = { posted: [] as [unknown, string][], hash, replaced: [] as string[] };
   const meta = (selector: string) =>
@@ -42,7 +44,7 @@ function fakeWindow({
       get hash() {
         return page.hash;
       },
-      pathname: "/boardtape_panel/ingest",
+      pathname: address,
       search: "",
     },
     history: {
@@ -124,6 +126,31 @@ test("it puts the screen in Home Assistant's address under the panel's prefix", 
   const { win, page } = fakeWindow();
   showScreenInAddress("/boardtape_panel", "archive", win);
   expect(page.posted).toEqual([[{ type: "home-assistant/navigate", path: "/boardtape_panel/archive" }, ORIGIN]]);
+
+  page.posted.length = 0;
+  showScreenInAddress("/boardtape_panel", "ingest", win, { replace: true });
+  expect(page.posted).toEqual([
+    [{ type: "home-assistant/navigate", path: "/boardtape_panel/ingest", options: { replace: true } }, ORIGIN],
+  ]);
+});
+
+test("the bookmarklet's address is Home Assistant's, below a panel of one or two parts", () => {
+  const opened = (address: string, more = {}) => openedByBookmarklet(fakeWindow({ address, ...more }).win);
+  for (const address of ["/boardtape_panel/ingest/bookmarklet", "/app/a1b2_boardtape/ingest/bookmarklet", "/p/ingest/bookmarklet/"]) {
+    expect([address, opened(address)]).toEqual([address, true]);
+  }
+  for (const address of [
+    "/boardtape_panel/ingest",
+    "/boardtape_panel",
+    "/ingest/bookmarklet",
+    "/a/b/c/ingest/bookmarklet",
+    "/p/ingest/bookmarklet/x",
+  ]) {
+    expect([address, opened(address)]).toEqual([address, false]);
+  }
+  // Outside Home Assistant, this page's own address is not Home Assistant's.
+  expect(opened("/p/ingest/bookmarklet", { prefix: "" })).toBe(false);
+  expect(opened("/p/ingest/bookmarklet", { framed: false })).toBe(false);
 });
 
 test("outside Home Assistant it sends no message and listens for none", () => {

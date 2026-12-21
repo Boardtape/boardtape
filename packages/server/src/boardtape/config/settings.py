@@ -401,6 +401,30 @@ class DevelopmentSettings(_Section):
     #: Off (the default), the worker has no handler for that kind and the route
     #: answers 404. ``serve`` logs a warning at startup while it is on.
     fake_jobs: bool = False
+    #: For development and the browser end-to-end tests only: the Python
+    #: package index that *Update yt-dlp now* downloads from, in place of
+    #: ``https://pypi.org/simple/`` (SRC-8). Its simple API's JSON form (PEP 691)
+    #: is read. Plain ``http`` is allowed for it, and for files on its own host
+    #: only. ``serve`` logs a warning at startup while it is set.
+    package_index: str | None = None
+
+    @field_validator("package_index")
+    @classmethod
+    def _index_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        try:
+            parts = urlsplit(value)
+            parts.port  # noqa: B018 - raises ValueError on a bad port
+        except ValueError:
+            parts = None
+        if parts is None or parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("must be an absolute http(s) URL, e.g. http://127.0.0.1:8080/simple/")
+        if parts.username is not None or parts.password is not None:
+            raise ValueError("must not contain a user name or password")
+        if parts.query or parts.fragment:
+            raise ValueError("must not have a query or a fragment")
+        return value if value.endswith("/") else value + "/"
 
 
 def config_file() -> Path:

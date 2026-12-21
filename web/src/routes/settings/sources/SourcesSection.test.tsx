@@ -88,6 +88,8 @@ let downloader: () => Response;
 let asked: number;
 let sent: Sent[];
 let answer: () => Response;
+let updated: () => Response;
+let updates: number;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -99,6 +101,16 @@ beforeEach(() => {
   asked = 0;
   sent = [];
   answer = () => json(200, youtube({ updated_at: "2026-11-03T11:00:00Z" }));
+  updates = 0;
+  updated = () =>
+    json(200, {
+      outcome: "installed",
+      newest: "2099.01.02",
+      bundled: "2026.01.02",
+      used: "2099.01.02",
+      replaced: null,
+      message: "yt-dlp 2099.01.02 is installed, and the next download uses it.",
+    });
 });
 
 const fetchFn: Fetch = async (input, init) => {
@@ -110,6 +122,10 @@ const fetchFn: Fetch = async (input, init) => {
   if (path === "/api/v1/plugins/instances/5/downloader") {
     asked += 1;
     return downloader();
+  }
+  if (path === "/api/v1/plugins/youtube/yt-dlp/update" && method === "POST") {
+    updates += 1;
+    return updated();
   }
   if (path === "/api/v1/plugins/instances/5" && method === "PATCH") {
     sent.push({ method, body: JSON.parse(String(init?.body)) as Sent["body"] });
@@ -207,6 +223,39 @@ test("the check runs again when asked, and after a save", async () => {
   await click(byText("button", "Save"));
   expect(sent[0].body).toMatchObject({ config: { proxy: "http://proxy.invalid:3128" }, secrets: {} });
   expect(asked).toBe(3);
+});
+
+test("Update yt-dlp now says what it did, and the versions are read again (SRC-8)", async () => {
+  await open();
+  expect(text()).toContain("never looks for one by itself");
+  expect(updates).toBe(0);
+  downloader = () =>
+    json(200, { items: [component({ version: "2099.01.02", message: "Installed by Update yt-dlp now." })] });
+  await click(byText("button", "Update yt-dlp now"));
+  expect(updates).toBe(1);
+  expect(queryText('[role="status"]', "yt-dlp 2099.01.02 is installed, and the next download uses it.")).toBeTruthy();
+  expect(asked).toBe(2);
+  expect(row("yt-dlp")).toContain("Installed by Update yt-dlp now.");
+  expect(await violations()).toEqual([]);
+});
+
+test("an update that is refused says why, and changes nothing on the page", async () => {
+  updated = () =>
+    json(409, {
+      code: "yt_dlp.self_test_failed",
+      message: "The new yt-dlp failed its self-test, so it is not used: synthetic.",
+      hint: "The yt-dlp in use is unchanged.",
+      retryable: false,
+      fields: [],
+    });
+  await open();
+  await click(byText("button", "Update yt-dlp now"));
+  const alert = document.querySelector('[role="alert"]')!.textContent;
+  for (const words of ["yt-dlp was not updated.", "failed its self-test", "is unchanged"]) {
+    expect(alert).toContain(words);
+  }
+  expect(byText<HTMLButtonElement>("button", "Update yt-dlp now").disabled).toBe(false);
+  expect(row("yt-dlp")).toContain("2026.01.02");
 });
 
 test("a check that fails says so, and leaves the settings usable", async () => {

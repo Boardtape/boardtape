@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import os
 import re
 import shutil
@@ -26,10 +27,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from boardtape_sdk import HealthStatus
 
 from .argv import subprocess_env
+
+if TYPE_CHECKING:
+    from .override import Installed
 
 __all__ = [
     "PLUGIN_PACKAGE",
@@ -37,6 +42,7 @@ __all__ = [
     "Component",
     "check_versions",
     "package_version",
+    "runs_with",
     "with_server",
     "worst",
 ]
@@ -134,7 +140,15 @@ async def _ytdlp(executable: Path | None, env: dict[str, str], cwd: str) -> Comp
             message=f"yt-dlp did not say its version when it was run: {executable}",
             hint=_REINSTALL,
         )
-    if with_server(executable):
+    installed = _installed(executable)
+    if installed is not None:
+        bundled = package_version("yt-dlp")
+        when = installed.installed_at.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+        why = (
+            f"Installed by Update yt-dlp now on {when}, and used because it is newer than "
+            f"the yt-dlp installed with Boardtape ({bundled or 'none'})."
+        )
+    elif with_server(executable):
         why = "The one installed with Boardtape, which is used before any other."
     else:
         why = (
@@ -168,7 +182,31 @@ async def _deno(env: dict[str, str], cwd: str) -> Component:
     return Component("deno", "Deno", HealthStatus.OK, version)
 
 
+def _installed(executable: Path | None) -> Installed | None:
+    from .override import installed_for  # it imports this module
+
+    return installed_for(executable)
+
+
+def runs_with(package: str, executable: Path | None) -> str | None:
+    """The version of ``package`` that ``executable`` runs with, if it is known.
+
+    An update's yt-dlp runs with its own PO-token plugin, and with its own
+    yt-dlp-ejs when it needed another; the rest is the server's.
+    """
+    installed = _installed(executable)
+    if installed is not None:
+        return installed.packages.get(package) or package_version(package)
+    if executable is None or with_server(executable):
+        return package_version(package)
+    return None
+
+
 def _package(id_: str, name: str, package: str, executable: Path | None, without: str) -> Component:
+    if executable is not None and _installed(executable) is not None:
+        version = runs_with(package, executable)
+        if version is not None:
+            return Component(id_, name, HealthStatus.OK, version)
     if executable is not None and not with_server(executable):
         return Component(
             id_,

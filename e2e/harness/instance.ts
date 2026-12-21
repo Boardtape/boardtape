@@ -39,8 +39,17 @@ export interface InstanceOptions {
   env?: Record<string, string>;
   // Called with the data directory before the server first starts, to put
   // there what it should find, such as a plugin in its install directory
-  // (harness/stand-in-source.ts).
-  prepare?: (dataDir: string) => Promise<void>;
+  // (harness/stand-in-source.ts). It may start something the server uses, and
+  // return the settings that name it and how to stop it
+  // (harness/stand-in-ytdlp.ts).
+  prepare?: (dataDir: string) => Promise<void | Prepared>;
+}
+
+// What a `prepare` started: more settings, after `env`, and its stop, which
+// runs once the server has stopped.
+export interface Prepared {
+  env?: Record<string, string>;
+  stop?: () => Promise<void>;
 }
 
 export interface Instance {
@@ -58,6 +67,11 @@ export interface Instance {
   restart(): Promise<void>;
   // Stop it (SIGTERM, then SIGKILL) and remove its data directory.
   stop(): Promise<void>;
+}
+
+// The Python the server runs with, beside its `boardtape` executable.
+export function serverPython(): string {
+  return join(dirname(serverCommand()), "python");
 }
 
 function serverCommand(): string {
@@ -167,10 +181,14 @@ export async function startInstance(options: InstanceOptions = {}): Promise<Inst
   };
 
   let running: Running;
+  let prepared: Prepared = {};
+  let launched: InstanceOptions = options;
   try {
-    await options.prepare?.(dataDir);
-    running = await launch(dataDir, 0, options, write);
+    prepared = (await options.prepare?.(dataDir)) ?? {};
+    launched = { ...options, env: { ...options.env, ...prepared.env } };
+    running = await launch(dataDir, 0, launched, write);
   } catch (error) {
+    await prepared.stop?.();
     await rm(dataDir, { recursive: true, force: true });
     throw error;
   }
@@ -180,10 +198,11 @@ export async function startInstance(options: InstanceOptions = {}): Promise<Inst
   const restart = async () => {
     await halt(running.child);
     write("\n--- restarted by the test ---\n");
-    running = await launch(dataDir, port, options, write);
+    running = await launch(dataDir, port, launched, write);
   };
   const stop = async () => {
     await halt(running.child);
+    await prepared.stop?.();
     await rm(dataDir, { recursive: true, force: true });
   };
 

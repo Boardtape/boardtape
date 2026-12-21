@@ -546,6 +546,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/youtube/yt-dlp/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Ytdlp
+         * @description Update yt-dlp now: the newest from the Python package index, if it is newer (SRC-8).
+         */
+        post: operations["youtube_update_yt_dlp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -4154,6 +4174,40 @@ export interface components {
             /** @description The job that moves the files into the trash, or back out of it. */
             job: components["schemas"]["JobSummary"];
         };
+        /** YtDlpUpdate */
+        YtDlpUpdate: {
+            /**
+             * Outcome
+             * @description installed: a newer yt-dlp passed its self-test and is now used. not_newer: the package index has nothing newer than the bundled yt-dlp. current: the newest is already in use.
+             * @enum {string}
+             */
+            outcome: "installed" | "not_newer" | "current";
+            /**
+             * Newest
+             * @description The newest yt-dlp release on the package index.
+             */
+            newest: string;
+            /**
+             * Bundled
+             * @description The yt-dlp installed with Boardtape.
+             */
+            bundled: string | null;
+            /**
+             * Used
+             * @description The yt-dlp the next download uses.
+             */
+            used: string | null;
+            /**
+             * Replaced
+             * @description The yt-dlp the new one replaced, which is kept as the previous generation.
+             */
+            replaced: string | null;
+            /**
+             * Message
+             * @description What happened, for a person.
+             */
+            message: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -4291,6 +4345,7 @@ export type TracklistSubmitted = components['schemas']['TracklistSubmitted'];
 export type TracklistTarget = components['schemas']['TracklistTarget'];
 export type Tracklists = components['schemas']['Tracklists'];
 export type TrashJob = components['schemas']['TrashJob'];
+export type YtDlpUpdate = components['schemas']['YtDlpUpdate'];
 export type $defs = Record<string, never>;
 export interface operations {
     system_health: {
@@ -5236,6 +5291,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FoundMusicAssistantList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    youtube_update_yt_dlp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YtDlpUpdate"];
                 };
             };
             /** @description Error */

@@ -148,7 +148,7 @@ from .runner import (
     find_ytdlp,
 )
 from .sidecar import check_sidecar
-from .versions import PLUGIN_PACKAGE, Component, check_versions, package_version, with_server, worst
+from .versions import PLUGIN_PACKAGE, Component, check_versions, runs_with, worst
 
 VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{2,64}")
@@ -579,11 +579,24 @@ class YouTubeSource(BuiltinPlugin):
         if settings.proxy is not None:
             self.hosts |= {url_host(settings.proxy)}
         self._secrets = settings.secret_values()
-        #: The yt-dlp executable; None if there is none to run.
-        self.ytdlp: Path | None = find_ytdlp()
+        #: The yt-dlp to run, when a test fixes it; else ``ytdlp`` looks it up at each use.
+        self._fixed_ytdlp: tuple[Path | None] | None = None
         #: Seconds between SIGTERM and SIGKILL when a run is stopped.
         self.grace: float = GRACE_SECONDS
         self._limiter = RunLimiter(lambda: self.rate_limit)
+
+    @property
+    def ytdlp(self) -> Path | None:
+        """The yt-dlp executable; None if there is none to run.
+
+        Looked up at each use, so that *Update yt-dlp now* applies to the next
+        run without the instance being built again (SRC-8).
+        """
+        return find_ytdlp() if self._fixed_ytdlp is None else self._fixed_ytdlp[0]
+
+    @ytdlp.setter
+    def ytdlp(self, executable: Path | None) -> None:
+        self._fixed_ytdlp = (executable,)
 
     async def components(self) -> list[Component]:
         """What a download runs with now: each program's version, and the sidecar (CFG-8).
@@ -591,13 +604,11 @@ class YouTubeSource(BuiltinPlugin):
         Runs yt-dlp and Deno for their versions, and asks the sidecar for its
         own. It does not contact YouTube.
         """
-        ours = self.ytdlp is None or with_server(self.ytdlp)
+        ytdlp = self.ytdlp
         return [
-            *await check_versions(self.ytdlp),
+            *await check_versions(ytdlp),
             await check_sidecar(
-                self.context.http,
-                self.options.pot_base_url,
-                package_version(PLUGIN_PACKAGE) if ours else None,
+                self.context.http, self.options.pot_base_url, runs_with(PLUGIN_PACKAGE, ytdlp)
             ),
         ]
 
@@ -621,14 +632,15 @@ class YouTubeSource(BuiltinPlugin):
     def _run(
         self, args: list[str], workdir: Path, markers: StdoutMarkers, ctx: JobContext
     ) -> YtDlpRun:
-        if self.ytdlp is None:
+        ytdlp = self.ytdlp
+        if ytdlp is None:
             raise PluginError(
                 "youtube.ytdlp_missing",
                 "yt-dlp is not installed",
                 hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
             )
         return YtDlpRun(
-            self.ytdlp,
+            ytdlp,
             args,
             workdir=workdir,
             markers=markers,

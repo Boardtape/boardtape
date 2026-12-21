@@ -16,11 +16,14 @@
 // before it sends, so the test waits for the delivery rather than for a
 // fixed time (PLY-1). A fresh install has its YouTube source
 // already (SRC-9): the tests find it, and it recognises a YouTube address
-// offline, but nothing here asks it to fetch, since it would reach YouTube.
-// The recording comes from the stand-in source (harness/stand-in-source.ts),
-// so nothing reaches the network. The stand-in is a third-party plugin, which
-// never gets an instance without the operator (SRC-9), so the tests create
-// its instance as the operator would. All data is synthetic.
+// offline. The first test's recording comes from the stand-in source
+// (harness/stand-in-source.ts), so nothing reaches the network. The stand-in
+// is a third-party plugin, which never gets an instance without the operator
+// (SRC-9), so the tests create its instance as the operator would. The last
+// test runs the default YouTube source itself, end to end: Update yt-dlp now
+// (SRC-8) installs a stand-in yt-dlp from a package index on 127.0.0.1
+// (harness/stand-in-ytdlp.ts), which writes real audio and never reaches
+// YouTube. All data is synthetic.
 
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile } from "node:fs/promises";
@@ -31,6 +34,7 @@ import type { APIRequestContext } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
+import { serveStandInYtDlp, STAND_IN_YTDLP } from "../harness/stand-in-ytdlp";
 import { WEBHOOK_SECRET } from "../harness/webhook-receiver";
 
 const run = promisify(execFile);
@@ -265,4 +269,75 @@ test("a fresh install has the YouTube source, which recognises a YouTube address
   await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
   const jobs = await page.request.get("/api/v1/jobs");
   expect(((await jobs.json()) as { items: unknown[] }).items).toEqual([]);
+});
+
+test.describe("the default YouTube source, with yt-dlp updated now", () => {
+  test.use({ instanceOptions: { prepare: serveStandInYtDlp } });
+
+  test("a pasted YouTube address becomes a published .m4a through the default source (SRC-8, SRC-9)", async ({
+    page,
+    instance,
+    signedIn,
+  }) => {
+    void signedIn;
+    test.setTimeout(PUBLISHED_WITHIN_MS + 60_000);
+    const folder = join(instance.dataDir, "library");
+    await mkdir(folder);
+    const storage = await created(page.request, "/api/v1/plugins/instances", {
+      kind: "storage",
+      plugin: "local",
+      name: "Synthetic Sets",
+      config: { root: folder },
+    });
+    await created(page.request, "/api/v1/libraries", { name: "Synthetic Sets", storage_instance_id: storage.id });
+    // The default source, made at startup, is the only one (SRC-9).
+    expect(await sourceInstances(page.request)).toEqual([expect.objectContaining(DEFAULT_SOURCE)]);
+
+    // SRC-8: the operator updates yt-dlp from the YouTube section; it passes
+    // its self-test, and the section says it is the one used now, and why.
+    await page.goto("/settings/sources");
+    await page.getByRole("button", { name: "Update yt-dlp now" }).click();
+    await expect(
+      page.getByText(`yt-dlp ${STAND_IN_YTDLP.version} is installed, and the next download uses it.`),
+    ).toBeVisible({ timeout: 30_000 });
+    const row = page.getByRole("row").filter({ hasText: "Installed by Update yt-dlp now" });
+    await expect(row).toContainText(STAND_IN_YTDLP.version);
+
+    // ING-2, ING-3: the default source recognises the address and previews it.
+    await page.goto("/ingest");
+    await page.getByLabel("Address", { exact: true }).fill(STAND_IN_YTDLP.url);
+    await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
+    await page.getByRole("button", { name: "Preview" }).click();
+    const preview = page.getByRole("region", { name: "Preview" });
+    await expect(preview.getByText(STAND_IN_YTDLP.title)).toBeVisible({ timeout: 20_000 });
+    await expect(preview.getByText(STAND_IN_YTDLP.uploader)).toBeVisible();
+    await expect(preview.getByText(STAND_IN_YTDLP.duration)).toBeVisible();
+
+    // One confirmation, and the pipeline downloads, renders and publishes it.
+    await preview.getByRole("button", { name: "Add to Synthetic Sets" }).click();
+    const added = page.getByRole("region", { name: "Added" });
+    const performance = added.getByRole("link", { name: STAND_IN_YTDLP.title });
+    const performanceId = Number(/\/archive\/(\d+)$/.exec((await performance.getAttribute("href")) ?? "")?.[1]);
+    expect(performanceId).toBeGreaterThan(0);
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/v1/performances/${performanceId}`);
+          return ((await response.json()) as { state: string }).state;
+        },
+        { timeout: PUBLISHED_WITHIN_MS, intervals: [500] },
+      )
+      .toBe("published");
+
+    // The stand-in's real audio, tagged, with its cover beside it.
+    const files = await filesBelow(folder);
+    const audio = files.filter((f) => f.endsWith(".m4a"));
+    expect(audio).toHaveLength(1);
+    expect(files).toContain(audio[0].replace(/\.m4a$/, ".jpg"));
+    const tags = await tagsOf(join(folder, audio[0]));
+    expect(tags.title).toBe(STAND_IN_YTDLP.title);
+    expect(tags.date).toBe(STAND_IN_YTDLP.date);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", join(folder, audio[0])]);
+    expect(Number(stdout)).toBeGreaterThan(11);
+  });
 });

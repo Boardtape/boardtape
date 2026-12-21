@@ -16,6 +16,7 @@ members = ["packages/*"]
 dev = [
   "pytest>=8",
   "pytest-asyncio>=1.0",  # asyncio_default_fixture_loop_scope, no event_loop fixture
+  "pytest-xdist>=3.6",  # CI runs the tests on every core of a runner (pytest -n auto)
   "httpx>=0.28",
   "ruff>=0.15",
   "pyright>=1.1.400",

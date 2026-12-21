@@ -27,6 +27,39 @@ if str(Path(__file__).parent) not in sys.path:
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
+#: The PostgreSQL database the tests may change freely. Test modules read it on import.
+TEST_DATABASE_ENV = "BOARDTAPE_TEST_DATABASE_URL"
+
+
+def _use_own_test_database() -> None:
+    """In a parallel run (``pytest -n``), give this worker its own PostgreSQL database.
+
+    The tests reset the database they are given, so two workers cannot share
+    one. Each makes a fresh ``<database>_<worker>``, such as ``boardtape_gw0``,
+    on the same server, and points the variable at it. This runs when pytest
+    loads this file, which is before it imports any test module. SQLite tests
+    need nothing: each has its own file.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    url = os.environ.get(TEST_DATABASE_ENV, "")
+    if not worker or not url.startswith("postgresql"):
+        return
+    import psycopg
+    from psycopg import sql
+    from sqlalchemy import make_url
+
+    shared = make_url(url)
+    own = shared.set(database=f"{shared.database}_{worker}")
+    name = sql.Identifier(str(own.database))
+    dsn = shared.set(drivername="postgresql").render_as_string(hide_password=False)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(name))
+    os.environ[TEST_DATABASE_ENV] = own.render_as_string(hide_password=False)
+
+
+_use_own_test_database()
+
 
 @pytest.fixture(autouse=True)
 def isolated_settings(

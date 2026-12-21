@@ -86,9 +86,10 @@ uv run pre-commit run --hook-stage manual pyright
 
 ### Running the tests as CI does
 
-CI runs `uv sync --all-extras` and `uv run pytest` with `UV_FROZEN=1`, so the lock is used exactly as committed. The tests don't depend on `GITHUB_ACTIONS` or on colour settings such as `FORCE_COLOR`: they pass the same locally and in CI.
+CI runs `uv sync --all-extras` and `uv run pytest -n auto --dist worksteal` with `UV_FROZEN=1`, so the lock is used exactly as committed. The tests don't depend on `GITHUB_ACTIONS` or on colour settings such as `FORCE_COLOR`: they pass the same locally and in CI.
 
-- **PostgreSQL.** The PostgreSQL tests are skipped unless `BOARDTAPE_TEST_DATABASE_URL` names a database they may change freely. CI runs them against Postgres 17:
+- **In parallel.** `-n auto` (pytest-xdist) runs a worker per core; plain `uv run pytest` runs the same tests one at a time. Every worker must collect the same tests, so a random or time-based value must not end up in a test's id. Regenerate golden files without `-n`.
+- **PostgreSQL.** The PostgreSQL tests are skipped unless `BOARDTAPE_TEST_DATABASE_URL` names a database they may change freely. With `-n`, each worker drops and makes its own beside it, named after it (`boardtape_gw0`, `boardtape_gw1`...), so the user in the URL must be allowed to create databases. CI runs them against Postgres 17:
 
   ```bash
   docker run -d --name boardtape-pg -p 127.0.0.1:5432:5432 \

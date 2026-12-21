@@ -84,4 +84,4 @@ jobs:
       - name: Resolved direct dependencies
         run: uv tree --frozen --depth 1 --all-groups
       - run: uv sync --frozen --all-extras
-      - run: uv run --frozen pytest
+      - run: uv run --frozen pytest -n auto --dist worksteal

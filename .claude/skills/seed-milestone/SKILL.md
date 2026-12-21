@@ -19,6 +19,6 @@ Create a milestone's issues only when the milestone before it is exiting: the pl
 5. **Create them** once the person agrees:
    - issues: `gh api repos/Boardtape/boardtape/issues --method POST` with `title`, `body`, `type`, `milestone` and, for a Decision, `assignees`;
    - Priority and Severity are organisation issue fields: `POST repos/Boardtape/boardtape/issues/N/issue-field-values` with each field's ID from `gh api orgs/Boardtape/issue-fields`;
-   - make each issue a sub-issue of the PRD's Epic: `POST repos/Boardtape/boardtape/issues/<epic>/sub_issues` with the child's numeric `id`;
+   - make each issue a sub-issue of the PRD's Epic that holds this milestone's work ([Where each document appears](../../../docs/process.md#where-each-document-appears) names it: for M7 and M8, #322): `POST repos/Boardtape/boardtape/issues/<epic>/sub_issues` with the child's numeric `id`;
    - add each to the project (`gh project item-add 1 --owner Boardtape --url <issue URL>`), then set Status, Feature Area and Requirements with `gh project item-edit`, looking up field and option IDs with `gh project field-list 1 --owner Boardtape --format json`. Never hard-code IDs.
 6. **Read it back** (`gh project item-list 1 --owner Boardtape --format json`) and report the issue numbers and any field that did not take.

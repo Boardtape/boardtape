@@ -3,8 +3,9 @@
 
 // An archive with something on every screen, for a test that looks at the
 // screens rather than at the pipeline: one published performance with a
-// tracklist (the stand-in source's closing set), its jobs, and a queued fake
-// job that waits for another. The file must install the stand-in source and
+// tracklist (the stand-in source's closing set), its jobs, a queued fake job
+// that waits for another, and a Music Assistant player whose server does not
+// answer. The file must install the stand-in source and
 // turn the fake job on: test.use({ instanceOptions: { env: FAKE_JOBS_ENV,
 // prepare: installStandInSource } }). All data is synthetic.
 
@@ -41,6 +42,7 @@ export interface FilledArchive {
   performanceId: number;
   // The job that waits for another.
   waitingJobId: number;
+  playerId: number;
 }
 
 export async function fillArchive(
@@ -64,6 +66,19 @@ export async function fillArchive(
     201,
   );
   await posted(request, instances, { kind: "source", plugin: STAND_IN.plugin, name: "Synthetic Source" }, 201);
+  // Port 1 of this computer: the connection is refused at once.
+  const player = await posted<{ id: number }>(
+    request,
+    instances,
+    {
+      kind: "player",
+      plugin: "music_assistant",
+      name: "Synthetic Player",
+      config: { url: "http://127.0.0.1:1" },
+      secrets: { token: "synthetic-token-0001" },
+    },
+    201,
+  );
   await posted(
     request,
     `/api/v1/libraries/${library.id}/ingest/tracklists`,
@@ -86,5 +101,5 @@ export async function fillArchive(
   // Long enough to outlast the test, so the second one keeps waiting.
   const running = await fakeJobs.queue({ steps: 600, step_seconds: 1 });
   const waiting = await fakeJobs.queue({ depends_on: running.id });
-  return { performanceId, waitingJobId: waiting.id };
+  return { performanceId, waitingJobId: waiting.id, playerId: player.id };
 }

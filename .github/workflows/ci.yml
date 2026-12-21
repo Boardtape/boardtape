@@ -119,6 +119,11 @@ jobs:
       # REUSE-IgnoreEnd
       - name: Tool pins
         run: python3 scripts/check_pins.py
+      # Every requirement of PRD-0001 has an entry in docs/requirement-checks.md,
+      # and every test, CI job, release check and work package it names exists
+      # (work package 7.19). Here, so that prose-only changes run it too.
+      - name: Every requirement has a check
+        run: python3 scripts/check_requirements.py
       # The UI's copy of the brand (web/src/theme/brand/) is the boardtape.org
       # site's tokens and fonts at the commit source.json pins. The first check
       # needs no network; the second checks the site itself at that commit.

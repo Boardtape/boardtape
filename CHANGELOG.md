@@ -49,6 +49,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
 - `clients/bookmarklet/build.mjs` takes `--path`, and `--template` to write the copy the server fills in. It and the server are tested with one list of accepted and refused addresses, and `build.mjs` now also refuses some it accepted before, such as a shortened IPv4 address (`http://192.168.1`) or a percent-encoded host.
 - A browser test measures every pointer target, and, in a stand-in for Home Assistant's page, the contrast of every text in Home Assistant's default themes and two synthetic ones.
+- `docs/requirement-checks.md` lists every requirement of PRD-0001 with the test, CI job, release check or work package that checks it, and `scripts/check_requirements.py` fails the `lint` job on a requirement with no row or a check that does not exist.
 
 ## [0.1.0a3] - 2026-12-21
 

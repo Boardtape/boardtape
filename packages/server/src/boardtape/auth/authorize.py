@@ -232,7 +232,8 @@ PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION = Action(
 )
 
 #: Read the boot-time settings, a secret one only as set or not (``GET
-#: /api/v1/settings``, CFG-2). They are the instance's, and only read here.
+#: /api/v1/settings``, CFG-2). They are the instance's, and only read here. Making the
+#: bookmarklet for an address (``GET /api/v1/bookmarklet``, CFG-7) needs it too.
 SETTINGS_READ = Action("settings.read", Instance)
 
 #: List the libraries (``GET /api/v1/libraries``, work package 4.3). Instance-wide

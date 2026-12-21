@@ -51,6 +51,7 @@ __all__ = [
     "ERROR_RESPONSES",
     "HTTP_STATUS_CODES",
     "ApiError",
+    "BookmarkletMissing",
     "Conflict",
     "CrossSiteRefused",
     "ErrorResponse",
@@ -390,6 +391,19 @@ class TooManySignInAttempts(ApiError):
             hint=f"Wait {self.retry_after} {unit}, then sign in again.",
             headers={"Retry-After": str(self.retry_after)},
         )
+
+
+class BookmarkletMissing(ApiError):
+    """The package was built without the bookmarklet, as a source checkout's is at first."""
+
+    status_code = 503
+    code = "bookmarklet.not_built"
+    default_message = "This installation of Boardtape has no bookmarklet built into it."
+    default_hint = (
+        "In a source checkout, build it with `node clients/bookmarklet/build.mjs --template "
+        "packages/server/src/boardtape/bookmarklet.txt`. An installed package or image that "
+        "lacks it was not built correctly."
+    )
 
 
 class InternalError(ApiError):

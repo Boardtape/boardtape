@@ -6,10 +6,10 @@
 #   check           no id-token: checks the tag (versions, SDK pin, on main),
 #                   the CHANGELOG.md section that becomes the release notes,
 #                   the pin check, and runs the tests (dev dependencies)
-#   web             builds the web UI (pnpm), as an artifact
+#   web             builds the web UI (pnpm) and the bookmarklet, as artifacts
 #   dist            builds the wheels and sdists in a clean job: no dev
 #                   dependency group, no project environment, no pre-commit or
-#                   Node toolchain; only uv and the web artifact. check-dist.py
+#                   Node toolchain; only uv and web's artifacts. check-dist.py
 #                   checks them; they are the artifacts the PyPI jobs upload
 #   image           multi-arch GHCR image :<version>, SBOM + provenance
 #                   (image.yml; environment ghcr)
@@ -183,9 +183,17 @@ jobs:
           name: web-dist
           path: web/dist/
           if-no-files-found: error
+      # With its placeholder: the server fills in the address (it has no Node).
+      - name: Build the bookmarklet
+        run: node clients/bookmarklet/build.mjs --template dist/bookmarklet.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bookmarklet
+          path: dist/bookmarklet.txt
+          if-no-files-found: error
 
-  # The published files come from here: the tagged sources, the web UI built
-  # above, and uv's isolated build backend; nothing installed from the dev
+  # The published files come from here: the tagged sources, the web UI and the
+  # bookmarklet built above, and uv's isolated build backend; nothing installed from the dev
   # group or by the test run.
   dist:
     needs: [check, web]
@@ -200,6 +208,10 @@ jobs:
         with:
           name: web-dist
           path: packages/server/src/boardtape/web
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bookmarklet
+          path: packages/server/src/boardtape
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false

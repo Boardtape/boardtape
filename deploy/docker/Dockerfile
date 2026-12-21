@@ -22,7 +22,7 @@
 # both in one PR). The licence ADDs below name the same Deno and bgutil plugin
 # versions as their pins (check_pins.py; Renovate bumps each with its pin).
 
-# ---------------------------------------------------------------- web UI
+# ---------------------------------------------------------------- web UI and bookmarklet
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web
 # pnpm comes from web/package.json's "packageManager" field, through corepack.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -32,6 +32,9 @@ RUN corepack enable && corepack install
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
+# The bookmarklet with its placeholder, which the server fills in (it has no Node).
+COPY clients/bookmarklet/ /src/clients/bookmarklet/
+RUN node /src/clients/bookmarklet/build.mjs --template /src/bookmarklet.txt
 
 FROM denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 AS deno
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
@@ -95,6 +98,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       --no-install-workspace
 COPY packages/ packages/
 COPY --from=web /src/web/dist packages/server/src/boardtape/web
+COPY --from=web /src/bookmarklet.txt packages/server/src/boardtape/bookmarklet.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package boardtape --extra postgres --no-install-package psycopg-binary \
       --no-editable

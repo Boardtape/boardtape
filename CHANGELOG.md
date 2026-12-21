@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Settings has a *Plugins* section, at `settings/plugins`. It lists every installed plugin with its kind, version and state, and one that failed to load with the reason (CFG-4). It lists every plugin instance with the result of its last health check and when it ran, and checks one again on request (CFG-5). It can set up any plugin and change any instance, in a form made from the settings the plugin declares, so this works for third-party plugins too: each error is shown beside its field, and a secret can be replaced or cleared but is never shown (CFG-3, CFG-6).
 - **Plugin authors:** the form names a setting by its `title` and explains it with its `description`. A string setting whose schema has a `contentMediaType` (in pydantic, `json_schema_extra={"contentMediaType": "text/plain"}`) gets a field of several lines, and a setting with no field of its own, such as a nested model, is edited as JSON.
 - **Operators:** the setting `log.format` (`BOARDTAPE__LOG__FORMAT`): `text`, the default, or `json`, which writes the server's log as one JSON object per line, for a log collector (PRD-0001 OPS-2). The README's [Logs](README.md#logs) section describes both.
+- Settings has a *Bookmarklet* section, at `settings/bookmarklet`, which makes the 1001tracklists bookmarklet for your server, so it no longer takes a checkout and Node (CFG-7). You confirm the address it opens, which starts from `server.base_url` or else the address you are using. The section shows where the bookmarklet will open before you make it, warns about an address that other computers cannot reach, and says how to install it in each browser. The wheel and the image carry the bookmarklet for this. It cannot make one from inside Home Assistant yet.
+- **Operators:** `GET /api/v1/bookmarklet?origin=<origin>` gives the same link, to administrators, and takes a `path` of one or two segments for a server behind one. An address that is not a plain `http` or `https` origin, or a path under `/api`, is refused with `bookmarklet.origin_invalid` or `bookmarklet.path_invalid`.
 
 ### Changed
 
@@ -38,6 +40,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
+- `clients/bookmarklet/build.mjs` takes `--path`, and `--template` to write the copy the server fills in. It and the server are tested with one list of accepted and refused addresses, and `build.mjs` now also refuses some it accepted before, such as a shortened IPv4 address (`http://192.168.1`) or a percent-encoded host.
 - A browser test measures every pointer target, and, in a stand-in for Home Assistant's page, the contrast of every text in Home Assistant's default themes and two synthetic ones.
 
 ## [0.1.0a3] - 2026-12-21

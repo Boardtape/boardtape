@@ -519,6 +519,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bookmarklet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Make
+         * @description Make the bookmarklet for an address the operator confirmed (CFG-7).
+         */
+        get: operations["bookmarklet_make"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -1448,6 +1468,22 @@ export interface components {
              * @description The image: JPEG, PNG, WebP or GIF, of at most 10 MiB.
              */
             image: string;
+        };
+        /**
+         * BookmarkletOut
+         * @description A bookmarklet, and where it hands its export to.
+         */
+        BookmarkletOut: {
+            /**
+             * Opens
+             * @description The Ingest screen it opens, without the export.
+             */
+            opens: string;
+            /**
+             * Link
+             * @description The `javascript:` link to save as a bookmark.
+             */
+            link: string;
         };
         /**
          * BootSetting
@@ -3962,6 +3998,7 @@ export type ArtworkOut = components['schemas']['ArtworkOut'];
 export type AttentionStep = components['schemas']['AttentionStep'];
 export type AuditEntryInfo = components['schemas']['AuditEntryInfo'];
 export type BodyPerformancesReplaceArtwork = components['schemas']['Body_performances_replace_artwork'];
+export type BookmarkletOut = components['schemas']['BookmarkletOut'];
 export type BootSetting = components['schemas']['BootSetting'];
 export type BootSettingList = components['schemas']['BootSettingList'];
 export type ChangePassword = components['schemas']['ChangePassword'];
@@ -4962,6 +4999,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BootSettingList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bookmarklet_make: {
+        parameters: {
+            query: {
+                /** @description Where the browser reaches Boardtape: `http` or `https`, a host and perhaps a port, with no path. */
+                origin: string;
+                /** @description Home Assistant's panel path, such as `/boardtape`: one or two parts, not under `/api`. Left out when Boardtape is opened at its own address. */
+                path?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookmarkletOut"];
                 };
             };
             /** @description Error */

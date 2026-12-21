@@ -16,7 +16,7 @@ pnpm --dir e2e install-browser
 pnpm --dir e2e test
 ```
 
-`install-browser` downloads the Chromium headless shell that the locked `@playwright/test` version names, once, into Playwright's cache. Build the UI again after changing it: the tests run the build, not the source.
+`install-browser` downloads the Chromium headless shell that the locked `@playwright/test` version names, once, into Playwright's cache. Build the UI again after changing it: the tests run the build, not the source. `pnpm test` builds the bookmarklet into the server's package by itself.
 
 - `pnpm --dir e2e test --headed` (or `--ui`) shows the browser; that needs the full Chromium, `pnpm --dir e2e exec playwright install chromium`.
 - `pnpm --dir e2e exec playwright show-report` opens the last report, with a trace and a screenshot of each failure. Every test also attaches its server's log, `serve.log`.

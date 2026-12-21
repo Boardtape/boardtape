@@ -44,6 +44,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     ["/settings/subscriptions", "No subscriptions yet"],
     ["/settings/diagnostics", "log.format"],
     ["/settings/plugins", "Installed plugins"],
+    ["/settings/bookmarklet", "bookmarklet"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],
   ];
@@ -90,7 +91,14 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
   await preview.getByRole("button", { name: "Add to Synthetic Sets" }).click();
   await expect(page.getByRole("region", { name: "Added" })).toBeVisible();
   small["the result"] = await smallTargets(page);
-  expect(small).toEqual({ "the preview": [], "the result": [] });
+
+  // The bookmarklet, once it is made.
+  await page.goto("/settings/bookmarklet");
+  await page.getByRole("button", { name: "Make bookmarklet" }).click();
+  await settled(page, "Install the bookmarklet");
+  small["the bookmarklet"] = await smallTargets(page);
+  expect.soft(await sideways(page), "the bookmarklet scrolls sideways").toBe(0);
+  expect(small).toEqual({ "the preview": [], "the result": [], "the bookmarklet": [] });
 });
 
 test("inside Home Assistant, targets, contrast and shapes hold in light, dark and custom themes", async ({

@@ -1,0 +1,28 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* The bookmarklet section: its form, and the link to drag. */
+
+.bookmarklet-form { max-width: 48rem; }
+.bookmarklet-form p { margin: 0; }
+.bookmarklet-form + h3 { margin-block-start: var(--bt-space-4); }
+.bookmarklet-form textarea { width: 100%; resize: vertical; font-family: var(--bt-figures-font); overflow-wrap: anywhere; }
+
+.bookmarklet-warning { padding: var(--bt-space-2) var(--bt-space-3); border: var(--bt-rule-strong-width) solid var(--bt-warn); border-radius: var(--bt-radius); }
+
+/* Looks like what it is: a thing to pick up, not a page to open. */
+.bookmarklet-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bt-target);
+  margin-inline: 0;
+  padding: 0 var(--bt-space-3);
+  border: var(--bt-control-border) dashed var(--bt-accent);
+  border-radius: var(--bt-radius-button);
+  font-weight: var(--bt-weight-strong);
+  text-decoration: none;
+  cursor: grab;
+}
+.bookmarklet-link:focus-visible { outline-offset: 2px; }
+
+.bookmarklet-steps { display: grid; gap: var(--bt-space-2); margin: 0; padding-inline-start: var(--bt-space-4); max-width: 48rem; }

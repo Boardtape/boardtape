@@ -97,10 +97,10 @@ corepack installs the pinned pnpm. Node 22–24 bundle it, so `corepack enable` 
 
    ```bash
    node --test 'clients/bookmarklet/test/*.test.mjs'
-   node clients/bookmarklet/build.mjs --base http://127.0.0.1:8000
+   node clients/bookmarklet/build.mjs --template packages/server/src/boardtape/bookmarklet.txt
    ```
 
-   Quote the glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same. `--base` is the origin of the Boardtape instance the bookmarklet hands off to.
+   Quote the glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same. The second command gives the server its copy, which *Settings*, *Bookmarklet* makes a link from; the package and the image have it built in. To make a link without a server, use `node clients/bookmarklet/build.mjs --base http://127.0.0.1:8000`, where `--base` is the origin of the Boardtape instance the bookmarklet hands off to: it writes `clients/bookmarklet/dist/bookmarklet.txt`.
 
 5. Run the server (API, placeholder UI, health check):
 

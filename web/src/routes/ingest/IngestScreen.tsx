@@ -30,7 +30,7 @@ import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useLibraries, type LibraryOut } from "../../lib/libraries";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath, archivePerformancePath, ingestAttachOf, SETUP_LIBRARY } from "../../router/routes";
+import { activityJobPath, archivePerformancePath, ingestAttachOf, settingsSectionPath, SETUP_LIBRARY } from "../../router/routes";
 import { Time } from "../activity/format";
 import { fieldError, useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
@@ -581,7 +581,7 @@ function SubscribedView({ subscription, library }: { subscription: SubscriptionO
           </p>
         )}
         <p>
-          <Link to="settings">Manage subscriptions in Settings</Link>
+          <Link to={settingsSectionPath("subscriptions")}>Manage subscriptions in Settings</Link>
         </p>
       </div>
     </section>

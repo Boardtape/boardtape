@@ -4,13 +4,13 @@
 import { act } from "react";
 import { afterEach, beforeAll, expect, test } from "vitest";
 
-import type { JobSummary, SubscriptionOut } from "../../api/schema";
-import { App } from "../../App";
-import { url } from "../../lib/prefix";
-import { byText, click, render, servePage, settle, unmount, violations } from "../../test/dom";
-import { mockServer } from "../../test/mock-server";
-import type { Fetch } from "../../session/http";
-import { job } from "../ingest/test-support";
+import type { JobSummary, SubscriptionOut } from "../../../api/schema";
+import { App } from "../../../App";
+import { url } from "../../../lib/prefix";
+import { byText, click, render, servePage, settle, unmount, violations } from "../../../test/dom";
+import { mockServer } from "../../../test/mock-server";
+import type { Fetch } from "../../../session/http";
+import { job } from "../../ingest/test-support";
 import { POLL_MS } from "./SubscriptionsSection";
 
 // The Settings screen's subscriptions (work package 6.4; SUB-4, SUB-5) against

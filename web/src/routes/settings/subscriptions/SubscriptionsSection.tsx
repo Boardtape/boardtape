@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Settings screen's first section: the subscriptions (work package 6.4;
+// The Settings screen's subscriptions section (work package 6.4;
 // SUB-4, SUB-5). Each shows what it follows, its schedule, its last check with
 // that check's outcome and counts, and its next check; one whose last three
 // checks failed is marked as needing attention. Each can be run now, paused,
@@ -9,24 +9,24 @@
 // list is read again after every action, and every few seconds while a check
 // is in progress. A subscription has its own address,
 // settings/subscriptions/<id>, which Ingest links to when a library is already
-// subscribed: there that subscription is marked, and scrolled to. Work package
-// 7.1 builds the rest of the screen around it.
+// subscribed: there that subscription is marked, and scrolled to. The frame
+// (../SettingsScreen.tsx) gives it its heading.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ErrorResponse } from "../../api/schema";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { DataTable, type Column } from "../../components/DataTable";
-import { ErrorSummary } from "../../components/FormField";
-import { StatusBadge } from "../../components/StatusBadge";
-import { useLibraries } from "../../lib/libraries";
-import { useRouter } from "../../router/context";
-import { Link } from "../../router/router";
-import { activityJobPath, settingsSubscriptionOf } from "../../router/routes";
-import { useFetch } from "../../session/http";
-import { JobStatus, Time } from "../activity/format";
-import { useOnDenied, webAddress } from "../archive/performances";
-import { backfillText, filterText, recordings, scheduleText, subscriptionName as nameOf } from "../ingest/subscription";
+import type { ErrorResponse } from "../../../api/schema";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
+import { DataTable, type Column } from "../../../components/DataTable";
+import { ErrorSummary } from "../../../components/FormField";
+import { StatusBadge } from "../../../components/StatusBadge";
+import { useLibraries } from "../../../lib/libraries";
+import { useRouter } from "../../../router/context";
+import { Link } from "../../../router/router";
+import { activityJobPath, settingsSubscriptionOf } from "../../../router/routes";
+import { useFetch } from "../../../session/http";
+import { JobStatus, Time } from "../../activity/format";
+import { useOnDenied, webAddress } from "../../archive/performances";
+import { backfillText, filterText, recordings, scheduleText, subscriptionName as nameOf } from "../../ingest/subscription";
 import { act, allSubscriptions, deleteSubscription, type Action, type SubscriptionOut } from "./calls";
 
 // How often the list is read again while a check is in progress.
@@ -184,8 +184,7 @@ export function SubscriptionsSection() {
   ];
 
   return (
-    <section className="settings-section" aria-labelledby="settings-subscriptions-heading">
-      <h2 id="settings-subscriptions-heading">Subscriptions</h2>
+    <>
       <p className="settings-muted">
         Playlists and channels that are checked on a schedule, each new recording added to its library. Subscribe from{" "}
         <Link to="ingest">Ingest</Link>.
@@ -232,7 +231,7 @@ export function SubscriptionsSection() {
           again, subscribe from Ingest.
         </p>
       </ConfirmDialog>
-    </section>
+    </>
   );
 }
 

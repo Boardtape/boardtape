@@ -65,17 +65,22 @@ TEST_FILE = re.compile(
     r"|clients/bookmarklet/test/.+\.(?:mjs|js))$"
 )
 WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
+#: A quoted string: its quote (group 1) and its body (group 2). A backslash is
+#: only ever the start of an escape: the other branch cannot match one, so each
+#: string has one way to be matched, and a long run of backslashes cannot make
+#: the match backtrack exponentially (CodeQL py/redos).
+_QUOTED = r"""(["'`])((?:\\.|(?!\1)[^\\])*)\1"""
 #: A test's title in TypeScript or JavaScript: test(...), it(...), describe(...),
 #: test.describe(...), with .only, .skip, .fixme or .serial.
 JS_TITLE = re.compile(
     r"""\b(?:test|it|describe)(?:\.(?:describe|only|skip|fixme|fail|serial|concurrent))*"""
-    r"""\(\s*(["'`])((?:\\.|(?!\1).)*)\1""",
+    r"""\(\s*""" + _QUOTED,
     re.DOTALL,
 )
 #: A table test's title: test.each([...])("title %s", ...) or test.each`...`("title").
 JS_EACH_TITLE = re.compile(
     r"""\b(?:test|it|describe)(?:\.(?:describe|only|skip|concurrent))*\.each"""
-    r"""(?:\(\s*\[.*?\]\s*\)|`[^`]*`)\s*\(\s*(["'`])((?:\\.|(?!\1).)*)\1""",
+    r"""(?:\(\s*\[.*?\]\s*\)|`[^`]*`)\s*\(\s*""" + _QUOTED,
     re.DOTALL,
 )
 

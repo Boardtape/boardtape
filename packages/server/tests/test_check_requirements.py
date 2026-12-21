@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -238,6 +239,17 @@ def test_a_check_that_does_not_exist_fails(
 )
 def test_each_kind_of_check_is_found(checker: ModuleType, repo: Path, check: str) -> None:
     assert _problems(checker, _with(repo, ONE_1=("Must", check))) == []
+
+
+@pytest.mark.parametrize("call", ['test("', "test.each([])('", "it.each`a`(`"])
+def test_a_long_run_of_backslashes_is_read_quickly(checker: ModuleType, call: str) -> None:
+    # Each "\\a" could once be matched in two ways, so the time doubled with
+    # each one (CodeQL py/redos), and 40 of them would have taken days.
+    run = "\\a" * 50_000
+    started = time.monotonic()
+    assert checker._js_titles(call + run) == set()  # never closed: no title
+    assert checker._js_titles(call + run + call[-1] + ")") == {"a" * 50_000}
+    assert time.monotonic() - started < 1
 
 
 def test_every_check_of_a_row_is_checked(checker: ModuleType, repo: Path) -> None:

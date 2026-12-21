@@ -227,7 +227,7 @@ function Failure({ title, error }: { title: string; error: ErrorResponse }) {
   );
 }
 
-function InstanceState({ instance }: { instance: PluginInstanceOut }) {
+export function InstanceState({ instance }: { instance: PluginInstanceOut }) {
   return (
     <div className="settings-cell">
       <span>

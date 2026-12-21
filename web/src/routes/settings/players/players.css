@@ -1,0 +1,7 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* The kinds of player that can be added: a link and what it does, per line. */
+.players-kinds { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--bt-space-1); }
+/* Each line is a target high (UI-3), and the gap keeps the next one's off it. */
+.players-kinds li { padding-block: calc((var(--bt-target) - 1lh) / 2); overflow-wrap: anywhere; }

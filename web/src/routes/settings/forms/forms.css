@@ -21,3 +21,7 @@
 .settings-check input { width: 1.25rem; height: 1.25rem; min-height: 0; justify-self: center; margin: 0; }
 .settings-check label { min-height: var(--bt-target); display: flex; align-items: center; font-weight: var(--bt-weight-strong); cursor: pointer; }
 .settings-check :is(.field-hint, .field-error) { grid-column: 2; }
+
+/* Boxes or radio buttons that answer one question, under its legend. */
+.settings-choices { display: grid; gap: var(--bt-space-1); width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings-choices legend { padding: 0; font-weight: var(--bt-weight-strong); }

@@ -174,10 +174,29 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 - **`server.forwarded_allow_ips`** lists the reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers Boardtape believes: a comma-separated list of IP addresses and networks (`127.0.0.1,10.0.0.0/8`), or `*` for any sender. For a request from one of them, the client's address comes from `X-Forwarded-For` and the scheme from `X-Forwarded-Proto`. Unset, the default, both headers are ignored. List only your proxy: anyone on the list can claim to be any client.
 - **`home_assistant.enabled`** turns on app mode, for the Home Assistant app; it is off by default, and a standalone install leaves it off. In app mode, a request that comes through Home Assistant's Ingress is served under its Ingress path, and Home Assistant's page may frame it. A request counts as one only when it comes from the Supervisor's address, `172.30.32.2`, with Home Assistant's headers; any other request has those headers removed. `server.forwarded_allow_ips` must be unset in app mode, and setting both stops startup with a configuration error.
 - **`imports.roots`** lists the import roots: absolute paths of folders that `boardtape import-dir` and the Ingest screen may import `.m4a` files from (`BOARDTAPE__IMPORTS__ROOTS='["/import"]'`, or comma-separated). Nothing outside them is read for an import, a symbolic link inside them is never followed, and nothing in them is changed. Empty, the default, local import is off. Compose sets it to `/import`.
+- **`log.format`** (`BOARDTAPE__LOG__FORMAT`) chooses the form of the server's log: `text`, the default, or `json`, one JSON object per line, for a log collector. Any other value stops startup. See [Logs](#logs).
 - **`web.dist`** serves the web UI from a directory instead of the copy built into the package, such as `web/dist` after `pnpm --dir web build`. A relative path is relative to the working directory. The directory must hold an `index.html`; if it doesn't, Boardtape logs an error and serves its placeholder page, and the API keeps working.
 - **API docs:** the interactive docs at `/api/docs` are off by default, because the page loads Swagger UI from a CDN. Turn them on with `server.api_docs: true`; the page then loads a pinned Swagger UI (5.36.0) with Subresource Integrity checks. The OpenAPI schema at `/api/v1/openapi.json` is always served.
 - **Database:** SQLite at `<data_dir>/boardtape.db` by default. For PostgreSQL, install `boardtape[postgres]` and set `database.url` to `postgresql+psycopg://user:password@host/dbname`. Unless the URL sets its own, Boardtape connects to PostgreSQL with a 10-second connect timeout and TCP keepalives, so an unreachable or silently dropped server fails instead of hanging. For debugging, `database.echo: true` logs every SQL statement the server runs, with its parameter values hidden, since they can hold a password.
 - **Migrations:** `boardtape migrate` creates or upgrades the database (`docker compose exec boardtape boardtape migrate` in the container). It prints which database it's working on, and hides any password in the URL, the query string included. `boardtape migrate --check` reports drift between models and migrations; `boardtape migrate --down -1` steps back one revision, and `--down` refuses a target that would drop every table. On SQLite `serve` migrates at startup, after a backup beside the database (it keeps the newest three); on PostgreSQL it refuses to start until `boardtape migrate` has run. Both refuse a database written by a newer Boardtape. Back up first, and see [Database](docs/database.md) for upgrades, backups and concurrent runs.
+
+### Logs
+
+`boardtape serve` writes its log to standard output, one line per event: its own lines, the web server's (each request included), the jobs' and the plugins'. As `text`, a line is the time in UTC, the level, the logger, the job's id for a job's event, and the message:
+
+```text
+2026-01-02T03:04:05.678Z INFO boardtape.jobs.job.7 job=7: Fake job 7, run 1: step 1 of 1.
+```
+
+Set `log.format` to `json` for the same event as an object:
+
+```json
+{"time": "2026-01-02T03:04:05.678Z", "level": "INFO", "logger": "boardtape.jobs.job.7", "job_id": 7, "message": "Fake job 7, run 1: step 1 of 1."}
+```
+
+`time`, `level` (`DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`), `logger` and `message` are always there; `job_id`, `exception` (a traceback) and `stack` only where they apply. In `text`, a traceback follows its message on the same line, and line breaks and other control characters are written as escapes such as `\n`. Passwords, keys, tokens and the secrets Boardtape knows are replaced with `[redacted]` in both, in a request's query string too.
+
+What `serve` prints for a person, such as the setup token at the first start or an error that stops it, is plain text on standard error in either format. `docker compose logs` shows both streams, so a collector that expects only JSON should read standard output alone. The other commands print plain text and are not affected by `log.format`.
 
 ### FFmpeg
 

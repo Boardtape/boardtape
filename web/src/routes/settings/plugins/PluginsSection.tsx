@@ -5,12 +5,14 @@
 // every installed plugin with its state, one that failed to load with why;
 // every instance with its last health check, which can be run again here; and
 // the generated form that sets up any plugin, or changes an instance, each at
-// an address of its own. The frame (../SettingsScreen.tsx) gives it its
-// heading.
+// an address of its own. An instance's page can delete it (CFG-12), after a
+// confirmation; the server refuses while something uses it, and says what. The
+// frame (../SettingsScreen.tsx) gives it its heading.
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import type { ErrorResponse, PluginInfo, PluginInstanceOut } from "../../../api/schema";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary } from "../../../components/FormField";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
@@ -19,7 +21,7 @@ import { Link } from "../../../router/router";
 import { useFetch } from "../../../session/http";
 import { Time } from "../../activity/format";
 import { useOnDenied } from "../../archive/performances";
-import type { LoadedPlugin } from "../forms/calls";
+import { deleteInstance, type LoadedPlugin } from "../forms/calls";
 import { InstanceForm } from "../forms/InstanceForm";
 import { instancePath, LISTS, newInstancePath, placeOf } from "./addresses";
 import { checkHealth, readInstalled, type Installed } from "./calls";
@@ -68,6 +70,8 @@ export function PluginsSection() {
   const [checking, setChecking] = useState<ReadonlySet<number>>(new Set());
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
+  const [deleting, setDeleting] = useState<PluginInstanceOut | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const reload = useCallback(() => setReads((n) => n + 1), []);
 
@@ -102,6 +106,27 @@ export function PluginsSection() {
       setSaid("");
       setFailure({ title: `${instance.name} could not be checked.`, error: result.error });
       reload();
+    }
+  };
+
+  const remove = async () => {
+    if (!deleting) return;
+    const { id, name } = deleting;
+    setFailure(null);
+    setRemoving(true);
+    const result = await deleteInstance(fetchFn, id);
+    setRemoving(false);
+    setDeleting(null);
+    if (result.ok || result.status === 404) {
+      setSaid(`Deleted ${name}.`);
+      reload();
+      // Its form may hold edits, which are gone with it.
+      navigate(LISTS, { saved: true });
+    } else if (result.denied) {
+      onDenied();
+    } else {
+      setSaid("");
+      setFailure({ title: `${name} could not be deleted.`, error: result.error });
     }
   };
 
@@ -171,6 +196,29 @@ export function PluginsSection() {
             ) : (
               <InstanceState instance={instance} />
             )}
+            <section aria-labelledby="plugin-instance-delete">
+              <h4 id="plugin-instance-delete">Delete</h4>
+              <p className="settings-muted">
+                Boardtape refuses while a library or a subscription uses this instance, and says which.
+              </p>
+              <button type="button" disabled={removing} onClick={() => setDeleting(instance)}>
+                Delete<span className="visually-hidden"> {instance.name}</span>
+              </button>
+            </section>
+            <ConfirmDialog
+              open={deleting !== null}
+              title={`Delete ${deleting?.name ?? instance.name}?`}
+              confirmLabel="Delete instance"
+              busy={removing}
+              files="Untouched: Boardtape deletes no file. A storage folder, and everything in it, stays where it is."
+              onConfirm={() => void remove()}
+              onCancel={() => setDeleting(null)}
+            >
+              <p>Its settings and its saved secrets are deleted. This cannot be undone.</p>
+              {instance.kind === "player" && (
+                <p>What it was told about each performance stays in that performance's history, under its name.</p>
+              )}
+            </ConfirmDialog>
           </>
         ) : (
           <p>There is no plugin instance {place.id}. It may have been deleted.</p>

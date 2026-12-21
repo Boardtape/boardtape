@@ -643,7 +643,7 @@ async def test_a_performance_page_shows_what_arc_3_names(
                 )
             ).scalar_one()
         change = {"event": "published", "keys": []}
-        base = {"detail": None, "retryable": None, "attempted_at": None}
+        base = {"detail": None, "retryable": None, "attempted_at": None, "player_name": None}
         await conn.execute(
             insert(deliveries),
             [
@@ -680,6 +680,19 @@ async def test_a_performance_page_shows_what_arc_3_names(
                         "detail": "The player refused the request.",
                         "retryable": False,
                         "created_at": T0 + dt.timedelta(minutes=2),
+                    },
+                    # CFG-12: a deleted player's delivery is kept, under its name.
+                    {
+                        "library_id": library,
+                        "publication_id": publication_id,
+                        "player_instance_id": None,
+                        "player_name": "Synthetic Old Player",
+                        "event": "published",
+                        "change": change,
+                        "status": "failed",
+                        "detail": "The player was deleted before this change reached it.",
+                        "retryable": False,
+                        "created_at": T0 + dt.timedelta(minutes=3),
                     },
                 ]
             ],
@@ -758,9 +771,13 @@ async def test_a_performance_page_shows_what_arc_3_names(
         ("extra", "conflicting"),
     }
     assert all(f["checked_at"] == "2026-11-02T12:00:00Z" for f in publication["files"])
-    assert [(d["player_name"], d["status"]) for d in publication["deliveries"]] == [
-        ("Synthetic Player A", "delivered"),
-        ("Synthetic Player B", "failed"),
+    assert [
+        (d["player_name"], d["player_instance_id"] is None, d["status"])
+        for d in publication["deliveries"]
+    ] == [
+        ("Synthetic Old Player", True, "failed"),
+        ("Synthetic Player A", False, "delivered"),
+        ("Synthetic Player B", False, "failed"),
     ]
 
     # ACT-7: the latest job of each kind, newest first.
@@ -770,7 +787,8 @@ async def test_a_performance_page_shows_what_arc_3_names(
     ]
     assert old_download not in [j["id"] for j in body["jobs"]]
 
-    # ARC-5: five distinct states, each with what it concerns.
+    # ARC-5: five distinct states, each with what it concerns. A deleted player's
+    # failure is not one: nothing is left to put right (CFG-12).
     folder = "Synthetic Artist A/2026-06-01 Synthetic Set One"
     checked = "2026-11-02T12:00:00Z"
     assert body["problems"] == [

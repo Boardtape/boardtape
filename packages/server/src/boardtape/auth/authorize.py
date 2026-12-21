@@ -72,6 +72,7 @@ __all__ = [
     "PLUGINS_READ",
     "PLUGIN_INSTANCES_CHECK_HEALTH",
     "PLUGIN_INSTANCES_CREATE",
+    "PLUGIN_INSTANCES_DELETE",
     "PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION",
     "PLUGIN_INSTANCES_UPDATE",
     "SETTINGS_READ",
@@ -224,6 +225,8 @@ PLUGINS_READ = Action("plugins.read", Instance)
 PLUGIN_INSTANCES_CREATE = Action("plugin_instances.create", Instance)
 #: Change a plugin instance's name, settings, secrets or whether it is enabled (CFG-3, CFG-6).
 PLUGIN_INSTANCES_UPDATE = Action("plugin_instances.update", Instance)
+#: Delete a plugin instance that nothing uses, with its secrets (CFG-12).
+PLUGIN_INSTANCES_DELETE = Action("plugin_instances.delete", Instance)
 #: Run a plugin instance's health check now (CFG-5).
 PLUGIN_INSTANCES_CHECK_HEALTH = Action("plugin_instances.check_health", Instance)
 #: Send a player instance a test notification now (PLY-7).

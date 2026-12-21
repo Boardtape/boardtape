@@ -178,7 +178,11 @@ def defaults_recorded(url: str) -> list[AuditEntry]:
 
 
 def delete_instance(url: str, instance_id: int) -> None:
-    """Delete an instance as CFG-12's route will (7.12): its row, and its secrets with it."""
+    """Delete an instance's row outside the server: its secrets go with it.
+
+    ``test_the_route_s_deletion_of_the_default_stays_deleted`` deletes one
+    through ``DELETE /api/v1/plugins/instances/{id}`` (CFG-12) instead.
+    """
 
     async def work(db: AsyncSession) -> None:
         await db.execute(delete(PluginInstance).where(PluginInstance.id == instance_id))
@@ -403,6 +407,25 @@ def test_a_deleted_default_stays_deleted(tmp_path: Path, database_url: str):
     start(tmp_path, database_url)
     assert instances_in(database_url) == []
     assert len(defaults_recorded(database_url)) == 1
+
+
+def test_the_route_s_deletion_of_the_default_stays_deleted(tmp_path: Path, database_url: str):
+    """CFG-12 and SRC-9: deleting the default through the API keeps the audit entry
+    that records its creation, so no restart creates it again."""
+    app = make_app(tmp_path, database_url)
+    with TestClient(app, base_url="http://localhost") as client:
+        set_up(client, app)
+        default = sources(client)[0]
+        r = client.delete(f"{INSTANCES}/{default['id']}")
+        assert r.status_code == 204, r.text
+        assert sources(client) == []
+    start(tmp_path, database_url)
+    start(tmp_path, database_url)
+    assert instances_in(database_url) == []
+    assert len(defaults_recorded(database_url)) == 1
+    [deleted] = recorded(database_url, "plugin_instances.delete")
+    assert deleted.target_id == str(default["id"])
+    assert deleted.details["plugin"] == "youtube"
 
 
 def test_a_renamed_default_is_kept_and_none_is_added(tmp_path: Path, database_url: str):

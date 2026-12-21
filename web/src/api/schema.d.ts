@@ -409,7 +409,14 @@ export interface paths {
         get: operations["plugin_instances_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Instance
+         * @description Delete a plugin instance that nothing uses, with its secrets (CFG-12).
+         *
+         *     A refusal names what uses it, and changes nothing. A player's deliveries
+         *     are kept under its name.
+         */
+        delete: operations["plugin_instances_delete"];
         options?: never;
         head?: never;
         /**
@@ -1684,8 +1691,11 @@ export interface components {
          * @description A player's latest result for the publication (PLY-2).
          */
         DeliveryOut: {
-            /** Player Instance Id */
-            player_instance_id: number;
+            /**
+             * Player Instance Id
+             * @description Null once the player instance is deleted: its deliveries are kept, under its name (CFG-12).
+             */
+            player_instance_id: number | null;
             /** Player Name */
             player_name: string;
             /** Event */
@@ -4876,6 +4886,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PluginInstanceOut"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

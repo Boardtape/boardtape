@@ -30,8 +30,8 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from pipeline_harness import holding_the_write_lock, shorten_busy_timeout
-from sqlalchemy import Table, delete, select, text
+from pipeline_harness import clear, holding_the_write_lock, shorten_busy_timeout
+from sqlalchemy import Table, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from boardtape.db import migrate
@@ -131,9 +131,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     engine = create_engine(url)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(job_logs))
-            await conn.execute(delete(jobs))
+        await clear(engine)
         yield engine
     finally:
         await engine.dispose()

@@ -24,7 +24,8 @@ from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI, Request
-from sqlalchemy import Table, delete, text
+from pipeline_harness import clear
+from sqlalchemy import Table, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.pool import QueuePool
 from starlette.types import Message
@@ -46,7 +47,7 @@ from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Job, JobLog, JobStatus, Role, User
+from boardtape.db.models import Job, JobStatus, Role, User
 from boardtape.errors import BoardtapeError
 from boardtape.jobs import DatabaseJobBackend, JobRecord, JobSpec, LeaseLostError
 from boardtape.jobs.events import EventBus, JobChanged
@@ -277,9 +278,7 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=1)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(cast(Table, JobLog.__table__)))
-            await conn.execute(delete(jobs))
+        await clear(engine)
         yield engine
     finally:
         await engine.dispose()

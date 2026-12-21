@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from pipeline_harness import clear
 from sqlalchemy import Table, delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -53,13 +54,9 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(job_logs))
-            await conn.execute(delete(jobs))
-            await conn.execute(delete(performances))
-            await conn.execute(delete(libraries))
-            await conn.execute(delete(plugin_instances))
+        await clear(engine)
         yield engine
+        await clear(engine)
     finally:
         await engine.dispose()
 

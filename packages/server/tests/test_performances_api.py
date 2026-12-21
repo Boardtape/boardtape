@@ -25,7 +25,8 @@ from typing import Any, cast
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from sqlalchemy import Table, delete, event, insert
+from pipeline_harness import clear
+from sqlalchemy import Table, event, insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
@@ -43,7 +44,6 @@ from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
-    Base,
     Delivery,
     Job,
     Library,
@@ -72,9 +72,6 @@ jobs = cast(Table, Job.__table__)
 libraries = cast(Table, Library.__table__)
 plugin_instances = cast(Table, PluginInstance.__table__)
 
-#: Tables a test may leave rows in. Accounts are kept.
-_KEPT = {"users", "sessions", "api_keys", "alembic_version"}
-
 
 class Source:
     """A fake actor source: the actor every request has."""
@@ -87,13 +84,6 @@ class Source:
 
 
 # ---------------------------------------------------------------- fixtures
-
-
-async def clear(engine: AsyncEngine) -> None:
-    async with engine.begin() as conn:
-        for table in reversed(Base.metadata.sorted_tables):
-            if table.name not in _KEPT:
-                await conn.execute(delete(table))
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])

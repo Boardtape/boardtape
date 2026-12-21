@@ -31,6 +31,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from music_assistant_standin import StandIn
+from pipeline_harness import clear
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import Table, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -49,9 +50,6 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
-    Job,
-    JobLog,
-    Library,
     PluginInstance,
     Role,
     Secret,
@@ -239,9 +237,7 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=2)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            for model in (JobLog, Job, Library, Secret, PluginInstance, AuditEntry):
-                await conn.execute(delete(cast(Table, model.__table__)))
+        await clear(engine)
         yield engine
     finally:
         await engine.dispose()

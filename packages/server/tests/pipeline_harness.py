@@ -4,7 +4,8 @@
 """A world for pipeline tests: a library in a temporary folder, the fake source, a worker.
 
 Shared by ``test_pipeline.py``, ``test_notify.py`` and the server process
-that the S4 fault tests start and kill (``_pipeline_child.py``). Nothing here
+that the S4 fault tests start and kill (``_pipeline_child.py``). ``clear`` is
+for every test file that uses the shared PostgreSQL database. Nothing here
 uses the network: the source is the SDK's ``FakeSource``, whose downloads are
 synthetic ``.m4a`` files, with a generated thumbnail added, and a player is the
 SDK's ``FakePlayer``, which can also write what it is told to a file, for a
@@ -63,8 +64,8 @@ from boardtape_sdk import (
 )
 from boardtape_sdk.testing import FakePlayer, FakePlayerConfig, FakeSource
 
-#: Tables a pipeline test leaves rows in, children first. Accounts are kept.
-_KEPT = {"users", "sessions", "api_keys", "alembic_version"}
+#: The tables ``clear`` leaves alone, unless it is told to empty them too.
+_ACCOUNTS = {"users", "sessions", "api_keys"}
 
 #: How long the notify job waits for more changes, in tests: long enough for a
 #: test to see it queued, short enough not to slow it down.
@@ -137,11 +138,17 @@ PLUGINS = [
 ]
 
 
-async def clear(engine: AsyncEngine) -> None:
-    """Empty every table but the accounts: PostgreSQL is one database shared by all tests."""
+async def clear(engine: AsyncEngine, *, accounts: bool = False) -> None:
+    """Empty every table, but the accounts' only with ``accounts``.
+
+    PostgreSQL is one database shared by all the tests a worker runs, in an
+    order that changes from run to run, so a test may find rows of any other
+    file's. This is the one way to empty it: children first, and every table, so
+    that no foreign key from a table a file does not know of refuses the delete.
+    """
     async with engine.begin() as conn:
         for table in reversed(Base.metadata.sorted_tables):
-            if table.name not in _KEPT:
+            if accounts or table.name not in _ACCOUNTS:
                 await conn.execute(delete(table))
 
 

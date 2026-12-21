@@ -23,7 +23,8 @@ from typing import Any, cast
 import httpx
 import pytest
 from fastapi import FastAPI, Request
-from sqlalchemy import Table, delete, insert, select, update
+from pipeline_harness import clear
+from sqlalchemy import Table, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
@@ -108,13 +109,9 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=2)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(job_logs))
-            await conn.execute(delete(jobs))
-            await conn.execute(delete(performances))
-            await conn.execute(delete(libraries))
-            await conn.execute(delete(plugin_instances))
+        await clear(engine)
         yield engine
+        await clear(engine)
     finally:
         await engine.dispose()
 

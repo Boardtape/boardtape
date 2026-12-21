@@ -48,7 +48,7 @@ FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e0
 # /usr/local/lib through their RUNPATH. An external codec (an MP3 encoder,
 # say) would be added here and in THIRD_PARTY_LICENSES.md. Renovate bumps the
 # tag and its commit (verified by BuildKit) together; check_pins.py checks the form.
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS ffmpeg
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS ffmpeg
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends build-essential nasm pkg-config libssl-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -67,7 +67,7 @@ RUN ./configure --prefix=/usr/local --enable-shared --disable-static --enable-rp
  && cp LICENSE.md COPYING.LGPLv2.1 /out/licenses/
 
 # ---------------------------------------------------------------- python env
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS build
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS build
 COPY --from=uv /uv /usr/local/bin/uv
 # binutils only for `strip`, below; this stage is not shipped.
 RUN apt-get update \
@@ -164,7 +164,7 @@ print(json.dumps({
 PY
 
 # ---------------------------------------------------------------- runtime
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS runtime
 # libpq5: PostgreSQL's client library for psycopg (see the build stage). The
 # base image's dpkg configuration keeps /usr/share/doc/*/copyright, which is
 # where the licence texts of these packages and their dependencies ship.

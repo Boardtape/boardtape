@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Operators:** the setting `log.format` (`BOARDTAPE__LOG__FORMAT`): `text`, the default, or `json`, which writes the server's log as one JSON object per line, for a log collector (PRD-0001 OPS-2). The README's [Logs](README.md#logs) section describes both.
+
+### Changed
+
+- **Operators:** `boardtape serve` writes its whole log to standard output, one line per event, each with its time, level and logger and, for a job's event, the job's id (OPS-2). Before, uvicorn's lines had no time, warnings went to standard error as bare text, a traceback took many lines, and the server's, the jobs' and the plugins' informational lines were not shown at all. Anything that matches the old lines, such as an alert on uvicorn's `INFO:     ` prefix, needs changing. The setup token and the messages that stop startup are still plain text on standard error.
+
+### Security
+
+- Every line of the server's log is redacted as it is written, uvicorn's requests with their query strings and tracebacks included, and a value from outside, such as a title with a line break, cannot start a line of its own (SEC-7).
+
 ### Internal
 
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.

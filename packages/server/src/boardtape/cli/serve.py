@@ -17,7 +17,6 @@ from .common import (
     fail,
     first_line,
     load_settings,
-    migration_logs,
     validation_summary,
 )
 
@@ -49,6 +48,15 @@ def serve(
     ] = None,
 ) -> None:
     """Run the API and the web UI."""
+    from ..logging import server_log
+
+    with server_log() as log:
+        settings = load_settings()
+        log.use(settings.log.format)
+        _serve(settings, host, port)
+
+
+def _serve(settings: Settings, host: str | None, port: int | None) -> None:
     from pydantic import ValidationError
     from pydantic_settings import SettingsError
 
@@ -58,7 +66,6 @@ def serve(
     # Looked up on the package, where tests replace it, rather than in this module.
     from . import run_server
 
-    settings = load_settings()
     try:  # what only the app checks (no disk or database access yet)
         application = create_app(settings)
     except ValidationError as exc:
@@ -160,8 +167,7 @@ def _prepare_database(settings: Settings, where: str) -> None:
                     "nothing was changed"
                 )
             typer.echo(f"Backed up {database.absolute()} to {backup.absolute()}.", err=True)
-        with migration_logs():
-            now = m.upgrade("head", settings)
+        now = m.upgrade("head", settings)
         typer.echo(f"Upgraded {where} from revision {current} to {now}.", err=True)
     except SQLAlchemyError as exc:
         database_failure(where, exc)
@@ -234,6 +240,7 @@ def server_options(settings: Settings, host: str | None, port: int | None) -> di
         "limit_concurrency": LIMIT_CONCURRENCY,
         "timeout_keep_alive": KEEP_ALIVE_TIMEOUT,
         "timeout_graceful_shutdown": GRACEFUL_SHUTDOWN_TIMEOUT,
+        "log_config": None,  # uvicorn's lines go to the server's log (boardtape.logging)
     }
 
 

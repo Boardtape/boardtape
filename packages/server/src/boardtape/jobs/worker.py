@@ -86,7 +86,7 @@ from boardtape.storage.atomic import staging_as
 from boardtape_sdk import JobContext, RateLimitedError
 
 from .backend import DEFAULT_LEASE, JobBackend, JobRecord, Lease, LeasedJob, LeaseLostError
-from .context import JobLogWriter, WorkerJobContext
+from .context import JobLogWriter, WorkerJobContext, logging_as_job
 
 logger = logging.getLogger(__name__)
 
@@ -493,10 +493,11 @@ class Worker:
             clock=self._clock,
         )
         attempt = _Attempt(leased, context)
-        task = asyncio.create_task(self._run(attempt), name=f"boardtape-job-{job.id}")
+        with logging_as_job(job.id):  # the task and its callback keep this context
+            task = asyncio.create_task(self._run(attempt), name=f"boardtape-job-{job.id}")
+            task.add_done_callback(self._ended)
         self._attempts[task] = attempt
         self._by_kind[job.kind] += 1
-        task.add_done_callback(self._ended)
 
     def _ended(self, task: asyncio.Task[None]) -> None:
         attempt = self._attempts.pop(task)

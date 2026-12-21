@@ -4,9 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Inside Home Assistant, Boardtape's cards, tables, tabs and fields look more like Home Assistant's own ([#265](https://github.com/Boardtape/boardtape/issues/265)): cards and tables are framed in the theme's divider colour, tables have all four rounded corners and Home Assistant's row heights, text size and spacing, tabs are 56 pixels high, and fields are filled, with the label inside and a line along the bottom. Nothing of this changes outside Home Assistant.
+
+### Fixed
+
+- Inside Home Assistant, a theme whose secondary text colour is too faint on its own backgrounds no longer makes Boardtape's hints, table headings and tabs hard to read: the colour is darkened or lightened only as far as WCAG AA contrast needs, as the theme's other colours already were ([#263](https://github.com/Boardtape/boardtape/issues/263)).
+- Links are easier to hit, inside Home Assistant and outside it: every link has a target of at least 44 by 44 pixels, where a job's link in a table was 30 by 14 ([#264](https://github.com/Boardtape/boardtape/issues/264)). Table rows are a little taller for it.
+
 ### Internal
 
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
+- A browser test measures every pointer target, and, in a stand-in for Home Assistant's page, the contrast of every text in Home Assistant's default themes and two synthetic ones.
 
 ## [0.1.0a3] - 2026-12-21
 

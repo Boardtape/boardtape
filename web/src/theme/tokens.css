@@ -64,6 +64,24 @@
   --bt-rule-strong-width: var(--rule-heavy);
   --bt-control-border: var(--rule-heavy);
 
+  /* Fields: a ruled box on the sheet. */
+  --bt-field-bg: var(--bt-sheet);
+  --bt-field-height: var(--bt-target);
+  --bt-field-padding: var(--bt-space-2);
+  --bt-field-border-width: var(--bt-rule-width);
+  --bt-field-invalid-width: var(--bt-rule-strong-width);
+  --bt-field-radius: var(--bt-radius-control);
+  --bt-field-muted: var(--bt-muted);
+
+  /* Tables and tabs. A row of one line is a whole pointer target high, so the
+     links of two rows never share one (UI-3). */
+  --bt-cell-inline: var(--bt-space-2);
+  --bt-cell-block: calc((var(--bt-target) - 1lh) / 2);
+  --bt-cell-text: var(--bt-text-sm);
+  --bt-cell-align: top;
+  --bt-head-block: var(--bt-space-2);
+  --bt-tab-height: var(--bt-target);
+
   /* Type. One sans for text and controls; the mono only for timecodes, counts,
      log lines and status labels (the Tabular Telemetry rule). A fixed rem scale
      at about 1.2, not the site's fluid display sizes. */
@@ -76,6 +94,9 @@
   --bt-text-xl: 1.375rem;
   --bt-text-2xl: 1.75rem;
   --bt-leading: 1.5;
+  /* How high the sans face draws a line's own box, in its size (its ascent and
+     descent), from which a link's target is padded out to 44px. */
+  --bt-text-box: 1.36em;
   --bt-leading-tight: 1.2;
   --bt-weight-strong: 700;
   --bt-weight-title: 800;
@@ -126,6 +147,9 @@
   --bt-muted: light-dark(var(--bt-muted-light), var(--bt-muted-dark));
   --bt-rule: light-dark(var(--bt-rule-light), var(--bt-rule-dark));
   --bt-rule-strong: light-dark(var(--bt-rule-strong-light), var(--bt-rule-strong-dark));
+  /* The frame around a sheet, a table or a dialog. A field's edge is always
+     the strong rule. */
+  --bt-frame: var(--bt-rule-strong);
   --bt-accent: light-dark(var(--bt-accent-light), var(--bt-accent-dark));
   --bt-accent-hover: light-dark(var(--bt-accent-hover-light), var(--bt-accent-hover-dark));
   --bt-on-accent: light-dark(var(--bt-on-accent-light), var(--bt-on-accent-dark));

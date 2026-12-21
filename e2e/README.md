@@ -92,10 +92,14 @@ test("a job runs", async ({ page, fakeJobs }) => {
 
 `instance.restart()` stops the server cleanly, as an operator would, and starts it again on the same address and data directory with the same settings, so the browser's page and session carry on. `tests/m3-activity-fake-job.spec.ts` uses it for milestone M3's exit.
 
+### Inside a stand-in for Home Assistant, and measuring
+
+`openInHomeAssistant(page, path, theme)` (`harness/home-assistant.ts`) opens a screen in a frame of a stand-in page that carries a Home Assistant theme's variables, and returns the frame. `LIGHT` and `DARK` have the default theme's colours; the other two are synthetic themes with a secondary text colour below WCAG AA. `harness/measure.ts` measures what the browser drew: `smallTargets` lists the pointer targets under 44 by 44 pixels, by where a click lands, and `lowContrast` the texts below AA. `fillArchive` (`harness/archive.ts`) puts something on every screen first. `tests/ui3-ha7-targets-and-theme.spec.ts` uses all three; add a new screen to its list.
+
 ### Adding a fixture
 
 Add it to `harness/fixtures.ts`, in the `Fixtures` interface and in `base.extend`, built on the fixtures above. For example, `fakeJobs` takes `signedIn` and `page`, calls the API with `page.request` (which carries the browser's cookie), and `use()`s what it made. Keep anything that starts or configures the server in `harness/instance.ts`.
 
 ## What is not here
 
-Home Assistant's app mode. Its requests must come from the Supervisor's address with the Supervisor's headers, which a browser cannot send. The server tests (`packages/server/tests/test_home_assistant_sign_in.py`) and the owner's check on the Home Assistant development VM cover it.
+Home Assistant's app mode. The stand-in above shows only how the UI looks in a Home Assistant theme. App mode's requests must come from the Supervisor's address with the Supervisor's headers, which a browser cannot send. The server tests (`packages/server/tests/test_home_assistant_sign_in.py`) and the owner's check on the Home Assistant development VM cover it.

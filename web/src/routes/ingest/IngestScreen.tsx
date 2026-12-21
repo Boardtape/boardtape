@@ -550,7 +550,7 @@ function SingleAdded({ added, into, title }: { added: IngestAdded; into: string;
         <Link to={archivePerformancePath(performance.performance_id)}>{name}</Link>
       </p>
       <h3>Its jobs</h3>
-      <ul className="ingest-jobs">
+      <ul className="ingest-jobs link-list">
         {performance.jobs.map((job) => (
           <JobLine key={job.id} job={job} />
         ))}

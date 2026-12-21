@@ -206,7 +206,7 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 
 ## Layout
 
-Content sits in one column up to 72rem wide, padded by 1rem. The masthead is sticky and full width, with a 2px strong rule below it. Spacing follows five steps (0.25, 0.5, 1, 1.5 and 3rem). Every target is at least 44 by 44 pixels (UI-3). Everything fits from 360px wide (UI-2): the navigation wraps under the wordmark, filter options wrap, and below 40rem every data table becomes a stack of cards with the column name beside each value.
+Content sits in one column up to 72rem wide, padded by 1rem. The masthead is sticky and full width, with a 2px strong rule below it. Spacing follows five steps (0.25, 0.5, 1, 1.5 and 3rem). Every target is at least 44 by 44 pixels (UI-3), links included: a link in running text, a table or a fact is padded out to that without moving the text, table rows are at least one target high, and links one under the other in a list go in a `link-list`. Everything fits from 360px wide (UI-2): the navigation wraps under the wordmark, filter options wrap, and below 40rem every data table becomes a stack of cards with the column name beside each value.
 
 ## Elevation & Depth
 
@@ -238,9 +238,11 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-host="home-assistant"` on `<html>` and copies a fixed list of Home Assistant's theme variables (`web/src/theme/home-assistant/variables.json`) from Home Assistant's page. `home-assistant.css` then maps every `--bt-*` token onto them, with Boardtape's own values as fallbacks. Components do not change; only tokens do.
 
-- **Colour:** Home Assistant's backgrounds, text, dividers, primary, error, warning and success, from whichever theme the user has chosen, light or dark. Where a theme's pair falls short of WCAG AA, the colour keeps its hue and chroma and moves only in lightness, as far as AA needs (UI-3 wins, ADR-0026 decision 6).
+- **Colour:** Home Assistant's backgrounds, text, dividers, primary, error, warning and success, from whichever theme the user has chosen, light or dark. Where a theme's pair falls short of WCAG AA, the colour keeps its hue and chroma and moves only in lightness, as far as AA needs (UI-3 wins, ADR-0026 decision 6). That includes its secondary text colour, and a lighter step of it for a label inside a dark field.
 - **Type:** Roboto (400, 500, 700), self-hosted from `roboto-fontface` 0.10.0 as Home Assistant does. Home Assistant's sizes and weights. Labels and figures are set in Roboto, because Home Assistant keeps monospace for code. Labels are not uppercased.
-- **Shape:** 12px cards and tables, 8px fields, pill buttons and a 24px dialog, with 1px borders. Status marks are round.
+- **Shape:** 12px cards and tables, pill buttons and a 24px dialog. Cards and tables are framed in the 1px divider colour (`--bt-frame`), and the dialog has no frame. Status marks are round.
+- **Fields:** filled, 56px high, with 4px top corners and a 1px strong line along the bottom only, which gives the edge its 3:1. The label sits inside, above the value, and the hint below the field. A file field keeps its label above it.
+- **Tables and tabs:** a 56px head, rows of at least 52px with their content in the middle, 14px text and 16px at each side of a cell (8px in a table of nine columns or more), and 56px tabs.
 - **The meter** becomes a plain, continuous progress bar (a native `<progress>`), and the pixel mark is left out: Home Assistant shows the app's own icon in its sidebar.
 - **What stays:** 44px targets, confirmation before every destructive action (UI-6), British spelling, and the words beside every colour.
 

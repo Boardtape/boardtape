@@ -197,6 +197,11 @@ def _down(s: StandIn) -> None:
     s.down = True
 
 
+def _case_id(value: object) -> str | None:
+    """Name the token in a test's id: it is random, and ``pytest -n`` needs stable ids."""
+    return "TOKEN" if value == TOKEN else None
+
+
 @pytest.mark.parametrize(
     ("setup", "token", "retryable", "says"),
     [
@@ -213,6 +218,7 @@ def _down(s: StandIn) -> None:
         (_setup_required, TOKEN, False, "refused the connection (Setup required)"),
         (_unknown_command, TOKEN, False, "does not know the command music/sync"),
     ],
+    ids=_case_id,
 )
 async def test_a_delivery_that_fails_says_why(
     stand_in: StandIn,
@@ -312,6 +318,7 @@ async def test_a_source_without_its_details_is_still_listed(stand_in: StandIn):
         (None, "synthetic-not-the-token", False, "token is invalid or has expired"),
         (_old, TOKEN, False, "older than the oldest version"),
     ],
+    ids=_case_id,
 )
 async def test_sources_that_cannot_be_listed_raise_a_plugin_error(
     stand_in: StandIn, setup: Setup | None, token: str, retryable: bool, says: str

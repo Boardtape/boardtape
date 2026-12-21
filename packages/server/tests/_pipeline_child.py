@@ -38,9 +38,10 @@ import json
 import os
 import signal
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -55,9 +56,16 @@ from boardtape.storage import atomic
 from boardtape_sdk import JobContext
 
 
-def die(point: str, marker: Path) -> None:
+def die(point: str, marker: Path) -> NoReturn:
+    """Kill this process, and never go on past ``point``.
+
+    On macOS ``os.kill`` can return before the signal ends the process. Going
+    on then would, say, rename a half-written file into place.
+    """
     marker.write_text(point)
     os.kill(os.getpid(), signal.SIGKILL)
+    while True:
+        time.sleep(1)
 
 
 def arm(point: str, marker: Path) -> None:

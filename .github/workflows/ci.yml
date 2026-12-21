@@ -212,7 +212,8 @@ jobs:
       - if: needs.changes.outputs.code == 'true'
         run: uv sync --all-extras
       - if: needs.changes.outputs.code == 'true'
-        run: uv run pytest
+        # A worker per core. Each makes its own PostgreSQL database (conftest.py).
+        run: uv run pytest -n auto --dist worksteal
 
   migrations:
     needs: changes

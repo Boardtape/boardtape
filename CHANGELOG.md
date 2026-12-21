@@ -66,6 +66,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- CI runs the server tests in parallel, a worker per core of the runner (pytest-xdist, a new development dependency under the MIT licence). Each worker has its own PostgreSQL database. `CONTRIBUTING.md` says how to do the same locally.
+- The pipeline fault tests' killed server stops at the point it is killed. On macOS it could run on for a moment and publish the half-written file that the test had left there.
 - CI's server test jobs (`test` in `ci.yml`, and the dependency-range job in `deps.yml`) may run for 25 minutes, up from 15. The PostgreSQL legs had reached about 15 minutes, and the limit was cancelling runs in which every test passed.
 - A pull request or merge-queue group that changes only prose (`docs/` and a few top-level Markdown files, listed in `.github/scripts/code-changed.sh`) runs only CI's `lint` and `clients` jobs; the other required checks report as skipped. CI on a push to `main` runs only what refreshes the caches pull requests read (lint, clients and the image builds), since the merge queue already tested that commit. `docs/process.md` says so under *What is enforced*.
 - CI runs for GitHub's merge queue (`merge_group`), so pull requests can merge through a queue that tests each one on the latest `main`, in place of the rule that a branch be up to date before it merges. `docs/process.md`, `AGENTS.md` and `CONTRIBUTING.md` say a branch is updated only when it conflicts.

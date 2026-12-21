@@ -471,7 +471,39 @@ def test_the_supervisors_address_without_the_headers_signs_no_one_in(app: FastAP
     assert users(app) == []
 
 
-@pytest.mark.parametrize("missing", ["X-Ingress-Path", "X-Remote-User-Id"])
+@pytest.mark.parametrize(
+    "prefix_headers",
+    [
+        pytest.param({"X-Ingress-Path": None}, id="x-forwarded-prefix alone (2027.12)"),
+        pytest.param({}, id="both prefix headers (2026.12)"),
+    ],
+)
+def test_the_prefix_from_x_forwarded_prefix_signs_in(app: FastAPI, prefix_headers: dict):
+    """ADR-0029: the prefix is ``X-Forwarded-Prefix``; ``X-Ingress-Path`` is optional."""
+    with client(app) as c:
+        r = c.get("/api/v1/test-whoami", headers=headers(**prefix_headers))
+    assert r.status_code == 200, r.text
+    assert r.json()["via"] == Via.HOME_ASSISTANT
+
+
+@pytest.mark.parametrize(
+    "prefix_headers",
+    [
+        pytest.param({"X-Forwarded-Prefix": None}, id="x-ingress-path alone (before 2026.12)"),
+        pytest.param(
+            {"X-Ingress-Path": "/api/hassio_ingress/Other_Token-0123456789"},
+            id="two different prefixes",
+        ),
+    ],
+)
+def test_a_prefix_home_assistant_would_not_send_signs_no_one_in(app: FastAPI, prefix_headers: dict):
+    with client(app) as c:
+        r = c.get("/api/v1/test-whoami", headers=headers(**prefix_headers))
+    assert_error(r, 401, "auth.unauthenticated")
+    assert users(app) == []
+
+
+@pytest.mark.parametrize("missing", ["X-Forwarded-Prefix", "X-Remote-User-Id"])
 def test_half_the_headers_from_the_supervisor_sign_no_one_in(app: FastAPI, missing: str):
     with client(app) as c:
         r = c.get("/api/v1/test-whoami", headers=headers(**{missing: None}))
@@ -620,7 +652,7 @@ def test_every_other_request_keeps_the_full_host_check(app: FastAPI, peer: str):
     with client(app, peer=peer, host="homeassistant.local:8123") as c:
         assert_error(c.get("/api/v1/test-open"), 400, "request.host_not_allowed")
         assert_error(
-            c.get("/api/v1/test-open", headers=headers(X_Ingress_Path=None)),
+            c.get("/api/v1/test-open", headers=headers(X_Forwarded_Prefix=None)),
             400,
             "request.host_not_allowed",
         )

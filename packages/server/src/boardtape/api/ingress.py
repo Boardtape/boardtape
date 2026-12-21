@@ -4,12 +4,15 @@
 """Tell a request that came through Home Assistant's Ingress from a forged one (ADR-0023).
 
 In app mode (``home_assistant.enabled``) a request is an *Ingress request* only
-when all of these hold (decision 2):
+when all of these hold (ADR-0023 decision 2, as ADR-0029 amends it):
 
 - its TCP peer is exactly ``172.30.32.2``, the Supervisor. A constant here, not
   a setting; ``server.forwarded_allow_ips`` is refused in app mode (decision
   4), so the peer is always the socket's;
-- it has exactly one ``X-Ingress-Path``, of the shape the Supervisor sends;
+- it has exactly one ``X-Forwarded-Prefix``, of the shape Home Assistant sends;
+- it has no ``X-Ingress-Path``, or exactly one equal to its ``X-Forwarded-Prefix``.
+  Home Assistant sends both, with the same value, from 2026.12, and stops sending
+  ``X-Ingress-Path`` in 2027.12; the app requires 2026.12.0 (ADR-0029);
 - it has exactly one ``X-Remote-User-Id``, 32 lowercase hexadecimal digits.
 
 Every other request, in app mode or not, has ``X-Ingress-Path``,
@@ -17,9 +20,10 @@ Every other request, in app mode or not, has ``X-Ingress-Path``,
 removed before anything else sees it, and is served exactly as in a standalone
 install (decision 3).
 
-An Ingress request is served under its prefix (decisions 5 and 6): the
-Supervisor has already stripped it from the path, so it is put back as the ASGI
-``root_path`` (and in front of ``path``, which per the ASGI spec includes it).
+An Ingress request is served under its ``X-Forwarded-Prefix`` (ADR-0023
+decisions 5 and 6, ADR-0029 decision 2): the Supervisor has already stripped it
+from the path, so it is put back as the ASGI ``root_path`` (and in front of
+``path``, which per the ASGI spec includes it).
 Routing still matches below ``root_path``, and every URL built from the request
 (redirects, the API docs, the UI's ``index.html``) carries the prefix.
 """
@@ -54,7 +58,7 @@ SCOPE_KEY: Final = "boardtape.ingress"
 class Ingress:
     """What a request that really came through Ingress carries."""
 
-    #: ``X-Ingress-Path``: ``/api/hassio_ingress/<token>``, no trailing slash.
+    #: ``X-Forwarded-Prefix``: ``/api/hassio_ingress/<token>``, no trailing slash.
     prefix: str
 
 
@@ -69,11 +73,13 @@ def is_stripped(name: bytes) -> bool:
     return name in STRIPPED_HEADERS or name.startswith(STRIPPED_PREFIX)
 
 
+def _values(headers: list[tuple[bytes, bytes]], name: bytes) -> list[str]:
+    return [value.decode("latin-1") for key, value in headers if key.lower() == name]
+
+
 def _single(headers: list[tuple[bytes, bytes]], name: bytes) -> str | None:
-    values = [value for key, value in headers if key.lower() == name]
-    if len(values) != 1:
-        return None
-    return values[0].decode("latin-1")
+    values = _values(headers, name)
+    return values[0] if len(values) == 1 else None
 
 
 def classify(scope: Scope) -> Ingress | None:
@@ -82,9 +88,12 @@ def classify(scope: Scope) -> Ingress | None:
     if not client or client[0] != SUPERVISOR_ADDRESS:
         return None
     headers: list[tuple[bytes, bytes]] = list(scope.get("headers", ()))
-    prefix = _single(headers, b"x-ingress-path")
+    prefix = _single(headers, b"x-forwarded-prefix")
     user_id = _single(headers, b"x-remote-user-id")
     if prefix is None or user_id is None:
+        return None
+    # The deprecated header, while Home Assistant still sends it, must agree.
+    if _values(headers, b"x-ingress-path") not in ([], [prefix]):
         return None
     if not INGRESS_PATH.fullmatch(prefix) or not REMOTE_USER_ID.fullmatch(user_id):
         return None

@@ -440,7 +440,8 @@ async def test_a_list_of_5000_performances_pages_completely_and_stays_cheap(
     """ARC-1: it stays responsive with 5,000 performances.
 
     Every page costs the same few statements whatever the archive's size, the
-    paging visits each performance once in order, and the search and filters
+    paging visits each performance once in order, by the date added and by the
+    date performed, with some performances undated, and the search and filters
     hold over the whole set.
     """
     count = 5000
@@ -454,7 +455,10 @@ async def test_a_list_of_5000_performances_pages_completely_and_stays_cheap(
                     "state": states[n % len(states)],
                     "title": f"Synthetic Set {n:04d}",
                     "performer": f"Synthetic Artist {n % 40:02d}",
-                    "performed_on": dt.date(2026, 1, 1) + dt.timedelta(days=n % 300),
+                    # One in seven is undated: they come last in the date-performed sort.
+                    "performed_on": None
+                    if n % 7 == 3
+                    else dt.date(2026, 1, 1) + dt.timedelta(days=n % 300),
                     # Some share a moment, so the id must break the tie.
                     "created_at": T0 + dt.timedelta(minutes=n // 2),
                     "updated_at": T0,
@@ -516,6 +520,43 @@ async def test_a_list_of_5000_performances_pages_completely_and_stays_cheap(
     assert len({pid for _, pid in seen}) == count
     assert seen == sorted(seen, key=lambda s: (dt.datetime.fromisoformat(s[0]), s[1]), reverse=True)
 
+    # By the date performed: newest first, then the undated, newest added first.
+    performed: list[tuple[str | None, str, int]] = []
+    cursor = None
+    pages = 0
+    while True:
+        params = {"limit": 200, "sort": "performed"}
+        if cursor:
+            params["cursor"] = cursor
+        started = time.monotonic()
+        with statements(engine) as executed:
+            response = await client.get("/api/v1/performances", params=params)
+        # No index on performed_on: a page still costs a few statements and no scan per row.
+        assert time.monotonic() - started < 5
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert len(executed) <= 3
+        pages += 1
+        performed.extend((i["performed_on"], i["created_at"], i["id"]) for i in page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert pages == count // 200
+    assert len({pid for *_, pid in performed}) == count == len(performed)
+    undated = [p for p in performed if p[0] is None]
+    assert len(undated) == len([n for n in range(count) if n % 7 == 3])
+    assert performed[-len(undated) :] == undated
+    dated = performed[: -len(undated)]
+
+    def newest(p: tuple[str | None, str, int]) -> tuple[dt.datetime, int]:
+        return dt.datetime.fromisoformat(p[1]), p[2]
+
+    def by_date(p: tuple[str | None, str, int]) -> tuple[dt.date, dt.datetime, int]:
+        return dt.date.fromisoformat(p[0] or ""), *newest(p)
+
+    assert dated == sorted(dated, key=by_date, reverse=True)
+    assert undated == sorted(undated, key=newest, reverse=True)
+
     async def total(**params: Any) -> int:
         n, cursor = 0, None
         while True:
@@ -531,6 +572,53 @@ async def test_a_list_of_5000_performances_pages_completely_and_stays_cheap(
     assert await total(q="synthetic artist 07") == count // 40
     assert await total(state="needs_attention") == count // len(states)
     assert await total(q="SET 004", state="queued") == 2  # 0043 and 0048
+    assert await total(q="SET 004", state="queued", sort="performed") == 2
+    assert await total(q="synthetic artist 07", sort="performed") == count // 40
+
+
+async def test_the_list_sorts_by_the_date_performed_with_the_undated_last(
+    client: httpx.AsyncClient, engine: AsyncEngine, library: int
+) -> None:
+    """ARC-1 (#162): date added stays the default; date performed is newest first."""
+    june = await add_performance(engine, library, performed_on=dt.date(2026, 6, 1), created_at=T0)
+    undated_old = await add_performance(engine, library, created_at=T0 + dt.timedelta(hours=1))
+    march = await add_performance(
+        engine, library, performed_on=dt.date(2026, 3, 1), created_at=T0 + dt.timedelta(hours=2)
+    )
+    undated_new = await add_performance(engine, library, created_at=T0 + dt.timedelta(hours=3))
+    july = await add_performance(
+        engine, library, performed_on=dt.date(2026, 7, 1), created_at=T0 + dt.timedelta(hours=4)
+    )
+
+    async def ids(**params: Any) -> list[int]:
+        response = await client.get("/api/v1/performances", params=params)
+        assert response.status_code == 200, response.text
+        return [i["id"] for i in response.json()["items"]]
+
+    assert await ids() == [july, undated_new, march, undated_old, june]
+    assert await ids(sort="added") == await ids()
+    assert await ids(sort="performed") == [july, june, march, undated_new, undated_old]
+
+    # Paged one at a time, across the step from dated to undated.
+    seen, cursor = [], None
+    while True:
+        params: dict[str, Any] = {"limit": 1, "sort": "performed"}
+        if cursor:
+            params["cursor"] = cursor
+        page = (await client.get("/api/v1/performances", params=params)).json()
+        seen += [i["id"] for i in page["items"]]
+        if (cursor := page["next_cursor"]) is None:
+            break
+    assert seen == [july, june, march, undated_new, undated_old]
+
+    # A cursor works only with the sort it was made for.
+    added = (await client.get("/api/v1/performances", params={"limit": 1})).json()
+    refused = await client.get(
+        "/api/v1/performances", params={"sort": "performed", "cursor": added["next_cursor"]}
+    )
+    assert refused.status_code == 422
+    assert refused.json()["fields"][0]["field"] == "cursor"
+    assert (await client.get("/api/v1/performances", params={"sort": "title"})).status_code == 422
 
 
 # ---------------------------------------------------------------- one performance

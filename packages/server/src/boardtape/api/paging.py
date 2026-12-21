@@ -11,8 +11,10 @@ back unchanged and never builds or reads one: it is opaque.
 Paging is by keyset, not offset: the cursor holds the sort key of the last
 item sent, and the next page starts after it, so rows added or removed while a
 client pages through do not shift what it sees. The sort must be total: end it
-with a unique column, normally ``id``. ``fetch_page`` does all of it for an
-ORM query::
+with a unique column, normally ``id``. A column that may be null says so
+(``Sort(..., nullable=True)``): its nulls come after every value, whichever
+the direction, and the cursor holds the null. ``fetch_page`` does all of it
+for an ORM query::
 
     @router.get("/libraries", operation_id="libraries_list")
     async def list_libraries(page: PageQuery, session: ...) -> Page[LibraryOut]:
@@ -39,7 +41,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import Select, and_, or_
+from sqlalchemy import ColumnElement, Select, and_, false, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -66,7 +68,7 @@ MAX_PAGE_SIZE = 200
 #: Longer than any cursor this module makes; refused before decoding.
 MAX_CURSOR_LENGTH = 1024
 
-type CursorValue = int | str | dt.datetime
+type CursorValue = int | str | dt.datetime | dt.date | None
 
 #: Unpadded URL-safe base64: what ``encode_cursor`` makes, and all ``decode_cursor`` reads.
 _CURSOR = re.compile(r"[A-Za-z0-9_-]*")
@@ -129,13 +131,19 @@ class InvalidCursor(ValidationFailed):
 
 
 def _encode_value(value: CursorValue) -> list[Any]:
+    if value is None:  # only a nullable column's (Sort.nullable)
+        return ["n"]
     # bool is an int; a sort key that is a bool is not worth supporting.
-    if isinstance(value, bool) or not isinstance(value, int | str | dt.datetime):
-        raise TypeError(f"a sort key must be an int, a str or a datetime, not {type(value)}")
+    if isinstance(value, bool) or not isinstance(value, int | str | dt.date):
+        raise TypeError(
+            f"a sort key must be an int, a str, a datetime or a date, not {type(value)}"
+        )
     if isinstance(value, dt.datetime):
         if value.tzinfo is None:
             raise ValueError("a datetime sort key must be aware (UTCDateTime is)")
         return ["d", value.isoformat()]
+    if isinstance(value, dt.date):
+        return ["D", value.isoformat()]
     return ["i" if isinstance(value, int) else "s", value]
 
 
@@ -150,6 +158,10 @@ def _decode_value(item: Any) -> CursorValue:
             if value.tzinfo is None:
                 raise ValueError
             return value
+        case ["D", str() as text]:
+            return dt.date.fromisoformat(text)
+        case ["n"]:
+            return None
         case _:
             raise ValueError
 
@@ -187,14 +199,35 @@ def decode_cursor(cursor: str, keys: Sequence[str]) -> tuple[CursorValue, ...]:
 
 @dataclass(frozen=True, slots=True)
 class Sort:
-    """One column of a list's sort, ascending unless ``descending``. Never nullable."""
+    """One column of a list's sort, ascending unless ``descending``.
+
+    A column that may hold nulls must say so with ``nullable``: its nulls sort
+    after every value, in either direction. Any other column must never be
+    null, and a cursor that holds a null for it is refused.
+    """
 
     column: InstrumentedAttribute[Any]
     descending: bool = False
+    nullable: bool = False
 
     @property
     def key(self) -> str:
         return self.column.key
+
+    def order(self) -> ColumnElement[Any]:
+        ordered = self.column.desc() if self.descending else self.column.asc()
+        return ordered.nulls_last() if self.nullable else ordered
+
+    def equal(self, value: CursorValue) -> ColumnElement[bool]:
+        """The rows whose value is ``value``."""
+        return self.column.is_(None) if value is None else self.column == value
+
+    def after(self, value: CursorValue) -> ColumnElement[bool]:
+        """The rows that sort after ``value``: past it in the direction, then the nulls."""
+        if value is None:  # the nulls come last: nothing follows them in this column
+            return false()
+        past = self.column < value if self.descending else self.column > value
+        return or_(past, self.column.is_(None)) if self.nullable else past
 
 
 def keyset_query[S: Select[Any]](statement: S, sort: Sequence[Sort], params: PageParams) -> S:
@@ -202,21 +235,22 @@ def keyset_query[S: Select[Any]](statement: S, sort: Sequence[Sort], params: Pag
 
     The extra row says whether there is a next page. The condition is spelt out
     (``a > x OR (a = x AND b > y)``) rather than a row-value comparison, so the
-    columns may sort in different directions.
+    columns may sort in different directions, and a nullable column's nulls
+    may come last.
     """
     if not sort:
         raise ValueError("a keyset sort needs at least one column")
     keys = [s.key for s in sort]
     if params.cursor is not None:
         values = decode_cursor(params.cursor, keys)
+        if any(v is None and not s.nullable for s, v in zip(sort, values, strict=True)):
+            raise InvalidCursor()
         branches = []
         for i, s in enumerate(sort):
-            equal = [sort[j].column == values[j] for j in range(i)]
-            after = s.column < values[i] if s.descending else s.column > values[i]
-            branches.append(and_(*equal, after))
+            equal = [sort[j].equal(values[j]) for j in range(i)]
+            branches.append(and_(*equal, s.after(values[i])))
         statement = statement.where(or_(*branches))
-    order = [s.column.desc() if s.descending else s.column.asc() for s in sort]
-    return statement.order_by(*order).limit(params.limit + 1)
+    return statement.order_by(*(s.order() for s in sort)).limit(params.limit + 1)
 
 
 def next_cursor[R](rows: Sequence[R], sort: Sequence[Sort], params: PageParams) -> str | None:

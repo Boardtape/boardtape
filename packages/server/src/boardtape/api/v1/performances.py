@@ -11,7 +11,9 @@ rest. Republishing on demand and checking, with their repairs, are in
 ``api.v1.reconcile`` (work package 6.5); deleting comes with 6.6.
 
 - ``GET /api/v1/performances``: the Archive's list, newest added first, paged
-  (``limit``, ``cursor``). ``q`` searches title and performer, ignoring letter
+  (``limit``, ``cursor``). ``sort=performed`` lists it by the date performed
+  instead, newest first, with the performances whose date is not known after
+  every dated one, newest added first. ``q`` searches title and performer, ignoring letter
   case; ``state`` (repeatable) and ``library_id`` filter (ARC-1). A
   performance in the trash (*deleted*) is listed only when ``state`` asks for
   it, so the list holds what is in the libraries. Each item has its title,
@@ -91,6 +93,7 @@ http.not_found``.
 
 import asyncio
 import datetime as dt
+import enum
 import pathlib
 from collections.abc import Iterable, Sequence
 from typing import Annotated, Any, Final, Literal, cast
@@ -183,6 +186,29 @@ PerformanceId = Annotated[int, Path(description="The performance's id.")]
 
 #: The longest search the list accepts.
 MAX_QUERY_LENGTH = 200
+
+
+class PerformanceSort(enum.StrEnum):
+    """The orders of the Archive's list (ARC-1). Both are newest first."""
+
+    ADDED = "added"
+    PERFORMED = "performed"
+
+
+#: Each order's keyset sort, ending with a unique column. A cursor made for one
+#: is refused by the other. The date performed may be unknown: those come last,
+#: newest added first, so their order is stable too.
+_SORTS: Final = {
+    PerformanceSort.ADDED: (
+        Sort(Performance.created_at, descending=True),
+        Sort(Performance.id, descending=True),
+    ),
+    PerformanceSort.PERFORMED: (
+        Sort(Performance.performed_on, descending=True, nullable=True),
+        Sort(Performance.created_at, descending=True),
+        Sort(Performance.id, descending=True),
+    ),
+}
 #: The longest title or performer an edit accepts, in characters.
 MAX_FIELD_CHARS: Final = 500
 #: The largest image the artwork upload accepts (PUB-3): 10 MiB.
@@ -789,8 +815,16 @@ async def list_performances(
     library_id: Annotated[
         int | None, Query(description="Only this library's performances.")
     ] = None,
+    sort: Annotated[
+        PerformanceSort,
+        Query(
+            description="`added` (the default): newest added first. `performed`: by the date "
+            "performed, newest first, then those whose date is not known, newest added first. "
+            "A cursor works only with the sort it was made for."
+        ),
+    ] = PerformanceSort.ADDED,
 ) -> Page[PerformanceSummary]:
-    """Performances, newest added first (ARC-1)."""
+    """Performances, newest added first, or by the date performed (ARC-1)."""
     statement = _summary_query()
     if state:
         statement = statement.where(Performance.state.in_([str(s) for s in state]))
@@ -806,9 +840,9 @@ async def list_performances(
                 Performance.performer.icontains(search, autoescape=True),
             )
         )
-    sort = [Sort(Performance.created_at, descending=True), Sort(Performance.id, descending=True)]
-    rows = list(await db.execute(keyset_query(statement, sort, page)))
-    cursor = next_cursor(rows, sort, page)
+    order = _SORTS[sort]
+    rows = list(await db.execute(keyset_query(statement, order, page)))
+    cursor = next_cursor(rows, order, page)
     rows = rows[: page.limit]
     attention = await _attention(
         db, [r.id for r in rows if r.state == PerformanceState.NEEDS_ATTENTION]

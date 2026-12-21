@@ -43,8 +43,8 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0024](adr/0024-plugin-directory-writers.md) | Checking who can write the plugin install directory |
   | [0025](adr/0025-design-system.md) | The web UI's design system comes from boardtape.org |
   | [0026](adr/0026-following-home-assistant-design.md) | Inside Home Assistant, the UI takes Home Assistant's design |
-  | [0027](adr/0027-library-marker-and-crash-safe-trash.md) | The library marker and a crash-safe trash in the storage contract (proposed) |
-  | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts (proposed) |
+  | [0027](adr/0027-library-marker-and-crash-safe-trash.md) | The library marker and a crash-safe trash in the storage contract |
+  | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts |
 
 ## Phase 0 spikes
 

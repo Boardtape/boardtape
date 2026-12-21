@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - **Operators:** `boardtape serve` writes its whole log to standard output, one line per event, each with its time, level and logger and, for a job's event, the job's id (OPS-2). Before, uvicorn's lines had no time, warnings went to standard error as bare text, a traceback took many lines, and the server's, the jobs' and the plugins' informational lines were not shown at all. Anything that matches the old lines, such as an alert on uvicorn's `INFO:     ` prefix, needs changing. The setup token and the messages that stop startup are still plain text on standard error.
+- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). Subscriptions are still the only section; a section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
 
 ### Fixed
 

@@ -10,13 +10,24 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { useRouter } from "../router/context";
 
-export function Page({ title, children, className }: { title: string; children?: ReactNode; className?: string }) {
+export function Page({
+  title,
+  documentTitle = title,
+  children,
+  className,
+}: {
+  title: string;
+  // The browser tab's title, where it says more than the heading.
+  documentTitle?: string;
+  children?: ReactNode;
+  className?: string;
+}) {
   const { changes } = useRouter();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    document.title = `${title} - Boardtape`;
-  }, [title]);
+    document.title = `${documentTitle} - Boardtape`;
+  }, [documentTitle]);
 
   useEffect(() => {
     if (changes > 0) heading.current?.focus();

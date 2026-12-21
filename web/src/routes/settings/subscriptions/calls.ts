@@ -6,8 +6,8 @@
 // tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in
 // Home Assistant, its sign-in has.
 
-import type { ErrorResponse, SubscriptionOut } from "../../api/schema";
-import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../session/http";
+import type { ErrorResponse, SubscriptionOut } from "../../../api/schema";
+import { clientFor, errorOf, UNREACHABLE, type Fetch } from "../../../session/http";
 
 export type { SubscriptionOut };
 

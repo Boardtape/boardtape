@@ -100,6 +100,36 @@ export function ingestAttachPath(id: number): string {
   return `ingest/attach/${id}`;
 }
 
+// The sections of the Settings screen (CFG-1), in its order, each with an
+// address of its own: settings/<id>. An id is also the section's folder under
+// routes/settings/, whose sections.ts says which of them are built.
+export const SETTINGS_SECTIONS = [
+  { id: "libraries", title: "Libraries" },
+  { id: "sources", title: "Sources" },
+  { id: "subscriptions", title: "Subscriptions" },
+  { id: "players", title: "Players" },
+  { id: "plugins", title: "Plugins" },
+  { id: "bookmarklet", title: "Bookmarklet" },
+  { id: "security", title: "Security" },
+  { id: "diagnostics", title: "Diagnostics" },
+] as const;
+
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+
+const SETTINGS_SECTION = /^settings\/([^/]+)(?:\/|$)/;
+
+// The section a path names, by its own address or one below it, or null for
+// none. The section itself says which addresses below it exist.
+export function settingsSectionOf(path: string): SettingsSectionId | null {
+  const id = SETTINGS_SECTION.exec(path)?.[1];
+  return SETTINGS_SECTIONS.find((s) => s.id === id)?.id ?? null;
+}
+
+// The path of a section's own address.
+export function settingsSectionPath(id: SettingsSectionId): string {
+  return `settings/${id}`;
+}
+
 // A subscription's own address on the Settings screen: settings/subscriptions/<id>.
 const SETTINGS_SUBSCRIPTION = /^settings\/subscriptions\/([1-9][0-9]{0,15})$/;
 
@@ -116,8 +146,9 @@ export function settingsSubscriptionPath(id: number): string {
 
 // The page a path names. A screen has its own path, and some have addresses
 // below it: a job on the Activity screen (activity/<id>), a performance on the
-// Archive screen (archive/<id>) and its chapter editor (archive/<id>/editor), a subscription on the Settings screen
-// (settings/subscriptions/<id>), and the Ingest screen opened to attach a
+// Archive screen (archive/<id>) and its chapter editor (archive/<id>/editor), a
+// section of the Settings screen (settings/<section>) and what the section has
+// below it (settings/subscriptions/<id>), and the Ingest screen opened to attach a
 // tracklist to a performance (ingest/attach/<id>). The screens that gain more
 // (the Ingest bookmarklet hand-off inside Home Assistant) add them here.
 export function pageOf(path: string): Page {
@@ -128,7 +159,7 @@ export function pageOf(path: string): Page {
   if (activityJobOf(path) !== null) return "activity";
   if (ingestAttachOf(path) !== null) return "ingest";
   if (archivePerformanceOf(path) !== null || archiveEditorOf(path) !== null) return "archive";
-  if (settingsSubscriptionOf(path) !== null) return "settings";
+  if (settingsSectionOf(path) !== null) return "settings";
   return "not-found";
 }
 

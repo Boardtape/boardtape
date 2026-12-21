@@ -631,6 +631,7 @@ def home_assistant_app(tmp_path: Path) -> FastAPI:
 
 INGRESS_HEADERS = {
     "X-Ingress-Path": "/api/hassio_ingress/Synthetic_Token-0123456789",
+    "X-Forwarded-Prefix": "/api/hassio_ingress/Synthetic_Token-0123456789",
     "X-Remote-User-Id": "0123456789abcdef0123456789abcdef",
     "X-Remote-User-Name": "synthetic-ha-admin",
     "X-Remote-User-Display-Name": "Synthetic Admin",

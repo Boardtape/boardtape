@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Serving inside Home Assistant (ADR-0023 decisions 1 to 8 and 10 to 12).
+"""Serving inside Home Assistant (ADR-0023 decisions 1 to 8 and 10 to 12, ADR-0029).
 
 App mode, which requests are Ingress requests, the headers removed from every
 other, the path prefix, the UI's URLs, and the framing rule. The token, the user
@@ -34,7 +34,8 @@ TOKEN = "Synthetic_Token-0123456789"
 PREFIX = f"/api/hassio_ingress/{TOKEN}"
 USER_ID = "0123456789abcdef0123456789abcdef"
 
-#: What the Supervisor sends with every Ingress request (the spike's list).
+#: What the Supervisor sends with every Ingress request (the spike's list), as
+#: Home Assistant 2026.12 to 2027.11 do: both prefix headers, with one value.
 INGRESS_HEADERS = {
     "X-Ingress-Path": PREFIX,
     "X-Remote-User-Id": USER_ID,
@@ -204,6 +205,26 @@ def test_an_ingress_request_keeps_its_headers_and_gets_the_prefix(tmp_path: Path
     assert_ingress_framing(r)
 
 
+def test_x_forwarded_prefix_alone_is_an_ingress_request(tmp_path: Path):
+    """As Home Assistant 2027.12 sends it, with no ``X-Ingress-Path`` (ADR-0029)."""
+    headers = {k: v for k, v in INGRESS_HEADERS.items() if k != "X-Ingress-Path"}
+    with client(app_for(tmp_path)) as c:
+        r = c.get("/api/v1/test-echo", headers=headers)
+    body = r.json()
+    assert "x-forwarded-prefix" in body["headers"]
+    assert body["root_path"] == PREFIX
+    assert body["url"] == f"http://localhost{PREFIX}/api/v1/test-echo"
+    assert_ingress_framing(r)
+
+
+def test_the_prefix_is_read_once_not_from_both_headers(tmp_path: Path):
+    """Both headers carry the prefix; it is applied once, never twice."""
+    with client(app_for(tmp_path)) as c:
+        r = c.get("/api/v1/test-echo", headers=INGRESS_HEADERS)
+    assert r.json()["root_path"] == PREFIX
+    assert PREFIX + PREFIX not in r.json()["url"]
+
+
 def forged(**changes: str | None) -> dict[str, str]:
     headers = dict(INGRESS_HEADERS)
     for name, value in changes.items():
@@ -215,18 +236,34 @@ def forged(**changes: str | None) -> dict[str, str]:
     return headers
 
 
+def prefixed(value: str) -> dict[str, str]:
+    """The Ingress headers with both prefix headers set to ``value``."""
+    return forged(**{"X-Forwarded-Prefix": value, "X-Ingress-Path": value})
+
+
+OTHER_PREFIX = "/api/hassio_ingress/Other_Token-0123456789"
+
 FORGED_HEADERS = {
-    "no ingress path": forged(**{"X-Ingress-Path": None}),
+    "no prefix at all": forged(**{"X-Forwarded-Prefix": None, "X-Ingress-Path": None}),
+    # As Home Assistant before 2026.12 sends it, which the app does not run on.
+    "x-ingress-path alone": forged(**{"X-Forwarded-Prefix": None}),
+    "two different prefixes": forged(**{"X-Ingress-Path": OTHER_PREFIX}),
+    "two different prefixes, the other way": forged(**{"X-Forwarded-Prefix": OTHER_PREFIX}),
+    "prefixes differing in case": forged(**{"X-Ingress-Path": PREFIX.upper()}),
+    "an empty x-ingress-path": forged(**{"X-Ingress-Path": ""}),
     "no user id": forged(**{"X-Remote-User-Id": None}),
-    "path outside ingress": forged(**{"X-Ingress-Path": "/api/hassio/x"}),
-    "path with no token": forged(**{"X-Ingress-Path": "/api/hassio_ingress/"}),
-    "path with a trailing slash": forged(**{"X-Ingress-Path": f"{PREFIX}/"}),
-    "path with two segments": forged(**{"X-Ingress-Path": f"{PREFIX}/more"}),
-    "path with a dot segment": forged(**{"X-Ingress-Path": "/api/hassio_ingress/.."}),
-    "path with an encoded slash": forged(**{"X-Ingress-Path": "/api/hassio_ingress/a%2Fb"}),
-    "path with a quote": forged(**{"X-Ingress-Path": '/api/hassio_ingress/a"b'}),
-    "token too long": forged(**{"X-Ingress-Path": "/api/hassio_ingress/" + "a" * 129}),
-    "relative path": forged(**{"X-Ingress-Path": "api/hassio_ingress/x"}),
+    "path outside ingress": prefixed("/api/hassio/x"),
+    "path with no token": prefixed("/api/hassio_ingress/"),
+    "path with a trailing slash": prefixed(f"{PREFIX}/"),
+    "path with two segments": prefixed(f"{PREFIX}/more"),
+    "path with a dot segment": prefixed("/api/hassio_ingress/.."),
+    "path with an encoded slash": prefixed("/api/hassio_ingress/a%2Fb"),
+    "path with a quote": prefixed('/api/hassio_ingress/a"b'),
+    "token too long": prefixed("/api/hassio_ingress/" + "a" * 129),
+    "relative path": prefixed("api/hassio_ingress/x"),
+    "malformed x-forwarded-prefix alone": forged(
+        **{"X-Forwarded-Prefix": f"{PREFIX}/", "X-Ingress-Path": None}
+    ),
     "user id in uppercase": forged(**{"X-Remote-User-Id": USER_ID.upper()}),
     "user id too short": forged(**{"X-Remote-User-Id": USER_ID[:-1]}),
     "user id too long": forged(**{"X-Remote-User-Id": USER_ID + "0"}),
@@ -249,7 +286,7 @@ def test_malformed_ingress_headers_get_the_standalone_treatment(tmp_path: Path, 
         assert_standalone(c.get("/api/v1/test-echo", headers=FORGED_HEADERS[case]))
 
 
-@pytest.mark.parametrize("header", ["X-Ingress-Path", "X-Remote-User-Id"])
+@pytest.mark.parametrize("header", ["X-Forwarded-Prefix", "X-Ingress-Path", "X-Remote-User-Id"])
 def test_a_repeated_ingress_header_gets_the_standalone_treatment(tmp_path: Path, header: str):
     headers = [*INGRESS_HEADERS.items(), (header, INGRESS_HEADERS[header])]
     with client(app_for(tmp_path)) as c:
@@ -491,7 +528,7 @@ def test_the_openapi_servers_follow_the_prefix_without_mixing(tmp_path: Path):
         outside = c.get("/api/v1/openapi.json").json()
         other = c.get(
             "/api/v1/openapi.json",
-            headers={**INGRESS_HEADERS, "X-Ingress-Path": "/api/hassio_ingress/other"},
+            headers=prefixed("/api/hassio_ingress/other"),
         ).json()
         again = c.get("/api/v1/openapi.json").json()
     assert inside["servers"] == [{"url": PREFIX}]

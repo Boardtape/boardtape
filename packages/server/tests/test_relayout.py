@@ -71,6 +71,7 @@ from boardtape.db.models import (
     TracklistOrigin,
     User,
 )
+from boardtape.jobs.context import WorkerJobContext
 from boardtape.pipeline.core import PLAN, PUBLISH, RENDER, enqueue_chain
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.notify import NOTIFY
@@ -534,17 +535,25 @@ async def test_a_cancel_waits_for_the_publication_being_moved(
     notified = await notify_jobs(engine)
     await set_layout(client, world, BY_PERFORMER)
 
-    real_move = LocalStorage.move
-    moving = asyncio.Event()
+    real_move, request_cancel = LocalStorage.move, WorkerJobContext.request_cancel
+    moving, cancelled_twice = asyncio.Event(), asyncio.Event()
+    cancels: list[WorkerJobContext] = []
 
     async def slow_move(self: LocalStorage, src_key: str, dst_key: str):
         moving.set()
-        await asyncio.sleep(0.5)  # several of the worker's ticks
+        await asyncio.wait_for(cancelled_twice.wait(), 30)
         return await real_move(self, src_key, dst_key)
 
+    def counted(self: WorkerJobContext) -> None:
+        request_cancel(self)
+        cancels.append(self)
+        if len(cancels) == 2:
+            cancelled_twice.set()
+
     monkeypatch.setattr(LocalStorage, "move", slow_move)
+    monkeypatch.setattr(WorkerJobContext, "request_cancel", counted)
     job = await relayout(client, world)
-    worker = make_worker(world)
+    worker = make_worker(world, heartbeat_every=dt.timedelta(milliseconds=100))
     await worker.start()
     try:
         await asyncio.wait_for(moving.wait(), 30)

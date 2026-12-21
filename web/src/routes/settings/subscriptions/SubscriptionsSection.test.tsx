@@ -132,7 +132,7 @@ let server: Server;
 async function open(
   rows: SubscriptionOut[] = [playlist(), channel()],
   libraries = ["Synthetic Library 1", "Synthetic Library 2"],
-  at: `/${string}` = "/settings",
+  at: `/${string}` = "/settings/subscriptions",
 ) {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username, libraries });
   server = subscriptionServer(session.fetch, rows);

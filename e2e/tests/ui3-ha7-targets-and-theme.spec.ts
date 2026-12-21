@@ -43,6 +43,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     [`/archive/${performanceId}/editor`, "Chapter plan"],
     ["/settings/subscriptions", "No subscriptions yet"],
     ["/settings/diagnostics", "log.format"],
+    ["/settings/sources", "PO-token sidecar address"],
     ["/settings/plugins", "Installed plugins"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],

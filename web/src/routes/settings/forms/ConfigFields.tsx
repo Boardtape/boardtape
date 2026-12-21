@@ -3,9 +3,11 @@
 
 // The fields of a plugin's settings, generated from its config_schema (CFG-3),
 // each with its error beside it. A secret's field says only whether a value is
-// saved, and offers to replace or clear it (CFG-6).
+// saved, and offers to replace or clear it (CFG-6). One of several lines, such
+// as a cookies.txt, is chosen as a file: a password's field would drop its line
+// breaks, and a text area would show it.
 
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Field, type ControlProps } from "../../../components/FormField";
 import type { ConfigForm } from "./config-form";
@@ -34,7 +36,7 @@ function OneField({ form, field }: { form: ConfigForm; field: ConfigField }) {
       />
     );
   }
-  if (widget.kind === "secret") return <Secret form={form} field={field} isSet={widget.isSet} />;
+  if (widget.kind === "secret") return <Secret form={form} field={field} />;
   const shared = {
     ref: form.control(name),
     name,
@@ -73,13 +75,15 @@ function OneField({ form, field }: { form: ConfigForm; field: ConfigField }) {
   );
 }
 
-function Secret({ form, field, isSet }: { form: ConfigForm; field: ConfigField; isSet: boolean }) {
-  const { name, label, hint, required } = field;
+// `locked` while something else in the form has to be done first.
+export function Secret({ form, field, locked = false }: { form: ConfigForm; field: ConfigField; locked?: boolean }) {
+  const { name, label, hint, required, widget } = field;
+  const { isSet, file } = widget.kind === "secret" ? widget : { isSet: false, file: false };
   const cleared = form.cleared(name);
   const state = cleared
     ? "The saved value will be cleared when you save."
     : isSet
-      ? "A value is saved, and is never shown. Enter another to replace it, or leave this empty to keep it."
+      ? `A value is saved, and is never shown. ${file ? "Choose another file" : "Enter another"} to replace it, or leave this empty to keep it.`
       : "No value is saved.";
   return (
     <div className="settings-secret">
@@ -92,23 +96,104 @@ function Secret({ form, field, isSet }: { form: ConfigForm; field: ConfigField; 
         }
         error={form.errors[name]}
       >
-        {(control) => (
-          <input
-            {...control}
-            ref={form.control(name)}
-            type="password"
-            name={name}
-            // Not a sign-in: no saved password belongs here.
-            autoComplete="new-password"
-            value={form.text(name)}
-            onChange={(e) => form.set(name, e.currentTarget.value)}
-            aria-required={(required && !isSet) || undefined}
-            disabled={cleared}
-          />
-        )}
+        {(control) => {
+          const shared = {
+            ...control,
+            ref: form.control(name),
+            name,
+            "aria-required": (required && !isSet) || undefined,
+            disabled: cleared || locked,
+          };
+          if (file) return <SecretFile {...shared} chosen={form.text(name) !== ""} onText={(text) => form.set(name, text)} />;
+          return (
+            <input
+              {...shared}
+              type="password"
+              // Not a sign-in: no saved password belongs here.
+              autoComplete="new-password"
+              value={form.text(name)}
+              onChange={(e) => form.set(name, e.currentTarget.value)}
+            />
+          );
+        }}
       </Field>
       {isSet && <Check label={`Clear the saved ${label}`} checked={cleared} onChange={(on) => form.clear(name, on)} />}
     </div>
+  );
+}
+
+// Well over any such file, and what the API takes in one request.
+const MAX_FILE_BYTES = 512 * 1024;
+
+// Reads the file that is chosen. Only its name is shown, and only until the
+// form is saved.
+function SecretFile({
+  ref,
+  chosen,
+  onText,
+  ...control
+}: ControlProps & {
+  ref: (element: HTMLElement | null) => void;
+  name: string;
+  disabled: boolean;
+  "aria-required": true | undefined;
+  chosen: boolean;
+  onText: (text: string) => void;
+}) {
+  // What came of the last file, and whether its text is in the form: once that
+  // is saved, or not wanted any more, there is nothing to say of it.
+  const [last, setLast] = useState({ said: "", taken: false });
+  const input = useRef<HTMLInputElement>(null);
+  // The browser goes on naming a file that the form has let go of.
+  useEffect(() => {
+    if (!chosen && input.current) input.current.value = "";
+  }, [chosen]);
+  const choose = async (file: File) => {
+    const refuse = (said: string) => {
+      onText("");
+      setLast({ said, taken: false });
+      if (input.current) input.current.value = "";
+    };
+    if (file.size > MAX_FILE_BYTES) {
+      refuse(`${file.name} was not read: it is larger than 512 KiB.`);
+      return;
+    }
+    let text: string;
+    try {
+      text = new TextDecoder().decode(await file.arrayBuffer());
+    } catch {
+      refuse(`The browser could not read ${file.name}.`);
+      return;
+    }
+    if (text === "") {
+      refuse(`${file.name} is empty.`);
+      return;
+    }
+    onText(text);
+    setLast({ said: `${file.name} is chosen, and not saved yet.`, taken: true });
+  };
+  return (
+    <>
+      <input
+        {...control}
+        ref={(element) => {
+          input.current = element;
+          ref(element);
+        }}
+        type="file"
+        // Choosing starts afresh: the same file, corrected since, is read
+        // again, and choosing none leaves none.
+        onClick={(e) => {
+          e.currentTarget.value = "";
+          onText("");
+        }}
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          if (file) void choose(file);
+        }}
+      />
+      <p role="status">{last.taken === chosen ? last.said : ""}</p>
+    </>
   );
 }
 

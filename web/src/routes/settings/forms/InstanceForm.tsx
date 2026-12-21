@@ -9,8 +9,10 @@
 //
 // A section shows it for the plugins it is about. Give it a `key` that names
 // the plugin and the instance: what is in the form belongs to one of them.
+// A section with a control of its own for one setting passes `omit` and
+// `children`.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { ErrorResponse, PluginInstanceOut } from "../../../api/schema";
 import { ErrorSummary, FormField } from "../../../components/FormField";
@@ -18,7 +20,7 @@ import { useUnsavedChanges } from "../../../router/context";
 import { fieldError, useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import { createInstance, updateInstance, type LoadedPlugin } from "./calls";
-import { useConfigForm } from "./config-form";
+import { useConfigForm, type ConfigForm } from "./config-form";
 import { Check, ConfigFields } from "./ConfigFields";
 import { outdated, placeProblems, type ConfigField } from "./fields";
 
@@ -42,12 +44,18 @@ function invalid(fields: ConfigField[], instance?: PluginInstanceOut): Refused |
 export function InstanceForm({
   plugin,
   instance,
+  omit,
+  children,
   onSaved,
   onCancel,
 }: {
   plugin: LoadedPlugin;
   // The instance to change; without one, the form creates one.
   instance?: PluginInstanceOut;
+  // The settings that `children` has the controls of.
+  omit?: readonly string[];
+  // More fields, after the plugin's own.
+  children?: (form: ConfigForm) => ReactNode;
   onSaved?: (saved: PluginInstanceOut) => void;
   onCancel?: () => void;
 }) {
@@ -140,7 +148,8 @@ export function InstanceForm({
         aria-required
       />
       {plugin.config_schema === null && <p>This plugin does not describe its settings, so they cannot be edited here.</p>}
-      <ConfigFields form={form} />
+      <ConfigFields form={form} omit={omit} />
+      {children?.(form)}
       {dropped.length > 0 && (
         <p>
           Saved settings that this plugin no longer has, which saving removes: {dropped.join(", ")}.

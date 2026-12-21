@@ -226,7 +226,7 @@ test("subscribing creates the subscription, says when it is next checked, and po
   expect(text()).toContain("Then it is checked every day");
   expect(document.querySelector("main time")?.getAttribute("datetime")).toBe("2026-11-02T00:00:00Z");
   await click(byText("main a", "Manage subscriptions in Settings"));
-  expect(window.location.pathname).toBe(url("/settings"));
+  expect(window.location.pathname).toBe(url("/settings/subscriptions"));
 });
 
 test("where the listing was cut off, a count that reaches past it says \"or more\" (SUB-2)", async () => {

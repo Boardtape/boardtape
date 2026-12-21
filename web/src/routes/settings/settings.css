@@ -4,8 +4,30 @@
 /*
  * The Settings screen, on the shell's tokens and components (styles.css).
  * Targets stay 44px square (UI-3), and everything fits from 360px wide
- * (UI-2): the table becomes cards, and the actions wrap.
+ * (UI-2): the navigation and the actions wrap, and a table becomes cards.
+ * The sections share these classes; what only one needs goes in its folder.
  */
+
+/* The sections' navigation: words in a row that wraps, marked as the shell's
+   screens are: bold, over an accent bar, not by the colour alone (UI-3). */
+.settings-nav { border-bottom: var(--bt-rule-width) solid var(--bt-rule); }
+.settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
+.settings-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--bt-target);
+  min-height: var(--bt-target);
+  color: var(--bt-ink-2);
+  text-decoration: none;
+  border-block: 3px solid transparent;
+}
+.settings-nav a:hover { color: var(--bt-ink); border-bottom-color: var(--bt-rule); }
+.settings-nav a[aria-current="page"] {
+  color: var(--bt-ink);
+  font-weight: var(--bt-weight-strong);
+  border-bottom-color: var(--bt-accent);
+}
 
 .settings-section { display: grid; gap: var(--bt-space-2); }
 .settings-section > p { margin: 0; }

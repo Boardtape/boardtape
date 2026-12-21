@@ -50,6 +50,7 @@ that nothing else calls SQLAlchemy's engine factories.
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Awaitable
@@ -59,6 +60,7 @@ from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from ..private_files import create_private_file, make_private_dir
@@ -271,6 +273,20 @@ def ensure_sqlite_parent_dir(url: str) -> None:
     # Best effort: if it fails, SQLite's own open reports the problem.
     with suppress(OSError):
         create_private_file(path)
+
+
+def is_lock_timeout(exc: BaseException) -> bool:
+    """Whether ``exc`` is SQLite giving up on the write lock (``database is locked``).
+
+    Another writer held the lock for longer than ``busy_timeout``, usually because
+    a slow disk stalled its commit. The statement changed nothing, so the
+    transaction can be run again.
+    """
+    if not isinstance(exc, OperationalError):
+        return False
+    code = getattr(exc.orig, "sqlite_errorcode", None)
+    # The low byte is the primary code; SQLITE_BUSY_SNAPSHOT and others extend it.
+    return isinstance(code, int) and code & 0xFF == sqlite3.SQLITE_BUSY
 
 
 async def immediate(conn: AsyncConnection) -> AsyncConnection:

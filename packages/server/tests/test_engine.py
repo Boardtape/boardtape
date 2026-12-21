@@ -27,6 +27,7 @@ from boardtape.db.engine import (
     create_engine,
     ensure_sqlite_parent_dir,
     immediate,
+    is_lock_timeout,
     sqlite_file,
 )
 from boardtape.db.types import UTCDateTime
@@ -88,6 +89,35 @@ async def test_begin_immediate_takes_write_lock_up_front(db_url: str):
                         rows = (await reader.execute(text("SELECT count(*) FROM jobs"))).scalar()
                         assert rows == 1
                 await first.execute(text("UPDATE jobs SET owner = 'w1' WHERE id = 1"))
+    finally:
+        await engine.dispose()
+
+
+async def test_a_write_that_waits_out_the_busy_timeout_is_a_lock_timeout(db_url: str):
+    engine = create_engine(db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY)"))
+        async with engine.connect() as holder, engine.connect() as waiter:
+            await waiter.execute(text("PRAGMA busy_timeout=50"))
+            await waiter.commit()
+            holder, waiter = await immediate(holder), await immediate(waiter)
+            async with holder.begin():
+                with pytest.raises(OperationalError) as locked:
+                    async with waiter.begin():
+                        pass
+        assert is_lock_timeout(locked.value)
+
+        async with engine.connect() as conn:
+            with pytest.raises(OperationalError) as missing:
+                await conn.execute(text("SELECT * FROM missing"))
+        assert not is_lock_timeout(missing.value)  # an error of the statement's own
+        async with engine.begin() as conn:
+            await conn.execute(text("INSERT INTO t (id) VALUES (1)"))
+            with pytest.raises(IntegrityError) as duplicate:
+                await conn.execute(text("INSERT INTO t (id) VALUES (1)"))
+        assert not is_lock_timeout(duplicate.value)
+        assert not is_lock_timeout(ConnectionError("database is locked"))
     finally:
         await engine.dispose()
 

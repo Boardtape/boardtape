@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import os
+import sqlite3
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -42,7 +43,8 @@ from pipeline_harness import (
     retry_as_operator,
     wait_for,
 )
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
+from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api.v1.performances import AttentionStep
@@ -1386,3 +1388,70 @@ def test_the_server_runs_the_pipeline_jobs(tmp_path: Path, monkeypatch: pytest.M
         # A step whose last lease runs out marks its performance (#167).
         hook = app.state.job_backend._on_lease_expired  # pyright: ignore[reportPrivateUsage]
         assert hook is core.after_lease_expired
+
+
+# ---------------------------------------------------------------- a stalled database
+
+
+class HeldLock:
+    """SQLite's write lock, held by another connection until a job's handler gives up on it."""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._path = engine.url.database
+        self._holder: sqlite3.Connection | None = None
+        self.timeouts = 0
+        event.listen(engine.sync_engine, "checkout", self._short_timeout)
+        event.listen(engine.sync_engine, "handle_error", self._release)
+
+    def take(self) -> None:
+        assert self._path is not None
+        # The probe's thread takes it, and the event loop's releases it.
+        holder = sqlite3.connect(self._path, isolation_level=None, check_same_thread=False)
+        holder.execute("BEGIN IMMEDIATE")
+        self._holder = holder
+
+    @staticmethod
+    def _short_timeout(connection: Any, _record: Any, _proxy: Any) -> None:
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA busy_timeout=200")
+        cursor.close()
+
+    def _release(self, context: ExceptionContext) -> None:
+        # The worker's own writes may time out too; only the handler's ends the stall.
+        task = asyncio.current_task()
+        if self._holder is None or task is None or not task.get_name().endswith("-handler"):
+            return
+        assert "database is locked" in str(context.original_exception)
+        self.timeouts += 1
+        self._holder.execute("ROLLBACK")
+        self._holder.close()
+        self._holder = None
+
+
+@pytest.mark.parametrize("database_url", ["sqlite"], indirect=True)
+async def test_a_step_that_waits_out_the_database_lock_is_retried(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    lock = HeldLock(world.engine)
+    probes = 0
+
+    def stalls_once(*args: Any, **kwargs: Any) -> Any:
+        nonlocal probes
+        probes += 1
+        result = probe(*args, **kwargs)
+        if probes == 1:
+            lock.take()  # so the step's next write waits out the busy timeout
+        return result
+
+    monkeypatch.setattr("boardtape.pipeline.media.probe", stalls_once)
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(WARM_UP)
+        await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    assert lock.timeouts == 1
+    (job,) = [j for j in await jobs_of(world.engine, performance_id) if j.kind == PROBE]
+    assert (job.status, job.attempts) == (JobStatus.SUCCEEDED, 2)

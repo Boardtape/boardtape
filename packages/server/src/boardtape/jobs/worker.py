@@ -77,6 +77,7 @@ from typing import Any, Final, Protocol
 
 import httpx
 
+from boardtape.db.engine import is_lock_timeout
 from boardtape.db.models import JobStatus
 from boardtape.errors import BoardtapeError, CodedError
 from boardtape.private_files import make_private_dir
@@ -104,6 +105,14 @@ _LONG_WAIT: Final = 3600.0
 
 #: Errors without a code that are still worth retrying: the network or a timeout.
 TRANSIENT_ERRORS: Final = (ConnectionError, TimeoutError, httpx.TransportError)
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Whether an error without a code is worth retrying.
+
+    One of ``TRANSIENT_ERRORS``, or a write that waited out SQLite's busy timeout.
+    """
+    return isinstance(exc, TRANSIENT_ERRORS) or is_lock_timeout(exc)
 
 
 # --------------------------------------------------------------------------- time
@@ -144,7 +153,7 @@ class UnexpectedJobError(BoardtapeError):
 
     @classmethod
     def of(cls, exc: BaseException) -> UnexpectedJobError:
-        retryable = isinstance(exc, TRANSIENT_ERRORS)
+        retryable = is_transient(exc)
         return cls(
             f"The job stopped on an unexpected error ({type(exc).__name__}).",
             hint=(
@@ -700,4 +709,5 @@ __all__ = [
     "WorkdirError",
     "Worker",
     "WorkerState",
+    "is_transient",
 ]

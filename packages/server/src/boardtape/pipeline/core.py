@@ -138,7 +138,7 @@ from ..db.models import (
 )
 from ..errors import CodedError
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
-from ..jobs.worker import TRANSIENT_ERRORS, JobHandler
+from ..jobs.worker import JobHandler, is_transient
 from ..plugins.instances import PluginInstances
 from .errors import PerformanceGone, PipelineInputMissing, SourceInstanceMissing
 from .limits import SourceLimiter
@@ -557,8 +557,7 @@ async def is_deleted(engine: AsyncEngine, performance_id: int | None) -> bool:
 
 def _final(exc: BaseException, job: JobRecord) -> bool:
     """Whether the worker will record this failure as the job's last."""
-    coded = isinstance(exc, CodedError)
-    retryable = exc.retryable if coded else isinstance(exc, TRANSIENT_ERRORS)
+    retryable = exc.retryable if isinstance(exc, CodedError) else is_transient(exc)
     return not retryable or job.attempts >= job.max_attempts
 
 

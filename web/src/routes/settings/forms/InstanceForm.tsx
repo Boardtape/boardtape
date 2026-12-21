@@ -12,11 +12,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import type { ErrorResponse, PluginInfo, PluginInstanceOut } from "../../../api/schema";
+import type { ErrorResponse, PluginInstanceOut } from "../../../api/schema";
 import { ErrorSummary, FormField } from "../../../components/FormField";
 import { fieldError, useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
-import { createInstance, updateInstance } from "./calls";
+import { createInstance, updateInstance, type LoadedPlugin } from "./calls";
 import { useConfigForm } from "./config-form";
 import { Check, ConfigFields } from "./ConfigFields";
 import { outdated, placeProblems, type ConfigField } from "./fields";
@@ -44,7 +44,7 @@ export function InstanceForm({
   onSaved,
   onCancel,
 }: {
-  plugin: PluginInfo;
+  plugin: LoadedPlugin;
   // The instance to change; without one, the form creates one.
   instance?: PluginInstanceOut;
   onSaved?: (saved: PluginInstanceOut) => void;

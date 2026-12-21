@@ -360,7 +360,7 @@ export interface paths {
         };
         /**
          * List Plugins
-         * @description The installed plugins that loaded, with what configuring one takes (CFG-3).
+         * @description The installed plugins, with their states and what configuring one takes (CFG-3, CFG-4).
          */
         get: operations["plugins_list"];
         put?: never;
@@ -2975,31 +2975,44 @@ export interface components {
         };
         /**
          * PluginInfo
-         * @description An installed plugin that loaded, and what configuring an instance of it takes.
+         * @description An installed plugin, its state, and what configuring an instance of it takes.
          */
         PluginInfo: {
             /**
              * Kind
-             * @description source, setlist, storage or player. More may be added.
+             * @description source, setlist, storage or player. More may be added. Null for a package that failed to load before it said what plugins it has.
              */
-            kind: string;
+            kind: string | null;
             /**
              * Id
-             * @description The plugin's id, which an instance's ``plugin`` names.
+             * @description The plugin's id, which an instance's ``plugin`` names. For one that failed to load, the name its package gives it.
              */
             id: string;
-            /** Version */
-            version: string;
+            /**
+             * Version
+             * @description Null when a plugin that failed to load does not say its version.
+             */
+            version: string | null;
+            /**
+             * State
+             * @description ready; not_configured, when it needs an instance and has none; invalid_configuration, when the saved settings of an instance are not valid; or failed_to_load, when ``error`` says why. More values may be added.
+             */
+            state: string;
+            /**
+             * Error
+             * @description Why it failed to load; null when it loaded.
+             */
+            error: string | null;
             /** Capabilities */
             capabilities: string[];
             /**
              * First Party
-             * @description Whether it ships with Boardtape.
+             * @description Whether it ships with Boardtape; false for one that failed to load.
              */
             first_party: boolean;
             /**
              * Config Schema
-             * @description The JSON Schema of its settings, secret fields included (``writeOnly``); null when the plugin's settings cannot be described.
+             * @description The JSON Schema of its settings, secret fields included (``writeOnly``); null when the plugin's settings cannot be described, or it failed to load.
              */
             config_schema: {
                 [key: string]: unknown;

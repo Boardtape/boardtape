@@ -187,6 +187,10 @@ export function mockServer(options: MockOptions = {}): MockServer {
       if (!signedIn()) return unauthenticated();
       return json(200, { items: [] });
     },
+    "GET api/v1/plugins": () => {
+      if (!signedIn()) return unauthenticated();
+      return json(200, { items: [] });
+    },
     "GET api/v1/plugins/instances": () => {
       if (!signedIn()) return unauthenticated();
       return json(200, { items: state.instances.map(instanceOut), next_cursor: null });

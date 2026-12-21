@@ -220,6 +220,7 @@ class MusicAssistantConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     url: str = Field(
+        title="Address",
         description=(
             "Music Assistant's address, as you open its interface: normally "
             f"http://<host>:{DEFAULT_PORT}. Boardtape connects to its WebSocket API at /ws."
@@ -234,6 +235,7 @@ class MusicAssistantConfig(BaseModel):
         ),
     )
     library_source: str | None = Field(
+        title="Library source",
         default=None,
         description=(
             "The Music Assistant library source that reads the folder Boardtape publishes "
@@ -244,7 +246,11 @@ class MusicAssistantConfig(BaseModel):
         max_length=255,
     )
     timeout_seconds: float = Field(
-        default=10, gt=0, le=60, description="How long to wait for each answer, in seconds."
+        title="Time limit in seconds",
+        default=10,
+        gt=0,
+        le=60,
+        description="How long to wait for each answer, in seconds.",
     )
 
     @field_validator("url")

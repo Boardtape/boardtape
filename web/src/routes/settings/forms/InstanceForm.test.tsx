@@ -4,11 +4,12 @@
 import { act } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
-import type { PluginInfo, PluginInstanceOut } from "../../../api/schema";
+import type { PluginInstanceOut } from "../../../api/schema";
 import { RouterProvider } from "../../../router/router";
 import { FetchContext, type Fetch } from "../../../session/http";
 import { SessionProvider } from "../../../session/session";
 import { byText, choose, click, field, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
+import type { LoadedPlugin } from "./calls";
 import { InstanceForm } from "./InstanceForm";
 import { lampInstance, lampPlugin } from "./test-support";
 
@@ -49,7 +50,7 @@ const fetchFn: Fetch = async (input, init) => {
   return answer();
 };
 
-async function open(props: { plugin?: PluginInfo; instance?: PluginInstanceOut; onSaved?: () => void; onCancel?: () => void } = {}) {
+async function open(props: { plugin?: LoadedPlugin; instance?: PluginInstanceOut; onSaved?: () => void; onCancel?: () => void } = {}) {
   sent = [];
   answer = () => json(200, lampInstance());
   await render(

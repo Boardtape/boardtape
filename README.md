@@ -229,7 +229,7 @@ These limits protect a LAN instance from a stray client. They aren't meant to fa
 
 ## Players
 
-A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Until the Settings screen has a section for players, create a player instance through the API, `POST /api/v1/plugins/instances`, and add its id to the library's `player_instance_ids`, when you create the library or with `PATCH /api/v1/libraries/{id}`. `POST /api/v1/plugins/instances/{id}/test-notification` sends it a test notification and answers with whether it arrived and, if not, why.
+A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Create a player instance in Settings, under *Plugins*, or through the API with `POST /api/v1/plugins/instances`. Until the Settings screen has a section for players, add its id to the library's `player_instance_ids` through the API, when you create the library or with `PATCH /api/v1/libraries/{id}`; the id is the number at the end of the instance's address in Settings. `POST /api/v1/plugins/instances/{id}/test-notification` sends it a test notification and answers with whether it arrived and, if not, why.
 
 When a publish changes a library's files, each of its players is told, by a *Notify players* job in Activity. The first change waits 15 seconds for more, so a burst of publications makes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again later; a failure shows on the job and on the performance's page, and leaves the published files as they are.
 

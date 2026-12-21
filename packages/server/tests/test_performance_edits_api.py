@@ -40,6 +40,7 @@ from pipeline_harness import (
     make_instances,
     make_worker,
     make_world,
+    retry_as_operator,
     wait_for,
 )
 from sqlalchemy import Table, delete, insert, select, update
@@ -50,12 +51,14 @@ from boardtape.api.app import create_app
 from boardtape.api.guards import MAX_BODY_BYTES
 from boardtape.api.v1.performances import ARTWORK_BODY_LIMIT_BYTES, ARTWORK_MAX_BYTES
 from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
+    Delivery,
     Job,
     JobLog,
     JobStatus,
@@ -791,6 +794,134 @@ async def test_a_new_title_rewrites_the_audio_and_leaves_the_cover(
     assert after[cover] == before[cover] and stat_of(world, cover) == cover_stat
     tags = MP4(world.root / audio).tags
     assert tags is not None and tags["\xa9alb"] == ["Synthetic Encore"]
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"performer": "Synthetic Guest"},
+        {"title": "Synthetic Encore"},
+        {"performed_on": "2026-04-05"},
+    ],
+    ids=["performer", "title", "date"],
+)
+async def test_an_edit_that_moves_the_files_moves_the_cover_and_rewrites_the_audio(
+    world: World, client: httpx.AsyncClient, edit: dict[str, str]
+):
+    """PUB-2, PUB-5, S3: under the default layout, an unchanged cover is moved, not written."""
+    player_id = await world.add_player()
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        before = library_files(world.root)
+        (audio,) = [k for k in before if k.endswith(".m4a")]
+        (cover,) = [k for k in before if k.endswith(".jpg")]
+        cover_stat = stat_of(world, cover)
+
+        r = await client.patch(performance_url(performance_id), json=edit)
+        assert r.status_code == 200, r.text
+        await settled(world, performance_id)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    after = library_files(world.root)
+    (new_audio,) = [k for k in after if k.endswith(".m4a")]
+    (new_cover,) = [k for k in after if k.endswith(".jpg")]
+    assert new_audio != audio and new_cover != cover
+    assert set(after) == {new_audio, new_cover}  # nothing is left at the old paths
+    # The audio's tags changed, so it was written; the cover is the same file, moved.
+    assert after[new_audio] != before[audio]
+    assert after[new_cover] == before[cover] and stat_of(world, new_cover) == cover_stat
+    async with AsyncSession(world.engine) as db:
+        rows = (
+            await db.scalars(
+                select(PublicationFile)
+                .join(Publication)
+                .where(Publication.performance_id == performance_id)
+            )
+        ).all()
+        deliveries = (
+            await db.scalars(
+                select(Delivery)
+                .where(Delivery.player_instance_id == player_id)
+                .order_by(Delivery.id)
+            )
+        ).all()
+        publish = (
+            await db.scalars(
+                select(Job)
+                .where(Job.performance_id == performance_id, Job.kind == PUBLISH)
+                .order_by(Job.id.desc())
+            )
+        ).first()
+    assert {row.key: row.content_hash for row in rows} == after
+    # The players are told of one move, with the old paths and the new.
+    created, moved = deliveries
+    assert created.event == "publication.created" and moved.event == "publication.moved"
+    assert moved.change["paths"] == {"audio": new_audio, "cover": new_cover}
+    assert moved.change["previous_paths"] == {"audio": audio, "cover": cover}
+    # The moves are done: none is left in the job's payload for a retry.
+    assert publish is not None and "moves" not in publish.payload
+
+
+@pytest.mark.ffmpeg
+async def test_someone_else_s_file_at_a_new_path_stops_the_move_and_a_retry_finishes_it(
+    world: World, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-3, REC-4: a move never replaces a file Boardtape did not write; the retry moves it."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        before = library_files(world.root)
+        (cover,) = [k for k in before if k.endswith(".jpg")]
+        cover_stat = stat_of(world, cover)
+
+        # A file of someone else's appears at the cover's new path once it is claimed.
+        real_move = LocalStorage.move
+        intruder: list[Path] = []
+
+        async def move(self: LocalStorage, src_key: str, dst_key: str) -> Any:
+            if not intruder:
+                intruder.append(self.root / dst_key)
+                intruder[0].parent.mkdir(parents=True, exist_ok=True)
+                intruder[0].write_bytes(b"synthetic intruder")
+            return await real_move(self, src_key, dst_key)
+
+        monkeypatch.setattr(LocalStorage, "move", move)
+        r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Encore"})
+        assert r.status_code == 200, r.text
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        async with AsyncSession(world.engine) as db:
+            publish = (
+                await db.scalars(
+                    select(Job)
+                    .where(Job.performance_id == performance_id, Job.kind == PUBLISH)
+                    .order_by(Job.id.desc())
+                )
+            ).first()
+        assert publish is not None and publish.status == JobStatus.FAILED
+        assert publish.error is not None and publish.error["code"] == "publish.changed_outside"
+        (claimed,) = publish.payload["moves"]
+        assert claimed["rendition"] == "cover" and claimed["old"] == cover
+        assert intruder[0].read_bytes() == b"synthetic intruder"  # not replaced
+        assert stat_of(world, cover) == cover_stat  # still where it was
+
+        # The operator moves that file out of the way, and retries the job.
+        intruder[0].unlink()
+        assert await retry_as_operator(world, publish.id) == publish.id
+        await settled(world, performance_id)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    after = library_files(world.root)
+    assert claimed["new"] in after and cover not in after
+    assert after[claimed["new"]] == before[cover]
+    assert stat_of(world, claimed["new"]) == cover_stat
 
 
 @pytest.mark.ffmpeg

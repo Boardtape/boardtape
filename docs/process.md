@@ -157,7 +157,7 @@ The project is private while it is being set up, and will be public before it is
 |---|---|
 | [Roadmap](roadmap.md) | The project's Roadmap view. The document keeps the phases and the reasons; the view keeps the dates. |
 | Brief | A **Spike** issue while the problem is being explored, or a task under the PRD's Epic once it is being written. |
-| PRD | One **Epic** per PRD, titled with its ID, such as "PRD-0001: v0.1", linking the PRD. |
+| PRD | One **Epic** per PRD, titled with its ID, such as "PRD-0001: v0.1", linking the PRD. GitHub allows 100 sub-issues per issue, so a large PRD gets another Epic under the first: PRD-0001's work packages for M7 and M8 go under [#322](https://github.com/Boardtape/boardtape/issues/322), the earlier ones under [#11](https://github.com/Boardtape/boardtape/issues/11). |
 | Implementation plan | One issue per work package, titled with its number, such as "0.8 Spike: serving inside Home Assistant", as a sub-issue of the PRD's Epic and in the plan's milestone. |
 | ADR | One **Decision** issue per proposed ADR, linking it. Its Target Delivery is the ADR's deadline. It closes when the pull request that records the ADR as accepted or rejected merges, which only a person may do. |
 | Spike report | A **Spike** issue, which closes when the report is merged into `docs/spikes/`. |

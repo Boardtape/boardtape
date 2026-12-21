@@ -437,8 +437,10 @@ async def _library(
             f"Its storage did not answer: {type(exc).__name__}.",
             "Check the storage instance's settings in Settings, Plugins, and the server's log.",
         )
-    root = getattr(driver, "root", None)
-    space, low = _space(root) if isinstance(root, Path) else (None, False)
+    root = storage.local_root()
+    usage = await asyncio.to_thread(storage.space)
+    space = f"{_size(usage.free)} free of {_size(usage.total)}" if usage is not None else None
+    low = usage is not None and usage.free < LOW_SPACE_BYTES
     value = f"{where}, {root}, {space}" if space else where
     if low:
         return DiagnosticCheck.of(
@@ -451,7 +453,7 @@ async def _library(
             "Free some space, or move the library to a larger disk.",
         )
     message = None
-    if not isinstance(root, Path):
+    if root is None:
         message = "Its storage does not say how much space is free."
     elif space is None:
         message = "Its free space cannot be read."

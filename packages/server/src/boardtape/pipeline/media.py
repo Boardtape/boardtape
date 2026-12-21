@@ -26,6 +26,17 @@ active one; the same ones are not stored twice. A download that
 finds the working copy in place does this too, from the metadata already
 stored, since an earlier attempt may have stopped before it.
 
+**Free space** (PERF-6). Before the source is asked, the job checks that the
+library's disk has room for what the download will be published as
+(``library_bytes_needed``: the audio at 320 kbit/s for the recording's
+duration, or three hours when it is not known yet, and room for the cover and
+the CUE sheet), and fails with both figures when it has not. Only a library in
+a local folder can say how much is free (``LibraryStorage.space``); for any
+other, and for one whose storage cannot be reached now, the job says in its log
+that the check was skipped, and goes on: the publish step reports a library it
+cannot write to. The source checks its own work directory (the YouTube
+source's ``check_free_space``).
+
 **Probe** reads the working copy's duration with ``tools.ffprobe``, for the
 chapter plan, and records it on the recording.
 """
@@ -33,6 +44,7 @@ chapter plan, and records it on the recording.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,13 +52,14 @@ from typing import Any, Final, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boardtape_sdk import JobContext
+from boardtape_sdk import JobContext, PluginError
 
-from ..db.models import Performance, Recording
+from ..db.models import Library, Performance, Recording
+from ..errors import BoardtapeError
 from ..jobs.backend import JobRecord
 from ..media.probe import ProbeError, printable, probe
 from .core import Services, load, source_for, source_item, write_session
-from .errors import UnreadableAudio, UnsafeMediaPath, WorkingCopyMissing
+from .errors import NotEnoughLibrarySpace, UnreadableAudio, UnsafeMediaPath, WorkingCopyMissing
 from .files import (
     empty_dir,
     file_in_job,
@@ -58,12 +71,15 @@ from .files import (
     sha256_file,
 )
 from .ingest import apply_metadata
+from .storage import LibraryStorage, library_storage
 from .tracklists import import_source_tracklists
 
 __all__ = [
     "THUMBNAIL_NAME",
     "CoverImage",
+    "check_library_space",
     "cover_image",
+    "library_bytes_needed",
     "read_cover",
     "run_download",
     "run_probe",
@@ -72,6 +88,14 @@ __all__ = [
     "working_copy",
     "working_copy_in_place",
 ]
+
+#: Bytes per second of published audio assumed when sizing a download: 320 kbit/s,
+#: above the 256 kbit/s of the best stereo AAC that YouTube offers.
+LIBRARY_BYTES_PER_SECOND: Final = 40_000
+#: Room for the cover, the CUE sheet and the driver's own files.
+LIBRARY_HEADROOM_BYTES: Final = 64 * 1024 * 1024
+#: Assumed when the recording's duration is not known yet: three hours.
+DEFAULT_DURATION_MS: Final = 3 * 3600 * 1000
 
 #: The source's thumbnail in the recording's folder, whatever its format.
 THUMBNAIL_NAME = "thumbnail"
@@ -216,17 +240,84 @@ async def _source_tracklists(services: Services, job: JobRecord, ctx: JobContext
     )
 
 
+def library_bytes_needed(duration_ms: int | None) -> int:
+    """Free space in the library that a recording of ``duration_ms`` needs once published."""
+    if duration_ms is None or duration_ms <= 0:
+        duration_ms = DEFAULT_DURATION_MS
+    return math.ceil(duration_ms / 1000 * LIBRARY_BYTES_PER_SECOND) + LIBRARY_HEADROOM_BYTES
+
+
+def _size(count: int) -> str:
+    value = float(count)
+    for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{value:.0f} {unit}" if unit == "bytes" else f"{value:.1f} {unit}"
+        value /= 1024
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+async def check_library_space(
+    storage: LibraryStorage | None, library: Library, needed: int, ctx: JobContext
+) -> None:
+    """Fail early, with the figures, when ``library`` has less than ``needed`` free (PERF-6).
+
+    ``storage`` is None when the library's storage cannot be reached now. When
+    the free space cannot be read, the check is skipped, and the job's log says so.
+    """
+    usage = None
+    if storage is not None:
+        try:
+            await storage.check_marker()
+        except (BoardtapeError, PluginError):
+            storage = None  # the figures would not be the library's
+        else:
+            usage = await asyncio.to_thread(storage.space)
+    if usage is None:
+        why = (
+            "its storage cannot be reached now"
+            if storage is None
+            else "its storage does not say how much space is free"
+            if storage.local_root() is None
+            else "its disk's free space cannot be read"
+        )
+        ctx.log.info(
+            "Did not check the free space of the library %s before the download: %s.",
+            library.name,
+            why,
+        )
+        return
+    if usage.free < needed:
+        raise NotEnoughLibrarySpace(
+            f"The library {library.name} has {_size(usage.free)} free; "
+            f"this recording needs about {_size(needed)} there once published.",
+            hint="Free some space on the library's disk, or move the library to a larger "
+            "one, then retry the job.",
+        )
+
+
+async def _library_storage(
+    services: Services, db: AsyncSession, library: Library
+) -> LibraryStorage | None:
+    try:
+        return await library_storage(services.instances, db, library)
+    except BoardtapeError:  # disabled or misconfigured: the publish step says so
+        return None
+
+
 async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
     """The download job. See the module docstring."""
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
-        recording = (await load(db, job.performance_id)).recording
+        loaded = await load(db, job.performance_id)
+        recording, library = loaded.recording, loaded.library
         in_place = await asyncio.to_thread(_in_place, services.work_dir, recording, verify=True)
         found = None if in_place else await source_for(services, db, recording)
+        storage = None if found is None else await _library_storage(services, db, library)
     if found is None:
         await _source_tracklists(services, job, ctx)
         ctx.progress(1.0, stage="download", message="The recording is already downloaded.")
         return {"downloaded": False, "content_hash": recording.working_copy_hash}
     instance_id, source = found
+    await check_library_space(storage, library, library_bytes_needed(recording.duration_ms), ctx)
     # PUB-11: never build on what an earlier attempt left behind.
     await asyncio.to_thread(empty_dir, ctx.workdir)
     ctx.progress(0.0, stage="download", message="Downloading the recording.")

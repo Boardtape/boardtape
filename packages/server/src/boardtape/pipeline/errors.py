@@ -18,6 +18,7 @@ from ..errors import BoardtapeError
 __all__ = [
     "ChangedOutside",
     "ItemIsLive",
+    "NotEnoughLibrarySpace",
     "PerformanceGone",
     "PipelineInputMissing",
     "PlanInvalid",
@@ -56,6 +57,12 @@ class WorkingCopyMissing(BoardtapeError):
     """The recording's downloaded audio is gone, or is not what was downloaded (REC-6, PUB-11)."""
 
     code = "pipeline.working_copy_missing"
+
+
+class NotEnoughLibrarySpace(BoardtapeError):
+    """The library's disk has too little free space for what the download will publish (PERF-6)."""
+
+    code = "pipeline.not_enough_space"
 
 
 class UnreadableAudio(BoardtapeError):

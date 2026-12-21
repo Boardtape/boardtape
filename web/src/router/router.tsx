@@ -79,6 +79,8 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
   // the UI tells Home Assistant nothing, so a reload at <panel>/<screen> is not
   // overwritten before Home Assistant has said which screen that is.
   const panel = useRef<string | null>(null);
+  // The same, for the pages that show it (the bookmarklet section).
+  const [panelPrefix, setPanelPrefix] = useState<string | null>(null);
 
   // The number of the history entry the screen on show belongs to.
   const entry = useRef(numberOf(win.history.state) ?? 0);
@@ -166,6 +168,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       followHomeAssistantAddress((route) => {
         const first = panel.current === null;
         panel.current = route.prefix;
+        setPanelPrefix(route.prefix);
         const path = pathOf(route.path);
         // An address at the panel's root names no screen, and one that names
         // the screen already open needs nothing: keep it, and on the first
@@ -200,6 +203,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       page: pageOf(state.path),
       note: state.note,
       changes: state.changes,
+      panel: panelPrefix,
       navigate: (path, options = {}) => {
         const move = () => go(path, options);
         if (holds.current > 0 && !options.saved && pathOf(path) !== current.current.path) ask({ leave: move, stay() {} });
@@ -211,7 +215,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       },
       hold,
     }),
-    [state, ask, go, hold],
+    [state, panelPrefix, ask, go, hold],
   );
 
   return (

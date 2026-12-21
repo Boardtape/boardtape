@@ -13,7 +13,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEve
 
 import type { BookmarkletOut, ErrorResponse } from "../../../api/schema";
 import { ErrorSummary, Field, FormField } from "../../../components/FormField";
-import { followHomeAssistantAddress, insideHomeAssistant } from "../../../lib/home-assistant";
+import { insideHomeAssistant } from "../../../lib/home-assistant";
+import { useRouter } from "../../../router/context";
 import { clientFor, fieldError, useFetch } from "../../../session/http";
 import { attempt } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
@@ -34,8 +35,9 @@ export function BookmarkletSection() {
 }
 
 function HomeAssistantGenerator() {
-  const [panel, setPanel] = useState<string | null>(null);
-  useEffect(() => followHomeAssistantAddress((route) => setPanel(route.prefix)), []);
+  // From the router, which hears Home Assistant's page: a subscription of this
+  // section's own would send the router back to the section it came from (#362).
+  const { panel } = useRouter();
   return (
     <>
       <p>

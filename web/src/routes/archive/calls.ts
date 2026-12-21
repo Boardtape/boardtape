@@ -10,6 +10,7 @@ import type {
   ErrorResponse,
   PagePerformanceSummary,
   PerformanceDetail,
+  PerformanceSort,
   PerformanceState,
   TracklistActivated,
 } from "../../api/schema";
@@ -20,16 +21,19 @@ export type Result<T> = { ok: true; data: T } | { ok: false; status: number; den
 // How many performances a page of the list holds.
 export const PAGE_SIZE = 50;
 
-// The list's filters (ARC-1). No state chosen means every state but deleted;
-// an empty search matches everything.
+// The list's filters and its order (ARC-1). No state chosen means every state
+// but deleted; an empty search matches everything. The order is newest added
+// first unless the date performed is chosen (#162); it is not a filter.
 export interface Filters {
   search: string;
   states: readonly PerformanceState[];
   libraryId: number | null;
+  sort: PerformanceSort;
 }
 
-export const NO_FILTERS: Filters = { search: "", states: [], libraryId: null };
+export const NO_FILTERS: Filters = { search: "", states: [], libraryId: null, sort: "added" };
 
+// Whether the filters leave some performances out. The order leaves none out.
 export function isFiltered(filters: Filters): boolean {
   return filters.search.trim() !== "" || filters.states.length > 0 || filters.libraryId !== null;
 }
@@ -60,6 +64,8 @@ export function listPerformances(
           q: search === "" ? undefined : search,
           state: filters.states.length > 0 ? [...filters.states] : undefined,
           library_id: filters.libraryId ?? undefined,
+          // The server's default is date added: only the other order is named.
+          sort: filters.sort === "added" ? undefined : filters.sort,
         },
       },
     }),

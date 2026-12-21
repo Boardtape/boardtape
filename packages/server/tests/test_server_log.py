@@ -212,7 +212,6 @@ def test_a_job_s_id_is_its_logger_s_or_the_context_s(tmp_path: Path):
         library_id=None,
         attempt=1,
         workdir=tmp_path,
-        http=None,  # type: ignore[arg-type]
         clock=lambda: dt.datetime.now(dt.UTC),
     )
     seen: list[int | None] = []

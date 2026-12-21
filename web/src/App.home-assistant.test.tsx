@@ -89,7 +89,7 @@ test("inside Home Assistant the shell is a compact switcher, signed in through H
   expect(queryText("p", "Signed in through Home Assistant")).toBeDefined();
   expect(queryText("button", "Sign out")).toBeUndefined();
   // Home Assistant's own setting decides the theme: no choice here.
-  expect(document.querySelector("select")).toBeNull();
+  expect(document.querySelector(".theme-select")).toBeNull();
   expect(byText("nav a", "Ingest").getAttribute("href")).toBe(`${INGRESS}/ingest`);
 });
 

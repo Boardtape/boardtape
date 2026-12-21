@@ -3,7 +3,8 @@
 
 """The hosts a plugin declares, and how a URL's host is matched against them.
 
-A source's ``thumbnail_hosts`` (see :class:`~boardtape_sdk.SourcePlugin`) is a
+A plugin's ``hosts`` (see :class:`~boardtape_sdk.PluginBase`) and a source's
+``thumbnail_hosts`` (see :class:`~boardtape_sdk.SourcePlugin`) are each a
 ``frozenset`` of entries, each one of:
 
 - a host name, lowercase ASCII (``"i.example.org"``; an internationalised name
@@ -14,6 +15,11 @@ A source's ``thumbnail_hosts`` (see :class:`~boardtape_sdk.SourcePlugin`) is a
   that address only.
 
 A trailing dot on the URL's host is ignored, and its case does not matter.
+Ports and schemes are not part of an entry (ADR-0028): a declared host may be
+reached on any port, over ``http`` or ``https``.
+
+:func:`url_host` gives the entry for a URL's host, for a plugin whose settings
+hold the address it contacts.
 """
 
 from __future__ import annotations
@@ -22,7 +28,9 @@ import ipaddress
 import re
 from collections.abc import Iterable
 
-__all__ = ["check_hosts", "host_declared"]
+import httpx
+
+__all__ = ["check_hosts", "host_declared", "url_host"]
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _NAME = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
@@ -76,3 +84,31 @@ def host_declared(host: str, hosts: Iterable[str]) -> bool:
         elif name == entry:
             return True
     return False
+
+
+def url_host(url: str) -> str:
+    """The entry for ``url``'s host: lowercase, in ``xn--`` form, without brackets, port
+    or trailing dot. An IP address is written as Python writes it (``2001:db8::7``).
+
+    For a plugin whose settings name the address it contacts::
+
+        self.hosts = frozenset({url_host(config.url)})
+
+    Raises ``ValueError`` for a URL without a host that could be declared.
+    """
+    try:
+        raw = httpx.URL(url).raw_host
+    except (httpx.InvalidURL, TypeError) as exc:
+        raise ValueError(f"not a URL with a host: {exc}") from None
+    try:
+        host = raw.decode("ascii").lower().removesuffix(".")
+    except UnicodeDecodeError:
+        raise ValueError("the URL's host is not a valid host name") from None
+    if not host:
+        raise ValueError("the URL has no host")
+    address = _address(host)
+    if address is not None:
+        host = str(address)
+    if not _valid_entry(host):
+        raise ValueError(f"the URL's host is not a host name or an IP address: {host!r}")
+    return host

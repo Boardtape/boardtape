@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from boardtape_sdk import protocols
+from boardtape_sdk import PluginContext, protocols
 from boardtape_sdk.errors import PluginError
 from boardtape_sdk.models import ObjectMeta
 from boardtape_sdk.protocols import StorageDriver
-from boardtape_sdk.testing import FakePluginContext, InMemoryRoot, InMemoryStorage
+from boardtape_sdk.testing import InMemoryRoot, InMemoryStorage
 from boardtape_sdk.testing.contracts import StorageDriverContract
 
 
@@ -36,8 +36,8 @@ class InMemoryContract(StorageDriverContract):
 class TestInMemoryStorage(InMemoryContract):
     __test__ = True
 
-    async def make_driver(self, tmp_path: Path, instance_id: str) -> InMemoryStorage:
-        return InMemoryStorage(context=FakePluginContext(instance_id=instance_id), root=self.root)
+    async def make_driver(self, tmp_path: Path, context: PluginContext) -> InMemoryStorage:
+        return InMemoryStorage(context=context, root=self.root)
 
 
 class StrictStorage(InMemoryStorage):
@@ -45,8 +45,8 @@ class StrictStorage(InMemoryStorage):
 
     created: list["StrictStorage"] = []  # noqa: RUF012 - shared on purpose
 
-    def __init__(self, instance_id: str, root: InMemoryRoot) -> None:
-        super().__init__(context=FakePluginContext(instance_id=instance_id), root=root)
+    def __init__(self, context: PluginContext, root: InMemoryRoot) -> None:
+        super().__init__(context=context, root=root)
         self.ready = False
         self.close_calls = 0
         StrictStorage.created.append(self)
@@ -64,8 +64,8 @@ class StrictStorage(InMemoryStorage):
 class TestStrictStorage(InMemoryContract):
     __test__ = True
 
-    async def make_driver(self, tmp_path: Path, instance_id: str) -> StrictStorage:
-        driver = StrictStorage(instance_id, self.root)
+    async def make_driver(self, tmp_path: Path, context: PluginContext) -> StrictStorage:
+        driver = StrictStorage(context, self.root)
         await driver.connect()
         return driver
 

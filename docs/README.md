@@ -6,12 +6,14 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 
 - **[Database](database.md):** upgrades, backups (SQLite and PostgreSQL), going back to an older version, and the rules for migration revisions.
 - **[A Home Assistant development VM](development/home-assistant-dev-vm.md):** a disposable Home Assistant OS VM on KVM and libvirt for testing the Home Assistant app and Music Assistant support: a private network, snapshots and how to restore them, and synthetic test media.
+- **[Measuring performance](measuring-performance.md):** for beta testers, how to measure PERF-3 and PERF-4 with `scripts/measure_performance.py`, and what to report.
 - **[Design system](../DESIGN.md):** the web UI's colours, type, components and Home Assistant mode, with the [product context](../PRODUCT.md) they serve.
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
 - **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 17.
 - **[Phase 1 implementation plan](plans/phase1-implementation-plan.md):** engineering's milestones for delivering PRD-0001, with the checks for each. Draft.
+- **[Requirements and their checks](requirement-checks.md):** every requirement of PRD-0001 with the test, CI job or manual release check that proves it, or the work package that brings one. CI fails when it falls out of step.
 - **Versioning and stability** are covered in the [project README](../README.md#versioning-and-stability).
 - **[Architecture decision records](adr/):**
 

@@ -18,7 +18,7 @@ from at_head import at_head
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import Date, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -53,11 +53,18 @@ class Row(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str]
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime())
+    day: Mapped[dt.date | None] = mapped_column(Date)
 
 
-# Names repeat so the sort needs its id tie-breaker; times repeat too.
+def day(i: int) -> dt.date | None:
+    """Every fifth row has none; the others repeat."""
+    return None if i % 5 == 0 else dt.date(2026, 1, 1) + dt.timedelta(days=i % 7)
+
+
+# Names repeat so the sort needs its id tie-breaker; times and days repeat too.
 ROWS = [
-    Row(id=i, name=f"set-{i % 4}", created_at=T0 + dt.timedelta(hours=i // 3)) for i in range(1, 24)
+    Row(id=i, name=f"set-{i % 4}", created_at=T0 + dt.timedelta(hours=i // 3), day=day(i))
+    for i in range(1, 24)
 ]
 
 
@@ -67,7 +74,7 @@ async def session() -> AsyncIterator[AsyncSession]:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as s:
-        s.add_all([Row(id=r.id, name=r.name, created_at=r.created_at) for r in ROWS])
+        s.add_all([Row(id=r.id, name=r.name, created_at=r.created_at, day=r.day) for r in ROWS])
         await s.commit()
         yield s
     await engine.dispose()
@@ -85,10 +92,13 @@ async def all_pages(session: AsyncSession, sort: list[Sort], limit: int) -> list
 
 
 def expected(sort: list[Sort]) -> list[int]:
-    """The ids in ``sort``'s order, computed in Python."""
+    """The ids in ``sort``'s order, computed in Python: nulls last in either direction."""
     ordered = list(ROWS)
     for s in reversed(sort):  # stable sorts, least significant key first
-        ordered.sort(key=lambda r, s=s: getattr(r, s.key), reverse=s.descending)
+        present = [r for r in ordered if getattr(r, s.key) is not None]
+        absent = [r for r in ordered if getattr(r, s.key) is None]
+        present.sort(key=lambda r, s=s: getattr(r, s.key), reverse=s.descending)
+        ordered = present + absent
     return [r.id for r in ordered]
 
 
@@ -98,6 +108,13 @@ SORTS = {
     "name, id": [Sort(Row.name), Sort(Row.id)],
     "name desc, id": [Sort(Row.name, descending=True), Sort(Row.id)],
     "created_at desc, id desc": [Sort(Row.created_at, descending=True), Sort(Row.id, True)],
+    # A nullable column, its nulls last either way, as the Archive's date performed.
+    "day desc, created_at desc, id desc": [
+        Sort(Row.day, descending=True, nullable=True),
+        Sort(Row.created_at, descending=True),
+        Sort(Row.id, descending=True),
+    ],
+    "day, id": [Sort(Row.day, nullable=True), Sort(Row.id)],
 }
 
 
@@ -133,6 +150,27 @@ async def test_the_query_keeps_its_own_filter(session: AsyncSession):
     assert [r.id for r in rows] == [1, 5] and [r.id for r in rest] == [9, 13, 17, 21]
 
 
+async def test_a_page_can_end_inside_the_nulls(session: AsyncSession):
+    """The cursor then holds the null, and the next page goes on among the nulls."""
+    sort = SORTS["day desc, created_at desc, id desc"]
+    order = expected(sort)
+    undated = [i for i in order if day(i) is None]
+    assert order[-len(undated) :] == undated  # the nulls are last
+    first, cursor = await fetch_page(session, select(Row), sort, PageParams(len(order) - 2))
+    assert first[-1].day is None and cursor is not None
+    assert decode_cursor(cursor, ["day", "created_at", "id"])[0] is None
+    rest, end = await fetch_page(session, select(Row), sort, PageParams(10, cursor))
+    assert [r.id for r in rest] == undated[-2:] and end is None
+
+
+async def test_a_null_in_a_cursor_is_refused_for_a_column_that_is_never_null(
+    session: AsyncSession,
+):
+    cursor = encode_cursor(["id"], [None])
+    with pytest.raises(InvalidCursor):
+        await fetch_page(session, select(Row), SORTS["id"], PageParams(limit=2, cursor=cursor))
+
+
 async def test_a_cursor_for_another_sort_is_refused(session: AsyncSession):
     _, cursor = await fetch_page(session, select(Row), SORTS["name, id"], PageParams(limit=2))
     assert cursor is not None
@@ -144,10 +182,14 @@ async def test_a_cursor_for_another_sort_is_refused(session: AsyncSession):
 
 
 def test_cursors_round_trip():
-    values = (7, "set-é", T0 + dt.timedelta(microseconds=5))
-    cursor = encode_cursor(["id", "name", "created_at"], values)
+    values = (7, "set-é", T0 + dt.timedelta(microseconds=5), dt.date(2026, 2, 3), None)
+    keys = ["id", "name", "created_at", "day", "other_day"]
+    cursor = encode_cursor(keys, values)
     assert cursor.isascii() and "=" not in cursor and "/" not in cursor and "+" not in cursor
-    assert decode_cursor(cursor, ["id", "name", "created_at"]) == values
+    decoded = decode_cursor(cursor, keys)
+    assert decoded == values
+    # A date stays a date, not a datetime.
+    assert type(decoded[3]) is dt.date
 
 
 def raw(payload: object) -> str:
@@ -168,6 +210,9 @@ def raw(payload: object) -> str:
         raw({"k": ["id"], "v": [["x", 7]]}),
         raw({"k": ["id"], "v": [["d", "2026-01-01T00:00:00"]]}),  # no zone
         raw({"k": ["id"], "v": [["d", "yesterday"]]}),
+        raw({"k": ["id"], "v": [["D", "yesterday"]]}),
+        raw({"k": ["id"], "v": [["D", 20260101]]}),
+        raw({"k": ["id"], "v": [["n", None]]}),
         raw({"k": ["name"], "v": [["s", "a"]]}),
         "A" * 2000,
         raw({"k": ["id"], "v": [["i", 1]]}) + "%%",
@@ -183,8 +228,8 @@ def test_malformed_cursors_are_refused(cursor: str):
     assert [(f.location, f.field) for f in error.fields] == [("query", "cursor")]
 
 
-@pytest.mark.parametrize("value", [None, True, 1.5, dt.datetime(2026, 1, 1)])
-def test_sort_keys_must_be_ints_strings_or_aware_datetimes(value):
+@pytest.mark.parametrize("value", [True, 1.5, dt.datetime(2026, 1, 1)])
+def test_sort_keys_must_be_ints_strings_dates_or_aware_datetimes(value):
     with pytest.raises((TypeError, ValueError)):
         encode_cursor(["k"], [value])
 

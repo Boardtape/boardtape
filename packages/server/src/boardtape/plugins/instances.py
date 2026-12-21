@@ -39,10 +39,18 @@ instance, as ``cls(config, context)``, when it is first needed, and keeps it.
 ``forget`` calls the object's ``aclose()`` when the instance is reconfigured
 or disabled, and ``aclose`` does so for every one at shutdown. The context is
 an ``InstanceContext``: the instance's id, a logger that redacts every record
-(``boardtape.jobs.redact.RedactingFilter``), the shared HTTP client
-and the instance's decrypted secrets, which the plugin reads with
+(``boardtape.jobs.redact.RedactingFilter``), an HTTP client of the instance's
+own and the instance's decrypted secrets, which the plugin reads with
 ``context.secrets.get(field)``. The validated ``config`` holds the secret
 fields too, as ``SecretStr``.
+
+**Hosts** (ADR-0028, SEC-5). The instance's HTTP client
+(``plugins.outbound``) contacts only the hosts the plugin declares in its
+``hosts``, which are read once, after the plugin is built. A declaration that
+is not valid makes the instance unavailable, with a message that names the
+entry. The client is closed after the plugin's ``aclose()``. The client given
+to ``PluginInstances`` itself is the core's own, for the core's own requests
+(the preview's thumbnail): no plugin gets it.
 
 **Health** (CFG-5). ``check_health`` runs the plugin's ``health()`` with a
 time limit and returns a ``PluginHealth``. Anything that keeps it from
@@ -58,7 +66,8 @@ notification, with the same time limit as a health check, and returns its
 answering is a result that was not delivered, never an error, and the
 detail is redacted. The call is not a job: its ``JobContext`` is a
 ``CallContext``, whose work directory is a private temporary one, removed
-when the call returns.
+when the call returns. Like every ``JobContext`` it has no HTTP client: the
+plugin uses its instance's.
 
 **Without an instance.** ``without_instance`` builds a plugin object with
 default settings and no secrets, for a plugin that ships with Boardtape
@@ -91,6 +100,7 @@ from ..db.models import PluginInstance, PluginKind
 from ..errors import BoardtapeError
 from ..jobs.redact import REDACTED, RedactingFilter, redact
 from ..secrets import SecretsKey, StoredSecrets, load_secrets
+from .outbound import DeclaredHosts, declared_hosts, instance_client
 from .registry import LoadedPlugin, QuarantinedPlugin
 from .secret_fields import secret_fields, unsupported_secrets
 
@@ -325,11 +335,10 @@ class CallContext:
     keep them; nothing ever cancels it but the time limit.
     """
 
-    def __init__(self, job_id: str, workdir: Path, log: logging.Logger, http: httpx.AsyncClient):
+    def __init__(self, job_id: str, workdir: Path, log: logging.Logger):
         self._job_id = job_id
         self._workdir = workdir
         self._log = log
-        self._http = http
 
     @property
     def job_id(self) -> str:
@@ -342,10 +351,6 @@ class CallContext:
     @property
     def log(self) -> logging.Logger:
         return self._log
-
-    @property
-    def http(self) -> httpx.AsyncClient:
-        return self._http
 
     @property
     def cancelled(self) -> bool:
@@ -393,8 +398,56 @@ def _describe(exc: BaseException) -> tuple[str, str | None]:
     return (f"{type(exc).__name__}: {text}" if text else type(exc).__name__), None
 
 
+async def _build(
+    plugin: LoadedPlugin,
+    config: BaseModel,
+    instance_id: str,
+    logger: logging.Logger,
+    secrets: StoredSecrets,
+    transport: httpx.AsyncBaseTransport | None,
+) -> tuple[object, httpx.AsyncClient]:
+    """A plugin object with a client of its own, which contacts only its ``hosts`` (ADR-0028).
+
+    Raises ``InstanceUnavailable`` for a declaration that is not valid, and
+    passes on what the plugin's constructor raises; either way nothing is left open.
+    """
+    declared = DeclaredHosts()
+    client = instance_client(declared, logger, transport)
+    context = InstanceContext(instance_id=instance_id, log=logger, http=client, secrets=secrets)
+    try:
+        live = plugin.cls(config, context)
+    except BaseException:
+        await client.aclose()
+        raise
+    try:
+        declared.hosts = declared_hosts(live)
+    except ValueError as exc:
+        await _close_quietly(instance_id, live)
+        await client.aclose()
+        raise InstanceUnavailable(
+            f"The plugin declares hosts that are not valid: {exc}",
+            hint="Check the addresses in the instance's settings. If they are right, "
+            "report this to the plugin's authors.",
+        ) from None
+    return live, client
+
+
+async def _close_quietly(instance_id: int | str, live: object) -> None:
+    try:
+        async with asyncio.timeout(CLOSE_TIMEOUT):
+            await live.aclose()  # type: ignore[attr-defined]  # the registry checked it
+    except Exception as exc:  # a plugin that fails to close does not stop the others
+        log.warning("plugin instance %s did not close cleanly: %s", instance_id, type(exc).__name__)
+
+
 class PluginInstances:
-    """The installed plugins an instance can use, and each instance's live plugin object."""
+    """The installed plugins an instance can use, and each instance's live plugin object.
+
+    ``http`` is the core's own client, for the core's own requests: no plugin
+    gets it (ADR-0028 decision 10). Each instance's plugin gets a client of its
+    own, which this closes with it. ``transport`` is for tests: what those
+    clients send through, in place of the network.
+    """
 
     def __init__(
         self,
@@ -404,8 +457,10 @@ class PluginInstances:
         *,
         health_timeout: float = HEALTH_TIMEOUT,
         defaults: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.key = key
+        self._transport = transport
         self._defaults = dict(defaults or {})
         self.http = http
         self.health_timeout = health_timeout
@@ -426,8 +481,10 @@ class PluginInstances:
                 self._quarantined[(kind, plugin.name)] = plugin
                 self._failed.append((kind, plugin))
         self._live: dict[int, object] = {}
+        self._clients: dict[int, httpx.AsyncClient] = {}
         self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._builtin: dict[tuple[str, str], object] = {}
+        self._builtin_clients: dict[tuple[str, str], httpx.AsyncClient] = {}
         self._builtin_lock = asyncio.Lock()
 
     # ------------------------------------------------------------ the plugins
@@ -559,14 +616,16 @@ class PluginInstances:
                 )
             plugin = self.plugin(row.kind, row.plugin)
             assert plugin is not None  # check() said so
-            context = InstanceContext(
-                instance_id=row.uid,
-                log=_instance_logger(row),
-                http=self.http,
-                secrets=check.secrets,
+            live, client = await _build(
+                plugin,
+                check.config,
+                row.uid,
+                _instance_logger(row),
+                check.secrets,
+                self._transport,
             )
-            live = plugin.cls(check.config, context)
             self._live[row.id] = live
+            self._clients[row.id] = client
             return live
 
     def runs_without_instance(self, kind: str, name: str) -> bool:
@@ -600,20 +659,24 @@ class PluginInstances:
             logger = logging.Logger(f"{PLUGIN_LOGGER.name}.{kind}.{name}.builtin")
             logger.parent = PLUGIN_LOGGER
             logger.addFilter(RedactingFilter())
-            context = InstanceContext(
-                instance_id=f"builtin:{name}", log=logger, http=self.http, secrets=StoredSecrets()
-            )
             settings = self.defaults(kind, name)
-            live = plugin.cls(validate_config(plugin.cls.config_model, settings, {}), context)
+            config = validate_config(plugin.cls.config_model, settings, {})
+            live, client = await _build(
+                plugin, config, f"builtin:{name}", logger, StoredSecrets(), self._transport
+            )
             self._builtin[(kind, name)] = live
+            self._builtin_clients[(kind, name)] = client
             return live
 
     async def forget(self, instance_id: int) -> None:
         """Close ``instance_id``'s live object, if it has one: it was reconfigured or disabled."""
         async with self._locks[instance_id]:
             live = self._live.pop(instance_id, None)
+            client = self._clients.pop(instance_id, None)
         if live is not None:
             await self._close(instance_id, live)
+        if client is not None:
+            await client.aclose()
 
     async def aclose(self) -> None:
         """Close every live object: the server is stopping."""
@@ -621,17 +684,15 @@ class PluginInstances:
             await self.forget(instance_id)
         async with self._builtin_lock:
             builtin, self._builtin = self._builtin, {}
-        for (_kind, name), live in builtin.items():
+            clients, self._builtin_clients = self._builtin_clients, {}
+        for (kind, name), live in builtin.items():
             await self._close(f"builtin:{name}", live)
+            client = clients.get((kind, name))
+            if client is not None:
+                await client.aclose()
 
     async def _close(self, instance_id: int | str, live: object) -> None:
-        try:
-            async with asyncio.timeout(CLOSE_TIMEOUT):
-                await live.aclose()  # type: ignore[attr-defined]  # the registry checked it
-        except Exception as exc:  # a plugin that fails to close does not stop the others
-            log.warning(
-                "plugin instance %s did not close cleanly: %s", instance_id, type(exc).__name__
-            )
+        await _close_quietly(instance_id, live)
 
     # ------------------------------------------------------------ health
 
@@ -716,9 +777,7 @@ class PluginInstances:
         await db.commit()  # hold no transaction while the plugin answers
         try:
             with tempfile.TemporaryDirectory(prefix="boardtape-test-notification-") as workdir:
-                context = CallContext(
-                    f"test-notification-{row.id}", Path(workdir), logger, self.http
-                )
+                context = CallContext(f"test-notification-{row.id}", Path(workdir), logger)
                 return await self._notify_test(live, context)
         finally:
             if not row.enabled:  # built only for this test

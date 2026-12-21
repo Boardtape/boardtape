@@ -222,6 +222,46 @@ test("the list pages: more performances come after the first fifty", async () =>
   expect(queryText("button", "Show more performances")).toBeUndefined();
 });
 
+test("the list can be sorted by the date performed, with the undated last, and the search, filters and paging keep it", async () => {
+  await open("/archive", {
+    performances: [
+      performance(1, { performed_on: "2026-06-01" }),
+      performance(2, { performed_on: null, title: "Undated Synthetic Set" }),
+      performance(3, { performed_on: "2026-03-01" }),
+      ...Array.from({ length: 50 }, (_, i) => performance(10 + i, { performed_on: "2025-01-01", state: "queued" })),
+    ],
+  });
+  const caption = () => document.querySelector(".archive-list caption")?.textContent;
+  const sort = document.getElementById("archive-sort") as HTMLSelectElement;
+  // Date added stays the default, and is not named in the request.
+  expect(sort.value).toBe("added");
+  expect(caption()).toBe("Performances, newest added first");
+  expect(listRequests()).toEqual(["GET /api/v1/performances?limit=50"]);
+
+  await choose(sort, "performed");
+  await settle();
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&sort=performed");
+  expect(caption()).toBe("Performances, newest performed first, then those with no date");
+  expect(rows().slice(0, 2).map((r) => r[0])).toEqual(["Synthetic Set 1", "Synthetic Set 3"]);
+
+  // The next page is asked for in the same order, and ends with the undated.
+  await click(byText("button", "Show more performances"));
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&cursor=50&sort=performed");
+  expect(rows().at(-1)![0]).toBe("Undated Synthetic Set");
+
+  await click(checkbox("Queued"));
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&state=queued&sort=performed");
+  // Clearing the filters keeps the order: it is not a filter.
+  await click(byText("button", "Clear the search and filters"));
+  expect(sort.value).toBe("performed");
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50&sort=performed");
+  expect(await violations()).toEqual([]);
+
+  await choose(sort, "added");
+  await settle();
+  expect(listRequests().at(-1)).toBe("GET /api/v1/performances?limit=50");
+});
+
 test("a list the server refuses for a signed-out session asks for the session again", async () => {
   await open("/archive", { performances: [performance(1)] });
   const before = session.requests.filter((r) => r === "GET api/v1/auth/session").length;

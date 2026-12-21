@@ -370,6 +370,26 @@ async def test_an_expired_lease_on_the_last_attempt_fails_the_job(
     assert job.error["retryable"] is True
 
 
+async def test_a_job_an_expired_lease_failed_gets_one_line_in_the_server_log(
+    backend: DatabaseJobBackend, clock: FakeClock, caplog: pytest.LogCaptureFixture
+):
+    """OPS-2, #338: as one its handler failed does, and only once it has failed."""
+    lease = await leased(backend, max_attempts=2)
+    clock.advance(LEASE.total_seconds() + 1)
+    assert await backend.lease("B") is not None  # an attempt was left: no line
+    assert [r for r in caplog.records if r.name == "boardtape.jobs.failure"] == []
+    clock.advance(LEASE.total_seconds() + 1)
+    assert await backend.lease("C") is None
+    (record,) = [r for r in caplog.records if r.name == "boardtape.jobs.failure"]
+    assert record.levelname == "ERROR"
+    assert record.getMessage() == (
+        f"job {lease.job_id} (synthetic) failed: job.lease_expired: "
+        "The job's worker stopped responding during its last allowed attempt."
+    )
+    assert await backend.lease("D") is None  # and not again
+    assert len([r for r in caplog.records if r.name == "boardtape.jobs.failure"]) == 1
+
+
 # ---------------------------------------------------------------- lease-expiry hook
 
 

@@ -3,13 +3,19 @@
 
 """PlayerAdapter contract: behaviour every player plugin must share.
 
-A subclass overrides the async :meth:`PlayerAdapterContract.make_player` hook. The
-player talks to its media server through the ``PluginContext`` it is built with,
-or ``ctx.http`` during ``notify``: give it an ``httpx.AsyncClient`` on an
-``httpx.MockTransport`` that answers as the server would. To check how it reports
-a server that is down, also override :meth:`make_unreachable_player`.
+A subclass overrides the async :meth:`PlayerAdapterContract.make_player` hook,
+which builds the player with the ``PluginContext`` it is given. A player that
+talks to its media server through ``context.http`` overrides
+:meth:`PlayerAdapterContract.make_plugin_context` to return a
+:class:`~boardtape_sdk.testing.FakePluginContext` whose ``http`` is an
+``httpx.AsyncClient`` on an ``httpx.MockTransport`` that answers as the server
+would. To check how it reports a server that is down, also override
+:meth:`make_unreachable_player`.
 
 What the suite checks, beyond the protocol's names:
+
+- ``hosts`` is a valid declaration (ADR-0028), and every request the player
+  sends through ``context.http`` goes to one of them;
 
 - ``wants`` is sync, and returns the same stored-safe conventions every time;
 - ``notify`` delivers :meth:`sample_changes` as one batch and one at a time,
@@ -29,10 +35,18 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from ...context import JobContext
+from ...context import JobContext, PluginContext
 from ...models import DeliveryConventions, NotifyResult, PublishedChange, PublishedEvent
 from ...protocols import PlayerAdapter
-from ._base import assert_stored, check_plugin_base, job_context, refuse_fixture_override
+from ..fakes import FakePluginContext
+from ._base import (
+    assert_stored,
+    check_context,
+    check_plugin_base,
+    job_context,
+    refuse_fixture_override,
+    under_test,
+)
 
 #: The storage instance id :data:`SAMPLE_CHANGES` name.
 SAMPLE_STORAGE_ID = "contract-storage"
@@ -79,16 +93,25 @@ class PlayerAdapterContract:
         super().__init_subclass__(**kwargs)
         refuse_fixture_override(cls, "player", "make_player")
 
-    async def make_player(self, tmp_path: Path) -> PlayerAdapter:
-        """Build the player under test, with its server answering. Don't close it."""
+    async def make_player(self, tmp_path: Path, context: PluginContext) -> PlayerAdapter:
+        """Build the player under test with ``context``, its server answering. Don't close it."""
         raise NotImplementedError(f"{type(self).__name__} must override make_player()")
 
-    async def make_unreachable_player(self, tmp_path: Path) -> PlayerAdapter | None:
-        """A player whose server is down, or None to skip that check. Don't close it."""
+    async def make_unreachable_player(
+        self, tmp_path: Path, context: PluginContext
+    ) -> PlayerAdapter | None:
+        """A player built with ``context`` whose server is down, or None to skip that check.
+
+        Don't close it.
+        """
         return None
 
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        """The context a player is built with; override it to give ``http`` a mock transport."""
+        return FakePluginContext()
+
     def make_job_context(self, tmp_path: Path) -> JobContext:
-        """The context for ``notify``; override it to give ``ctx.http`` a mock transport."""
+        """The context for ``notify``."""
         return job_context(tmp_path)
 
     def sample_changes(self) -> Sequence[PublishedChange]:
@@ -97,11 +120,9 @@ class PlayerAdapterContract:
 
     @pytest_asyncio.fixture
     async def player(self, tmp_path: Path) -> AsyncIterator[PlayerAdapter]:
-        player = await self.make_player(tmp_path)
-        try:
+        context = check_context(self.make_plugin_context(tmp_path))
+        async with under_test(lambda c: self.make_player(tmp_path, c), context) as player:
             yield player
-        finally:
-            await player.aclose()
 
     @pytest.fixture
     def ctx(self, tmp_path: Path) -> JobContext:
@@ -140,13 +161,18 @@ class PlayerAdapterContract:
         assert result.delivered, f"the test notification was not delivered: {result.detail}"
 
     async def test_an_unreachable_server_is_retryable(self, tmp_path: Path, ctx: JobContext):
-        player = await self.make_unreachable_player(tmp_path)
+        context = check_context(self.make_plugin_context(tmp_path))
+        player = await self.make_unreachable_player(tmp_path, context)
         if player is None:
             pytest.skip("make_unreachable_player() returns None")
-        try:
-            result = await player.notify(tuple(self.sample_changes()), ctx)
-        finally:
-            await player.aclose()
+
+        down: PlayerAdapter = player
+
+        async def built(_: FakePluginContext) -> PlayerAdapter:
+            return down
+
+        async with under_test(built, context) as built_player:
+            result = await built_player.notify(tuple(self.sample_changes()), ctx)
         assert_stored(NotifyResult, result)
         assert not result.delivered, "notify() says it delivered to a server that is down"
         assert result.retryable, "a server that is down may come back: retryable=True"

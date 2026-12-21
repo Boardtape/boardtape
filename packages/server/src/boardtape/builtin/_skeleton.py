@@ -4,7 +4,8 @@
 """Shared bits for first-party plugins.
 
 :class:`BuiltinPlugin` implements the SDK lifecycle (``cls(config, context)``,
-``health``, ``aclose``). :class:`Phase1Plugin` marks plugins whose behaviour
+``health``, ``aclose``), and declares that the plugin contacts no host
+(``hosts``, ADR-0028) until it says otherwise. :class:`Phase1Plugin` marks plugins whose behaviour
 lands in Phase 1: their methods raise ``NotImplementedError``.
 
 A ``Phase1Plugin`` is never registered as an entry point, so the plugin list
@@ -35,6 +36,8 @@ class BuiltinPlugin:
     requires_sdk: ClassVar[str] = SDK_RANGE
     capabilities: ClassVar[frozenset[str]] = frozenset()
     config_model: ClassVar[type[BaseModel]] = NoConfig
+    #: What the plugin contacts (ADR-0028): nothing, unless a plugin says otherwise.
+    hosts: frozenset[str] = frozenset()
 
     def __init__(self, config: BaseModel, context: PluginContext) -> None:
         self.config = config

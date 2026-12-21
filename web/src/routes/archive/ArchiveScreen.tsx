@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The Archive screen, where the UI opens once signed in (S1): every
-// performance, newest added first, searched by title and performer, filtered
-// by state and library, and paged (ARC-1), with what to do when it is empty
+// performance, newest added first or by the date performed (#162), searched by
+// title and performer, filtered by state and library, and paged (ARC-1), with
+// what to do when it is empty
 // (ARC-2). Each performance has its own page at archive/<id>
 // (PerformanceView, ARC-3 to ARC-5), and its chapter editor at
 // archive/<id>/editor (ChapterEditor, SET-4 to SET-7). Long titles wrap
@@ -13,7 +14,7 @@ import "./archive.css";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import type { ErrorResponse, PerformanceSummary } from "../../api/schema";
+import type { ErrorResponse, PerformanceSort, PerformanceSummary } from "../../api/schema";
 import { DataTable, type Column } from "../../components/DataTable";
 import { ErrorSummary } from "../../components/FormField";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -32,6 +33,16 @@ import { PerformanceView } from "./PerformanceView";
 
 // How long the search waits for typing to pause before it asks the server.
 export const SEARCH_DELAY_MS = 300;
+
+// The orders the list offers, and what its caption says of each.
+const SORTS: { value: PerformanceSort; label: string; caption: string }[] = [
+  { value: "added", label: "Date added", caption: "Performances, newest added first" },
+  {
+    value: "performed",
+    label: "Date performed",
+    caption: "Performances, newest performed first, then those with no date",
+  },
+];
 
 export function ArchiveScreen() {
   const { path } = useRouter();
@@ -118,7 +129,7 @@ function PerformanceList() {
         onChange={setFilters}
         onClear={() => {
           setSearch("");
-          setFilters(NO_FILTERS);
+          setFilters((before) => ({ ...NO_FILTERS, sort: before.sort }));
         }}
         libraryPicker={
           <LibraryPicker
@@ -136,7 +147,7 @@ function PerformanceList() {
       )}
       <section className="archive-list" aria-label="Performances" aria-busy={loading || undefined}>
         <DataTable
-          caption="Performances, newest added first"
+          caption={(SORTS.find((s) => s.value === filters.sort) ?? SORTS[0]).caption}
           columns={COLUMNS}
           rows={shown?.rows ?? []}
           rowKey={(row) => row.id}
@@ -238,6 +249,23 @@ function ListFilters({
         </div>
       </fieldset>
       {libraryPicker}
+      <div className="field archive-sort">
+        <label htmlFor="archive-sort">Sort by</label>
+        <select
+          id="archive-sort"
+          value={filters.sort}
+          onChange={(event) => {
+            const sort = event.currentTarget.value as PerformanceSort;
+            onChange((before) => ({ ...before, sort }));
+          }}
+        >
+          {SORTS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </div>
       {(isFiltered(filters) || search.trim() !== "") && (
         <button type="button" onClick={onClear}>
           Clear the search and filters

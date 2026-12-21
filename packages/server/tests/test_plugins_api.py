@@ -6,7 +6,7 @@ CFG-6, CFG-12, PLY-6, PLY-7).
 
 The app is driven over ASGI with ``httpx``, with a fake actor source in place
 of a session and a ``PluginInstances`` holding synthetic plugins, and the
-webhook and Music Assistant players, in place of the lifespan's. The plugins'
+webhook and Music Assistant players, in place of the lifespan's. Each instance's
 HTTP client is an ``httpx.MockTransport`` that hands each request to the test
 receiver for its host, and refuses any other, and the Music Assistant player
 connects to an in-memory stand-in server: nothing reaches the network. Every response a
@@ -277,7 +277,13 @@ async def instances(receivers: Receivers) -> AsyncIterator[PluginInstances]:
         return receiver(request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(route)) as http:
-        manager = PluginInstances(PLUGINS, SecretsKey.generate(), http, health_timeout=0.2)
+        manager = PluginInstances(
+            PLUGINS,
+            SecretsKey.generate(),
+            http,
+            health_timeout=0.2,
+            transport=httpx.MockTransport(route),
+        )
         yield manager
         await manager.aclose()
 

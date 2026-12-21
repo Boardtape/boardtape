@@ -112,6 +112,27 @@ textarea {
 
 textarea { padding-block: var(--bt-space-2); }
 
+/* A browser draws a select's caret against its border, whatever the padding.
+   This one stands inside it, as the text does: a triangle in the text's own
+   colour, made of two halves. Forced colours remove gradients, so there the
+   browser keeps its own. */
+@media (forced-colors: none) {
+  select {
+    --caret: 5px;
+    appearance: none;
+    padding-inline-end: calc(var(--bt-field-padding) + 2 * var(--caret) + var(--bt-space-2));
+    background-image:
+      linear-gradient(to top right, transparent calc(50% - 0.5px), currentColor calc(50% + 0.5px)),
+      linear-gradient(to top left, transparent calc(50% - 0.5px), currentColor calc(50% + 0.5px));
+    background-position:
+      right calc(var(--bt-field-padding) + var(--caret)) center,
+      right var(--bt-field-padding) center;
+    background-size: var(--caret) var(--caret);
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+  }
+}
+
 input::placeholder,
 textarea::placeholder { color: var(--bt-field-muted); opacity: 1; }
 

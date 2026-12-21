@@ -5,7 +5,7 @@
 // pointer target really is, and the contrast of each piece of text. Both run in
 // the page and return what fails, in words a failing test can show.
 
-import type { Frame, Page } from "@playwright/test";
+import type { Frame, Locator, Page } from "@playwright/test";
 
 // Every visible pointer target smaller than 44 by 44 CSS pixels. A target is
 // measured by where a click lands, not by its box: the middle of the 44 pixel
@@ -128,4 +128,33 @@ export async function lowContrast(where: Page | Frame): Promise<string[]> {
   return (await textContrast(where))
     .filter((t) => t.ratio < t.needs)
     .map((t) => `${t.selector} "${t.text}": ${t.colour} on ${t.background} is ${t.ratio}:1`);
+}
+
+// How far a select's caret is from its right border, and how wide it is, in CSS
+// pixels, read from a picture of the field: the browser may draw the caret
+// itself, where no style can be read. Only the columns past the text are
+// looked at, on the lines around the middle, so the border's corners and a
+// label inside the field do not count. A field at a fraction of a pixel loses up
+// to 1.5 pixels of the gap to the picture's own rounding.
+export async function selectCaret(select: Locator): Promise<{ gap: number; width: number }> {
+  const picture = [...(await select.screenshot({ animations: "disabled", timeout: 5_000 }))];
+  return select.evaluate(async (element, bytes) => {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const paint = canvas.getContext("2d")!;
+    paint.drawImage(bitmap, 0, 0);
+    const scale = bitmap.width / element.getBoundingClientRect().width;
+    const border = Math.ceil(parseFloat(getComputedStyle(element).borderRightWidth) * scale);
+    const [top, rows] = [Math.round(bitmap.height / 2 - 4 * scale), Math.round(8 * scale)];
+    const { data } = paint.getImageData(0, top, bitmap.width, rows);
+    const inner = bitmap.width - border - 1;
+    const at = (x: number, y: number) => data.slice((y * bitmap.width + x) * 4, (y * bitmap.width + x) * 4 + 3);
+    const drawn = (x: number) =>
+      Array.from({ length: rows }, (_, y) => at(x, y)).some((c) => c.some((v, i) => Math.abs(v - at(inner - 1, 0)[i]) > 60));
+    let right = inner;
+    while (right > 0 && !drawn(right)) right -= 1;
+    let left = right;
+    while (left > 0 && drawn(left)) left -= 1;
+    return { gap: (inner - right) / scale, width: (right - left) / scale };
+  }, picture);
 }

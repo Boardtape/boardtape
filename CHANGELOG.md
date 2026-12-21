@@ -18,9 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Inside Home Assistant, a theme whose secondary text colour is too faint on its own backgrounds no longer makes Boardtape's hints, table headings and tabs hard to read: the colour is darkened or lightened only as far as WCAG AA contrast needs, as the theme's other colours already were ([#263](https://github.com/Boardtape/boardtape/issues/263)).
 - Links are easier to hit, inside Home Assistant and outside it: every link has a target of at least 44 by 44 pixels, where a job's link in a table was 30 by 14 ([#264](https://github.com/Boardtape/boardtape/issues/264)). Table rows are a little taller for it.
-
-### Fixed
-
+- The arrow of a selector, such as the theme's, no longer touches its right border: it stands as far from the edge as the text does.
 - `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
 
 ### Security

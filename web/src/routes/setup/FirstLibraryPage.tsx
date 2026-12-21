@@ -46,16 +46,16 @@ function check(values: Record<Field, string>): Errors {
   return errors;
 }
 
-// Why the local storage driver refused the folder, said briefly by the field;
+// Why the storage driver refused the folder, said briefly by the field;
 // the summary above the form has the server's own message and hint.
 const FOLDER_REFUSALS: Record<string, string> = {
-  "local.other_library": "This folder holds another Boardtape library.",
-  "local.not_a_library": "This folder does not exist on the server.",
+  "storage.other_library": "This folder holds another Boardtape library.",
+  "storage.not_a_library": "This folder does not exist on the server.",
 };
 
 // The server's refusal, on the field it is about: a field it names, a name
 // another library or storage instance has, or the folder the storage driver
-// refused (local.not_a_library, local.other_library, local.io_error, ...).
+// refused (storage.not_a_library, storage.other_library, local.io_error, ...).
 function errorsOf(error: ErrorResponse): Errors {
   const found: Errors = {};
   const name = fieldError(error, "name");
@@ -65,7 +65,7 @@ function errorsOf(error: ErrorResponse): Errors {
   if (error.code === "library.name_taken" || error.code === "plugin_instance.name_taken") {
     found.name = "Another library or storage instance has this name.";
   }
-  if (error.code.startsWith("local.")) {
+  if (error.code in FOLDER_REFUSALS || error.code.startsWith("local.")) {
     found.root = FOLDER_REFUSALS[error.code] ?? "Boardtape cannot use this folder.";
   }
   return found;

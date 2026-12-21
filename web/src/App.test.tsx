@@ -96,7 +96,7 @@ test("an unknown address shows the not-found page inside the shell", async () =>
 });
 
 test("signed out, any screen opens sign-in, and signing in returns to it", async () => {
-  at("/settings");
+  at("/settings/subscriptions");
   const server = mockServer({ prefix: PREFIX, administrator: ADMIN });
   await render(<App fetch={server.fetch} />);
   expect(window.location.pathname).toBe(url("/sign-in"));
@@ -120,7 +120,7 @@ test("signed out, any screen opens sign-in, and signing in returns to it", async
 
   await type(field("Password"), ADMIN.password);
   await click(byText("button", "Sign in"));
-  expect(window.location.pathname).toBe(url("/settings"));
+  expect(window.location.pathname).toBe(url("/settings/subscriptions"));
   expect(heading()).toBe("Settings");
   expect(document.querySelector(".account-user")?.textContent).toBe(`Signed in as ${ADMIN.username}`);
   expect(document.activeElement).toBe(document.querySelector("h1"));

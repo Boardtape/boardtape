@@ -44,6 +44,7 @@ import { Page } from "../../shell/Page";
 import { JobStatus } from "../activity/format";
 import { isActive, kindLabel, progressMessage } from "../activity/jobs";
 import { dateText, durationText, performanceTitle, useOnDenied } from "../archive/performances";
+import { NEW_LIBRARY } from "../settings/libraries/addresses";
 import {
   cancelPreview,
   confirmPreview,
@@ -320,11 +321,10 @@ function NoLibrary() {
   return (
     <div className="ingest-no-library">
       <p>There is no library to add recordings to yet.</p>
-      {!insideHomeAssistant() && (
-        <p>
-          <Link to={SETUP_LIBRARY}>Create a library</Link>
-        </p>
-      )}
+      {/* The setup wizard is never shown inside Home Assistant (ADR-0023 decision 17). */}
+      <p>
+        <Link to={insideHomeAssistant() ? NEW_LIBRARY : SETUP_LIBRARY}>Create a library</Link>
+      </p>
     </div>
   );
 }

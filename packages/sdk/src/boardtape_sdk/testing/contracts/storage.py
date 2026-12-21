@@ -8,8 +8,15 @@ marks its tests itself, so ``asyncio_mode`` doesn't matter.
 
 The suite owns the driver's lifecycle, as the core does: a subclass overrides the
 async :meth:`StorageDriverContract.make_driver` hook, and the suite's ``driver``
-fixture awaits it and calls ``aclose()`` exactly once after each test. Don't
-close the driver yourself, and don't override the ``driver`` fixture.
+fixture awaits it, makes its root a library with ``create_marker()`` and calls
+``aclose()`` exactly once after each test. Don't write the marker or close the
+driver yourself, and don't override the ``driver`` fixture. A subclass also
+overrides :meth:`StorageDriverContract.remove_marker`, which takes the marker
+away without the driver knowing, as an unmounted share would.
+
+Trash ids are the core's (ADR-0027): :func:`new_trash_id` makes one as it does.
+The suite can't kill a driver between two of its own steps, so it builds what
+that leaves: an object at its key and under its trash id at once.
 
 Drivers must report each object's SHA-256 ``content_hash`` and ``modified_at``. A
 backend that truly can't sets ``reports_content_hash`` or ``reports_modified_at``
@@ -23,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import re
+import secrets
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -32,6 +40,7 @@ import pytest
 import pytest_asyncio
 
 from ...errors import PluginError
+from ...marker import LIBRARY_MARKER_NAME
 from ...models import ObjectMeta
 from ...protocols import StorageDriver
 
@@ -76,8 +85,18 @@ def sha256(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def new_trash_id() -> str:
+    """A trash id as the core makes it: 32 random lowercase hexadecimal digits."""
+    return secrets.token_hex(16)
+
+
+#: The ids of the two plugin instances the suite makes drivers for.
+INSTANCE = "1" * 32
+OTHER_INSTANCE = "2" * 32
+
+
 class StorageDriverContract:
-    """Subclass in a test module and override :meth:`make_driver`."""
+    """Subclass in a test module; override :meth:`make_driver` and :meth:`remove_marker`."""
 
     pytestmark = pytest.mark.asyncio
     #: Set to False only if the backend can't report a payload's SHA-256; its
@@ -96,24 +115,44 @@ class StorageDriverContract:
         if "driver" in cls.__dict__:
             raise TypeError(
                 f"{cls.__name__} overrides the `driver` fixture: override the async "
-                "make_driver(tmp_path) hook instead, and let the contract close the driver"
+                "make_driver(tmp_path, instance_id) hook instead, and let the contract close "
+                "the driver"
             )
 
-    async def make_driver(self, tmp_path: Path) -> StorageDriver:
-        """Build the driver under test; ``tmp_path`` is the test's own directory.
+    async def make_driver(self, tmp_path: Path, instance_id: str) -> StorageDriver:
+        """Build the driver under test, on an empty root without a library marker.
+
+        ``tmp_path`` is the test's own directory, and ``instance_id`` what the
+        driver's ``PluginContext.instance_id`` must be. One test asks for two
+        drivers: calls with the same ``tmp_path`` must give drivers on the same
+        root, as two installations pointed at one share would be.
 
         Async, so a driver can do async setup (start a client, create a bucket).
-        Don't close the driver: the contract calls ``aclose()`` exactly once.
+        Don't call ``create_marker()``, and don't close the driver: the contract
+        does both.
         """
         raise NotImplementedError(f"{type(self).__name__} must override make_driver()")
 
+    async def remove_marker(self, driver: StorageDriver, tmp_path: Path) -> None:
+        """Remove the library marker from ``driver``'s root, behind the driver's back.
+
+        Delete the file or the object itself; don't tell the driver.
+        """
+        raise NotImplementedError(f"{type(self).__name__} must override remove_marker()")
+
     @pytest_asyncio.fixture
-    async def driver(self, tmp_path: Path) -> AsyncIterator[StorageDriver]:
-        driver = await self.make_driver(tmp_path)
+    async def unmarked(self, tmp_path: Path) -> AsyncIterator[StorageDriver]:
+        """The driver before its root is a library."""
+        driver = await self.make_driver(tmp_path, INSTANCE)
         try:
             yield driver
         finally:
             await driver.aclose()
+
+    @pytest_asyncio.fixture
+    async def driver(self, unmarked: StorageDriver) -> StorageDriver:
+        await unmarked.create_marker()
+        return unmarked
 
     @pytest.fixture
     def payload(self, tmp_path: Path) -> Path:
@@ -136,7 +175,7 @@ class StorageDriverContract:
     async def test_conforms_to_protocol(self, driver: StorageDriver) -> None:
         assert isinstance(driver, StorageDriver)  # only checks that the names exist...
         names = ("health", "aclose", "put", "get", "stat", "move", "delete", "presign_get")
-        for name in (*names, "trash", "restore", "purge"):
+        for name in (*names, "trash", "restore", "purge", "create_marker", "check_marker"):
             assert inspect.iscoroutinefunction(getattr(driver, name)), f"{name} must be async"
         listing = driver.iter_objects("")
         assert hasattr(listing, "__aiter__"), "iter_objects() must return an async iterator"
@@ -145,6 +184,61 @@ class StorageDriverContract:
             await aclose()
         assert not inspect.iscoroutinefunction(driver.local_path), "local_path must be sync"
         assert not hasattr(driver, "open_range"), "open_range is reserved for Phase 2 (ADR-0009)"
+
+    async def test_check_marker_refuses_a_root_without_a_marker(self, unmarked: StorageDriver):
+        """PUB-8: the core asks before every write, and a mount may come back."""
+        with pytest.raises(PluginError) as info:
+            await unmarked.check_marker()
+        assert info.value.code == "storage.not_a_library"
+        assert info.value.retryable
+        await unmarked.create_marker()
+        await unmarked.check_marker()
+
+    async def test_check_marker_reads_the_store_every_time(
+        self, driver: StorageDriver, tmp_path: Path
+    ):
+        await driver.check_marker()
+        await self.remove_marker(driver, tmp_path)
+        with pytest.raises(PluginError) as info:
+            await driver.check_marker()
+        assert info.value.code == "storage.not_a_library"
+
+    async def test_create_marker_twice_changes_nothing(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        await driver.put("kept", payload, ObjectMeta())
+        await driver.create_marker()
+        await driver.check_marker()
+        assert await self.read(driver, "kept", tmp_path) == payload.read_bytes()
+
+    async def test_another_instances_library_is_refused(
+        self, driver: StorageDriver, tmp_path: Path
+    ):
+        """Two installations pointed at one place: the second is refused, the first kept."""
+        second = await self.make_driver(tmp_path, OTHER_INSTANCE)
+        try:
+            for call in (second.create_marker, second.check_marker):
+                with pytest.raises(PluginError) as info:
+                    await call()
+                assert info.value.code == "storage.other_library"
+                assert not info.value.retryable
+        finally:
+            await second.aclose()
+        await driver.check_marker()
+
+    async def test_the_marker_is_not_an_object(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        assert [o.key async for o in driver.iter_objects("")] == []
+        for call in (
+            lambda: driver.put(LIBRARY_MARKER_NAME, payload, ObjectMeta()),
+            lambda: driver.get(LIBRARY_MARKER_NAME, tmp_path / "out"),
+            lambda: driver.delete(LIBRARY_MARKER_NAME),
+        ):
+            with pytest.raises(PluginError) as info:
+                await call()
+            assert info.value.code == "storage.invalid_key"
+        await driver.check_marker()
 
     @pytest.mark.parametrize("key", BAD_KEYS)
     async def test_invalid_keys_are_refused(
@@ -360,8 +454,8 @@ class StorageDriverContract:
 
     async def test_trash_and_restore(self, driver: StorageDriver, payload: Path, tmp_path: Path):
         await driver.put("A/Set.m4a", payload, ObjectMeta())
-        trash_id = await driver.trash("A/Set.m4a")
-        assert isinstance(trash_id, str) and trash_id
+        trash_id = new_trash_id()
+        await driver.trash("A/Set.m4a", trash_id)
         assert await driver.stat("A/Set.m4a") is None
         assert [o.key async for o in driver.iter_objects("")] == []
         with pytest.raises(PluginError) as info:
@@ -378,7 +472,8 @@ class StorageDriverContract:
         self, driver: StorageDriver, payload: Path, tmp_path: Path
     ):
         await driver.put("old", payload, ObjectMeta())
-        trash_id = await driver.trash("old")
+        trash_id = new_trash_id()
+        await driver.trash("old", trash_id)
         await driver.restore(trash_id, "new/place")
         assert await driver.stat("old") is None
         assert await self.read(driver, "new/place", tmp_path) == payload.read_bytes()
@@ -386,21 +481,71 @@ class StorageDriverContract:
     async def test_the_same_key_can_be_trashed_twice(
         self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
     ):
+        first, second = new_trash_id(), new_trash_id()
         await driver.put("k", payload, ObjectMeta())
-        first = await driver.trash("k")
+        await driver.trash("k", first)
         await driver.put("k", other, ObjectMeta())
-        second = await driver.trash("k")
-        assert first != second
+        await driver.trash("k", second)
         await driver.restore(first, "k")
         await driver.restore(second, "k2")
         assert await self.read(driver, "k", tmp_path) == payload.read_bytes()
         assert await self.read(driver, "k2", tmp_path) == other.read_bytes()
 
+    async def test_a_trash_id_can_be_used_again_once_restored_or_purged(
+        self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
+    ):
+        trash_id = new_trash_id()
+        await driver.put("k", payload, ObjectMeta())
+        await driver.trash("k", trash_id)
+        await driver.restore(trash_id, "k")
+        await driver.trash("k", trash_id)  # after a restore
+        assert await driver.stat("k") is None
+        await driver.purge(trash_id)
+        await driver.put("Another.m4a", other, ObjectMeta())
+        await driver.trash("Another.m4a", trash_id)  # after a purge
+        assert await driver.stat("Another.m4a") is None
+        await driver.restore(trash_id, "back")
+        assert await self.read(driver, "back", tmp_path) == other.read_bytes()
+
+    async def test_a_trash_killed_after_its_copy_is_cleared_by_purge_then_trash(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        """What a driver that copies and then deletes leaves: the object at both ends."""
+        trash_id = await self.at_both_ends(driver, payload)
+        await driver.purge(trash_id)
+        assert await self.read(driver, "k", tmp_path) == payload.read_bytes()
+        await driver.trash("k", trash_id)
+        assert await driver.stat("k") is None
+        await driver.restore(trash_id, "k")
+        assert await self.read(driver, "k", tmp_path) == payload.read_bytes()
+
+    async def test_a_restore_killed_after_its_copy_is_cleared_by_purge(
+        self, driver: StorageDriver, payload: Path, tmp_path: Path
+    ):
+        trash_id = await self.at_both_ends(driver, payload)
+        with pytest.raises(PluginError) as info:  # how the core finds out
+            await driver.restore(trash_id, "k")
+        assert info.value.code == "storage.exists"
+        await driver.purge(trash_id)
+        assert await self.read(driver, "k", tmp_path) == payload.read_bytes()
+        with pytest.raises(PluginError) as info:
+            await driver.restore(trash_id, "k2")
+        assert info.value.code == "storage.not_found"
+
+    async def at_both_ends(self, driver: StorageDriver, payload: Path) -> str:
+        """Put ``payload`` at ``k`` and in the trash at once; returns its trash id."""
+        trash_id = new_trash_id()
+        await driver.put("k", payload, ObjectMeta())
+        await driver.trash("k", trash_id)
+        await driver.put("k", payload, ObjectMeta())
+        return trash_id
+
     async def test_restore_refuses_to_clobber(
         self, driver: StorageDriver, payload: Path, other: Path, tmp_path: Path
     ):
         await driver.put("x", payload, ObjectMeta())
-        trash_id = await driver.trash("x")
+        trash_id = new_trash_id()
+        await driver.trash("x", trash_id)
         await driver.put("x", other, ObjectMeta())
         with pytest.raises(PluginError) as info:
             await driver.restore(trash_id, "x")
@@ -410,21 +555,28 @@ class StorageDriverContract:
         assert await self.read(driver, "y", tmp_path) == payload.read_bytes()
 
     async def test_trash_missing_is_not_found(self, driver: StorageDriver):
+        trash_id = new_trash_id()
         with pytest.raises(PluginError) as info:
-            await driver.trash("does/not/exist")
+            await driver.trash("does/not/exist", trash_id)
+        assert info.value.code == "storage.not_found"
+        with pytest.raises(PluginError) as info:
+            await driver.restore(trash_id, "k")
         assert info.value.code == "storage.not_found"
 
-    async def test_restore_unknown_trash_id_is_not_found(self, driver: StorageDriver):
+    @pytest.mark.parametrize("unknown", ["0" * 32, "no-such-trash-id"])
+    async def test_restore_unknown_trash_id_is_not_found(self, driver: StorageDriver, unknown: str):
         with pytest.raises(PluginError) as info:
-            await driver.restore("no-such-trash-id", "k")
+            await driver.restore(unknown, "k")
         assert info.value.code == "storage.not_found"
         assert await driver.stat("k") is None
 
     async def test_purge(self, driver: StorageDriver, payload: Path):
         await driver.put("p", payload, ObjectMeta())
-        trash_id = await driver.trash("p")
+        trash_id = new_trash_id()
+        await driver.trash("p", trash_id)
         await driver.purge(trash_id)
         await driver.purge(trash_id)  # idempotent, like delete
+        await driver.purge(new_trash_id())
         await driver.purge("no-such-trash-id")
         with pytest.raises(PluginError) as info:
             await driver.restore(trash_id, "p")
@@ -434,11 +586,12 @@ class StorageDriverContract:
     async def test_trash_and_restore_check_keys(
         self, driver: StorageDriver, payload: Path, key: str
     ):
+        trash_id = new_trash_id()
         with pytest.raises(PluginError) as info:
-            await driver.trash(key)
+            await driver.trash(key, trash_id)
         assert info.value.code == "storage.invalid_key"
         await driver.put("t", payload, ObjectMeta())
-        trash_id = await driver.trash("t")
+        await driver.trash("t", trash_id)
         with pytest.raises(PluginError) as info:
             await driver.restore(trash_id, key)
         assert info.value.code == "storage.invalid_key"

@@ -18,9 +18,11 @@ from boardtape.builtin.storage_local import (
     LocalStorage,
     LocalStorageConfig,
 )
-from boardtape_sdk import ObjectMeta, PluginError
+from boardtape_sdk import ObjectMeta, PluginError, StorageDriver, library_marker
 from boardtape_sdk.testing import FakePluginContext
 from boardtape_sdk.testing.contracts import StorageDriverContract
+
+TRASH_ID = "0123456789abcdef" * 2
 
 
 def make(root: Path, instance_id: str = "test") -> LocalStorage:
@@ -28,12 +30,13 @@ def make(root: Path, instance_id: str = "test") -> LocalStorage:
 
 
 class TestLocalStorageContract(StorageDriverContract):
-    async def make_driver(self, tmp_path: Path) -> LocalStorage:
+    async def make_driver(self, tmp_path: Path, instance_id: str) -> LocalStorage:
         library = tmp_path / "library"
-        library.mkdir()
-        driver = make(library)
-        await driver.create_marker()
-        return driver
+        library.mkdir(exist_ok=True)
+        return make(library, instance_id)
+
+    async def remove_marker(self, driver: StorageDriver, tmp_path: Path) -> None:
+        (tmp_path / "library" / MARKER_NAME).unlink()
 
 
 @pytest.fixture
@@ -101,14 +104,14 @@ async def test_create_marker_names_the_instance(library: Path):
 
 async def test_create_marker_never_creates_the_root(tmp_path: Path):
     missing = tmp_path / "not-mounted"
-    error = await refused(make(missing).create_marker(), "local.not_a_library")
+    error = await refused(make(missing).create_marker(), "storage.not_a_library")
     assert "does not exist" in error.message
     assert not missing.exists()
 
 
 async def test_create_marker_refuses_another_instances_library(library: Path):
     await make(library, "first").create_marker()
-    await refused(make(library, "second").create_marker(), "local.other_library")
+    await refused(make(library, "second").create_marker(), "storage.other_library")
     assert json.loads((library / MARKER_NAME).read_text("utf-8"))["instance"] == "first"
 
 
@@ -122,16 +125,16 @@ async def test_every_call_needs_the_marker(library: Path, payload: Path, tmp_pat
         storage.stat("Artist/Set.m4a"),
         storage.move("Artist/Set.m4a", "Artist/Moved.m4a"),
         storage.delete("Artist/Set.m4a"),
-        storage.trash("Artist/Set.m4a"),
+        storage.trash("Artist/Set.m4a", TRASH_ID),
         storage.restore("0" * 32, "Artist/Back.m4a"),
         storage.purge("0" * 32),
     ]
     for call in calls:
-        error = await refused(call, "local.not_a_library")
+        error = await refused(call, "storage.not_a_library")
         assert error.retryable and error.hint and "mounted" in error.hint
     with pytest.raises(PluginError) as info:
         [o async for o in storage.iter_objects("")]
-    assert info.value.code == "local.not_a_library"
+    assert info.value.code == "storage.not_a_library"
     assert library_files(library) == ["Artist/Set.m4a"]
     assert not (tmp_path / "out").exists()
     health = await storage.health()
@@ -142,7 +145,7 @@ async def test_an_unmounted_library_is_never_created(tmp_path: Path, payload: Pa
     missing = tmp_path / "mnt" / "library"
     storage = make(missing)
     error = await refused(
-        storage.put("Artist/Set.m4a", payload, ObjectMeta()), "local.not_a_library"
+        storage.put("Artist/Set.m4a", payload, ObjectMeta()), "storage.not_a_library"
     )
     assert "does not exist" in error.message
     assert not missing.exists() and not missing.parent.exists()
@@ -152,22 +155,26 @@ async def test_an_unmounted_library_is_never_created(tmp_path: Path, payload: Pa
 async def test_the_wrong_share_is_refused(library: Path, payload: Path):
     await make(library, "another-boardtape").create_marker()
     storage = make(library, "this-boardtape")
-    await refused(storage.put("Artist/Set.m4a", payload, ObjectMeta()), "local.other_library")
+    await refused(storage.put("Artist/Set.m4a", payload, ObjectMeta()), "storage.other_library")
     assert library_files(library) == [MARKER_NAME]
     assert (await storage.health()).status == "fail"
 
 
-@pytest.mark.parametrize("content", [b"", b"not json", b"[]", b'{"instance": 7}', b"\xff"])
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"not json", b"[]", b'{"instance": 7}', b"\xff", library_marker("test") + b" " * 4096],
+    ids=["empty", "text", "list", "number", "bytes", "too long"],
+)
 async def test_a_damaged_marker_is_another_library(library: Path, payload: Path, content: bytes):
     (library / MARKER_NAME).write_bytes(content)
-    await refused(make(library).put("k", payload, ObjectMeta()), "local.other_library")
+    await refused(make(library).put("k", payload, ObjectMeta()), "storage.other_library")
 
 
 async def test_a_symlinked_marker_is_not_a_marker(library: Path, tmp_path: Path, payload: Path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.write_text(json.dumps({"format": 1, "instance": "test"}))
     (library / MARKER_NAME).symlink_to(elsewhere)
-    await refused(make(library).put("k", payload, ObjectMeta()), "local.not_a_library")
+    await refused(make(library).put("k", payload, ObjectMeta()), "storage.not_a_library")
 
 
 async def test_the_root_may_be_a_symlink(tmp_path: Path, library: Path, payload: Path):
@@ -203,7 +210,8 @@ async def test_moves_and_restores_check_case_too(
     await driver.put("Artist/Set.m4a", payload, ObjectMeta())
     await driver.put("Other/Set.m4a", payload, ObjectMeta())
     await refused(driver.move("Other/Set.m4a", "artist/Set 2.m4a"), "storage.conflict")
-    trash_id = await driver.trash("Other/Set.m4a")
+    trash_id = TRASH_ID
+    await driver.trash("Other/Set.m4a", trash_id)
     await refused(driver.restore(trash_id, "ARTIST/Set 2.m4a"), "storage.conflict")
     restored = await driver.restore(trash_id, "Artist/Set 2.m4a")  # still in the trash
     assert restored.key == "Artist/Set 2.m4a"
@@ -285,7 +293,8 @@ async def test_listing_skips_links_reserved_names_and_invalid_keys(
     (library / "Artist" / "Link.m4a").symlink_to(outside / "Leak.m4a")
     (library / "Artist" / "what?.m4a").write_bytes(b"a name the key rules refuse")
     (library / "Artist" / ".Set.m4a.abc.boardtape-tmp").write_bytes(b"half written")
-    trash_id = await driver.trash("Artist/Set.m4a")
+    trash_id = TRASH_ID
+    await driver.trash("Artist/Set.m4a", trash_id)
     await driver.put("Artist/Set.m4a", payload, ObjectMeta())
     assert [o.key async for o in driver.iter_objects("")] == ["Artist/Set.m4a"]
     assert [o.key async for o in driver.iter_objects("Linked/")] == []
@@ -299,11 +308,13 @@ async def test_trash_is_a_hidden_folder_at_the_root(
     driver: LocalStorage, library: Path, payload: Path
 ):
     await driver.put("Artist/Set.m4a", payload, ObjectMeta())
-    trash_id = await driver.trash("Artist/Set.m4a")
+    trash_id = TRASH_ID
+    await driver.trash("Artist/Set.m4a", trash_id)
     assert (library / TRASH_NAME / trash_id / "Set.m4a").read_bytes() == payload.read_bytes()
     await driver.restore(trash_id, "Artist/Set.m4a")
     assert not (library / TRASH_NAME / trash_id).exists()
-    trash_id = await driver.trash("Artist/Set.m4a")
+    trash_id = TRASH_ID
+    await driver.trash("Artist/Set.m4a", trash_id)
     await driver.purge(trash_id)
     assert not (library / TRASH_NAME / trash_id).exists()
 
@@ -318,6 +329,28 @@ async def test_odd_trash_ids_are_unknown(
     await refused(driver.restore(trash_id, "Back.m4a"), "storage.not_found")
     await driver.purge(trash_id)
     assert library_files(library) == [MARKER_NAME, "Set.m4a"]
+
+
+@pytest.mark.parametrize("trash_id", ["..", "../library", "", "0" * 31, "A" * 32, None])
+async def test_a_file_is_never_trashed_under_an_odd_id(
+    driver: LocalStorage, library: Path, payload: Path, trash_id
+):
+    """The id becomes a folder's name, so only the ids the contract describes will do."""
+    await driver.put("Set.m4a", payload, ObjectMeta())
+    await refused(driver.trash("Set.m4a", trash_id), "storage.invalid_key")
+    assert library_files(library) == [MARKER_NAME, "Set.m4a"]
+
+
+async def test_a_trash_id_that_holds_a_file_is_refused(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    """Two files under one id could not be told apart, and neither could be restored."""
+    await driver.put("One.m4a", payload, ObjectMeta())
+    await driver.put("Two.m4a", payload, ObjectMeta())
+    await driver.trash("One.m4a", TRASH_ID)
+    await refused(driver.trash("Two.m4a", TRASH_ID), "storage.exists")
+    assert (library / "Two.m4a").exists()
+    await driver.restore(TRASH_ID, "One.m4a")
 
 
 async def test_purge_never_follows_a_symlink_in_the_trash(

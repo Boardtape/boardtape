@@ -82,6 +82,7 @@ from ...db.models import (
 from ...jobs.scheduler import ScheduleInvalidError, upcoming_runs
 from ...pipeline import reconcile
 from ...pipeline.core import DOWNLOAD
+from ...pipeline.storage import library_storage
 from ...pipeline.subscriptions import preset_of
 from ..deps import DbSession, library_in_path, require
 from ..errors import Conflict, FieldError, NotFound, ValidationFailed
@@ -300,7 +301,7 @@ async def republish_performance(
     if not audio.kept:
         raise _source_gone(performance_id, audio.downloadable)
     rows = [row for row in rows if row.status != FileStatus.TRASHED and not row.trash_key]
-    storage = await reconcile.storage_of(instances, db, library) if rows else None
+    storage = await library_storage(instances, db, library) if rows else None
     await db.commit()  # hold no transaction while the storage answers (rule 12)
     seen: list[reconcile.Seen] = []
     if storage is not None:

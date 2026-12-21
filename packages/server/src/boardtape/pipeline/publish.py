@@ -4,9 +4,9 @@
 """The publish job: the rendered files into the library, each whole or not at all (PUB-2).
 
 It reads the render job's result and writes through the library's storage
-driver, which checks the library's marker before every write (PUB-8) and
-puts each file in place by an atomic rename, skipping one whose content is
-already there (PUB-2). In order, each step safe to run again after a crash:
+(``pipeline.storage``), which checks the library's marker before every write
+(PUB-8). The driver puts each file in place whole, and the local one skips one
+whose content is already there (PUB-2). In order, each step safe to run again after a crash:
 
 0. **Unfinished moves.** The moves an earlier attempt of this job claimed in
    step 2 and did not finish (the job's payload, ``moves``) are done first.
@@ -73,23 +73,21 @@ import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Final, NoReturn, cast
+from typing import Any, Final, NoReturn
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from boardtape_sdk import JobContext, ObjectMeta, PublishedChange, PublishedEvent, StorageDriver
+from boardtape_sdk import JobContext, ObjectMeta, PublishedChange, PublishedEvent
 
 from ..db.models import (
     Delivery,
     DeliveryStatus,
     FileStatus,
     Job,
-    Library,
     Performance,
     PerformanceState,
-    PluginInstance,
     Publication,
     PublicationFile,
     utcnow,
@@ -101,6 +99,7 @@ from .files import file_in_work_dir, remove_files, sha256_file
 from .layout import check_paths_free, fold_key
 from .moves import Move, move_file, whole
 from .notify import has_unclaimed, queue_notify, record_change
+from .storage import LibraryStorage, library_storage
 
 __all__ = ["CONTENT_TYPES", "run_publish"]
 
@@ -136,12 +135,6 @@ def _checked(work_dir: Path, files: Mapping[str, Mapping[str, Any]]) -> dict[str
     return paths
 
 
-async def _driver(services: Services, db: AsyncSession, library: Library) -> StorageDriver:
-    row = await db.get(PluginInstance, library.storage_instance_id)
-    assert row is not None  # libraries.storage_instance_id is RESTRICT
-    return cast(StorageDriver, await services.instances.get(db, row))
-
-
 async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> dict[str, Any]:
     """The publish job. See the module docstring."""
     rendered = await upstream_result(services.backend, job, RENDER)
@@ -155,7 +148,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
         loaded = await load(db, job.performance_id)
         library_id, performance_id = loaded.library.id, loaded.performance.id
         storage_id = loaded.library.storage_instance_id
-        storage = await _driver(services, db, loaded.library)
+        storage = await library_storage(services.instances, db, loaded.library)
         recorded = list(
             (
                 await db.scalars(
@@ -304,7 +297,7 @@ async def _claim_and_move(
     services: Services,
     job: JobRecord,
     ctx: JobContext,
-    storage: StorageDriver,
+    storage: LibraryStorage,
     library_id: int,
     performance_id: int,
     files: Mapping[str, Mapping[str, Any]],
@@ -378,7 +371,7 @@ async def _claim_and_move(
 
 
 async def _unchanged_moves(
-    storage: StorageDriver,
+    storage: LibraryStorage,
     recorded: Sequence[PublicationFile],
     files: Mapping[str, Mapping[str, Any]],
     keys: Mapping[str, str],
@@ -409,7 +402,7 @@ async def _unchanged_moves(
 
 async def _move_all(
     services: Services,
-    storage: StorageDriver,
+    storage: LibraryStorage,
     library_id: int,
     performance_id: int,
     moves: Sequence[Move],

@@ -12,6 +12,8 @@ import { useState } from "react";
 import type { FoundMusicAssistant, PluginInstanceOut } from "../../../api/schema";
 import type { LibraryOut } from "../../../lib/libraries";
 import { soleLibrary } from "../../../lib/libraries";
+import { Link } from "../../../router/router";
+import { settingsSectionPath } from "../../../router/routes";
 import { useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import type { LoadedPlugin } from "../forms/calls";
@@ -91,7 +93,11 @@ export function PlayerForm({
           <fieldset className="settings-choices">
             <legend>Libraries it serves</legend>
             <p className="field-hint">The player is told when the files in these libraries change.</p>
-            {libraries.length === 0 && <p>There is no library yet.</p>}
+            {libraries.length === 0 && (
+              <p>
+                There is no library yet. Create one under <Link to={settingsSectionPath("libraries")}>Libraries</Link>.
+              </p>
+            )}
             {libraries.map((l) => (
               <Check
                 key={l.id}

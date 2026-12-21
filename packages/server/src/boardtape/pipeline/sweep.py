@@ -67,11 +67,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape_sdk import PluginError
 
 from ..db.engine import immediate
-from ..db.models import Job, Library, PluginInstance
+from ..db.models import Job, Library
 from ..jobs.backend import ACTIVE_STATUSES, DEFAULT_LEASE, LEASED_STATUSES, staging_tag
 from ..jobs.worker import SYSTEM_CLOCK, Clock
 from ..plugins.instances import InstanceUnavailable, PluginInstances
 from ..storage.atomic import StagedFile, find_staged, remove_staged
+from .storage import LibraryStorage, library_storage
 
 __all__ = [
     "AFTER_START",
@@ -143,9 +144,19 @@ async def live_tags(engine: AsyncEngine, job_ids: Iterable[int], now: dt.datetim
     return live
 
 
-async def _libraries(engine: AsyncEngine, instances: PluginInstances) -> list[tuple[str, _Staging]]:
-    """Each library's storage driver that the sweep can clean, by the library's name."""
-    found: list[tuple[str, _Staging]] = []
+@dataclass
+class _Library:
+    """A library whose storage driver the sweep can clean."""
+
+    name: str
+    storage: LibraryStorage
+    driver: _Staging
+    files: list[StagedFile] = field(default_factory=list)
+
+
+async def _libraries(engine: AsyncEngine, instances: PluginInstances) -> list[_Library]:
+    """Each library whose storage driver the sweep can clean."""
+    found: list[_Library] = []
     seen: set[int] = set()
     async with AsyncSession(engine) as db:
         libraries = (await db.scalars(select(Library).order_by(Library.id))).all()
@@ -153,19 +164,16 @@ async def _libraries(engine: AsyncEngine, instances: PluginInstances) -> list[tu
             if library.storage_instance_id in seen:
                 continue
             seen.add(library.storage_instance_id)
-            row = await db.get(PluginInstance, library.storage_instance_id)
-            if row is None:
-                continue
             try:
-                driver = await instances.get(db, row)
+                storage = await library_storage(instances, db, library)
             except InstanceUnavailable as exc:
                 log.debug("not sweeping library %r: %s", library.name, exc.message)
                 continue
             except Exception as exc:  # a plugin that can't start does not stop the sweep
                 log.warning("not sweeping library %r: %s", library.name, type(exc).__name__)
                 continue
-            if isinstance(driver, _Staging):
-                found.append((library.name, driver))
+            if isinstance(storage.driver, _Staging):
+                found.append(_Library(library.name, storage, storage.driver))
     return found
 
 
@@ -194,29 +202,33 @@ async def sweep_staging(
     result = SweepResult()
 
     # 1. Find.
-    libraries: list[tuple[str, _Staging, list[StagedFile]]] = []
-    for name, driver in await _libraries(engine, instances):
+    libraries: list[_Library] = []
+    for library in await _libraries(engine, instances):
         try:
-            libraries.append((name, driver, await driver.staged_files()))
+            await library.storage.check_marker()
+            library.files = await library.driver.staged_files()
         except PluginError as exc:  # unmounted, another library's share, unreadable
-            log.info("not sweeping library %r: %s", name, exc.message)
+            log.info("not sweeping library %r: %s", library.name, exc.message)
+        else:
+            libraries.append(library)
     in_work_dir = await asyncio.to_thread(find_staged, work_dir)
 
     # 2. Ask the jobs table, now that every file is found.
-    every = [f for _, _, files in libraries for f in files] + in_work_dir
+    every = [f for library in libraries for f in library.files] + in_work_dir
     job_ids = {job_id for f in every if (job_id := _job_of(f.owner)) is not None}
     live = await live_tags(engine, job_ids, now) if job_ids else set()
 
     # 3. Remove.
     cutoff = time.time() - unowned_after.total_seconds()
-    for name, driver, files in libraries:
-        chosen = _removable(files, live, cutoff)
+    for library in libraries:
+        chosen = _removable(library.files, live, cutoff)
         if not chosen:
             continue
         try:
-            result.files += await driver.remove_staged(chosen)
+            await library.storage.check_marker()
+            result.files += await library.driver.remove_staged(chosen)
         except PluginError as exc:
-            log.info("not sweeping library %r: %s", name, exc.message)
+            log.info("not sweeping library %r: %s", library.name, exc.message)
     chosen = _removable(in_work_dir, live, cutoff)
     if chosen:
         result.files += await asyncio.to_thread(remove_staged, work_dir, chosen)

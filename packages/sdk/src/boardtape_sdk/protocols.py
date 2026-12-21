@@ -183,7 +183,7 @@ class StorageDriver(PluginBase, Protocol):
     Storage calls happen inside and outside jobs, so they take no JobContext: use
     the PluginContext from the constructor, and rely on task cancellation.
 
-    Semantics every driver keeps (ADR-0009):
+    Semantics every driver keeps (ADR-0009, ADR-0027):
 
     - ``put`` leaves ``src`` where it is; it never moves or deletes it.
     - When ``meta.content_hash`` is given, the driver checks that ``src`` has
@@ -198,16 +198,69 @@ class StorageDriver(PluginBase, Protocol):
       driver must refuse it. The core never asks for such a pair, so an object
       store needn't list before every write.
 
+    **The library marker** (ADR-0027). A marker at the root says whose library it
+    is, so that an unmounted share or the wrong bucket is refused instead of
+    being written to, or read as empty. The driver writes it (``create_marker``)
+    and reads it (``check_marker``); the core does the checking. It calls
+    ``check_marker`` before every ``put``, ``move``, ``delete``, ``trash``,
+    ``restore``, ``purge`` and ``iter_objects``, and after a ``stat`` or a
+    ``get`` that found nothing. A driver may also check for itself.
+    :data:`~boardtape_sdk.LIBRARY_MARKER_NAME` is the marker's name,
+    :func:`~boardtape_sdk.library_marker` makes its content, and
+    :func:`~boardtape_sdk.check_library_marker` checks what the driver read and
+    raises the right error.
+
     **Trash.** The reserved ``.boardtape-`` names belong to the driver, which
     alone knows whether a same-volume rename is possible or a copy is needed.
-    ``trash`` takes an object out of the key space and returns an opaque trash
-    id, which the core stores; ``restore`` puts it back at a key, and ``purge``
+    ``trash`` takes an object out of the key space and keeps it under a trash id
+    that the core chose; ``restore`` puts it back at a key, and ``purge``
     removes it for good. A trashed object is in no ``stat``, ``get`` or
     ``iter_objects`` result.
+
+    A trash id is 32 lowercase hexadecimal digits, random, and safe as a file or
+    key name. The core records it before it calls ``trash``, so a server killed
+    at any moment can still find the object (ADR-0027). A driver never has to
+    recognise a repeated call: the core looks at what is there before it acts.
+    What every driver guarantees:
+
+    - The object is whole under its trash id before it leaves its key, and whole
+      at its key before it leaves the trash. A reader may see both for a while,
+      but never neither, as for ``move``.
+    - A copy that is not whole is not a trashed object: ``restore`` answers
+      ``ObjectNotFoundError`` for it.
+    - ``purge`` removes whatever is under the id, a copy that is not whole
+      included.
+    - An id that has been restored or purged may be used again.
 
     **Range reads** are reserved: ``open_range(key, start, length)``, behind the
     ``range_read`` capability, arrives in Phase 2. Don't define a method of that name.
     """
+
+    async def create_marker(self) -> None:
+        """Make the root this instance's library, by writing its marker.
+
+        Called when a library is created. It never creates the root: a missing
+        folder or bucket raises ``NotALibraryError``. An empty root is accepted,
+        since an empty prefix cannot be told from a mistyped one. A root with
+        another instance's marker, or one that cannot be read, raises
+        ``OtherLibraryError``. Calling it again for the same instance changes
+        nothing.
+
+        Two instances must not both claim one root: write the marker only if none
+        is there, with a conditional write where the store has one. Where it has
+        none, read the marker back after writing it.
+        """
+        ...
+
+    async def check_marker(self) -> None:
+        """Return if the root holds this instance's marker; raise if it doesn't.
+
+        ``NotALibraryError`` when there is no marker or no root,
+        ``OtherLibraryError`` for another instance's marker or one that cannot be
+        read. It reads the store on every call and never caches the answer: the
+        core asks because a mount can go away at any moment.
+        """
+        ...
 
     async def put(self, key: str, src: Path, meta: ObjectMeta) -> StoredObject: ...
 
@@ -219,11 +272,12 @@ class StorageDriver(PluginBase, Protocol):
 
     async def delete(self, key: str) -> None: ...
 
-    async def trash(self, key: str) -> str:
-        """Move the object at ``key`` into the trash and return its trash id.
+    async def trash(self, key: str, trash_id: str) -> None:
+        """Move the object at ``key`` into the trash, under ``trash_id``.
 
         Raises ``ObjectNotFoundError`` if there is no object at ``key``. The key is
-        free afterwards; trashing a new object there later gets a new trash id.
+        free afterwards. An id that still holds an object *may* be refused with
+        ``ObjectExistsError``; the core never asks for that.
         """
         ...
 
@@ -237,7 +291,7 @@ class StorageDriver(PluginBase, Protocol):
         ...
 
     async def purge(self, trash_id: str) -> None:
-        """Remove a trashed object for good. An unknown or spent trash id is not an error."""
+        """Remove whatever is under ``trash_id`` for good; nothing there is not an error."""
         ...
 
     def iter_objects(self, prefix: str) -> AsyncIterator[StoredObject]:

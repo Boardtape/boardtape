@@ -38,21 +38,26 @@ async function posted<T>(request: APIRequestContext, path: string, data: unknown
   return (await response.json()) as T;
 }
 
-export interface FilledArchive {
+export interface PublishedSet {
+  libraryId: number;
   performanceId: number;
+  // The library's folder, on this computer.
+  folder: string;
+}
+
+export interface FilledArchive extends PublishedSet {
   // The job that waits for another.
   waitingJobId: number;
   playerId: number;
 }
 
-export async function fillArchive(
-  request: APIRequestContext,
-  instance: Instance,
-  fakeJobs: FakeJobs,
-): Promise<FilledArchive> {
+const instances = "/api/v1/plugins/instances";
+
+// A library with the one published performance. The file must install the
+// stand-in source.
+export async function publishSet(request: APIRequestContext, instance: Instance): Promise<PublishedSet> {
   const folder = join(instance.dataDir, "library");
   await mkdir(folder);
-  const instances = "/api/v1/plugins/instances";
   const storage = await posted<{ id: number }>(
     request,
     instances,
@@ -66,19 +71,6 @@ export async function fillArchive(
     201,
   );
   await posted(request, instances, { kind: "source", plugin: STAND_IN.plugin, name: "Synthetic Source" }, 201);
-  // Port 1 of this computer: the connection is refused at once.
-  const player = await posted<{ id: number }>(
-    request,
-    instances,
-    {
-      kind: "player",
-      plugin: "music_assistant",
-      name: "Synthetic Player",
-      config: { url: "http://127.0.0.1:1" },
-      secrets: { token: "synthetic-token-0001" },
-    },
-    201,
-  );
   await posted(
     request,
     `/api/v1/libraries/${library.id}/ingest/tracklists`,
@@ -98,8 +90,30 @@ export async function fillArchive(
       { timeout: PUBLISHED_WITHIN_MS, intervals: [500] },
     )
     .toBe("published");
+  return { libraryId: library.id, performanceId, folder };
+}
+
+export async function fillArchive(
+  request: APIRequestContext,
+  instance: Instance,
+  fakeJobs: FakeJobs,
+): Promise<FilledArchive> {
+  // Port 1 of this computer: the connection is refused at once.
+  const player = await posted<{ id: number }>(
+    request,
+    instances,
+    {
+      kind: "player",
+      plugin: "music_assistant",
+      name: "Synthetic Player",
+      config: { url: "http://127.0.0.1:1" },
+      secrets: { token: "synthetic-token-0001" },
+    },
+    201,
+  );
+  const published = await publishSet(request, instance);
   // Long enough to outlast the test, so the second one keeps waiting.
   const running = await fakeJobs.queue({ steps: 600, step_seconds: 1 });
   const waiting = await fakeJobs.queue({ depends_on: running.id });
-  return { performanceId, waitingJobId: waiting.id, playerId: player.id };
+  return { ...published, waitingJobId: waiting.id, playerId: player.id };
 }

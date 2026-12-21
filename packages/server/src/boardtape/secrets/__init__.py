@@ -9,7 +9,7 @@ The database never holds the key, so a copy of the database alone reveals no
 secret.
 """
 
-from .key import KEY_FILE, SecretsKey, SecretsKeyError, load_or_create_key
+from .key import KEY_FILE, SecretsKey, SecretsKeyError, load_key, load_or_create_key
 from .store import (
     StoredSecrets,
     UnreadableSecret,
@@ -28,6 +28,7 @@ __all__ = [
     "StoredSecrets",
     "UnreadableSecret",
     "clear_secret",
+    "load_key",
     "load_or_create_key",
     "load_secrets",
     "open_value",

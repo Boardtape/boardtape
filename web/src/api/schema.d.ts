@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diagnostics
+         * @description The diagnostics report, and the same as redacted text (CFG-10, SEC-7).
+         */
+        get: operations["system_diagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup": {
         parameters: {
             query?: never;
@@ -1706,6 +1726,76 @@ export interface components {
             created_at: string;
             /** Attempted At */
             attempted_at: string | null;
+        };
+        /**
+         * DiagnosticCheck
+         * @description One thing the report looked at.
+         */
+        DiagnosticCheck: {
+            /**
+             * Id
+             * @description Stable within a version: `tool.ffmpeg`, `library.3`.
+             */
+            id: string;
+            /**
+             * Group
+             * @description versions, tools, database, storage, jobs or plugins.
+             */
+            group: string;
+            /**
+             * Name
+             * @description What was checked, for people.
+             */
+            name: string;
+            /**
+             * Status
+             * @description ok, warning, fail, off (switched off, or not set up and not needed) or unknown (could not be told; the message says why). More values may be added.
+             */
+            status: string;
+            /**
+             * Value
+             * @description What was found: a version, a path, free space.
+             */
+            value?: string | null;
+            /**
+             * Message
+             * @description What is wrong, or worth knowing.
+             */
+            message?: string | null;
+            /**
+             * Hint
+             * @description What to do about it.
+             */
+            hint?: string | null;
+            /**
+             * Counts
+             * @description Whether a failure of this check fails the report: a required check, or an integration that is switched on.
+             * @default true
+             */
+            counts: boolean;
+        };
+        /**
+         * DiagnosticsReport
+         * @description The diagnostics report (CFG-10).
+         */
+        DiagnosticsReport: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Status
+             * @description fail when a check that counts failed; warning when any check is a warning or failed without counting; ok otherwise.
+             */
+            status: string;
+            /** Checks */
+            checks: components["schemas"]["DiagnosticCheck"][];
+            /**
+             * Text
+             * @description The same report as redacted text, for a bug report.
+             */
+            text: string;
         };
         /**
          * Downloader
@@ -4072,6 +4162,8 @@ export type CheckScheduleOut = components['schemas']['CheckScheduleOut'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type CreatedApiKey = components['schemas']['CreatedApiKey'];
 export type DeliveryOut = components['schemas']['DeliveryOut'];
+export type DiagnosticCheck = components['schemas']['DiagnosticCheck'];
+export type DiagnosticsReport = components['schemas']['DiagnosticsReport'];
 export type Downloader = components['schemas']['Downloader'];
 export type DownloaderComponent = components['schemas']['DownloaderComponent'];
 export type DraftPlan = components['schemas']['DraftPlan'];
@@ -4200,6 +4292,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_diagnostics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsReport"];
                 };
             };
             /** @description Error */

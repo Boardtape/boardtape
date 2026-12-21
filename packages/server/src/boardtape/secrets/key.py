@@ -7,7 +7,8 @@ The key is 32 random bytes, kept in ``<data_dir>/secrets.key`` as one line of
 URL-safe base64. It is never in the database, so a copy of the database alone
 reveals no secret; a backup of the data directory holds both (OPS-4).
 
-``load_or_create_key(data_dir)`` reads the key, or creates it the first time:
+``load_or_create_key(data_dir)`` reads the key, or creates it the first time
+(``load_key`` only reads it, for a command that must change nothing):
 
 - **Created private.** The file is created ``0600`` with
   ``boardtape.private_files.create_private_file``, written in full under a
@@ -95,6 +96,14 @@ def load_or_create_key(data_dir: Path) -> SecretsKey:
     if not path.exists() and not path.is_symlink():
         make_private_dir(data_dir)
         _create(path)
+    return _read(path)
+
+
+def load_key(data_dir: Path) -> SecretsKey | None:
+    """The key in ``data_dir``, or None if it has none yet. Never creates one (``doctor``)."""
+    path = data_dir / KEY_FILE
+    if not path.exists() and not path.is_symlink():
+        return None
     return _read(path)
 
 

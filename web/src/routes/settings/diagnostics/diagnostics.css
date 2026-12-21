@@ -1,0 +1,23 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* The diagnostics section: the report's text, in columns as doctor prints it. */
+
+.diagnostics-text { max-width: 56rem; }
+.diagnostics-text textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--bt-font-mono);
+  font-size: var(--bt-text-sm);
+  white-space: pre;
+  overflow-x: auto;
+}
+.diagnostics-text + .settings-said + h3,
+.settings-section .data-table + h3 { margin-block-start: var(--bt-space-4); }
+
+/* One column width for every group's table, so the report reads as one list. */
+@container (min-width: 40.0625rem) {
+  .diagnostics-report table { table-layout: fixed; }
+  .diagnostics-report th:nth-child(1) { width: 28%; }
+  .diagnostics-report th:nth-child(2) { width: 9.5rem; }
+}

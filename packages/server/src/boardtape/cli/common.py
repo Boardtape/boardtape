@@ -3,11 +3,13 @@
 
 """What more than one command needs: one-line failures, settings, directories, the database.
 
-And for the commands that set a password: the username rule and reading the password.
+And for the commands that set a password: the username rule and reading the password;
+for ``import-dir`` and ``doctor``: asking the running server's health route.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -270,3 +272,44 @@ def read_password(*, from_stdin: bool) -> str:
 def password_refused(exc: BoardtapeError) -> NoReturn:
     """One line for a password that breaks the rule, with the rule (AUTH-2)."""
     fail(f"{exc.message} {exc.hint}" if exc.hint else exc.message)
+
+
+#: How long the check for a running server waits for it to answer.
+SERVE_CHECK_TIMEOUT = 1.0
+
+
+def _loopback(host: str) -> str:
+    if host in ("", "0.0.0.0"):
+        return "127.0.0.1"
+    if host == "::":
+        return "[::1]"
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
+def server_address(settings: Settings) -> str | None:
+    """Where ``boardtape serve`` answers on this machine; None when ``server.port`` is 0."""
+    if settings.server.port == 0:
+        return None
+    return f"http://{_loopback(settings.server.host)}:{settings.server.port}"
+
+
+def server_health(settings: Settings) -> object | None:
+    """What ``/api/v1/system/health`` answers at ``server_address``, parsed; None if nothing does.
+
+    Asks this machine only, for at most ``SERVE_CHECK_TIMEOUT`` seconds. It
+    contacts nothing else. An answer is Boardtape's only if it says so: the
+    caller checks its fields.
+    """
+    import urllib.error
+    import urllib.request
+
+    address = server_address(settings)
+    if address is None:
+        return None
+    try:
+        with urllib.request.urlopen(  # http to this machine only
+            f"{address}/api/v1/system/health", timeout=SERVE_CHECK_TIMEOUT
+        ) as answer:
+            return json.loads(answer.read(64 * 1024))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None

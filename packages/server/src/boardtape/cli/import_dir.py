@@ -18,7 +18,6 @@ were.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -30,14 +29,13 @@ from .common import (
     fail,
     load_settings,
     require_current_schema,
+    server_address,
+    server_health,
 )
 
 if TYPE_CHECKING:
     from ..config import Settings
     from ..pipeline.import_dir import Report
-
-#: How long the check for a running server waits for it to answer.
-SERVE_CHECK_TIMEOUT = 1.0
 
 
 def import_dir(
@@ -166,34 +164,19 @@ def _print_report(report: Report, *, dry_run: bool) -> None:
             typer.echo(f"  {skipped.path}: {skipped.message}{which}")
 
 
-def _loopback(host: str) -> str:
-    if host in ("", "0.0.0.0"):
-        return "127.0.0.1"
-    if host == "::":
-        return "[::1]"
-    return f"[{host}]" if ":" in host and not host.startswith("[") else host
-
-
 def serve_status(settings: Settings) -> str:
     """Where the jobs run, and whether a ``boardtape serve`` answers at the configured address.
 
     Asks ``/api/v1/system/health`` on this machine, at ``server.host`` and
-    ``server.port``, for at most ``SERVE_CHECK_TIMEOUT`` seconds. It contacts
-    nothing else. A server that answers is Boardtape's only if it says so.
+    ``server.port`` (``common.server_health``). It contacts nothing else. A
+    server that answers is Boardtape's only if it says so.
     """
-    import urllib.error
-    import urllib.request
-
     lead = "The jobs run in the `boardtape serve` process, not in this command."
-    if settings.server.port == 0:
+    address = server_address(settings)
+    if address is None:
         return f"{lead} server.port is 0, so whether it is running cannot be told."
-    address = f"http://{_loopback(settings.server.host)}:{settings.server.port}"
-    try:
-        with urllib.request.urlopen(  # http to this machine only
-            f"{address}/api/v1/system/health", timeout=SERVE_CHECK_TIMEOUT
-        ) as answer:
-            health = json.loads(answer.read(64 * 1024))
-    except (urllib.error.URLError, OSError, ValueError):
+    health = server_health(settings)
+    if health is None:
         return f"{lead} None answered at {address}: the jobs wait until it starts."
     worker = health.get("worker") if isinstance(health, dict) else None
     if worker == "running":

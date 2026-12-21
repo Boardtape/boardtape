@@ -51,6 +51,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest import mock
 from urllib.parse import quote, quote_plus
 
 import httpx
@@ -61,10 +62,14 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+import boardtape.builtin.source_youtube.versions as youtube_versions
+import boardtape.cli.doctor as doctor
+import boardtape.diagnostics.checks as diagnostic_checks
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.sessions import SESSION_COOKIE
 from boardtape.auth.setup import SetupState, create_administrator
+from boardtape.builtin.source_youtube.versions import Component
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
@@ -112,6 +117,8 @@ class Run:
     responses: list[httpx.Response] = field(default_factory=list)
     revealed: list[tuple[httpx.Response, str]] = field(default_factory=list)
     clients: list[TestClient] = field(default_factory=list)
+    #: Anything else a case received, such as what a command printed: (where, text).
+    printed: list[tuple[str, str]] = field(default_factory=list)
 
     def secret(self, name: str, value: str) -> str:
         """Search every output for ``value``; ``name`` says which secret it is in a failure."""
@@ -540,6 +547,45 @@ def a_job_that_logs_secrets(run: Run) -> None:
 
 
 @case()
+def the_diagnostics_report(run: Run) -> None:
+    """The report from the API and from ``doctor``, with secrets in what it reads (7.2).
+
+    A tool's version, yt-dlp's and Deno's messages, and the running server's
+    health answer are text from outside Boardtape: each holds every secret.
+    """
+    values = job_secrets(run)
+    lines = job_log_lines(values)
+
+    async def printed(argv: list[str]) -> str:
+        return f"{argv[0]} version {values['plugin secret']} api_key={values['api key']}"
+
+    async def versions(executable: Path | None) -> list[Component]:
+        del executable
+        return [
+            Component("yt-dlp", "yt-dlp", "fail", lines[0], "\n".join(lines), lines[-1]),
+            Component("deno", "Deno", "warn", lines[-2], " ".join(lines), None),
+        ]
+
+    def health(settings: Settings) -> dict[str, str]:
+        del settings
+        return {"worker": values["plugin secret"], "scheduler": lines[3]}
+
+    try:
+        with (
+            mock.patch.object(diagnostic_checks, "_printed", printed),
+            mock.patch.object(youtube_versions, "check_versions", versions),
+            mock.patch.object(doctor, "server_health", health),
+        ):
+            r = run.signed_in().get("/api/v1/system/diagnostics")
+            assert r.status_code == 200, r.text
+            report = asyncio.run(doctor.make_report(run.app.state.settings))
+        run.printed.append(("doctor's output", report.text))
+        run.printed.append(("doctor's report", report.model_dump_json()))
+    finally:
+        forget_job_secrets(values)
+
+
+@case()
 def writing_the_job_log_directly(run: Run) -> None:
     """``write_job_log`` redacts whoever calls it, not only the worker's context."""
     values = job_secrets(run)
@@ -681,6 +727,7 @@ def outputs(
     """Everything Boardtape put out in the case, each with where it came from."""
     found = [(f"log {r.name} {r.levelname}", log_text(r)) for r in records]
     found += server_log.lines() if server_log else []
+    found += run.printed
     revealed = {id(response) for response, _ in run.revealed}
     found += [
         (f"response to {r.request.method} {r.request.url.path}", response_text(r))

@@ -330,7 +330,9 @@ class YouTubeConfig(BaseModel):
     proxy_password: SecretStr | None = Field(
         title="Proxy password",
         default=None,
-        description="Only for a proxy that asks for one.",
+        description="Only for a proxy that asks for one. The proxy's address, user name and "
+        "password are also sent to the PO-token sidecar. Reach a sidecar on another machine "
+        "over https, or over a network you trust.",
     )
     verbose: bool = Field(
         title="Verbose log",

@@ -180,6 +180,13 @@ def test_short_cookie_values_are_not_searched_for():
 # ---- a run -----------------------------------------------------------------------
 
 
+def test_the_proxy_password_says_that_the_sidecar_gets_it_too():
+    """The bundled plugin sends it on, so the operator is told where they set it."""
+    described = YouTubeConfig.model_json_schema()["properties"]["proxy_password"]["description"]
+    assert "address, user name and password are also sent to the PO-token sidecar" in described
+    assert "https" in described and "a network you trust" in described
+
+
 def configured(bin_dir: Path) -> YouTubeSource:
     return make_youtube(
         bin_dir,

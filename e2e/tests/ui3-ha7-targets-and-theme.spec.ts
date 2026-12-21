@@ -41,7 +41,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     ["/archive", "Published"],
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
-    ["/settings", "Subscriptions"],
+    ["/settings/subscriptions", "No subscriptions yet"],
   ];
 }
 
@@ -167,4 +167,10 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
   ];
   expect.soft(label.y).toBeGreaterThanOrEqual(box.y);
   expect.soft(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+
+  // The sections of Settings are tabs too, not links in the text.
+  const settings = await openInHomeAssistant(page, "/settings/subscriptions", LIGHT);
+  const section = settings.getByRole("navigation", { name: "Settings sections" }).getByRole("link").first();
+  expect.soft(await height(section)).toBe(56);
+  await expect.soft(section).toHaveCSS("margin-left", "0px");
 });

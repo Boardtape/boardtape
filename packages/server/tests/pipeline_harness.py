@@ -45,7 +45,7 @@ from boardtape.db.models import (
     PluginKind,
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
-from boardtape.jobs.backend import DEFAULT_LEASE, JobRecord
+from boardtape.jobs.backend import JobRecord
 from boardtape.pipeline.core import after_cancel, after_lease_expired, after_retry, retry_target
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
@@ -282,13 +282,11 @@ def reopen(
     storage_instance_id: int,
     *,
     tools: ToolsSettings | None = None,
-    lease_for: dt.timedelta | None = None,
     notify_debounce: dt.timedelta | None = None,
     import_roots: Sequence[Path] = (),
 ) -> World:
     backend = DatabaseJobBackend(
         engine,
-        lease_for=lease_for or DEFAULT_LEASE,
         on_lease_expired=after_lease_expired,  # as the server wires it
     )
     pipeline = Pipeline(
@@ -310,7 +308,6 @@ def reopen(
 def make_worker(
     world: World,
     *,
-    lease_for: dt.timedelta | None = None,
     heartbeat_every: dt.timedelta | None = None,
     owner: str | None = None,
     without: frozenset[str] = frozenset(),
@@ -322,8 +319,6 @@ def make_worker(
     ``heartbeat_every``: the default is 5 seconds.
     """
     kwargs: dict[str, Any] = {}
-    if lease_for is not None:
-        kwargs["lease_for"] = lease_for
     if heartbeat_every is not None:
         kwargs["heartbeat_every"] = heartbeat_every
     return Worker(

@@ -165,9 +165,11 @@ jobs:
     needs: changes
     name: test (py${{ matrix.python }}, ${{ matrix.db }})
     runs-on: ubuntu-24.04
-    # The PostgreSQL legs took 12 to 15 minutes in December 2026 and grow with
-    # every work package's tests; 15 minutes cancelled whole runs that were
-    # passing. A hung test still ends here, well before GitHub's 6 hours.
+    # With a worker per core, the PostgreSQL legs usually take 4 to 7 minutes
+    # (December 2026), and grow with every work package's tests. The limit
+    # leaves room for a slow runner: at 15 minutes, when they took 12 to 15, it
+    # cancelled whole runs that were passing. A hung test still ends here, well
+    # before GitHub's 6 hours.
     timeout-minutes: 25
     strategy:
       fail-fast: false

@@ -26,8 +26,7 @@ Points:
 - ``player.notify:during``: a player has been told, but its result is not yet
   recorded.
 
-Without ``kill`` it runs until it is stopped. Its leases last ``lease``
-seconds, so a restart takes over a killed process's job soon after.
+Without ``kill`` it runs until it is stopped.
 """
 
 from __future__ import annotations
@@ -153,7 +152,6 @@ async def main(spec: Mapping[str, Any]) -> None:
     if point and not point.endswith(":after"):
         arm(point, marker)
     engine = create_engine(spec["database_url"])
-    lease = dt.timedelta(seconds=float(spec["lease"]))
     async with httpx.AsyncClient() as http:
         instances = make_instances(http)
         world = reopen(
@@ -164,9 +162,8 @@ async def main(spec: Mapping[str, Any]) -> None:
             spec["library_id"],
             spec["source_instance_id"],
             spec["storage_instance_id"],
-            lease_for=lease,
         )
-        worker = make_worker(world, lease_for=lease, owner=spec.get("owner"))
+        worker = make_worker(world, owner=spec.get("owner"))
         if point and point.endswith(":after"):
             worker._handlers = after(worker._handlers, point, marker)  # pyright: ignore[reportPrivateUsage]
         await worker.start()

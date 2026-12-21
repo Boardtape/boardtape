@@ -14,10 +14,10 @@ A second server process, the restart, then takes over once the dead one's
 lease has run out, and must end with exactly the reference's files, recorded
 with their hashes, and every job succeeded.
 
-Only the killed server's leases are short, so that the restart takes over
-soon. The restart's own leases are the server's default: a one-second lease
-would run out whenever a CI runner stalled for a second, and the restart
-would then run its step a second time.
+Both servers' leases last the server's default. The test does not wait for the
+killed one's to run out: it moves the end of the lease into the past once the
+process is dead. Short leases would run out whenever a CI runner stalled for
+as long, and a server would then run its own step a second time.
 
 A republish that changes a performance's paths (a new title, under the
 default layout) moves the cover, whose content did not change, rather than
@@ -95,8 +95,8 @@ from boardtape.db.models import (
     PerformanceState,
     Publication,
     PublicationFile,
+    utcnow,
 )
-from boardtape.jobs.backend import DEFAULT_LEASE
 from boardtape.pipeline.core import CHAIN, DOWNLOAD, PLAN, PUBLISH, RENDER, STATE_DURING
 from boardtape.pipeline.notify import NOTIFY
 from boardtape.pipeline.republish import request_republish
@@ -107,11 +107,6 @@ pytestmark = pytest.mark.ffmpeg
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 CHILD = Path(__file__).parent / "_pipeline_child.py"
-#: How long the killed server's leases last: a restart takes over its job this soon.
-LEASE_SECONDS = 1.0
-#: How long the restart's leases last: the server's default, so that a runner
-#: that stalls for a second does not take the restart's own attempt from it.
-RESTART_LEASE_SECONDS = DEFAULT_LEASE.total_seconds()
 
 #: Every point the server is killed at: after each step, and inside the long ones.
 KILL_POINTS = [
@@ -172,7 +167,6 @@ async def server(world: World, database_url: str, tmp_path: Path, **spec: object
         "library_id": world.library_id,
         "source_instance_id": world.source_instance_id,
         "storage_instance_id": world.storage_instance_id,
-        "lease": LEASE_SECONDS,
         "killed_at": str(tmp_path / "killed-at"),
         **spec,
     }
@@ -182,8 +176,14 @@ async def server(world: World, database_url: str, tmp_path: Path, **spec: object
 
 
 async def restart(world: World, database_url: str, tmp_path: Path):
-    """Start the server process that takes over from a killed one."""
-    return await server(world, database_url, tmp_path, owner="rescuer", lease=RESTART_LEASE_SECONDS)
+    """Start the server process that takes over from a killed one, whose lease has run out."""
+    async with AsyncSession(world.engine) as db, db.begin():
+        await db.execute(
+            update(Job)
+            .where(Job.lease_expires_at.is_not(None))
+            .values(lease_expires_at=utcnow() - dt.timedelta(seconds=1))
+        )
+    return await server(world, database_url, tmp_path, owner="rescuer")
 
 
 async def jobs_of(engine: AsyncEngine, performance_id: int) -> list[Job]:

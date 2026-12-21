@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.db import migrate
-from boardtape.db.engine import create_engine
+from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import (
     Job,
     JobLog,
@@ -219,6 +219,16 @@ async def subscribe(
         now=now,
     )
     return subscription_id, first.job
+
+
+async def delete_subscription(world: World, subscription_id: int) -> list[int] | None:
+    """Delete the subscription as a request does; returns its runs still to be cancelled."""
+    async with world.engine.connect() as conn:
+        await immediate(conn)  # SQLite: read, then write, beside the worker's writes
+        async with AsyncSession(conn) as db:
+            running = await subs.delete_subscription(db, subscription_id)
+            await db.commit()
+    return running
 
 
 async def finished(world: World, job_id: int, *, within: float = 30) -> JobRecord:
@@ -610,9 +620,7 @@ async def test_deleting_a_subscription_keeps_its_performances(world: World, work
     """SUB-4."""
     subscription_id, first = await subscribe(world, backfill="all")
     await finished(world, first.id)
-    async with AsyncSession(world.engine) as db:
-        assert await subs.delete_subscription(db, subscription_id) == []
-        await db.commit()
+    assert await delete_subscription(world, subscription_id) == []
     assert await in_library(world) == {CLOSING: None, WARM_UP: None, OPENING: None}
     async with AsyncSession(world.engine) as db:
         assert (await db.scalars(select(Schedule))).all() == []
@@ -621,10 +629,7 @@ async def test_deleting_a_subscription_keeps_its_performances(world: World, work
 
 async def test_a_run_of_a_deleted_subscription_does_nothing(world: World, worker: Worker):
     subscription_id, first = await subscribe(world)
-    async with AsyncSession(world.engine) as db:
-        running = await subs.delete_subscription(db, subscription_id)
-        await db.commit()
-    assert running is not None
+    assert await delete_subscription(world, subscription_id) is not None
     job = await finished(world, first.id)
     # The run either finished before the delete, or found nothing to run.
     assert job.status in (JobStatus.SUCCEEDED, JobStatus.CANCELLED)

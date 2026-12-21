@@ -1,0 +1,11 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* Paths, whole however long they are. */
+.library-path,
+.library-preview li { overflow-wrap: anywhere; }
+
+/* The layout and what it gives, as one field. */
+.library-layout { display: grid; gap: var(--bt-space-2); width: 100%; }
+.library-preview { padding: var(--bt-space-2) var(--bt-space-3); background: var(--bt-panel); border-radius: var(--bt-radius); }
+.library-preview ul { list-style: none; margin: 0; padding: 0; font-size: var(--bt-text-sm); }

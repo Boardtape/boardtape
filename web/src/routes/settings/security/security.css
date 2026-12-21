@@ -1,0 +1,16 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/* The security section (SecuritySection.tsx). */
+
+.security-new-key {
+  display: grid;
+  gap: var(--bt-space-2);
+  padding: var(--bt-space-3);
+  border: var(--bt-rule-width) solid var(--bt-frame);
+  border-radius: var(--bt-radius);
+}
+.security-new-key > h4,
+.security-new-key > p { margin: 0; }
+.security-key { font-family: var(--bt-font-mono); overflow-wrap: anywhere; }
+.security-details { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }

@@ -198,6 +198,12 @@ Set `log.format` to `json` for the same event as an object:
 
 `time`, `level` (`DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`), `logger` and `message` are always there; `job_id`, `exception` (a traceback) and `stack` only where they apply. In `text`, a traceback follows its message on the same line, and line breaks and other control characters are written as escapes such as `\n`. Passwords, keys, tokens and the secrets Boardtape knows are replaced with `[redacted]` in both, in a request's query string too.
 
+A job that fails writes one line from the logger `boardtape.jobs.failure`, with its id, its kind, its error's code and its message, at `ERROR` once it has failed for good and at `WARNING` for an attempt that will be retried, so an alert can match it:
+
+```text
+2026-01-02T03:04:05.678Z ERROR boardtape.jobs.failure job=7: job 7 (development.fake) failed: development.fake_failure: The fake job failed on run 1, as it was asked to.
+```
+
 What `serve` prints for a person, such as the setup token at the first start or an error that stops it, is plain text on standard error in either format. `docker compose logs` shows both streams, so a collector that expects only JSON should read standard output alone. The other commands print plain text and are not affected by `log.format`.
 
 ### FFmpeg

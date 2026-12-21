@@ -27,6 +27,7 @@ from boardtape.db.engine import (
     create_engine,
     ensure_sqlite_parent_dir,
     immediate,
+    is_write_lock_error,
     sqlite_file,
 )
 from boardtape.db.types import UTCDateTime
@@ -90,6 +91,39 @@ async def test_begin_immediate_takes_write_lock_up_front(db_url: str):
                 await first.execute(text("UPDATE jobs SET owner = 'w1' WHERE id = 1"))
     finally:
         await engine.dispose()
+
+
+async def test_only_a_lock_error_is_a_write_lock_error(db_url: str):
+    """Told apart by SQLite's result code: other errors share the class ``OperationalError``."""
+    engine = create_engine(db_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE t (id INTEGER)"))
+        insert = text("INSERT INTO t VALUES (1)")
+        async with engine.connect() as holder, engine.connect() as waiter:
+            await waiter.execute(text("PRAGMA busy_timeout=50"))
+            await waiter.commit()
+            await immediate(holder)
+            async with holder.begin():
+                with pytest.raises(OperationalError) as waited_out:
+                    await waiter.execute(insert)
+        async with engine.connect() as reader:
+            await reader.execute(text("SELECT id FROM t"))
+            async with engine.begin() as writer:
+                await writer.execute(insert)
+            with pytest.raises(OperationalError) as stale:  # SQLITE_BUSY_SNAPSHOT
+                await reader.execute(insert)
+        async with engine.connect() as conn:
+            with pytest.raises(OperationalError) as no_table:
+                await conn.execute(text("SELECT id FROM missing"))
+    finally:
+        await engine.dispose()
+    assert is_write_lock_error(waited_out.value)
+    assert is_write_lock_error(stale.value)
+    assert not is_write_lock_error(no_table.value)
+    # Another driver's error, whatever its text, and an error from no database.
+    assert not is_write_lock_error(OperationalError("", None, Exception("database is locked")))
+    assert not is_write_lock_error(RuntimeError("database is locked"))
 
 
 async def test_concurrent_leases_never_double_claim(db_url: str):

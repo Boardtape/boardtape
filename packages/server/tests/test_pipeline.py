@@ -35,14 +35,16 @@ from pipeline_harness import (
     cancel_as_operator,
     clear,
     hidden_files,
+    holding_the_write_lock,
     library_files,
     make_instances,
     make_worker,
     make_world,
     retry_as_operator,
+    shorten_busy_timeout,
     wait_for,
 )
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api.v1.performances import AttentionStep
@@ -65,7 +67,7 @@ from boardtape.db.models import (
     Tracklist,
     TracklistOrigin,
 )
-from boardtape.jobs import Worker
+from boardtape.jobs import JobRecord, Worker
 from boardtape.media.probe import Chapter, probe
 from boardtape.pipeline import core
 from boardtape.pipeline import tracklists as tracklists_module
@@ -653,6 +655,87 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     assert jobs["pipeline.ingest"].attempts == 1  # not repeated
     assert all(j.status == JobStatus.SUCCEEDED for j in jobs.values())
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+def failing_probe(monkeypatch: pytest.MonkeyPatch, fail: Any, *, times: int) -> list[str]:
+    """Run ``fail(start)`` in place of the probe step's start, its first ``times`` attempts.
+
+    Returns a list that gets the performance's state as each attempt begins.
+    """
+    start = core._start  # pyright: ignore[reportPrivateUsage]
+    states: list[str] = []
+
+    async def flaky_start(engine: AsyncEngine, job: JobRecord, kind: str) -> None:
+        if kind != PROBE:
+            return await start(engine, job, kind)
+        assert job.performance_id is not None
+        states.append(await state_of(engine, job.performance_id))
+        if len(states) <= times:
+            return await fail(lambda: start(engine, job, kind))
+        return await start(engine, job, kind)
+
+    monkeypatch.setattr(core, "_start", flaky_start)
+    return states
+
+
+async def probe_job(engine: AsyncEngine, performance_id: int) -> Job:
+    return next(j for j in await jobs_of(engine, performance_id) if j.kind == PROBE)
+
+
+async def test_a_step_that_waited_out_the_busy_timeout_runs_again(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """REL-2, PIPE-1: ``database is locked`` is retried, and is no reason to need attention."""
+    if world.engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has a busy timeout")
+    await shorten_busy_timeout(world.engine)
+
+    async def locked(start: Any) -> None:
+        async with holding_the_write_lock(world.engine):
+            await start()
+
+    states = failing_probe(monkeypatch, locked, times=1)
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+    job = await probe_job(world.engine, performance_id)
+    assert (job.status, job.attempts) == (JobStatus.SUCCEEDED, 2)
+    # The failed attempt left the state as the step before it had: no needs attention between.
+    assert states == [PerformanceState.DOWNLOADING, PerformanceState.DOWNLOADING]
+
+
+async def test_a_step_locked_out_on_every_attempt_needs_attention(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """REL-2: five attempts at most. The last one marks the performance, as any other does."""
+    if world.engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has a busy timeout")
+    await shorten_busy_timeout(world.engine)
+
+    async def locked(start: Any) -> None:
+        async with holding_the_write_lock(world.engine):
+            await start()
+
+    states = failing_probe(monkeypatch, locked, times=99)
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    job = await probe_job(world.engine, performance_id)
+    assert (job.status, job.attempts) == (JobStatus.FAILED, 5)
+    assert states == [PerformanceState.DOWNLOADING] * 5
+
+
+async def test_a_step_with_another_database_error_needs_attention_at_once(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    async def broken(start: Any) -> None:
+        async with world.engine.connect() as conn:
+            await conn.execute(text("SELECT 1 FROM synthetic_missing_table"))
+
+    failing_probe(monkeypatch, broken, times=99)
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    job = await probe_job(world.engine, performance_id)
+    assert (job.status, job.attempts) == (JobStatus.FAILED, 1)
+    assert job.error is not None and job.error["retryable"] is False
 
 
 class FlakyStorage(LocalStorage):

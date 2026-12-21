@@ -21,6 +21,9 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import inspect
+import io
+import json
+import logging
 import os
 import signal
 import stat
@@ -48,9 +51,12 @@ from boardtape.jobs import (
     WorkerState,
     job_log_writer,
 )
+from boardtape.jobs.redact import REDACTED, REDACTOR
+from boardtape.logging import JsonFormatter, TextFormatter
 from boardtape_sdk import (
     JobContext,
     MediaUnavailableError,
+    PluginError,
     RateLimitedError,
     ServiceUnavailableError,
 )
@@ -594,6 +600,175 @@ async def test_a_result_that_is_not_a_mapping_fails_the_job(make_worker, backend
     await make_worker({"synthetic": wrong})
     job = await eventually(status_is(backend, job_id, JobStatus.FAILED))
     assert job.error is not None and job.error["code"] == "job.invalid_result"
+
+
+# ---------------------------------------------------------------- the server log (OPS-2)
+
+
+class ServerLogLines:
+    """Both forms of the server's log, formatted as each line is written, as in production.
+
+    The job's id comes from the context a line is logged in, so a record
+    formatted later would lose it.
+    """
+
+    def __init__(self) -> None:
+        self.text = logging.StreamHandler(io.StringIO())
+        self.text.setFormatter(TextFormatter())
+        self.json = logging.StreamHandler(io.StringIO())
+        self.json.setFormatter(JsonFormatter())
+
+    def text_lines(self) -> list[str]:
+        stream = cast(io.StringIO, self.text.stream)
+        return stream.getvalue().splitlines()
+
+    def json_lines(self) -> list[dict[str, Any]]:
+        stream = cast(io.StringIO, self.json.stream)
+        return [json.loads(line) for line in stream.getvalue().splitlines()]
+
+    def failures(self) -> list[str]:
+        return [line for line in self.text_lines() if " boardtape.jobs.failure " in line]
+
+    def json_failures(self) -> list[dict[str, Any]]:
+        return [line for line in self.json_lines() if line["logger"] == "boardtape.jobs.failure"]
+
+    def errors_for(self, job_id: int) -> list[dict[str, Any]]:
+        """Every line at ERROR or worse about ``job_id``, from any logger."""
+        return [
+            line
+            for line in self.json_lines()
+            if line.get("job_id") == job_id and line["level"] in ("ERROR", "CRITICAL")
+        ]
+
+
+@pytest.fixture
+def server_log() -> Iterator[ServerLogLines]:
+    lines = ServerLogLines()
+    root = logging.getLogger()
+    for handler in (lines.text, lines.json):
+        root.addHandler(handler)
+    try:
+        yield lines
+    finally:
+        for handler in (lines.text, lines.json):
+            root.removeHandler(handler)
+
+
+async def test_a_job_that_fails_for_good_writes_one_error_line_to_the_server_log(
+    make_worker, backend: CountingBackend, server_log: ServerLogLines
+):
+    async def gone(job: JobRecord, context: JobContext) -> None:
+        raise MediaUnavailableError("The synthetic item was removed.", hint="Pick another.")
+
+    job_id = await enqueue(backend)
+    await make_worker({"synthetic": gone})
+    await eventually(status_is(backend, job_id, JobStatus.FAILED))
+    (line,) = server_log.failures()
+    assert line.endswith(
+        f" ERROR boardtape.jobs.failure job={job_id}: job {job_id} (synthetic) failed: "
+        "source.unavailable: The synthetic item was removed."
+    )
+    (entry,) = server_log.json_failures()
+    assert (entry["level"], entry["job_id"]) == ("ERROR", job_id)
+    assert entry["message"] == (
+        f"job {job_id} (synthetic) failed: source.unavailable: The synthetic item was removed."
+    )
+    assert "exception" not in entry  # an expected error has no traceback
+    assert server_log.errors_for(job_id) == [entry]
+
+
+async def test_an_attempt_that_will_be_retried_is_a_warning_and_the_last_an_error(
+    make_worker, backend: CountingBackend, clock: FakeClock, server_log: ServerLogLines
+):
+    async def flaky(job: JobRecord, context: JobContext) -> None:
+        raise ServiceUnavailableError("The synthetic service is down.", hint="Wait.")
+
+    job_id = await enqueue(backend, max_attempts=2)
+    worker = await make_worker({"synthetic": flaky})
+    await eventually(lambda: _queued_after(backend, job_id, 1))
+    await eventually(server_log.failures)
+    assert server_log.errors_for(job_id) == []
+    clock.advance(30)
+    worker.notify()
+    await eventually(status_is(backend, job_id, JobStatus.FAILED))
+    await eventually(lambda: len(server_log.failures()) == 2)
+    assert [(e["level"], e["job_id"], e["message"]) for e in server_log.json_failures()] == [
+        (
+            "WARNING",
+            job_id,
+            f"job {job_id} (synthetic): attempt 1 of 2 failed, retrying in 30 seconds: "
+            "plugin.service_unavailable: The synthetic service is down.",
+        ),
+        (
+            "ERROR",
+            job_id,
+            f"job {job_id} (synthetic) failed: plugin.service_unavailable: "
+            "The synthetic service is down.",
+        ),
+    ]
+
+
+async def test_an_unexpected_error_gets_one_error_line_with_its_traceback(
+    make_worker, backend: CountingBackend, server_log: ServerLogLines
+):
+    async def buggy(job: JobRecord, context: JobContext) -> None:
+        raise ValueError("synthetic unexpected text")
+
+    job_id = await enqueue(backend)
+    await make_worker({"synthetic": buggy})
+    await eventually(status_is(backend, job_id, JobStatus.FAILED))
+    await eventually(server_log.failures)
+    (entry,) = server_log.errors_for(job_id)
+    assert entry["logger"] == "boardtape.jobs.failure"
+    assert entry["message"] == (
+        f"job {job_id} (synthetic) failed: job.unexpected_error: "
+        "The job stopped on an unexpected error (ValueError)."
+    )
+    assert "ValueError: synthetic unexpected text" in entry["exception"]
+    (line,) = server_log.failures()
+    assert "\\nValueError: synthetic unexpected text" in line  # on the same line
+
+
+async def test_the_failure_line_is_redacted_and_stays_on_one_line(
+    make_worker, backend: CountingBackend, server_log: ServerLogLines
+):
+    secret = "synthetic-worker-secret-0123456789"
+    REDACTOR.add(secret)
+    message = f"first part\nERROR boardtape forged: second part for {secret}"
+
+    async def leaky(job: JobRecord, context: JobContext) -> None:
+        raise PluginError("synthetic.failed", message)
+
+    try:
+        job_id = await enqueue(backend)
+        await make_worker({"synthetic": leaky})
+        await eventually(status_is(backend, job_id, JobStatus.FAILED))
+        await eventually(server_log.failures)
+    finally:
+        REDACTOR.discard(secret)
+    (line,) = server_log.failures()
+    assert line.endswith(
+        f"failed: synthetic.failed: first part\\nERROR boardtape forged: second part for {REDACTED}"
+    )
+    assert not any(text.startswith("ERROR boardtape forged") for text in server_log.text_lines())
+    assert all(secret not in text for text in server_log.text_lines())
+    (entry,) = server_log.json_failures()
+    assert secret not in entry["message"] and "first part\nERROR" in entry["message"]
+
+
+async def test_a_workdir_failure_s_line_carries_the_os_error(
+    make_worker, backend: CountingBackend, work_dir: Path, server_log: ServerLogLines
+):
+    job_id = await enqueue(backend)
+    work_dir.mkdir(parents=True)
+    (work_dir / f"job-{job_id}").write_text("in the way")
+    await make_worker({"synthetic": Gate()})
+    await eventually(lambda: _queued_after(backend, job_id, 1))
+    await eventually(server_log.failures)
+    (entry,) = server_log.json_failures()
+    assert entry["level"] == "WARNING"
+    assert "job.workdir_unavailable" in entry["message"]
+    assert f"job-{job_id}" in entry["exception"]
 
 
 def test_the_backoff_doubles_up_to_its_ceiling_less_its_jitter():

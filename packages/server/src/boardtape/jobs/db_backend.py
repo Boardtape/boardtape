@@ -53,6 +53,8 @@ never a job's. It runs in a savepoint: if it raises, only what it wrote is
 rolled back, the error is logged, and the job still ends, so a broken hook
 cannot stop leasing. The backend knows nothing of what the hook does;
 ``boardtape.pipeline.core.after_lease_expired`` is the pipeline's (bug #167).
+Once that transaction has committed, a job it failed gets its line in the
+server log (``jobs.failures``), as one its handler failed does.
 """
 
 from __future__ import annotations
@@ -87,6 +89,7 @@ from .backend import (
     LeaseLostError,
 )
 from .context import logging_as_job
+from .failures import log_failed
 from .redact import REDACTOR
 
 _log = logging.getLogger(__name__)
@@ -256,8 +259,8 @@ class DatabaseJobBackend:
 
     async def _settle_expired(
         self, conn: AsyncConnection, now: dt.datetime, changed: list[Row[Any]]
-    ) -> None:
-        """End the expired leases that must not be leased again.
+    ) -> list[Row[Any]]:
+        """End the expired leases that must not be leased again, and return their rows.
 
         A cancelling job whose worker went away is cancelled. A running job on
         its last attempt fails with ``job.lease_expired``. Rows another
@@ -291,6 +294,7 @@ class DatabaseJobBackend:
             await self._cancel_waiting(conn, job_id, now, changed)
         for row in ended:
             await self._lease_expired(conn, row)
+        return ended
 
     async def _lease_expired(self, conn: AsyncConnection, row: Row[Any]) -> None:
         """Call the lease-expiry hook for ``row``, in a savepoint of this transaction."""
@@ -367,8 +371,20 @@ class DatabaseJobBackend:
         if not await self._may_lease(kinds):
             return None
         lease_for = lease_for or self._lease_for
+        leased, ended = await self._lease(owner, kinds, lease_for)
+        # The server log hears of a job a lease expiry failed once that has committed (OPS-2).
+        for row in ended:
+            if row.status == JobStatus.FAILED and row.error is not None:
+                log_failed(row.id, row.kind, row.error["code"], row.error["message"])
+        return leased
+
+    async def _lease(
+        self, owner: str, kinds: Collection[str] | None, lease_for: dt.timedelta
+    ) -> tuple[LeasedJob | None, list[Row[Any]]]:
+        """``lease``'s transaction: the job leased, and each job a lease expiry ended."""
+        row: Row[Any] | None = None
         async with self._write() as (conn, now, changed):
-            await self._settle_expired(conn, now, changed)
+            ended = await self._settle_expired(conn, now, changed)
             dependency = _table.alias("dependency")
             dependency_done = exists().where(
                 dependency.c.id == jobs.depends_on_id,
@@ -392,29 +408,30 @@ class DatabaseJobBackend:
                 .with_for_update(skip_locked=True, of=_table)
             )
             job_id = (await conn.execute(stmt)).scalar()
-            if job_id is None:
-                return None
             token = f"{owner}:{secrets.token_hex(8)}"
-            row = await self._set(
-                conn,
-                job_id,
-                {
-                    "status": JobStatus.RUNNING,
-                    "lease_owner": token,
-                    "lease_expires_at": now + lease_for,
-                    "heartbeat_at": now,
-                    "started_at": now,
-                    "attempts": jobs.attempts + 1,
-                    "updated_at": now,
-                },
-            )
-            changed.append(row)
+            if job_id is not None:
+                row = await self._set(
+                    conn,
+                    job_id,
+                    {
+                        "status": JobStatus.RUNNING,
+                        "lease_owner": token,
+                        "lease_expires_at": now + lease_for,
+                        "heartbeat_at": now,
+                        "started_at": now,
+                        "attempts": jobs.attempts + 1,
+                        "updated_at": now,
+                    },
+                )
+                changed.append(row)
+        if row is None:
+            return None, ended
         job = _record(row)
         assert job.lease_expires_at is not None
         lease = Lease(
             job_id=job.id, token=token, attempt=job.attempts, expires_at=job.lease_expires_at
         )
-        return LeasedJob(lease=lease, job=job)
+        return LeasedJob(lease=lease, job=job), ended
 
     async def _may_lease(self, kinds: Collection[str] | None) -> bool:
         """Whether a lease could do anything: a job of ``kinds`` is due, or a lease ran out.

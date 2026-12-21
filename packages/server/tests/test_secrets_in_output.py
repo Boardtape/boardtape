@@ -69,18 +69,24 @@ from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine, immediate
+from boardtape.db.models import JobStatus
 from boardtape.jobs import (
+    Backoff,
     DatabaseJobBackend,
     JobLogEntry,
+    JobRecord,
     JobSpec,
+    Worker,
     WorkerJobContext,
+    job_log_writer,
     write_job_log,
 )
 from boardtape.jobs.redact import REDACTOR
 from boardtape.logging import JsonFormatter, TextFormatter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
-from boardtape_sdk import HealthStatus, PluginContext, PluginError, PluginHealth
+from boardtape_sdk import HealthStatus, JobContext, PluginContext, PluginError, PluginHealth
+from boardtape_sdk.testing import offline_client
 
 #: Every table a secret must never reach. ``secrets`` holds plugin secrets
 #: encrypted: neither its rows nor any other may hold one in clear (CFG-6).
@@ -535,6 +541,58 @@ def a_job_that_logs_secrets(run: Run) -> None:
     try:
         job_id = in_engine(run, work)
         read_the_job(run, job_id)
+    finally:
+        forget_job_secrets(values)
+
+
+@case()
+def a_worker_whose_jobs_fail_with_secrets(run: Run) -> None:
+    """The server log's line for each attempt that ends on an error (#338).
+
+    One job fails, is retried, and fails for good, with every secret in its
+    error's message; another stops on an unexpected error whose text and
+    traceback hold them.
+    """
+    values = job_secrets(run)
+    lines = job_log_lines(values)
+
+    async def coded(job: JobRecord, context: JobContext) -> None:
+        raise PluginError(code="synthetic.failed", message="\n".join(lines), retryable=True)
+
+    async def unexpected(job: JobRecord, context: JobContext) -> None:
+        raise RuntimeError("\n".join(lines))
+
+    async def work(engine: AsyncEngine) -> list[int]:
+        backend = DatabaseJobBackend(engine)
+        ids = [
+            (await backend.enqueue(JobSpec(kind=kind, max_attempts=2))).job.id
+            for kind in ("synthetic.coded", "synthetic.unexpected")
+        ]
+        worker = Worker(
+            backend,
+            {"synthetic.coded": coded, "synthetic.unexpected": unexpected},
+            work_dir=Path(run.app.state.settings.data_dir) / "work",
+            write_log=job_log_writer(engine),
+            http=offline_client(),
+            backoff=Backoff(first=dt.timedelta(milliseconds=10)),
+            poll_every=dt.timedelta(milliseconds=10),
+        )
+        await worker.start()
+        try:
+            for _ in range(1000):
+                found = [await backend.get(job_id) for job_id in ids]
+                if all(job is not None and job.status == JobStatus.FAILED for job in found):
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("the jobs did not fail")
+        finally:
+            await worker.stop()
+        return ids
+
+    try:
+        for job_id in in_engine(run, work):
+            read_the_job(run, job_id)
     finally:
         forget_job_secrets(values)
 

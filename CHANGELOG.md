@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). Subscriptions are still the only section; a section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
 - Inside Home Assistant, Boardtape's cards, tables, tabs and fields look more like Home Assistant's own ([#265](https://github.com/Boardtape/boardtape/issues/265)): cards and tables are framed in the theme's divider colour, tables have all four rounded corners and Home Assistant's row heights, text size and spacing, tabs are 56 pixels high, and fields are filled, with the label inside and a line along the bottom. Nothing of this changes outside Home Assistant.
 
 ### Fixed

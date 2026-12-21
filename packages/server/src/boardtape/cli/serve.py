@@ -39,6 +39,9 @@ LIMIT_CONCURRENCY = 200
 KEEP_ALIVE_TIMEOUT = 5
 #: Seconds requests get to finish on shutdown before they are cancelled.
 GRACEFUL_SHUTDOWN_TIMEOUT = 10
+#: The exit status when the server could not start: uvicorn's own, which it keeps in
+#: a different module from one version to another.
+STARTUP_FAILURE = 3
 
 
 def serve(
@@ -283,7 +286,6 @@ def run_server(application: Any, options: dict[str, Any]) -> None:
     from contextlib import suppress
 
     import uvicorn
-    from uvicorn.config import STARTUP_FAILURE
 
     server = server_class()(uvicorn.Config(application, **options))
     with suppress(KeyboardInterrupt):  # as uvicorn.run: Ctrl-C is a normal exit

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Operators:** `boardtape serve` writes its whole log to standard output, one line per event, each with its time, level and logger and, for a job's event, the job's id (OPS-2). Before, uvicorn's lines had no time, warnings went to standard error as bare text, a traceback took many lines, and the server's, the jobs' and the plugins' informational lines were not shown at all. Anything that matches the old lines, such as an alert on uvicorn's `INFO:     ` prefix, needs changing. The setup token and the messages that stop startup are still plain text on standard error.
 
+### Fixed
+
+- `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
+
 ### Security
 
 - Every line of the server's log is redacted as it is written, uvicorn's requests with their query strings and tracebacks included, and a value from outside, such as a title with a line break, cannot start a line of its own (SEC-7).

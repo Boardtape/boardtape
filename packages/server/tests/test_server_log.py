@@ -435,6 +435,9 @@ def test_every_line_serve_writes_to_standard_output_parses(
                 assert queued.status_code == 201, queued.text
             job_id = queued.json()["id"]
             _wait_for(out, rf"(Fake job {job_id}, run 1: step 1 of 1)", server)
+        except AssertionError as exc:
+            exc.add_note(f"standard error:\n{err.read_text('utf-8')}")
+            raise
         finally:
             server.send_signal(signal.SIGTERM)
             server.wait(timeout=30)

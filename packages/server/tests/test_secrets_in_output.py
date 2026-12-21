@@ -681,7 +681,6 @@ def test_no_secret_reaches_the_server_s_log_from_a_logger_that_does_not_redact()
     odd = run.secret("odd plugin secret", synthetic("odd") + '/"é+& \\')
     REDACTOR.add(odd)
     lines = [*job_log_lines(values), f"The synthetic plugin answered for {odd}"]
-    access = '%s - "%s %s HTTP/%s" %d'
     targets = [
         f"/items/{quote(odd, safe='')}?page=2",
         f"/items?q={quote_plus(odd)}&page=2",
@@ -689,33 +688,34 @@ def test_no_secret_reaches_the_server_s_log_from_a_logger_that_does_not_redact()
         f"/items?page=2&%61pi%5Fkey={values['api key']}",
         f"/items?next={quote('https://x.test/?token=' + values['session key'], safe='')}",
     ]
+    server_log = ServerLog()
     logged = 0
+
+    def write(name: str, message: str, *args: object, **fields: Any) -> None:
+        # Straight to the two formats: pytest's own capture of the log does not redact.
+        nonlocal logged
+        exc_info = fields.pop("exc_info", None)
+        server_log.write(
+            logging.LogRecord(name, logging.ERROR, __file__, 1, message, args, exc_info, **fields)
+        )
+        logged += 1
+
     try:
-        with ServerLog() as server_log:
-            for name in ("boardtape.synthetic", "uvicorn.error", "synthetic.library"):
-                log = logging.getLogger(name)
-                for line in lines:
-                    log.error(line)
-                    log.error("%s", line)
-                    # A format its argument does not fit: pytest's own handler refuses it.
-                    server_log.write(
-                        logging.LogRecord(name, logging.ERROR, __file__, 1, "%d", (line,), None)
-                    )
-                    try:
-                        raise RuntimeError(line)
-                    except RuntimeError:
-                        log.exception("It failed")
-                    log.handle(
-                        logging.LogRecord(
-                            name, logging.ERROR, __file__, 1, "It is here", (), None, sinfo=line
-                        )
-                    )
-                    logged += 5
-            for target in targets:
-                logging.getLogger("uvicorn.access").error(
-                    access, "192.0.2.1:50000", "GET", target, "1.1", 200
-                )
-                logged += 1
+        for name in ("boardtape.synthetic", "uvicorn.error", "synthetic.library"):
+            for line in lines:
+                write(name, line)
+                write(name, "%s", line)
+                write(name, "%d", line)  # a format its argument does not fit
+                try:
+                    raise RuntimeError(line)
+                except RuntimeError as exc:
+                    write(name, "It failed", exc_info=(type(exc), exc, exc.__traceback__))
+                write(name, "It is here", sinfo=line)
+        for target in targets:  # as uvicorn logs a request
+            write(
+                "uvicorn.access", '%s - "%s %s HTTP/%s" %d',
+                "192.0.2.1:50000", "GET", target, "1.1", 200,
+            )  # fmt: skip
     finally:
         forget_job_secrets(values)
         REDACTOR.discard(odd)

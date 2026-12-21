@@ -45,7 +45,7 @@ import { activityJobPath, archivePerformancePath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { JobStatus } from "../activity/format";
 import { isActive, kindLabel } from "../activity/jobs";
-import { getPerformance, listPerformances } from "../archive/calls";
+import { getPerformance, listPerformances, NO_FILTERS } from "../archive/calls";
 import { performanceTitle, useOnDenied } from "../archive/performances";
 import { getJob, previewTracklist, submitTracklist, type TracklistBody, type TracklistPreview, type TracklistSubmitted } from "./calls";
 import {
@@ -802,7 +802,7 @@ function Chooser({
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      void listPerformances(fetchFn, { search, states: [], libraryId: library.id }).then((result) => {
+      void listPerformances(fetchFn, { ...NO_FILTERS, search, libraryId: library.id }).then((result) => {
         if (!current) return;
         if (result.ok) setFound(result.data.items.slice(0, SEARCH_RESULTS));
         else if (result.denied) onDenied();

@@ -760,18 +760,26 @@ class Delivery(_Library, Base):
     its row and its result here, so the result is recorded on the publication
     and never changes its status (PIPE-2). ``change`` is the SDK's
     ``PublishedChange``, kept when the publication itself is purged.
+
+    A player's deliveries outlive it (CFG-12, revision ``0012``): deleting the
+    player instance sets ``player_instance_id`` to NULL, and its deletion first
+    writes the player's name into ``player_name``. A delivery to a live player
+    leaves ``player_name`` NULL and takes the instance's current name.
     """
 
     __tablename__ = "deliveries"
     __table_args__ = _table_args(
-        Index("ix_deliveries_publication_created", "publication_id", "created_at")
+        Index("ix_deliveries_publication_created", "publication_id", "created_at"),
+        CheckConstraint(
+            "player_instance_id IS NOT NULL OR player_name IS NOT NULL", name="player_known"
+        ),
     )
 
     publication_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("publications.id", ondelete="SET NULL")
     )
-    player_instance_id: Mapped[int] = mapped_column(
-        Id, ForeignKey("plugin_instances.id", ondelete="CASCADE"), index=True
+    player_instance_id: Mapped[int | None] = mapped_column(
+        Id, ForeignKey("plugin_instances.id", ondelete="SET NULL"), index=True
     )
     job_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
@@ -783,3 +791,5 @@ class Delivery(_Library, Base):
     retryable: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[dt.datetime] = mapped_column(UTCDateTime(), default=utcnow)
     attempted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+    #: The name of the player, once its instance is deleted; NULL while it exists.
+    player_name: Mapped[str | None] = mapped_column(Name)

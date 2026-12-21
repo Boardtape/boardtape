@@ -27,6 +27,13 @@ const PUBLISHED_WITHIN_MS = 45_000;
 // The trash and restore jobs move files by a rename each.
 const MOVED_WITHIN_MS = 15_000;
 
+// The status of the performance's latest job of `kind`, as its page reads it.
+async function latestJob(request: APIRequestContext, performanceId: number, kind: string): Promise<string | undefined> {
+  const response = await request.get(`/api/v1/performances/${performanceId}`);
+  const body = (await response.json()) as { jobs: { kind: string; status: string }[] };
+  return body.jobs.find((j) => j.kind === kind)?.status;
+}
+
 async function created(request: APIRequestContext, path: string, data: unknown): Promise<{ id: number }> {
   const response = await request.post(path, { data });
   expect(response.status(), await response.text()).toBe(201);
@@ -93,6 +100,14 @@ test("the operator deletes a performance to the trash, then restores it", async 
     .toBe(0);
   const archive = (await (await page.request.get("/api/v1/performances")).json()) as { items: unknown[] };
   expect(archive.items).toEqual([]);
+  // The files leave a moment before the job ends, and the page shows the job as
+  // it was when it loaded: reload once it has ended.
+  await expect
+    .poll(() => latestJob(page.request, performanceId, "performance.trash"), {
+      timeout: MOVED_WITHIN_MS,
+      intervals: [250],
+    })
+    .toBe("succeeded");
 
   // REC-8: Restore puts the same files back at the same paths.
   await page.reload();

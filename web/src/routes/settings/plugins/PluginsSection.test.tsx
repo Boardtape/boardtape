@@ -25,12 +25,15 @@ let plugins: PluginInfo[];
 let instances: PluginInstanceOut[];
 let requests: string[];
 let failing: string | null;
+// What deleting instance 5 answers: null for a deletion.
+let refusal: string | null;
 
 beforeEach(() => {
   plugins = [lampPlugin()];
   instances = [];
   requests = [];
   failing = null;
+  refusal = null;
 });
 
 const importer = (): PluginInfo => ({
@@ -74,6 +77,13 @@ const fetchFn: Fetch = async (input, init) => {
   if (key === "POST /api/v1/plugins/instances") {
     instances = [...instances, lampInstance()];
     return json(201, lampInstance());
+  }
+  if (key === "DELETE /api/v1/plugins/instances/5") {
+    if (refusal) {
+      return json(409, { code: "plugin_instance.in_use", message: refusal, hint: "Disable it instead.", retryable: false, fields: [] });
+    }
+    instances = instances.filter((i) => i.id !== 5);
+    return new Response(null, { status: 204 });
   }
   if (key === "POST /api/v1/plugins/instances/5/health") {
     const health = { status: "warn", message: "The bulb is old.", hint: "Replace it.", checked_at: "2026-11-02T09:30:00Z" };
@@ -199,6 +209,36 @@ test("a form with unsaved edits is not left without asking, by a link or by Canc
   await click(byText("button", "Cancel"));
   await click(byText("dialog button", "Leave"));
   expect(window.location.pathname).toBe(url("/settings/plugins"));
+});
+
+test("an instance is deleted from its page, after a confirmation (CFG-12)", async () => {
+  instances = [lampInstance()];
+  await open("/settings/plugins/5");
+  await click(byText("button", "Delete Synthetic Lamp"));
+  expect(byText("dialog h2", "Delete Synthetic Lamp?")).toBeTruthy();
+  expect(document.querySelector("dialog")?.textContent).toContain("in that performance's history");
+  await click(byText("dialog button", "Cancel"));
+  expect(requests.filter((r) => r.startsWith("DELETE"))).toEqual([]);
+
+  await click(byText("button", "Delete Synthetic Lamp"));
+  await click(byText("dialog button", "Delete instance"));
+  expect(requests).toContain("DELETE /api/v1/plugins/instances/5");
+  expect(window.location.pathname).toBe(url("/settings/plugins"));
+  expect(said()).toBe("Deleted Synthetic Lamp.");
+  expect(text()).toContain("Nothing is set up yet.");
+});
+
+test("a deletion the server refuses says what uses the instance, and keeps it (CFG-12)", async () => {
+  instances = [lampInstance()];
+  refusal = "'Synthetic Lamp' cannot be deleted while it is in use: the library 'Synthetic Sets' notifies it as a player.";
+  await open("/settings/plugins/5");
+  await click(byText("button", "Delete Synthetic Lamp"));
+  await click(byText("dialog button", "Delete instance"));
+  const alert = document.querySelector('[role="alert"]')?.textContent ?? "";
+  expect(alert).toContain("Synthetic Lamp could not be deleted.");
+  expect(alert).toContain("the library 'Synthetic Sets' notifies it as a player");
+  expect(window.location.pathname).toBe(url("/settings/plugins/5"));
+  expect(await violations()).toEqual([]);
 });
 
 test("an instance whose plugin did not load says so, and has no form", async () => {

@@ -213,14 +213,15 @@ def test_the_migrations_import_nothing_from_boardtape():
 
 
 def test_known_values_are_open_strings():
-    """No CHECK pins a stored value (ADR-0007): the only CHECK is the users' identity rule."""
+    """No CHECK pins a stored value (ADR-0007): the only CHECKs say that one of two columns
+    is set, a user's identity and a delivery's player (revision ``0012``)."""
     checks = [
         str(c.name)
         for t in Base.metadata.tables.values()
         for c in t.constraints
         if c.__class__.__name__ == "CheckConstraint"
     ]
-    assert checks == ["ck_users_identified"]
+    assert sorted(checks) == ["ck_deliveries_player_known", "ck_users_identified"]
     assert models.PerformanceState.NEEDS_ATTENTION == "needs_attention"
 
 

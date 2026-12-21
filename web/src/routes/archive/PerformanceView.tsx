@@ -458,7 +458,7 @@ const FILE_COLUMNS: Column<FileRow>[] = [
 ];
 
 const DELIVERY_COLUMNS: Column<DeliveryRow>[] = [
-  { key: "player", header: "Player", cell: (d) => d.player_name },
+  { key: "player", header: "Player", cell: (d) => (d.player_instance_id === null ? `${d.player_name} (deleted)` : d.player_name) },
   {
     key: "result",
     header: "Latest result",
@@ -500,7 +500,8 @@ function Publication({ performance: p }: { performance: PerformanceDetail }) {
             caption="Players"
             columns={DELIVERY_COLUMNS}
             rows={publication.deliveries}
-            rowKey={(d) => d.player_instance_id}
+            // A deleted player's deliveries have no instance, only its name (CFG-12).
+            rowKey={(d) => d.player_instance_id ?? `deleted:${d.player_name}`}
             empty="No player has been told of it yet."
           />
         </>

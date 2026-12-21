@@ -34,7 +34,7 @@ give its own next step: ``files_missing``, ``files_changed`` and
 ``storage_unreachable`` (the last health check of the library's storage
 instance failed, CFG-5; every check of the library or of one of its
 performances runs it first, ``pipeline.reconcile``) and
-``notification_failed`` (a player's latest result for the publication failed,
+``notification_failed`` (the latest result of a player that still exists failed,
 PLY-2). Each says when it was observed (``observed_at``): when the files were
 last checked, when the health check ran, when the player was last tried. Like
 every stored value, the set may grow (ADR-0007): a reader shows a code it does
@@ -367,7 +367,10 @@ class PublicationFileOut(BaseModel):
 class DeliveryOut(BaseModel):
     """A player's latest result for the publication (PLY-2)."""
 
-    player_instance_id: int
+    player_instance_id: int | None = Field(
+        description="Null once the player instance is deleted: its deliveries are kept, "
+        "under its name (CFG-12)."
+    )
     player_name: str
     event: str
     status: str = Field(description="pending, delivered or failed.")
@@ -676,16 +679,20 @@ async def _publication(
     )
     rows = await db.execute(
         select(Delivery, PluginInstance.name)
-        .join(PluginInstance, PluginInstance.id == Delivery.player_instance_id)
+        .outerjoin(PluginInstance, PluginInstance.id == Delivery.player_instance_id)
         .where(Delivery.publication_id == publication.id)
         .order_by(Delivery.created_at.desc(), Delivery.id.desc())
     )
-    latest: dict[int, DeliveryOut] = {}
-    for delivery, player_name in rows:
-        if delivery.player_instance_id in latest:
+    # A deleted player's deliveries are kept under its name (CFG-12).
+    latest: dict[int | str, DeliveryOut] = {}
+    for delivery, live_name in rows:
+        player = delivery.player_instance_id
+        player_name = live_name if player is not None else delivery.player_name
+        key = player if player is not None else f"deleted:{player_name}"
+        if key in latest or player_name is None:
             continue
-        latest[delivery.player_instance_id] = DeliveryOut(
-            player_instance_id=delivery.player_instance_id,
+        latest[key] = DeliveryOut(
+            player_instance_id=player,
             player_name=player_name,
             event=delivery.event,
             status=delivery.status,
@@ -694,7 +701,10 @@ async def _publication(
             created_at=delivery.created_at,
             attempted_at=delivery.attempted_at,
         )
-    deliveries = sorted(latest.values(), key=lambda d: (d.player_name, d.player_instance_id))
+    deliveries = sorted(
+        latest.values(),
+        key=lambda d: (d.player_name, d.player_instance_id is None, d.player_instance_id or 0),
+    )
 
     problems: list[Problem] = []
     for status, code in _FILE_PROBLEMS.items():
@@ -708,7 +718,12 @@ async def _publication(
                     observed_at=_latest(f.checked_at for f in found),
                 )
             )
-    failed = [d for d in deliveries if d.status == DeliveryStatus.FAILED]
+    # A deleted player's failure is kept, but there is nothing left to put right.
+    failed = [
+        d
+        for d in deliveries
+        if d.status == DeliveryStatus.FAILED and d.player_instance_id is not None
+    ]
     if failed:
         details = [d.detail for d in failed if d.detail]
         problems.append(

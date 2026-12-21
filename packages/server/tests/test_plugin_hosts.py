@@ -262,7 +262,11 @@ async def test_an_invalid_declaration_makes_the_instance_unavailable(
         row = await add(db, "bad_hosts", "https://api.example.invalid/")
         with pytest.raises(InstanceUnavailable) as info:
             await instances.get(db, row)
-    assert "https://api.example.invalid" in info.value.message, "the entry is named"
+    # The whole message, which names the entry.
+    assert info.value.message == (
+        "The plugin declares hosts that are not valid: not a lowercase host name, '*.' "
+        "wildcard or IP address: 'https://api.example.invalid'"
+    )
 
 
 def test_a_job_context_has_no_http_client(tmp_path: Path):

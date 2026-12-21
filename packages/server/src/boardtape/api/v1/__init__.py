@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from . import (
     audit,
     auth,
+    bookmarklet,
     development,
     events,
     ingest,
@@ -37,6 +38,7 @@ router.include_router(jobs.router)
 router.include_router(plugins.router)
 router.include_router(music_assistant.router)
 router.include_router(settings.router)
+router.include_router(bookmarklet.router)
 router.include_router(libraries.router)
 router.include_router(performances.router)
 router.include_router(reconcile.performances_router)

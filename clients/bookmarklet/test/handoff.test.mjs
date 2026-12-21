@@ -38,6 +38,19 @@ test("ingestUrl normalises the base", () => {
   assert.equal(ingestUrl("https://bt.example", null, "too-long"), "https://bt.example/ingest#paste=too-long");
 });
 
+test("through a panel's path, ingestUrl opens the screen's bookmarklet address", () => {
+  const panel = "https://ha.example/app/boardtape";
+  assert.equal(ingestUrl(panel, "abc"), `${panel}/ingest/bookmarklet#tracklist=abc`);
+  assert.equal(ingestUrl(panel, null, "too-long"), `${panel}/ingest/bookmarklet#paste=too-long`);
+});
+
+test("through a panel, the alert names the screen a person can open", async () => {
+  const { env, events } = fakeEnv({ blockPopup: true });
+  env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
+  await run(env, "https://ha.example/boardtape");
+  assert.match(events.find((e) => e.startsWith("alert:")), /on the Ingest screen at https:\/\/ha\.example\/boardtape\/ingest\.$/);
+});
+
 test("preopen opens about:blank and tolerates blockers", () => {
   const { env } = fakeEnv();
   assert.ok(preopen(env.window));
@@ -583,7 +596,7 @@ test("a link of exactly MAX_URL_CHARS characters opens; one more falls back as t
   const over = fakeEnv();
   const tooLong = await deliver(over.env, over.tab, doc, base + "x");
   assert.deepEqual([tooLong.method, tooLong.reason], ["fallback", "too-long"]);
-  assert.equal(over.tab.location.href, base + "x/ingest#paste=too-long");
+  assert.equal(over.tab.location.href, base + "x/ingest/bookmarklet#paste=too-long");
 });
 
 test("run explains a too-long export in its alert", async () => {

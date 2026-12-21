@@ -111,6 +111,7 @@ KNOWN_ENV = frozenset(
         SECRETS_ENV,
         "BOARDTAPE_TEST_DATABASE_URL",  # the test suite's Postgres
         "BOARDTAPE_REQUIRE_WEB_DIST",  # the test suite: fail, not skip, without a UI build
+        "BOARDTAPE_REQUIRE_NODE",  # the test suite: fail, not skip, without Node
     }
 )
 

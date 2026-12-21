@@ -5,7 +5,8 @@
 /*
  * Bookmarklet entry point: extract the open 1001tracklists page and hand it to
  * Boardtape. build.mjs inlines extract.js + handoff.js + this file into one
- * javascript: URL and bakes the instance URL into BASE.
+ * javascript: URL and bakes the instance's address into BASE: its origin, and
+ * Home Assistant's panel path after it when Boardtape is opened through that.
  */
 
 import {
@@ -16,7 +17,7 @@ import {
   isTracklistPage,
   parseYouTubeId,
 } from "./extract.js";
-import { closeTab, deliver, download, ingestUrl, navigate, preopen } from "./handoff.js";
+import { closeTab, deliver, download, ingestUrl, navigate, preopen, screenUrl } from "./handoff.js";
 
 export var BASE = "__BOARDTAPE_BASE__";
 
@@ -137,7 +138,7 @@ export function run(env, base) {
   // Synchronous, still inside the click's user activation: no await before this.
   var tab = preopen(win);
   var target = base || BASE;
-  var screen = ingestUrl(target, null).replace(/#.*$/, "");
+  var screen = screenUrl(target);
   var delivered = false;
   return deliver(env, tab, doc, target).then(function (result) {
     delivered = true;

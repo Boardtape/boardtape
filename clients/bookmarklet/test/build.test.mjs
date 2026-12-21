@@ -4,13 +4,17 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { gunzipSync } from "node:zlib";
 
-import { USAGE, build, bundle, normalizeBase, parseCli } from "../build.mjs";
+import { USAGE, build, bundle, destination, parseCli, template } from "../build.mjs";
 import { SELECTORS } from "../src/extract.js";
+import { ingestUrl } from "../src/handoff.js";
 import { LOCATION, fakeEnv, tracklistPage } from "./fake-dom.mjs";
 
 const BASE = "https://boardtape.example.net";
@@ -26,38 +30,31 @@ test("built URL is a single encoded javascript: line", () => {
   new vm.Script(decoded); // parses
 });
 
-test("rejects bases that are not a plain http(s) origin", () => {
-  for (const base of [
-    'https://x"y',
-    "javascript:alert(1)",
-    "ftp://bt.example",
-    "https://user:pw@bt.example",
-    "https://bt.example/?q=1",
-    "https://bt.example/#frag",
-    "https://bt.example/#",
-    "not a url",
-  ]) {
-    assert.throws(() => build(base), /invalid base URL/, base);
+// The server's generator reads the same list (packages/server/tests/test_bookmarklet.py).
+const ADDRESSES = JSON.parse(readFileSync(new URL("./addresses.json", import.meta.url), "utf8"));
+
+test("the shared list: each accepted address opens where it says", () => {
+  for (const { origin, path, opens } of ADDRESSES.accepted) {
+    const name = JSON.stringify({ origin, path });
+    assert.equal(ingestUrl(destination(origin, path ?? undefined), "x"), `${opens}#tracklist=x`, name);
+    const decoded = decodeURIComponent(build(origin, path ?? undefined).slice("javascript:".length));
+    assert.ok(decoded.includes(`var BASE = ${JSON.stringify(destination(origin, path ?? undefined))};`), name);
+    new vm.Script(decoded);
   }
 });
 
-test("rejects a path prefix: the SPA is only served at /", () => {
-  for (const base of [
-    "http://192.0.2.10:8000/boardtape",
-    "http://192.0.2.10:8000/boardtape/",
-    "https://bt.example//",
-    "https://bt.example/.",
-    "https://bt.example\\",
-  ]) {
-    assert.throws(() => normalizeBase(base), /invalid base URL: .*path prefix isn't supported yet/, base);
+test("the shared list: each refused address builds nothing", () => {
+  for (const { origin, path } of ADDRESSES.refused) {
+    assert.throws(() => build(origin, path ?? undefined), /^Error: invalid (base URL|path): /, JSON.stringify({ origin, path }));
   }
 });
 
-test("normalizeBase keeps the origin and drops one trailing slash", () => {
-  assert.equal(normalizeBase("https://bt.example/"), "https://bt.example");
-  assert.equal(normalizeBase("http://192.0.2.10:8000"), "http://192.0.2.10:8000");
-  assert.equal(normalizeBase("HTTP://NAS.local:8000/"), "http://nas.local:8000");
-  assert.equal(normalizeBase("http://[::1]:8000/"), "http://[::1]:8000");
+test("the template is the link with only its placeholder left to fill in", () => {
+  const link = template();
+  const [before, after, ...rest] = link.split("%22__BOARDTAPE_BASE__%22");
+  assert.deepEqual(rest, []);
+  assert.ok(!/\s/.test(link));
+  assert.equal(build(BASE, "/app/boardtape"), `${before}${encodeURIComponent(JSON.stringify(`${BASE}/app/boardtape`))}${after}`);
 });
 
 test("a hostile base can't inject code, even via comments", () => {
@@ -75,9 +72,14 @@ test("a hostile base can't inject code, even via comments", () => {
 });
 
 test("CLI: --base is required, both spellings work, unknown args are errors", () => {
-  assert.equal(parseCli(["--base", "https://bt.example"]), "https://bt.example");
-  assert.equal(parseCli(["--base=https://bt.example"]), "https://bt.example");
-  assert.equal(parseCli(["--", "--base", "https://bt.example"]), "https://bt.example");
+  const built = { base: "https://bt.example", path: undefined };
+  assert.deepEqual(parseCli(["--base", "https://bt.example"]), built);
+  assert.deepEqual(parseCli(["--base=https://bt.example"]), built);
+  assert.deepEqual(parseCli(["--", "--base", "https://bt.example"]), built);
+  assert.deepEqual(parseCli(["--base", "https://bt.example", "--path", "/boardtape"]), { ...built, path: "/boardtape" });
+  assert.throws(() => parseCli(["--path", "/boardtape"]), /--base is required/);
+  assert.throws(() => parseCli(["--template", "x", "--base", "https://bt.example"]), /takes no --base/);
+  assert.throws(() => parseCli(["--template="]), /needs a file name/);
   assert.throws(() => parseCli([]), /--base is required/);
   assert.throws(() => parseCli(["--base="]), /--base is required/);
   assert.throws(() => parseCli(["--base"]), /argument missing/);
@@ -87,12 +89,22 @@ test("CLI: --base is required, both spellings work, unknown args are errors", ()
 
 test("CLI exits non-zero with usage instead of building for a default host", () => {
   const script = fileURLToPath(new URL("../build.mjs", import.meta.url));
-  for (const args of [[], ["--base", "http://192.0.2.10:8000/boardtape"], ["--frobnicate"]]) {
+  for (const args of [[], ["--base", "http://192.0.2.10:8000/boardtape"], ["--base", BASE, "--path", ""], ["--frobnicate"]]) {
     const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
     assert.equal(r.status, 2, args.join(" "));
     assert.ok(r.stderr.includes(USAGE), r.stderr);
     assert.equal(r.stdout, "");
   }
+});
+
+test("CLI: --template writes the link the server's package holds", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "boardtape-bookmarklet-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = join(folder, "new", "bookmarklet.txt");
+  const script = fileURLToPath(new URL("../build.mjs", import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--template", file], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(file, "utf8"), `${template()}\n`);
 });
 
 test("the shipped javascript: URL runs end to end in a sandbox", async () => {

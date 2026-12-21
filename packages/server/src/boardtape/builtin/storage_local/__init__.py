@@ -7,20 +7,23 @@ Every write goes through :mod:`boardtape.storage.atomic`, so a file in the
 library is always whole or absent (PUB-2), and nothing is reached through a
 symlinked folder. On top of the helpers, the driver keeps three rules:
 
-- **The library marker** (PUB-8, ADR-0020). :meth:`LocalStorage.create_marker`
-  writes ``.boardtape-library`` at the root when the library is created (LIB-3).
-  Every call that touches the library first checks that the marker is there and
-  names this plugin instance, so an unmounted volume or the wrong share is
-  refused with ``local.not_a_library`` or ``local.other_library`` instead of
-  being written to or read as empty. The root itself is never created.
+- **The library marker** (PUB-8, ADR-0020, ADR-0027). :meth:`LocalStorage.create_marker`
+  writes ``.boardtape-library`` at the root when the library is created (LIB-3),
+  and :meth:`LocalStorage.check_marker` reads it for the core. Every call that
+  touches the library also checks for itself, right beside the work, that the
+  marker is there and names this plugin instance, so an unmounted volume or the
+  wrong share is refused with ``storage.not_a_library`` or
+  ``storage.other_library`` instead of being written to or read as empty. The
+  root itself is never created.
 - **Case-folded conflicts** (PUB-9, ADR-0020). A key whose folder or file name
   differs from an existing one only in letter case is refused with
   ``storage.conflict`` on every filesystem, not only on the ones that fold case,
   so a library behaves the same on ext4, APFS and an SMB share. So is a key that
   is also a folder of other keys, or that passes through a file (ADR-0009).
 - **The trash.** :meth:`LocalStorage.trash` moves a file, by a rename on the same
-  volume, to ``.boardtape-trash/<trash id>/`` at the root; ``restore`` renames it
-  back and ``purge`` removes it. Boardtape's own names are never listed.
+  volume, to ``.boardtape-trash/<trash id>/`` at the root, under the id the core
+  gives it; ``restore`` renames it back and ``purge`` removes it. Boardtape's own
+  names are never listed.
 
 For the staging sweep (PUB-10), :meth:`LocalStorage.staged_files` lists the
 hidden temp files in the library and :meth:`LocalStorage.remove_staged` removes
@@ -36,10 +39,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
-import json
 import os
 import re
-import secrets
 import stat
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -49,19 +50,25 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from boardtape_sdk import (
+    LIBRARY_MARKER_NAME,
     HashMismatchError,
     HealthStatus,
+    InvalidKeyError,
     KeyConflictError,
+    NotALibraryError,
     ObjectExistsError,
     ObjectMeta,
     ObjectNotFoundError,
+    OtherLibraryError,
     PluginContext,
     PluginError,
     PluginHealth,
     StorageCapability,
     StoredObject,
     check_key,
+    check_library_marker,
     check_prefix,
+    library_marker,
 )
 
 from ...storage.atomic import (
@@ -87,22 +94,15 @@ from ...storage.atomic import (
 from .._skeleton import BuiltinPlugin
 
 #: The marker file at the root of every local library (PUB-8).
-MARKER_NAME = ".boardtape-library"
+MARKER_NAME = LIBRARY_MARKER_NAME
 #: The folder at the root that holds trashed files, one folder per trash id.
 TRASH_NAME = ".boardtape-trash"
-#: What :meth:`LocalStorage.create_marker` writes, besides the instance id.
-MARKER_FORMAT = 1
 #: The longest marker read: it is a few dozen bytes of JSON.
 _MARKER_MAX_BYTES = 4096
 _TRASH_ID = re.compile(r"[0-9a-f]{32}")
 #: Errors a retry may get past without anyone acting first.
 _TRANSIENT = frozenset({errno.EIO, errno.EAGAIN, errno.EBUSY, errno.ETIMEDOUT, errno.ESTALE})
 _HASH_CACHE_LIMIT = 100_000
-
-_NOT_MOUNTED_HINT = (
-    "Is the library volume mounted? Boardtape writes only to a folder that holds "
-    f"its {MARKER_NAME} file."
-)
 
 
 class LocalStorageConfig(BaseModel):
@@ -149,72 +149,64 @@ class LocalStorage(BuiltinPlugin):
 
     # ---- the marker -----------------------------------------------------------------
 
-    def _marker(self) -> dict[str, object] | None:
+    def _marker(self) -> bytes | None:
         """The marker's content; ``None`` if there is none. Never follows a symlink."""
         fd = open_library_file(self.root / MARKER_NAME, root=self.root)
         if fd is None:
             return None
         with os.fdopen(fd, "rb") as file:
             raw = file.read(_MARKER_MAX_BYTES + 1)
-        try:
-            found = json.loads(raw) if len(raw) <= _MARKER_MAX_BYTES else None
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            found = None
-        return found if isinstance(found, dict) else {}
+        return raw if len(raw) <= _MARKER_MAX_BYTES else b""  # far too long to be a marker
 
     def _require_marker(self) -> None:
         """Refuse to touch a library without this instance's marker (PUB-8)."""
         marker = self._marker()
-        if marker is None:
-            if not self.root.is_dir():
-                message = f"the library folder {self.root} does not exist"
-            else:
-                message = f"{self.root} is not a Boardtape library: it has no {MARKER_NAME} file"
-            raise PluginError(
-                "local.not_a_library", message, hint=_NOT_MOUNTED_HINT, retryable=True
-            )
-        if marker.get("instance") != self.context.instance_id:
-            raise PluginError(
-                "local.other_library",
-                f"{self.root} holds another Boardtape library",
+        if marker is None and not self.root.is_dir():
+            raise NotALibraryError(
+                f"the library folder {self.root} does not exist",
                 hint=(
-                    "Is the right share mounted there? If that library is no longer "
-                    f"used, remove its {MARKER_NAME} file and create this one again."
+                    "Is the library volume mounted? Boardtape writes only to a folder that "
+                    f"holds its {MARKER_NAME} file."
                 ),
             )
+        check_library_marker(marker, self.context.instance_id, where=f"the folder {self.root}")
 
     def _create_marker(self) -> None:
         if not self.root.is_dir():
-            raise PluginError(
-                "local.not_a_library",
+            raise NotALibraryError(
                 f"the library folder {self.root} does not exist",
                 hint="Create the folder, or mount the volume, first. Boardtape never creates it.",
             )
-        marker = self._marker()
-        if marker is not None:
-            if marker.get("instance") == self.context.instance_id:
-                return
-            raise PluginError(
-                "local.other_library",
+        if self._marker() is None:
+            atomic_write_bytes(
+                self.root / MARKER_NAME, library_marker(self.context.instance_id), root=self.root
+            )
+        try:
+            # Read back what is there now: of two instances that wrote at once, the
+            # last one's marker stays, and the other finds out here or at its next call.
+            self._require_marker()
+        except OtherLibraryError as exc:
+            raise OtherLibraryError(
                 f"{self.root} already holds another Boardtape library",
                 hint=(
                     "Choose another folder. If that library is no longer used, remove "
                     f"its {MARKER_NAME} file first."
                 ),
-            )
-        data = {"format": MARKER_FORMAT, "instance": self.context.instance_id}
-        payload = (json.dumps(data, sort_keys=True) + "\n").encode()
-        with _plugin_errors():
-            atomic_write_bytes(self.root / MARKER_NAME, payload, root=self.root)
+            ) from exc
 
     async def create_marker(self) -> None:
         """Make the root a library of this instance by writing its marker (LIB-3).
 
         The root must already be a directory, and is never created. Writing the
         marker is what checks that the server can write there. Idempotent for
-        this instance; a marker of another instance raises ``local.other_library``.
+        this instance; another instance's marker, or one that cannot be read,
+        raises ``storage.other_library``.
         """
-        await asyncio.to_thread(self._create_marker)
+        await _run(self._create_marker)
+
+    async def check_marker(self) -> None:
+        """Read the marker now, and refuse a root without this instance's (PUB-8)."""
+        await _run(self._require_marker)
 
     # ---- describing files -----------------------------------------------------------
 
@@ -367,23 +359,23 @@ class LocalStorage(BuiltinPlugin):
         with _plugin_errors():
             unlink_library_file(self.root / key, root=self.root)
 
-    def _trash(self, key: str) -> str:
+    def _trash(self, key: str, trash_id: str) -> None:
         self._require_marker()
+        if not _is_trash_id(trash_id):  # it becomes a folder's name
+            raise InvalidKeyError(f"not a trash id: {trash_id!r}")
         self._file_stat(key)
-        trash_id = secrets.token_hex(16)
-        name = key.rsplit("/", 1)[-1]
+        folder = self.root / TRASH_NAME / trash_id
+        if list_library_dir(folder, root=self.root):
+            raise ObjectExistsError(f"the trash id {trash_id!r} still holds a file")
         with _plugin_errors():
             try:
-                move_noreplace(
-                    self.root / key, self.root / TRASH_NAME / trash_id / name, root=self.root
-                )
+                move_noreplace(self.root / key, folder / key.rsplit("/", 1)[-1], root=self.root)
             except FileNotFoundError as exc:
                 raise ObjectNotFoundError(f"no object {key!r}") from exc
-        return trash_id
 
     def _trashed(self, trash_id: str) -> Path | None:
         """The trashed file's path inside the trash, or ``None`` for an unknown id."""
-        if not (isinstance(trash_id, str) and _TRASH_ID.fullmatch(trash_id)):
+        if not _is_trash_id(trash_id):
             return None
         folder = self.root / TRASH_NAME / trash_id
         names = list_library_dir(folder, root=self.root) or []
@@ -410,7 +402,7 @@ class LocalStorage(BuiltinPlugin):
 
     def _purge(self, trash_id: str) -> None:
         self._require_marker()
-        if isinstance(trash_id, str) and _TRASH_ID.fullmatch(trash_id):
+        if _is_trash_id(trash_id):
             with _plugin_errors():
                 remove_library_tree(self.root / TRASH_NAME / trash_id, root=self.root)
 
@@ -442,8 +434,8 @@ class LocalStorage(BuiltinPlugin):
         """Every hidden temp file in the library, with the owner its name carries.
 
         Not part of the SDK's storage protocol: the core's staging sweep calls it
-        (``boardtape.pipeline.sweep``). Raises ``local.not_a_library`` or
-        ``local.other_library`` as every call does.
+        (``boardtape.pipeline.sweep``). Raises ``storage.not_a_library`` or
+        ``storage.other_library`` as every call does.
         """
         return await _run(self._staged_files)
 
@@ -481,8 +473,8 @@ class LocalStorage(BuiltinPlugin):
     async def delete(self, key: str) -> None:
         await _run(self._delete, check_key(key))
 
-    async def trash(self, key: str) -> str:
-        return await _run(self._trash, check_key(key))
+    async def trash(self, key: str, trash_id: str) -> None:
+        await _run(self._trash, check_key(key), trash_id)
 
     async def restore(self, trash_id: str, key: str) -> StoredObject:
         return await _run(self._restore, trash_id, check_key(key))
@@ -508,6 +500,10 @@ async def _run[**P, T](func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) 
     """Run blocking filesystem work in a thread, with ``OSError`` as a ``PluginError``."""
     with _plugin_errors():
         return await asyncio.to_thread(func, *args, **kwargs)
+
+
+def _is_trash_id(trash_id: object) -> bool:
+    return isinstance(trash_id, str) and _TRASH_ID.fullmatch(trash_id) is not None
 
 
 def _same_content(before: os.stat_result, after: os.stat_result) -> bool:

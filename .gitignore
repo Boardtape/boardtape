@@ -22,6 +22,8 @@ clients/bookmarklet/dist/
 
 # Web UI copied into the server package at build time (release.yml, Dockerfile)
 packages/server/src/boardtape/web/
+# The bookmarklet with its placeholder, built there too (clients/bookmarklet/build.mjs --template)
+packages/server/src/boardtape/bookmarklet.txt
 
 # Local runtime data and secrets: never commit. Compose resolves ./data and
 # ./library next to compose.yaml, i.e. under deploy/compose/.

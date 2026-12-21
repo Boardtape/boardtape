@@ -2,7 +2,24 @@
 
 Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (`/data/boardtape.db` in the container) by default, or PostgreSQL. Alembic migrations create and change its schema.
 
-`0.1.0a1` has only the empty baseline revision, `0000`. `0.1.0a2` has revisions `0001` to `0004`, and `0.1.0a3` has `0001` to `0010`: `0001` adds every table of Phase 1, described in [The schema](#the-schema) below, and the others change it. Until `0.1.0b1`, later revisions may still be added and are then squashed into `0001`, so that `0001` is the schema users keep ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy). Alphas say in their release notes that their databases are not upgradable.
+`0.1.0a1` has only the empty baseline revision, `0000`. `0.1.0a2` has revisions `0001` to `0004`, and `0.1.0a3` has `0001` to `0010`; `0011` comes with the next pre-release. `0001` adds every table of Phase 1, described in [The schema](#the-schema) below, and the others change it. Until `0.1.0b1`, later revisions may still be added and are then squashed into `0001`, so that `0001` is the schema users keep ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy). Alphas say in their release notes that their databases are not upgradable.
+
+### Starting again with a library folder you already have
+
+Your published files are not in the database, so you can start with a fresh data directory and keep the library folder. Do this once, before you create the library again:
+
+1. Stop Boardtape.
+2. Remove the file `.boardtape-library` at the root of the library folder. With the Compose file, that is:
+
+   ```bash
+   rm library/.boardtape-library
+   ```
+
+3. Start Boardtape with the fresh data directory, and create the library on that folder.
+
+That file is the library's marker. It names the installation the folder belongs to, and Boardtape refuses to create a library in a folder whose marker names another one ("already holds another Boardtape library"), so that two installations never write to the same folder. Remove it only when no other Boardtape still uses the folder, and never on a library in use: Boardtape stops writing to a library whose marker is gone, as it does when a network share is not mounted.
+
+The files in the folder stay as they are, but the new database does not know them, so the Archive does not list them.
 
 ## Upgrading
 
@@ -124,7 +141,7 @@ Accounts and access ([ADR-0003](adr/0003-users-libraries-authz.md)):
 | `users` | a person | `username` and `password_hash` (Argon2id) for Boardtape's own sign-in. `home_assistant_user_id` is unique and `NULL` for every user Home Assistant's sign-in did not create; such a user has no username or password, and its `display_name` comes from Home Assistant ([ADR-0023](adr/0023-serving-inside-home-assistant.md) decision 15). Every user has a username or a Home Assistant id. `role` is `admin` in v0.1. |
 | `sessions` | a Boardtape sign-in | The token's hash, the absolute expiry and the last use, for AUTH-4's 30 days and 7 idle days. Never created inside Home Assistant. |
 | `api_keys` | an API key | Its name, its hash, created, last used, revoked (AUTH-7). Acts as `user_id`. |
-| `libraries` | a library | Its name, its storage instance (one library per instance, whose marker file names it), its path layout and its genre (LIB-1, LIB-2, PUB-6). |
+| `libraries` | a library | Its name, its storage instance (one library per instance, whose `uid` the library's marker names), its path layout and its genre (LIB-1, LIB-2, PUB-6). |
 | `library_members` | a user's role in a library | Phase 2; empty in v0.1. |
 | `invitations` | a one-time link to join a library | Phase 2; empty in v0.1. Stores the token's hash. |
 | `audit_log` | an audited action | The actor (a user, through an API key or not, the CLI, the setup wizard, the system, or nobody signed in, for a failed sign-in), the action, the target and the time (AUTH-8). `details` never holds a secret. |
@@ -133,7 +150,7 @@ Plugins:
 
 | Table | One row is | Notes |
 |---|---|---|
-| `plugin_instances` | a configured use of a plugin | Its kind (source, setlist, storage or player), its plugin, its name, its non-secret configuration, and its last health result with the time it ran (CFG-3 to CFG-5). Instance-wide, never library-scoped. |
+| `plugin_instances` | a configured use of a plugin | Its kind (source, setlist, storage or player), its plugin, its name, its `uid` (the random id the plugin and a library's marker know it by, which no other installation has; an instance older than revision `0011` keeps its row's number there), its non-secret configuration, and its last health result with the time it ran (CFG-3 to CFG-5). Instance-wide, never library-scoped. |
 | `secrets` | one secret field of a plugin instance | The encrypted value (CFG-6), and `key_id`, which names the secrets key that encrypted it (revision `0003`). The key is `secrets.key` in the data directory, never in the database. |
 | `player_targets` | a player instance a library notifies | LIB-1's "zero or more player targets"; a player instance can serve several libraries. |
 
@@ -154,7 +171,7 @@ The archive:
 | `recordings` | the audio of a performance | The source item it came from and the source's metadata as fetched (SET-3). A source item is in a library at most once (PIPE-3). Its downloaded working copy, as a path inside the work directory, and that file's SHA-256, so a later render reuses it only while it is whole and unchanged (REC-6, PUB-11; revision `0004`). |
 | `tracklists` | one provider's tracklist | The validated tracklist, its provider, its origin (import, edit, source chapters, description), its row count and whether it is timed (SET-1). At most one per performance is active; an edit is a new row that names its original (SET-7). |
 | `publications` | a performance's published renditions | One per performance, with when it was published and last checked (ARC-3). |
-| `publication_files` | one published file | Its storage key, its content hash and size, and what the last check found (REC-1). Two files in a library never share a key, letter case ignored (PUB-7, PUB-9). A trashed file keeps its key until it is purged, so a restore cannot collide (REC-8). |
+| `publication_files` | one published file | Its storage key, its content hash and size, and what the last check found (REC-1). Two files in a library never share a key, letter case ignored (PUB-7, PUB-9). A trashed file keeps its key until it is purged, so a restore cannot collide (REC-8). `trash_key` is the random id it has in the library's trash, recorded before the file moves there, so that a crash cannot lose it (ADR-0027). |
 | `deliveries` | one player target's notification of one change | The change, the result, and whether a retry may help (PLY-2). It stays when its publication is purged. |
 
 Purging a performance removes its recordings, tracklists, publication and files; its jobs and deliveries stay, no longer linked to it.

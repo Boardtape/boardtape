@@ -9,8 +9,8 @@
 //
 // A section shows it for the plugins it is about. Give it a `key` that names
 // the plugin and the instance: what is in the form belongs to one of them.
-// A section with a control of its own for one setting passes `omit` and
-// `children`.
+// A section with a control of its own for one setting, or with more to save
+// than the instance, passes `omit`, `children`, `unsaved` and `onSaved`.
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
@@ -20,11 +20,11 @@ import { useUnsavedChanges } from "../../../router/context";
 import { fieldError, useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import { createInstance, updateInstance, type LoadedPlugin } from "./calls";
-import { useConfigForm, type ConfigForm } from "./config-form";
+import { useConfigForm, type ConfigForm, type Offered } from "./config-form";
 import { Check, ConfigFields } from "./ConfigFields";
 import { outdated, placeProblems, type ConfigField } from "./fields";
 
-interface Refused {
+export interface Refused {
   title: string;
   hint?: string | null;
   rest?: string[];
@@ -44,28 +44,37 @@ function invalid(fields: ConfigField[], instance?: PluginInstanceOut): Refused |
 export function InstanceForm({
   plugin,
   instance,
+  offered,
   omit,
   children,
+  unsaved = false,
   onSaved,
   onCancel,
 }: {
   plugin: LoadedPlugin;
   // The instance to change; without one, the form creates one.
   instance?: PluginInstanceOut;
+  // What the form starts with when it creates one.
+  offered?: { name?: string; config?: Offered };
   // The settings that `children` has the controls of.
   omit?: readonly string[];
   // More fields, after the plugin's own.
   children?: (form: ConfigForm) => ReactNode;
-  onSaved?: (saved: PluginInstanceOut) => void;
+  // Whether one of those holds an unsaved change that is not in `form`.
+  unsaved?: boolean;
+  // Runs once the instance is saved, while the form is still busy. What it
+  // returns is shown: why something else it had to save was not.
+  onSaved?: (saved: PluginInstanceOut) => void | Promise<Refused | void>;
   onCancel?: () => void;
 }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const [saved, setSaved] = useState(instance);
-  const form = useConfigForm(plugin, saved);
-  const [name, setName] = useState(instance?.name ?? "");
+  const form = useConfigForm(plugin, saved, offered?.config);
+  const [name, setName] = useState(instance?.name ?? offered?.name ?? "");
   const [enabled, setEnabled] = useState(instance?.enabled ?? true);
-  useUnsavedChanges(form.dirty || name !== (saved?.name ?? "") || enabled !== (saved?.enabled ?? true));
+  const startName = saved?.name ?? offered?.name ?? "";
+  useUnsavedChanges(form.dirty || unsaved || name !== startName || enabled !== (saved?.enabled ?? true));
   const [nameError, setNameError] = useState<string>();
   const [refused, setRefused] = useState(() => invalid(form.fields, instance));
   const [said, setSaid] = useState("");
@@ -104,16 +113,20 @@ export function InstanceForm({
           secrets,
         })
       : await createInstance(fetchFn, { kind: plugin.kind, plugin: plugin.id, name: typed, enabled, config, secrets });
-    setBusy(false);
     if (result.ok) {
       form.reset(result.data.problems);
       setRefused(invalid(form.fields, result.data));
       setSaved(result.data);
       setName(result.data.name);
       setEnabled(result.data.enabled);
+      const more = await onSaved?.(result.data);
+      if (more) setRefused(more);
       setSaid(`Saved ${result.data.name}.`);
-      onSaved?.(result.data);
-    } else if (result.denied) {
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    if (result.denied) {
       onDenied();
     } else {
       show(result.error);

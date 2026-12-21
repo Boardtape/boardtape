@@ -40,7 +40,12 @@ class PluginContext(Protocol):
     # Read-only properties, not attributes: a protocol attribute is invariant, so
     # an implementation with a narrower type (a FakeSecrets) wouldn't match it.
     @property
-    def instance_id(self) -> str: ...
+    def instance_id(self) -> str:
+        """An opaque id of this plugin instance: the same for as long as it exists,
+        and never that of another instance, in this installation or in another one
+        (ADR-0027). A storage driver writes it into its library marker."""
+        ...
+
     @property
     def log(self) -> logging.Logger: ...
     @property

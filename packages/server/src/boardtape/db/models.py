@@ -31,6 +31,7 @@ Conventions, the same on every table:
 from __future__ import annotations
 
 import datetime as dt
+import secrets
 from enum import StrEnum
 from typing import Any
 
@@ -77,6 +78,11 @@ Name = String(255)
 
 def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+def _random_id() -> str:
+    """128 random bits, as 32 lowercase hexadecimal digits."""
+    return secrets.token_hex(16)
 
 
 def _table_args(*items: Any) -> tuple[Any, ...]:
@@ -338,11 +344,16 @@ class PluginInstance(_Timestamps, _CreatedBy, Base):
 
     ``config`` holds the validated, non-secret settings; secret fields live in
     ``secrets`` (CFG-6). ``last_health`` is the last ``PluginHealth`` result.
+    ``uid`` is what the plugin knows the instance by
+    (``PluginContext.instance_id``), and what a library's marker names: random,
+    so that no two installations' instances share one (ADR-0027, revision
+    ``0011``). It never changes.
     """
 
     __tablename__ = "plugin_instances"
-    __table_args__ = _table_args(UniqueConstraint("kind", "name"))
+    __table_args__ = _table_args(UniqueConstraint("kind", "name"), UniqueConstraint("uid"))
 
+    uid: Mapped[str] = mapped_column(String(32), default=_random_id)
     kind: Mapped[str] = mapped_column(Value)
     #: The plugin's entry-point name in its group, e.g. ``youtube``.
     plugin: Mapped[str] = mapped_column(Name)
@@ -709,8 +720,10 @@ class PublicationFile(_Library, _Timestamps, Base):
     the trash: a deleted performance never blocks a new one at its path
     (``uq_publication_files_key``, revision ``0009``). A trashed file keeps its
     key, and a restore that would collide is refused (REC-8, work package
-    6.6). ``trash_key`` is the id the storage driver's ``trash`` returned: an
-    opaque value, passed back to it as it is, never parsed or used as a path.
+    6.6). ``trash_key`` is the id the file has in the library's trash. The core
+    makes it, 32 random hexadecimal digits, and records it here *before* the
+    file moves (ADR-0027), so a file whose status is not *trashed* yet may
+    already have one: its move is under way, or was cut short.
     """
 
     __tablename__ = "publication_files"

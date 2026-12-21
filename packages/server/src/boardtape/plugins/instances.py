@@ -560,7 +560,7 @@ class PluginInstances:
             plugin = self.plugin(row.kind, row.plugin)
             assert plugin is not None  # check() said so
             context = InstanceContext(
-                instance_id=str(row.id),
+                instance_id=row.uid,
                 log=_instance_logger(row),
                 http=self.http,
                 secrets=check.secrets,

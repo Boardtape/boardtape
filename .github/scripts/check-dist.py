@@ -15,6 +15,9 @@ one wheel and one sdist, and:
     the script that cuts the bookmarklet's opener link, loaded first by
     index.html (boardtape/web/cut-opener.js; ADR-0004) by the relative URL the
     server puts under the request's path prefix (ADR-0023);
+  - the server wheel ships the built bookmarklet (boardtape/bookmarklet.txt,
+    from clients/bookmarklet/build.mjs --template), with its one placeholder for
+    the address, which the server's generator fills in (PRD-0001 CFG-7);
   - the server wheel requires exactly the SDK version built alongside it.
 """
 
@@ -61,6 +64,15 @@ def web_ui_errors(wheel_name: str, names: list[str], wheel: zipfile.ZipFile) -> 
     return []
 
 
+def bookmarklet_errors(wheel_name: str, names: list[str], wheel: zipfile.ZipFile) -> list[str]:
+    if "boardtape/bookmarklet.txt" not in names:
+        return [f"{wheel_name}: no boardtape/bookmarklet.txt (the bookmarklet is not built in)"]
+    link = wheel.read("boardtape/bookmarklet.txt").decode()
+    if not link.startswith("javascript:") or link.count("%22__BOARDTAPE_BASE__%22") != 1:
+        return [f"{wheel_name}: boardtape/bookmarklet.txt is not a link with one placeholder"]
+    return []
+
+
 def main(sdk_dir: Path, server_dir: Path) -> int:
     errors: list[str] = []
     versions: dict[str, str] = {}
@@ -76,6 +88,7 @@ def main(sdk_dir: Path, server_dir: Path) -> int:
                 if label == "server":
                     requires = meta.get_all("Requires-Dist") or []
                     errors += web_ui_errors(wheel.name, names, zf)
+                    errors += bookmarklet_errors(wheel.name, names, zf)
             for f in ("LICENSE", "NOTICE"):
                 if f"{dist_info}/licenses/{f}" not in names:
                     errors.append(f"{wheel.name}: no {dist_info}/licenses/{f}")

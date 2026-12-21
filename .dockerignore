@@ -10,6 +10,7 @@
 web/dist
 clients/*/dist
 packages/server/src/boardtape/web
+packages/server/src/boardtape/bookmarklet.txt
 # Not part of the wheels; ignoring them keeps test edits from invalidating the venv layers.
 packages/*/tests
 data

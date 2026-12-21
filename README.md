@@ -8,9 +8,9 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 > **Status: Phase 1, in progress. The third pre-release, `0.1.0a3`, is an alpha for trying out, not for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
-> - Subscriptions to YouTube playlists and channels are offered on the Ingest screen and listed on the Settings screen. `.m4a` files you already have can be imported. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, configured through the API until the Settings screen has a section for players; see [Players](#players). A tracklist from the bookmarklet, or a CUE file, attached on the Ingest screen, gives a set its chapters and a CUE sheet, and the chapter editor on a performance's page corrects them. That page also edits a set's details, checks and repairs its files, and deletes it to a trash that keeps it for 30 days.
+> - Subscriptions to YouTube playlists and channels are offered on the Ingest screen and listed on the Settings screen. The Settings screen also creates and changes libraries, moves their files to a new layout, and checks them. `.m4a` files you already have can be imported. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, and are set up on the Settings screen; see [Players](#players). A tracklist from the bookmarklet, or a CUE file, attached on the Ingest screen, gives a set its chapters and a CUE sheet, and the chapter editor on a performance's page corrects them. That page also edits a set's details, checks and repairs its files, and deletes it to a trash that keeps it for 30 days.
 > - Not there yet: the rest of the Settings screen and the Home Assistant app.
-> - Alpha databases aren't kept: a later alpha may need a fresh data directory.
+> - Alpha databases aren't kept: a later alpha may need a fresh data directory. To keep your library folder then, remove its `.boardtape-library` file once ([how](docs/database.md#starting-again-with-a-library-folder-you-already-have)).
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
 > - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
@@ -98,10 +98,10 @@ corepack installs the pinned pnpm. Node 22–24 bundle it, so `corepack enable` 
 
    ```bash
    node --test 'clients/bookmarklet/test/*.test.mjs'
-   node clients/bookmarklet/build.mjs --base http://127.0.0.1:8000
+   node clients/bookmarklet/build.mjs --template packages/server/src/boardtape/bookmarklet.txt
    ```
 
-   Quote the glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same. `--base` is the origin of the Boardtape instance the bookmarklet hands off to.
+   Quote the glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same. The second command gives the server its copy, which *Settings*, *Bookmarklet* makes a link from; the package and the image have it built in. To make a link without a server, use `node clients/bookmarklet/build.mjs --base http://127.0.0.1:8000`, where `--base` is the origin of the Boardtape instance the bookmarklet hands off to: it writes `clients/bookmarklet/dist/bookmarklet.txt`.
 
 5. Run the server (API, placeholder UI, health check):
 
@@ -159,11 +159,11 @@ The Compose file tells Boardtape where the sidecar is (`youtube.pot_base_url`, u
 
 The image can talk to PostgreSQL out of the box. It uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
 
-Back up before every upgrade, and read [Upgrades and backups](docs/database.md) first: 0.x releases may change the database.
+Back up before every upgrade, and read [Upgrades and backups](docs/database.md) first: 0.x releases may change the database. If you start with a fresh data directory and keep the library folder, [remove its `.boardtape-library` file once](docs/database.md#starting-again-with-a-library-folder-you-already-have), before you create the library again.
 
 ## Configuration
 
-Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. The Settings screen's *Diagnostics* section lists the ones in effect and where each came from; they are not changed there. Day-to-day settings live in the database: subscriptions and plugin instances are edited on the Settings screen, and libraries through the API for now.
+Boot-time settings come from, lowest priority first: built-in defaults, `config.yaml`, Docker secrets, then `BOARDTAPE__*` environment variables. The Settings screen's *Diagnostics* section lists the ones in effect and where each came from; they are not changed there. Day-to-day settings live in the database: libraries, subscriptions, players and other plugin instances are edited on the Settings screen, or through the API.
 
 - **`config.yaml`** is read from the working directory: `/data/config.yaml` in the container. Point `BOARDTAPE_CONFIG` at another file; a file named that way must exist. It must be a regular UTF-8 file of at most 1 MiB. Unknown keys are errors, so a typo like `databse:` stops startup instead of being ignored.
 - **Environment variables** use `BOARDTAPE__SECTION__KEY`: `BOARDTAPE__DATABASE__URL` sets `database.url`, and `BOARDTAPE__DATA_DIR` sets `data_dir`. A list takes JSON: `BOARDTAPE__SERVER__ALLOWED_HOSTS='["nas.local"]'`. Empty values count as unset. The image sets `BOARDTAPE__DATA_DIR=/data`, `BOARDTAPE__SERVER__HOST=0.0.0.0` and `BOARDTAPE__SERVER__PORT=8000`, and these override `config.yaml`; publish a different host port rather than changing `server.port`. Besides `BOARDTAPE_CONFIG` and `BOARDTAPE_SECRETS_DIR`, two variables that only the test suite reads use a single underscore. Any other `BOARDTAPE_*` variable with a single underscore is a startup error, so a mistyped `BOARDTAPE_SERVER__PORT` isn't silently ignored; for a name that 0.1.0a1 read, the message gives its new name. The Compose variables in `.env` (`BT_VERSION`, `BT_BIND`, `BT_PORT`, `BT_BASE_URL`, `BT_ALLOWED_HOSTS`, `BT_DATA`, `BT_LIBRARY`, `BT_IMPORT`) are for Compose only, and the server never reads a `BT_*` name. Up to 0.1.0a1 they were called `BOARDTAPE_VERSION`, `BOARDTAPE_BIND` and so on: Compose ignores the old names, so rename them in an older `.env`.
@@ -231,7 +231,9 @@ These limits protect a LAN instance from a stray client. They aren't meant to fa
 
 ## Players
 
-A player tells your media server that Boardtape has published something, so that it picks up the new files. A library names its players in `player_instance_ids`. Create a player instance in Settings, under *Plugins*, or through the API with `POST /api/v1/plugins/instances`. Until the Settings screen has a section for players, add its id to the library's `player_instance_ids` through the API, when you create the library or with `PATCH /api/v1/libraries/{id}`; the id is the number at the end of the instance's address in Settings. `POST /api/v1/plugins/instances/{id}/test-notification` sends it a test notification and answers with whether it arrived and, if not, why.
+A player tells your media server that Boardtape has published something, so that it picks up the new files. Settings, under *Players*, lists them, adds and changes them, and chooses the libraries each one serves. *Send test notification* there says whether one arrived and, if not, why.
+
+Through the API, a player is a plugin instance (`POST /api/v1/plugins/instances`), a library names its players in `player_instance_ids` (`PATCH /api/v1/libraries/{id}`), and `POST /api/v1/plugins/instances/{id}/test-notification` sends a test notification and answers with its result.
 
 When a publish changes a library's files, each of its players is told, by a *Notify players* job in Activity. The first change waits 15 seconds for more, so a burst of publications makes one notification per player, with every change in it. A publish that changed no file notifies no one. A player that says a retry may help is told again later; a failure shows on the job and on the performance's page, and leaves the published files as they are.
 
@@ -243,7 +245,7 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
 
 1. **Add the folder to Music Assistant** as a library source: in Music Assistant's settings, add a *Filesystem* music provider whose path is the folder Boardtape publishes the library to, as Music Assistant sees it. Leave its content type at *Music*. There, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
 2. **Create a token** in Music Assistant's own interface, signed in as an administrator: *Profile*, *Security*, *Long-lived access tokens*. A Home Assistant token is not a Music Assistant token, although Home Assistant's profile has a page with the same name, and Music Assistant refuses it. Music Assistant's tokens expire after a year, whatever its interface says: the player's health check warns 30 days before, and says when it has expired.
-3. **Create the player**, with Music Assistant's address as you open its interface, normally on port 8095:
+3. **Create the player** in Settings, under *Players*, with Music Assistant's address as you open its interface, normally on port 8095, and the token. Through the API, that is:
 
    ```json
    {"kind": "player", "plugin": "music_assistant", "name": "Music Assistant",
@@ -251,9 +253,9 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
     "secrets": {"token": "<your Music Assistant token>"}}
    ```
 
-   When Boardtape runs as a Home Assistant app (`home_assistant.enabled`), `GET /api/v1/plugins/music-assistant/found` finds the Music Assistant app in the same Home Assistant and gives the `url` to use, `http://172.30.32.1:8095`, which is how one app reaches another that uses the host's network. It needs no Home Assistant permission: it asks Music Assistant's `/info`, which answers without a token, and offers it only if it says it is a Home Assistant app. It finds nothing if Music Assistant is stopped, or set to listen on one address or on a port other than 8095; then use its address as above. The token is still needed. Outside Home Assistant the route looks nowhere and answers `"searched": false`.
+   When Boardtape runs as a Home Assistant app (`home_assistant.enabled`), it finds the Music Assistant app in the same Home Assistant, and the form starts with its address. `GET /api/v1/plugins/music-assistant/found` gives the same `url`, `http://172.30.32.1:8095`, which is how one app reaches another that uses the host's network. It needs no Home Assistant permission: it asks Music Assistant's `/info`, which answers without a token, and offers it only if it says it is a Home Assistant app. It finds nothing if Music Assistant is stopped, or set to listen on one address or on a port other than 8095; then use its address as above. The token is still needed. Outside Home Assistant the route looks nowhere and answers `"searched": false`.
 
-4. **Choose the library source.** `GET /api/v1/plugins/instances/{id}/library-sources` lists Music Assistant's file-based sources, each with its `id`, its `name` (with several folders, it ends with the folder's name in brackets), its `content_type` and the names of a few of its top-level folders, since Music Assistant does not say which path a source reads. Put the right one's `id` in `library_source` with `PATCH /api/v1/plugins/instances/{id}`, sending the whole `config`, then send a test notification: it rescans the source and says so.
+4. **Choose the library source** on the player's page, which lists them once the player is saved, and save it. Then send a test notification: it rescans the source and says so. Through the API, `GET /api/v1/plugins/instances/{id}/library-sources` lists Music Assistant's file-based sources, each with its `id`, its `name` (with several folders, it ends with the folder's name in brackets), its `content_type` and the names of a few of its top-level folders, since Music Assistant does not say which path a source reads. Put the right one's `id` in `library_source` with `PATCH /api/v1/plugins/instances/{id}`, sending the whole `config`.
 
 `timeout_seconds` (10 by default, at most 60) is how long to wait for each of Music Assistant's answers. A failed connection, a timeout and a busy Music Assistant are retried; a refused token, a token without administrator rights and a source that is gone are not, and the job says what to change.
 

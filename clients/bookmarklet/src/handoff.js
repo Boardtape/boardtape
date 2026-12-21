@@ -11,6 +11,9 @@
  *
  *   <base>/ingest#tracklist=<payload>
  *
+ * or, through Home Assistant's panel, <base>/ingest/bookmarklet (ADR-0023
+ * decision 22), a path of its own that survives Home Assistant's sign-in.
+ *
  * Popup blockers only allow window.open during the click's user activation,
  * and compression is async. So preopen() must run synchronously, before any
  * await; deliver() navigates the pre-opened tab once the payload is ready, or
@@ -45,13 +48,20 @@ export async function encodePayload(json) {
   return bytesToBase64Url(new Uint8Array(buf));
 }
 
+/** The Ingest screen's own address, which a person can open: <base>/ingest. */
+export function screenUrl(base) {
+  return base.replace(/\/+$/, "") + "/ingest";
+}
+
 /**
- * <base>/ingest#tracklist=<payload>, or <base>/ingest#paste[=<reason>] for the
- * fallback, so the Ingest screen can say why even if the alert lands in a
- * background tab.
+ * <screen>#tracklist=<payload>, or <screen>#paste[=<reason>] for the fallback,
+ * so the Ingest screen can say why even if the alert lands in a background
+ * tab. The screen is <base>/ingest when base is an origin, and
+ * <base>/ingest/bookmarklet when it has a path, Home Assistant's panel's.
  */
 export function ingestUrl(base, payload, reason) {
-  var root = base.replace(/\/+$/, "") + "/ingest";
+  var panel = /^https?:\/\/[^/]+\/[^/]/.test(base);
+  var root = screenUrl(base) + (panel ? "/bookmarklet" : "");
   if (payload) return root + "#tracklist=" + payload;
   return root + "#paste" + (reason ? "=" + encodeURIComponent(reason) : "");
 }

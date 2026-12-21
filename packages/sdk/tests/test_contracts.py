@@ -14,13 +14,30 @@ import pytest
 from boardtape_sdk import protocols
 from boardtape_sdk.errors import PluginError
 from boardtape_sdk.models import ObjectMeta
-from boardtape_sdk.testing import InMemoryStorage
+from boardtape_sdk.protocols import StorageDriver
+from boardtape_sdk.testing import FakePluginContext, InMemoryRoot, InMemoryStorage
 from boardtape_sdk.testing.contracts import StorageDriverContract
 
 
-class TestInMemoryStorage(StorageDriverContract):
-    async def make_driver(self, tmp_path: Path) -> InMemoryStorage:
-        return InMemoryStorage()
+class InMemoryContract(StorageDriverContract):
+    """The hooks both suites below share: one root per test, whichever instance asks."""
+
+    __test__ = False
+
+    @pytest.fixture(autouse=True)
+    def _root(self) -> None:
+        self.root = InMemoryRoot()
+
+    async def remove_marker(self, driver: StorageDriver, tmp_path: Path) -> None:
+        assert self.root.marker is not None
+        self.root.marker = None
+
+
+class TestInMemoryStorage(InMemoryContract):
+    __test__ = True
+
+    async def make_driver(self, tmp_path: Path, instance_id: str) -> InMemoryStorage:
+        return InMemoryStorage(context=FakePluginContext(instance_id=instance_id), root=self.root)
 
 
 class StrictStorage(InMemoryStorage):
@@ -28,8 +45,8 @@ class StrictStorage(InMemoryStorage):
 
     created: list["StrictStorage"] = []  # noqa: RUF012 - shared on purpose
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, instance_id: str, root: InMemoryRoot) -> None:
+        super().__init__(context=FakePluginContext(instance_id=instance_id), root=root)
         self.ready = False
         self.close_calls = 0
         StrictStorage.created.append(self)
@@ -44,9 +61,11 @@ class StrictStorage(InMemoryStorage):
         await super().aclose()
 
 
-class TestStrictStorage(StorageDriverContract):
-    async def make_driver(self, tmp_path: Path) -> StrictStorage:
-        driver = StrictStorage()
+class TestStrictStorage(InMemoryContract):
+    __test__ = True
+
+    async def make_driver(self, tmp_path: Path, instance_id: str) -> StrictStorage:
+        driver = StrictStorage(instance_id, self.root)
         await driver.connect()
         return driver
 
@@ -95,7 +114,7 @@ async def test_in_memory_conflict_checks_do_not_scan_every_key(tmp_path: Path):
     src = tmp_path / "x"
     src.write_bytes(b"x")
     storage = InMemoryStorage()
-    storage._objects = _NoScan()
+    storage.root.objects = _NoScan()
     for i in range(50):
         await storage.put(f"a/b/{i}", src, ObjectMeta())
     await storage.put("c", src, ObjectMeta())
@@ -117,10 +136,10 @@ async def test_in_memory_folder_index_is_cleaned_up(tmp_path: Path):
     await storage.put("a/b/c", src, ObjectMeta())
     await storage.put("a/b/c", src, ObjectMeta())  # overwrite: counted once
     await storage.put("a/d", src, ObjectMeta())
-    assert storage._folders == {"a": 2, "a/b": 1}
+    assert storage.root.folders == {"a": 2, "a/b": 1}
     await storage.move("a/b/c", "e/f")
-    assert storage._folders == {"a": 1, "e": 1}
+    assert storage.root.folders == {"a": 1, "e": 1}
     await storage.delete("a/d")
     await storage.delete("e/f")
-    assert storage._folders == {}
+    assert storage.root.folders == {}
     await storage.put("a", src, ObjectMeta())  # "a" is no longer a folder

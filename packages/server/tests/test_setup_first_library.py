@@ -151,7 +151,7 @@ def test_the_wizard_creates_the_first_library_with_the_setup_session(tmp_path: P
     assert library["path_layout"] == "{performer}/{date} {title}/{performer} - {title}.m4a"
     # The driver wrote its marker, naming the instance (LIB-3, PUB-8).
     marker = json.loads((root / MARKER_NAME).read_text())
-    assert marker["instance"] == str(storage.json()["id"])
+    assert marker["instance"] == storage_instances(app)[0].uid
     # The audit log has the administrator's own entries, in order.
     actions = [row.action for row in rows(app, AuditEntry)]
     assert actions[-2:] == ["plugin_instances.create", "libraries.create"]
@@ -172,7 +172,7 @@ def test_a_folder_of_another_library_is_refused_and_the_retry_reuses_the_instanc
         refused = client.post(LIBRARIES, json=body)
         assert refused.status_code == 409, refused.text
         error = refused.json()
-        assert error["code"] == "local.other_library"
+        assert error["code"] == "storage.other_library"
         assert str(taken) in error["message"]
         assert error["hint"] and MARKER_NAME in error["hint"]
         assert client.get(LIBRARIES).json()["items"] == []
@@ -183,7 +183,7 @@ def test_a_folder_of_another_library_is_refused_and_the_retry_reuses_the_instanc
         )
         assert missing.status_code == 200, missing.text
         absent = client.post(LIBRARIES, json=body)
-        assert (absent.status_code, absent.json()["code"]) == (409, "local.not_a_library")
+        assert (absent.status_code, absent.json()["code"]) == (409, "storage.not_a_library")
 
         # The wizard keeps the instance it made and points it at another folder.
         moved = client.patch(f"{INSTANCES}/{storage['id']}", json={"config": {"root": str(free)}})
@@ -195,7 +195,7 @@ def test_a_folder_of_another_library_is_refused_and_the_retry_reuses_the_instanc
     assert len(rows(app, Library)) == 1
     # The other library's marker is left as it was: no adopt step in v0.1.
     assert json.loads((taken / MARKER_NAME).read_text())["instance"] == "999"
-    assert json.loads((free / MARKER_NAME).read_text())["instance"] == str(storage["id"])
+    assert json.loads((free / MARKER_NAME).read_text())["instance"] == storage_instances(app)[0].uid
 
 
 def test_skipping_the_step_leaves_nothing_behind(tmp_path: Path):
@@ -228,4 +228,4 @@ def test_in_app_mode_there_is_no_wizard_and_the_same_routes_create_the_library(
         assert made.status_code == 201, made.text
         assert client.get(SETUP).status_code == 404
 
-    assert json.loads((root / MARKER_NAME).read_text())["instance"] == str(storage.json()["id"])
+    assert json.loads((root / MARKER_NAME).read_text())["instance"] == storage_instances(app)[0].uid

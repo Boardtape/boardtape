@@ -32,7 +32,7 @@ const PHONE = { width: 360, height: 800 };
 type Screen = [path: `/${string}`, settled: string];
 
 // Each screen, and a text that is there once it has loaded.
-function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
+function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
   return [
     ["/ingest", "Or paste the tracklist"],
     [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
@@ -42,9 +42,16 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
     ["/settings/subscriptions", "No subscriptions yet"],
+    ["/settings/libraries", "{performer}/{date}"],
+    ["/settings/libraries/new", "For example"],
+    [`/settings/libraries/${libraryId}`, "checked only when you ask"],
+    ["/settings/players", "No library source"],
+    ["/settings/players/new/music_assistant", "Add Music Assistant"],
+    [`/settings/players/${playerId}`, "library sources could not be listed"],
     ["/settings/diagnostics", "log.format"],
     ["/settings/sources", "PO-token sidecar address"],
     ["/settings/plugins", "Installed plugins"],
+    ["/settings/bookmarklet", "bookmarklet"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],
   ];
@@ -91,7 +98,14 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
   await preview.getByRole("button", { name: "Add to Synthetic Sets" }).click();
   await expect(page.getByRole("region", { name: "Added" })).toBeVisible();
   small["the result"] = await smallTargets(page);
-  expect(small).toEqual({ "the preview": [], "the result": [] });
+
+  // The bookmarklet, once it is made.
+  await page.goto("/settings/bookmarklet");
+  await page.getByRole("button", { name: "Make bookmarklet" }).click();
+  await settled(page, "Install the bookmarklet");
+  small["the bookmarklet"] = await smallTargets(page);
+  expect.soft(await sideways(page), "the bookmarklet scrolls sideways").toBe(0);
+  expect(small).toEqual({ "the preview": [], "the result": [], "the bookmarklet": [] });
 });
 
 test("inside Home Assistant, targets, contrast and shapes hold in light, dark and custom themes", async ({

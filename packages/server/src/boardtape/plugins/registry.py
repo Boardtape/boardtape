@@ -83,6 +83,8 @@ GROUP_METHODS: dict[str, tuple[str, ...]] = {
     "boardtape.sources": ("claims", "discover", "metadata", "download"),
     "boardtape.setlists": (),
     "boardtape.storage": (
+        "create_marker",
+        "check_marker",
         "put",
         "get",
         "stat",

@@ -77,7 +77,8 @@ pending="$(curl -sS -w ' %{http_code}' "$base/api/v1/libraries")"
 curl -fsS "$base/api/v1/setup" >/dev/null || fail "GET /api/v1/setup failed"
 token="$(docker logs "$name" 2>&1 | sed -n 's/^Boardtape setup token: \([A-Za-z0-9_-]*\)$/\1/p')"
 [[ "$token" =~ ^[A-Za-z0-9_-]+$ ]] || fail "serve did not print one setup token"
-created="$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' \
+cookies="$(mktemp)"
+created="$(curl -sS -c "$cookies" -w ' %{http_code}' -H 'Content-Type: application/json' \
   -d "{\"token\": \"$token\", \"username\": \"smoke-admin\", \"password\": \"smoke-test-password\"}" \
   "$base/api/v1/setup")"
 [[ "$created" == *'"role":"admin"'*' 201' ]] || fail "setup with the logged token answered $created"
@@ -85,6 +86,12 @@ gone="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/setup")"
 [[ "$gone" == 404 ]] || fail "after setup, GET /api/v1/setup answered $gone, not 404"
 after="$(curl -fsS "$base/api/v1/system/health")" || fail "health failed after setup"
 [[ "$after" == *'"status":"ok"'* ]] || fail "after setup, health answered $after"
+
+# The bookmarklet is built into the image, and made for an address (CFG-7).
+made="$(curl -sS -b "$cookies" -w ' %{http_code}' "$base/api/v1/bookmarklet?origin=https://bt.example")"
+rm -f "$cookies"
+[[ "$made" == *'"opens":"https://bt.example/ingest"'*'javascript:'*'%22https%3A%2F%2Fbt.example%22'*' 200' ]] \
+  || fail "GET /api/v1/bookmarklet answered ${made:0:300}"
 
 # Set up: the UI itself, at /.
 home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"

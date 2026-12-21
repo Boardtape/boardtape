@@ -35,6 +35,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 The Boardtape contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
+# The addresses the bookmarklet is built for or refused, read by two test suites.
+[[annotations]]
+path = ["clients/bookmarklet/test/addresses.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The Boardtape contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
 # Synthetic test data and golden files derived from the prototype (see NOTICE).
 # The JSON fixtures can't carry headers, and the goldens are compared byte for byte.
 [[annotations]]

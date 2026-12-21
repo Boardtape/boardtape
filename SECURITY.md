@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Boardtape is a pre-release. Only the latest pre-release (now `0.1.0a2`), and `main`, get security fixes. 0.x releases come with no security guarantees: they aren't meant for real use or for exposure to untrusted networks. Reports are still welcome, and we fix what they find.
+Boardtape is a pre-release. Only the latest pre-release (now `0.1.0a3`), and `main`, get security fixes. 0.x releases come with no security guarantees: they aren't meant for real use or for exposure to untrusted networks. Reports are still welcome, and we fix what they find.
 
 ## Reporting a vulnerability
 
@@ -23,10 +23,11 @@ We aim to:
 
 ## What protects an instance today
 
-`0.1.0a2` has one kind of account, the administrator. These controls are in place:
+`0.1.0a3` has one kind of account, the administrator. These controls are in place:
 
 - **First-run setup.** Until an administrator exists, every page leads to setup and every API route but health and setup answers `503`. The setup routes answer only a loopback host name or address, or `server.base_url`'s host, and need the one-time setup token that the server prints in its log when it starts. The token lives only in the server's memory and stops working when the administrator is created, when the server stops, or after too many wrong tries. Inside Home Assistant (`home_assistant.enabled`) there is no setup token: Home Assistant's sign-in is used instead ([ADR-0023](docs/adr/0023-serving-inside-home-assistant.md)).
-- **Accounts.** Every other route needs a signed-in administrator, by session or API key, checked by `authorize()` ([ADR-0003](docs/adr/0003-users-libraries-authz.md)). Passwords are hashed with Argon2id. API keys are stored only as hashes and shown once. Failed sign-ins are throttled per username and per address. Sign-ins and sign-outs, the creation of the administrator, and changes to passwords, API keys, libraries and plugin instances are recorded in an audit log.
+- **Accounts.** Every other route needs a signed-in administrator, by session or API key, checked by `authorize()` ([ADR-0003](docs/adr/0003-users-libraries-authz.md)). Passwords are hashed with Argon2id. API keys are stored only as hashes and shown once. Failed sign-ins are throttled per username and per address. Sign-ins and sign-outs, the creation of the administrator, and changes to passwords, API keys, libraries, plugin instances, performances, tracklists and subscriptions are recorded in an audit log.
+- **Webhooks.** The webhook player signs its JSON deliveries with HMAC-SHA256 over a timestamp and the body, and gives each a delivery id, so a receiver can refuse one that was altered or replayed (the README's [webhook player](README.md#the-webhook-player)). Players send requests only to the address their instance is configured with, and never follow a redirect. Requests designed from a template are not signed.
 
 - **Host names.** A request is answered only if its `Host` header is a loopback name, an IP address, the host of `server.base_url`, or a name in `server.allowed_hosts`. Any other name, or more than one `Host` header, gets a 400. This check is always on, and it stops DNS rebinding. The one exception is a request that really comes through Home Assistant's Ingress in app mode (`home_assistant.enabled`): it is answered under whatever single, well-formed name the browser used to reach Home Assistant, because Home Assistant's Supervisor has already refused a request on any name its sign-in cookie was not set for ([ADR-0023](docs/adr/0023-serving-inside-home-assistant.md) decision 18).
 - **Cross-site requests.** Requests with an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) are refused (403) when their `Origin` (including `null`) or `Sec-Fetch-Site` header shows they come from another site, `same-site` included, and (415) when their body is `text/plain` or `application/x-www-form-urlencoded`, which a page can send cross-site without a CORS preflight.
@@ -41,7 +42,6 @@ Keep an instance on a network you trust. To expose it beyond your LAN, put a rev
 
 None of these exist yet.
 
-- **Phase 1** will add signed `player_webhook` deliveries.
 - **Phase 2** will add per-library roles, invitations and OIDC sign-in.
 
 ## Scope notes
@@ -56,7 +56,4 @@ These count as security issues today:
 - **The image and Compose setup.** Anything that lets the container gain privileges or write outside `/data`, `/library` and `/tmp`.
 - **Credentials.** API keys, session cookies, the setup token, and any YouTube cookies you configure, including a cookie value that reaches a log, the database or a published file.
 - **Authorization.** Any route that skips `authorize()`, any way to use the API without signing in, or any way past the setup token.
-
-Once Phase 1 adds them, these will count too:
-
 - **Webhooks.** Signature bypasses or replay attacks on `player_webhook` deliveries.

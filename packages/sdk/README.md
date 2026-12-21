@@ -5,7 +5,7 @@
 This is the plugin SDK for [Boardtape](https://github.com/Boardtape/boardtape).
 
 > **Pre-release: don't build plugins against it yet.**
-> - `0.1.0a2` is an alpha. The server loads third-party plugins from its plugin directory, but parts of the contract are still being decided, such as how a plugin declares the hosts it contacts and how a storage driver marks a library.
+> - `0.1.0a3` is an alpha. The server loads third-party plugins from its plugin directory, but parts of the contract are still being decided, such as how a plugin declares the hosts it contacts and how a storage driver marks a library.
 > - The SDK is 0.x and unstable: any release, pre-releases included, may change or remove any part of it without notice.
 > - The interface decisions it was waiting on are now made (ADR-0007 to ADR-0013) and applied, but nothing outside this repository builds against them yet. See [Versioning and stability](https://github.com/Boardtape/boardtape/blob/main/README.md#versioning-and-stability).
 

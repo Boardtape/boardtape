@@ -2,7 +2,7 @@
 
 Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (`/data/boardtape.db` in the container) by default, or PostgreSQL. Alembic migrations create and change its schema.
 
-`0.1.0a1` has only the empty baseline revision, `0000`. `0.1.0a2` has revisions `0001` to `0004`: `0001` adds every table of Phase 1, described in [The schema](#the-schema) below, and the others change it. Until `0.1.0b1`, later revisions may still be added and are then squashed into `0001`, so that `0001` is the schema users keep ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy). Alphas say in their release notes that their databases are not upgradable.
+`0.1.0a1` has only the empty baseline revision, `0000`. `0.1.0a2` has revisions `0001` to `0004`, and `0.1.0a3` has `0001` to `0010`: `0001` adds every table of Phase 1, described in [The schema](#the-schema) below, and the others change it. Until `0.1.0b1`, later revisions may still be added and are then squashed into `0001`, so that `0001` is the schema users keep ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy). Alphas say in their release notes that their databases are not upgradable.
 
 ## Upgrading
 

@@ -220,7 +220,7 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 **Buttons.** The default is a sheet-coloured rectangle with a 2px ink border that inverts to ink on hover. The primary is solid cobalt and the destructive one solid fault red, each with a darker pressed tone on hover. All are at least 44px high. Disabled buttons drop to 0.55 opacity. Focus is a 2px outline in the focus colour, offset 2px.
 
-**Inputs and selects.** A sheet-coloured field, 44px high, with a 1px strong border. An invalid field takes a 2px fault-red border, and its message sits below in fault red after a small square mark. The error summary at the top of a form is a sheet with a full fault-red frame that lists every problem as a link.
+**Inputs and selects.** A sheet-coloured field, 44px high, with a 1px strong border. A select's caret is a small solid triangle in the text's colour, as far from the edge as the text is. An invalid field takes a 2px fault-red border, and its message sits below in fault red after a small square mark. The error summary at the top of a form is a sheet with a full fault-red frame that lists every problem as a link.
 
 **Navigation.** A wordmark (pixel mark, then "BOARDTAPE" in 800 uppercase), then the screen links. The current screen is bold, with a 3px cobalt bar on its lower edge.
 

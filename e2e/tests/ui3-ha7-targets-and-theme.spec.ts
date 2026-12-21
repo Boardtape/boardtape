@@ -20,7 +20,7 @@ import {
   PALE_SECONDARY_LIGHT,
   type HomeAssistantTheme,
 } from "../harness/home-assistant";
-import { lowContrast, smallTargets, textContrast } from "../harness/measure";
+import { lowContrast, selectCaret, smallTargets, textContrast } from "../harness/measure";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
@@ -68,6 +68,15 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
       if (found.length > 0) small[`${path} at ${size.width}`] = found;
       expect.soft(await sideways(page), `${path} at ${size.width} scrolls sideways`).toBe(0);
     }
+  }
+
+  // A select's caret stands as far from its edge as its text does.
+  await page.goto("/archive");
+  await settled(page, "Published");
+  for (const select of await page.getByRole("combobox").all()) {
+    const { gap, width } = await selectCaret(select);
+    expect.soft(gap, "the caret's distance from the right border").toBeGreaterThanOrEqual(8 - 1.5);
+    expect.soft(width, "the caret's width").toBeGreaterThan(5);
   }
 
   // What Ingest shows on the way: the preview, and what adding it did.
@@ -170,6 +179,12 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
   ];
   expect.soft(label.y).toBeGreaterThanOrEqual(box.y);
   expect.soft(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+
+  const activity = await openInHomeAssistant(page, "/activity", LIGHT);
+  await settled(activity, "Waits for");
+  const caret = await selectCaret(activity.getByRole("combobox").first());
+  expect.soft(caret.gap).toBeGreaterThanOrEqual(16 - 1.5);
+  expect.soft(caret.width).toBeGreaterThan(5);
 
   // The sections of Settings are tabs too, not links in the text.
   const settings = await openInHomeAssistant(page, "/settings/subscriptions", LIGHT);

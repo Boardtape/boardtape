@@ -109,10 +109,11 @@ class LocalStorageConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     root: Path = Field(
+        title="Folder",
         description=(
             "The library folder, as the server sees it. In a container, this is "
             "the path inside the container."
-        )
+        ),
     )
 
     @field_validator("root")

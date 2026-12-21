@@ -42,6 +42,7 @@ from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
 from boardtape.builtin.player_music_assistant import MusicAssistant
 from boardtape.builtin.player_webhook import TYPE_TEST, Webhook
+from boardtape.builtin.setlist_manual import ManualImporter
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
@@ -193,12 +194,20 @@ class NestedPlayer(SyntheticPlayer):
     config_model: ClassVar[type[BaseModel]] = NestedConfig
 
 
+class GuestImporter(ManualImporter):
+    """A third-party importer whose settings all have defaults: it still needs an instance."""
+
+    id: ClassVar[str] = "guest"
+
+
 PLUGINS = [
     LoadedPlugin("boardtape.players", "synthetic", SyntheticPlayer, "synthetic-dist"),
     LoadedPlugin("boardtape.players", "nested", NestedPlayer, "synthetic-dist"),
     LoadedPlugin("boardtape.sources", "fake", FakeSource, "boardtape-sdk"),
     LoadedPlugin("boardtape.players", "webhook", Webhook, "boardtape"),
     LoadedPlugin("boardtape.players", "music_assistant", MusicAssistant, "boardtape"),
+    LoadedPlugin("boardtape.setlists", "manual", ManualImporter, "boardtape", first_party=True),
+    LoadedPlugin("boardtape.setlists", "guest", GuestImporter, "synthetic-dist"),
     QuarantinedPlugin("boardtape.players", "broken", "synthetic:Broken", "ImportError: x"),
 ]
 
@@ -381,16 +390,23 @@ async def rows(engine: AsyncEngine, model: type[Any]) -> list[Any]:
 # ---------------------------------------------------------------- the plugin list
 
 
-async def test_the_plugin_list_describes_each_loaded_plugin(client: httpx.AsyncClient):
+async def listed(client: httpx.AsyncClient) -> dict[tuple[str | None, str], dict[str, Any]]:
     r = await client.get("/api/v1/plugins")
     assert r.status_code == 200, r.text
-    items = {(p["kind"], p["id"]): p for p in r.json()["items"]}
+    return {(p["kind"], p["id"]): p for p in r.json()["items"]}
+
+
+async def test_the_plugin_list_describes_each_plugin(client: httpx.AsyncClient):
+    items = await listed(client)
     assert set(items) == {
         ("player", "synthetic"),
         ("player", "nested"),
         ("player", "webhook"),
         ("player", "music_assistant"),
         ("source", "fake"),
+        ("setlist", "manual"),
+        ("setlist", "guest"),
+        ("player", "broken"),
     }
     player = items[("player", "synthetic")]
     assert player["version"] == "1.0" and player["first_party"] is False
@@ -399,6 +415,83 @@ async def test_the_plugin_list_describes_each_loaded_plugin(client: httpx.AsyncC
     assert properties["token"]["writeOnly"] is True
     assert properties["retries"]["maximum"] == 10
     assert "resolve" in items[("source", "fake")]["capabilities"]
+    assert player["error"] is None
+
+
+async def test_a_plugin_that_failed_to_load_is_listed_with_its_error(client: httpx.AsyncClient):
+    """CFG-4: it stops neither the server nor the list."""
+    assert (await listed(client))[("player", "broken")] == {
+        "kind": "player",
+        "id": "broken",
+        "version": None,
+        "state": "failed_to_load",
+        "error": "ImportError: x",
+        "capabilities": [],
+        "first_party": False,
+        "config_schema": None,
+        "secret_fields": [],
+    }
+
+
+async def test_every_plugin_that_failed_is_listed(
+    app: FastAPI, client: httpx.AsyncClient, instances: PluginInstances, seen: Seen
+):
+    """Two that claim one id, one that a loaded plugin has, and a package that cannot be read."""
+    webhook = "https://synthetic.example.test/?token=" + seen.secret("in-an-error")
+    app.state.plugin_instances = PluginInstances(
+        [
+            *PLUGINS,
+            QuarantinedPlugin("", "unreadable.dist-info", "/synthetic", "UnicodeDecodeError: y"),
+            QuarantinedPlugin("boardtape.players", "twin", "one:Twin", "duplicate", "1.0"),
+            QuarantinedPlugin("boardtape.players", "twin", "two:Twin", "duplicate", "2.0"),
+            QuarantinedPlugin("boardtape.players", "webhook", "x:Y", f"ValueError: {webhook}"),
+            QuarantinedPlugin("synthetic.unknown", "other", "x:Y", "not Boardtape's"),
+        ],
+        instances.key,
+        instances.http,
+    )
+    items = (await client.get("/api/v1/plugins")).json()["items"]
+    failed = [i for i in items if i["state"] == "failed_to_load"]
+    assert [(i["kind"], i["id"], i["version"]) for i in failed] == [
+        (None, "unreadable.dist-info", None),
+        ("player", "broken", None),
+        ("player", "twin", "1.0"),
+        ("player", "twin", "2.0"),
+        ("player", "webhook", None),
+    ]
+    assert items[-len(failed) :] == failed
+    assert ("player", "webhook", "not_configured") in {
+        (i["kind"], i["id"], i["state"]) for i in items
+    }
+
+
+async def test_a_plugin_s_state_follows_its_instances(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    async def state(kind: str, plugin: str) -> str:
+        return (await listed(client))[(kind, plugin)]["state"]
+
+    # A built-in importer whose settings all have defaults runs without an instance;
+    # no other plugin does.
+    assert await state("setlist", "manual") == "ready"
+    assert await state("setlist", "guest") == "not_configured"
+    assert await state("source", "fake") == "not_configured"
+    assert await state("player", "synthetic") == "not_configured"
+
+    first = await create(client, seen.secret("token"))
+    assert await state("player", "synthetic") == "ready"
+    await client.patch(f"{INSTANCES}/{first['id']}", json={"enabled": False})
+    assert await state("player", "synthetic") == "ready"
+
+    # One instance that is not valid is what a person has to see to.
+    second = await create(client, seen.secret("token"), name="Second Synthetic Player")
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(cast(Table, PluginInstance.__table__))
+            .where(PluginInstance.id == second["id"])
+            .values(config={"retries": 99})
+        )
+    assert await state("player", "synthetic") == "invalid_configuration"
 
 
 def test_secret_fields_are_the_top_level_secret_str_ones():

@@ -262,14 +262,17 @@ class YouTubeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     pot_base_url: str = Field(
+        title="PO-token sidecar address",
         default=DEFAULT_POT_BASE_URL,
         description="The PO-token sidecar's URL. In the Compose stack: http://pot:4416.",
     )
     verbose: bool = Field(
+        title="Verbose log",
         default=False,
         description="yt-dlp's debug log, for troubleshooting. It names each media URL.",
     )
     extra_args: tuple[str, ...] = Field(
+        title="Extra yt-dlp options",
         default=(),
         description="Extra yt-dlp options, for emergencies. Options that run programs, "
         "read or write files elsewhere, or reach other hosts are refused.",

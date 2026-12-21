@@ -46,3 +46,7 @@
 .settings-muted { color: var(--bt-muted); }
 
 .settings-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-1); }
+
+/* A link of one short word, such as Edit, needs more padding than the shared
+   0.625rem to be a target (UI-3); the margin takes it back, as there. */
+.settings-section td a { padding-inline: 0.875rem; margin-inline: -0.875rem; }

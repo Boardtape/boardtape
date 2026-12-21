@@ -203,6 +203,7 @@ def test_the_app_starts_and_lists_a_plugin_whose_import_raises(
     assert isinstance(broken, QuarantinedPlugin)
     assert broken.group == "boardtape.players"
     assert broken.error == "RuntimeError: synthetic import failure"
+    assert broken.version == "0.1.0"  # its distribution's: the class was never made
     assert isinstance(found["synthetic_echo"], LoadedPlugin)
     tracklists = found["1001tracklists"]
     assert isinstance(tracklists, LoadedPlugin) and tracklists.first_party

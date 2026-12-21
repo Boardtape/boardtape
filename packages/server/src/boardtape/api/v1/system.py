@@ -1,12 +1,19 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""System endpoints: health (OPS-3).
+"""System endpoints: health (OPS-3) and the diagnostics report (CFG-10).
 
 ``GET /api/v1/system/health`` needs no sign-in, and works before setup, so a
 container's health check and a monitoring tool can read it. It says whether
 the database answers and whether the worker and the scheduler are running,
 each as one word, and nothing else: no counts, no addresses, no errors.
+``boardtape doctor`` and ``import-dir`` read it to learn the worker's state.
+
+``GET /api/v1/system/diagnostics``, for administrators, is the diagnostics
+report (``boardtape.diagnostics``): versions, tools, the database, the data
+directory and the libraries, the worker and the scheduler, and every plugin
+instance's last health result, with the same report as redacted text. It
+changes nothing, and runs no plugin's health check.
 """
 
 from __future__ import annotations
@@ -23,7 +30,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import State
 
 from ... import __version__
+from ...auth.authorize import SETTINGS_READ
+from ...diagnostics import (
+    Database,
+    DiagnosticsReport,
+    Runtime,
+    Sources,
+    collect,
+    database_kind,
+    database_status,
+)
 from ...jobs import Scheduler, Worker, WorkerState
+from ..deps import require
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/system", tags=["system"])
@@ -77,6 +95,32 @@ async def health(request: Request) -> Health:
         worker=worker,
         scheduler=scheduler,
     )
+
+
+@router.get(
+    "/diagnostics", operation_id="system_diagnostics", dependencies=[require(SETTINGS_READ)]
+)
+async def diagnostics(request: Request) -> DiagnosticsReport:
+    """The diagnostics report, and the same as redacted text (CFG-10, SEC-7)."""
+    state = request.app.state
+    settings = state.settings
+    status, current = await database_status(settings.database_url, may_create=False)
+    engine: AsyncEngine | None = getattr(state, "engine", None) if current else None
+    runtime = Runtime(
+        worker=worker_state(getattr(state, "worker", None)),
+        scheduler=scheduler_state(
+            getattr(state, "scheduler", None),
+            getattr(state, "scheduler_started_at", None),
+            dt.datetime.now(dt.UTC),
+        ),
+    )
+    sources = Sources(
+        settings=settings,
+        database=Database(database_kind(settings.database_url), status, engine),
+        instances=getattr(state, "plugin_instances", None),
+        runtime=runtime,
+    )
+    return await collect(sources)
 
 
 def worker_state(worker: Worker | None) -> str:

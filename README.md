@@ -206,6 +206,18 @@ A job that fails writes one line from the logger `boardtape.jobs.failure`, with 
 
 What `serve` prints for a person, such as the setup token at the first start or an error that stops it, is plain text on standard error in either format. `docker compose logs` shows both streams, so a collector that expects only JSON should read standard output alone. The other commands print plain text and are not affected by `log.format`.
 
+### Diagnostics
+
+The Settings screen's *Diagnostics* section reports how the installation is doing: the versions of Boardtape, its SDK, Python and the tools it runs, the database and its migrations, the data directory and each library (whether it can be reached, and its free space), the worker and the scheduler, and each plugin instance's last health check. *Copy as text* copies the same report for a bug report, with passwords, keys, tokens and the secrets Boardtape knows removed. Something that is not set up says what sets it up.
+
+`boardtape doctor` prints the same report, and exits 0 when every required check and every integration that is switched on passes, warnings included, and 1 otherwise. An integration that is switched off is listed as off. It changes nothing: no settings, no migration, no job, no download, and it runs no plugin's health check. The worker and the scheduler run in `boardtape serve`, so `doctor` asks its health route on this machine for them. When no server answers, they are *not known*, which does not count as a failure: exit 0 does not mean the server is running. The report's *Worker* and *Scheduler* rows say whether one answered. In the Compose stack:
+
+```bash
+docker compose exec boardtape boardtape doctor
+```
+
+The API gives the report, to administrators, with `GET /api/v1/system/diagnostics`.
+
 ### FFmpeg
 
 Boardtape's media code runs `ffmpeg` and `ffprobe`, found on `PATH`; the image has both in `/usr/local/bin`. To use other copies, set `tools.ffmpeg` and `tools.ffprobe` to their names or full paths (`BOARDTAPE__TOOLS__FFMPEG` and `BOARDTAPE__TOOLS__FFPROBE` in the environment). Up to 0.1.0a1 these were `BOARDTAPE_FFMPEG` and `BOARDTAPE_FFPROBE`; the old names are now a startup error that gives the new ones. If a tool can't be found or started, the error names the setting.

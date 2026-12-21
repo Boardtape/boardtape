@@ -266,13 +266,15 @@ async def _open_plugin_instances(
     key = load_or_create_key(settings.data_dir)
     http = httpx.AsyncClient()
     stack.push_async_callback(http.aclose)
-    defaults: dict[tuple[str, str], dict[str, str]] = {
-        (PluginKind.SOURCE, "youtube"): {"pot_base_url": settings.youtube.pot_base_url},
-    }
-    instances = PluginInstances(app.state.plugins, key, http, defaults=defaults)
+    instances = PluginInstances(app.state.plugins, key, http, defaults=plugin_defaults(settings))
     stack.push_async_callback(instances.aclose)
     app.state.plugin_instances = instances
     return instances
+
+
+def plugin_defaults(settings: Settings) -> dict[tuple[str, str], dict[str, str]]:
+    """The deployment's own defaults for built-in plugins' settings (#202); ``doctor`` too."""
+    return {(PluginKind.SOURCE, "youtube"): {"pot_base_url": settings.youtube.pot_base_url}}
 
 
 async def _create_default_instances(app: FastAPI, engine: AsyncEngine) -> list[int]:

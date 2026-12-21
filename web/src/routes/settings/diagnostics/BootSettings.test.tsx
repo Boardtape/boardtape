@@ -8,7 +8,7 @@ import { RouterProvider } from "../../../router/router";
 import { FetchContext, type Fetch } from "../../../session/http";
 import { SessionProvider } from "../../../session/session";
 import { render, servePage, unmount, violations } from "../../../test/dom";
-import { DiagnosticsSection } from "./DiagnosticsSection";
+import { BootSettings } from "./BootSettings";
 
 // The boot-time settings (CFG-2, SEC-7). All data is synthetic, and none of
 // the settings is one that Boardtape has.
@@ -41,7 +41,7 @@ async function open(answer: () => Response) {
         <SessionProvider>
           <main>
             <h1>Synthetic</h1>
-            <DiagnosticsSection />
+            <BootSettings />
           </main>
         </SessionProvider>
       </RouterProvider>

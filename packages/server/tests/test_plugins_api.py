@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The plugin routes and plugin instances (work packages 4.2, 6.2 and 6.3; CFG-3, CFG-5, CFG-6,
-PLY-6, PLY-7).
+"""The plugin routes and plugin instances (work packages 4.2, 6.2, 6.3 and 7.12; CFG-3, CFG-5,
+CFG-6, CFG-12, PLY-6, PLY-7).
 
 The app is driven over ASGI with ``httpx``, with a fake actor source in place
 of a session and a ``PluginInstances`` holding synthetic plugins, and the
@@ -51,9 +51,13 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
+    Delivery,
+    Library,
+    PlayerTarget,
     PluginInstance,
     Role,
     Secret,
+    Subscription,
     User,
 )
 from boardtape.plugins.instances import (
@@ -887,6 +891,7 @@ async def test_only_administrators_reach_the_plugins(client: httpx.AsyncClient):
         ("POST", INSTANCES),
         ("GET", f"{INSTANCES}/1"),
         ("PATCH", f"{INSTANCES}/1"),
+        ("DELETE", f"{INSTANCES}/1"),
         ("POST", f"{INSTANCES}/1/health"),
         ("POST", f"{INSTANCES}/1/test-notification"),
         ("GET", f"{INSTANCES}/1/library-sources"),
@@ -894,6 +899,186 @@ async def test_only_administrators_reach_the_plugins(client: httpx.AsyncClient):
         body = {"kind": "player", "plugin": "synthetic", "name": "x"} if method != "GET" else None
         r = await client.request(method, path, json=body)
         assert r.status_code == 403, (method, path, r.text)
+
+
+# ---------------------------------------------------------------- deleting an instance (CFG-12)
+
+
+async def add_instance(engine: AsyncEngine, kind: str, plugin: str, name: str) -> int:
+    """An instance row, for a plugin these tests need not build."""
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        row = PluginInstance(kind=kind, plugin=plugin, name=name, config={"root": "/synthetic"})
+        db.add(row)
+        await db.commit()
+        return row.id
+
+
+async def add_library(
+    engine: AsyncEngine, name: str, *, players: tuple[int, ...] = (), storage: int | None = None
+) -> int:
+    storage = storage or await add_instance(engine, "storage", "local", f"{name} storage")
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        library = Library(name=name, storage_instance_id=storage)
+        db.add(library)
+        await db.flush()
+        db.add_all(PlayerTarget(library_id=library.id, player_instance_id=p) for p in players)
+        await db.commit()
+        return library.id
+
+
+async def add_subscription(engine: AsyncEngine, library: int, source: int, title: str) -> None:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        db.add(
+            Subscription(
+                library_id=library,
+                source_instance_id=source,
+                source="fake",
+                source_kind="playlist",
+                external_id=f"synthetic-{title}",
+                title=title,
+            )
+        )
+        await db.commit()
+
+
+async def assert_refused(
+    client: httpx.AsyncClient, engine: AsyncEngine, instance_id: int, *names: str
+) -> None:
+    """A refusal names each of ``names``, and nothing is deleted or recorded."""
+    before = len(await rows(engine, Secret)), len(await rows(engine, PlayerTarget))
+    r = await client.delete(f"{INSTANCES}/{instance_id}")
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "plugin_instance.in_use"
+    for name in names:
+        assert name in r.json()["message"], (name, r.json()["message"])
+    assert (await client.get(f"{INSTANCES}/{instance_id}")).status_code == 200
+    assert (len(await rows(engine, Secret)), len(await rows(engine, PlayerTarget))) == before
+    assert [
+        e for e in await rows(engine, AuditEntry) if e.action == "plugin_instances.delete"
+    ] == []
+
+
+async def test_an_unused_instance_is_deleted_with_its_secrets_and_recorded(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    token, password = seen.secret("token"), seen.secret("password")
+    created = await create(client, token, secrets={"token": token, "password": password})
+    kept = await create(client, seen.secret("other"), name="Synthetic Other")
+    assert (await client.post(f"{INSTANCES}/{created['id']}/health")).status_code == 200
+    [live] = SyntheticPlayer.built
+
+    r = await client.delete(f"{INSTANCES}/{created['id']}")
+    assert r.status_code == 204, r.text
+
+    assert (await client.get(f"{INSTANCES}/{created['id']}")).status_code == 404
+    assert [i["id"] for i in (await client.get(INSTANCES)).json()["items"]] == [kept["id"]]
+    assert {s.plugin_instance_id for s in await rows(engine, Secret)} == {kept["id"]}
+    assert live.closed  # the live object is closed (PluginInstances.forget)
+    [entry] = [e for e in await rows(engine, AuditEntry) if e.action == "plugin_instances.delete"]
+    assert (entry.target_type, entry.target_id) == ("plugin_instance", str(created["id"]))
+    assert entry.details == {
+        "kind": "player",
+        "plugin": "synthetic",
+        "name": "Synthetic Player",
+        "write_only_fields_removed": ["password", "token"],
+        "deliveries_kept": 0,
+    }
+    # Gone, so a second delete finds nothing.
+    assert (await client.delete(f"{INSTANCES}/{created['id']}")).status_code == 404
+
+
+async def test_an_instance_a_library_stores_its_files_in_is_not_deleted(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    storage = await add_instance(engine, "storage", "local", "Synthetic Folder")
+    await add_library(engine, "Synthetic Library A", storage=storage)
+    await assert_refused(client, engine, storage, "'Synthetic Library A' stores its files in it")
+
+
+async def test_an_instance_a_subscription_uses_is_not_deleted(
+    client: httpx.AsyncClient, engine: AsyncEngine
+):
+    source = await add_instance(engine, "source", "fake", "Synthetic Source")
+    library = await add_library(engine, "Synthetic Library B")
+    await add_subscription(engine, library, source, "Synthetic Playlist One")
+    await add_subscription(engine, library, source, "Synthetic Playlist Two")
+    await assert_refused(
+        client,
+        engine,
+        source,
+        "the subscription 'Synthetic Playlist One' in the library 'Synthetic Library B'",
+        "the subscription 'Synthetic Playlist Two' in the library 'Synthetic Library B'",
+    )
+
+
+async def test_a_player_a_library_notifies_is_not_deleted_or_taken_from_it(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    """CFG-12: the player is refused like any other instance in use, not removed from the
+    library: schema 0001 would cascade its player targets, so they are checked first."""
+    player = await create(client, seen.secret("token"))
+    await add_library(engine, "Synthetic Library C", players=(player["id"],))
+    await add_library(engine, "Synthetic Library D", players=(player["id"],))
+    await assert_refused(
+        client,
+        engine,
+        player["id"],
+        "'Synthetic Library C' notifies it as a player",
+        "'Synthetic Library D' notifies it as a player",
+    )
+    assert len(await rows(engine, PlayerTarget)) == 2
+
+
+async def test_a_deleted_player_s_deliveries_are_kept_under_its_name(
+    client: httpx.AsyncClient, engine: AsyncEngine, seen: Seen
+):
+    player = await create(client, seen.secret("token"), name="Synthetic Gone Player")
+    other = await create(client, seen.secret("other"), name="Synthetic Staying Player")
+    library = await add_library(engine, "Synthetic Library E")
+    change = {"event": "published", "keys": []}
+    async with AsyncSession(engine) as db:
+        db.add_all(
+            Delivery(
+                library_id=library,
+                player_instance_id=player_id,
+                event="published",
+                change=change,
+                status=status,
+                retryable=retryable,
+                detail=detail,
+            )
+            for player_id, status, retryable, detail in [
+                (player["id"], "delivered", None, "told"),
+                (player["id"], "pending", None, None),
+                (player["id"], "failed", True, "timed out"),
+                (player["id"], "failed", False, "refused"),
+                (other["id"], "pending", None, None),
+            ]
+        )
+        await db.commit()
+
+    r = await client.delete(f"{INSTANCES}/{player['id']}")
+    assert r.status_code == 204, r.text
+
+    found = sorted(await rows(engine, Delivery), key=lambda d: d.id)
+    assert len(found) == 5
+    gone = "The player was deleted before this change reached it."
+    assert [
+        (d.player_instance_id, d.player_name, d.status, d.retryable, d.detail) for d in found
+    ] == [
+        (None, "Synthetic Gone Player", "delivered", None, "told"),
+        (None, "Synthetic Gone Player", "failed", False, gone),
+        (None, "Synthetic Gone Player", "failed", False, gone),
+        (None, "Synthetic Gone Player", "failed", False, "refused"),
+        (other["id"], None, "pending", None, None),
+    ]
+    [entry] = [e for e in await rows(engine, AuditEntry) if e.action == "plugin_instances.delete"]
+    assert entry.details["deliveries_kept"] == 4
+
+
+async def test_deleting_an_instance_that_does_not_exist_is_not_found(client: httpx.AsyncClient):
+    r = await client.delete(f"{INSTANCES}/999999")
+    assert r.status_code == 404, r.text
 
 
 # ---------------------------------------------------------------- test notification (PLY-7)

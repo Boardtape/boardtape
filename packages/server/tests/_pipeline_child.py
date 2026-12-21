@@ -25,6 +25,12 @@ Points:
   to its new key, and has written nothing yet.
 - ``player.notify:during``: a player has been told, but its result is not yet
   recorded.
+
+A kill in the notify step (``player.notify:during`` and ``player.notify:after``)
+waits first until every other job is recorded as finished. The publish queues
+the notify job a short debounce before it records its own job, and on a slow
+runner the notify job could otherwise reach the point first, leaving the
+publish job running: a kill in the notify step is one after the publish.
 - ``performance.trash:recorded``: the first file's trash id is recorded, and
   the file is about to move to the trash.
 - ``performance.trash:moved``: the first file is in the trash, and its row is
@@ -52,9 +58,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import httpx
 from pipeline_harness import ThumbnailSource, make_instances, make_worker, reopen
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.db.engine import create_engine
+from boardtape.db.models import Job
 from boardtape.jobs.backend import JobRecord
 from boardtape.pipeline import files, notify, render
 from boardtape.storage import atomic
@@ -71,6 +80,25 @@ def die(point: str, marker: Path) -> NoReturn:
     os.kill(os.getpid(), signal.SIGKILL)
     while True:
         time.sleep(1)
+
+
+#: The database, for ``others_finished``; set before the worker starts.
+_engine: AsyncEngine | None = None
+
+
+async def others_finished(within: float = 60.0) -> None:
+    """Wait until every job but the notify jobs is recorded as finished."""
+    assert _engine is not None
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        async with AsyncSession(_engine) as db:
+            unfinished = await db.scalar(
+                select(Job.id).where(Job.kind != notify.NOTIFY, Job.finished_at.is_(None)).limit(1)
+            )
+        if unfinished is None:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("a job other than the notify job did not finish")
 
 
 def arm(point: str, marker: Path) -> None:
@@ -149,6 +177,7 @@ def arm(point: str, marker: Path) -> None:
     elif point == "player.notify:during":
 
         async def record_results(*args: Any, **kwargs: Any) -> None:
+            await others_finished()
             die(point, marker)
 
         notify.record_results = record_results
@@ -162,6 +191,8 @@ def after(handlers: Mapping[str, Any], point: str, marker: Path) -> dict[str, An
 
     async def handler(job: JobRecord, context: JobContext) -> Any:
         result = await original(job, context)
+        if kind == notify.NOTIFY:
+            await others_finished()
         die(point, marker)
         return result
 
@@ -174,7 +205,8 @@ async def main(spec: Mapping[str, Any]) -> None:
     marker = Path(spec["killed_at"])
     if point and not point.endswith(":after"):
         arm(point, marker)
-    engine = create_engine(spec["database_url"])
+    global _engine
+    engine = _engine = create_engine(spec["database_url"])
     async with httpx.AsyncClient() as http:
         instances = make_instances(http)
         world = reopen(

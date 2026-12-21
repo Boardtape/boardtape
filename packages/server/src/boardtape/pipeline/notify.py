@@ -247,6 +247,8 @@ def _claimable(library_id: int, job_id: int) -> Any:
     )
     return and_(
         Delivery.library_id == library_id,
+        # A deleted player's rows are kept, and never sent (CFG-12).
+        Delivery.player_instance_id.is_not(None),
         or_(
             and_(
                 Delivery.status == DeliveryStatus.PENDING,
@@ -281,6 +283,7 @@ async def _claim(engine: AsyncEngine, library_id: int, job_id: int) -> list[_Bat
                 select(Delivery)
                 .where(
                     Delivery.job_id == job_id,
+                    Delivery.player_instance_id.is_not(None),
                     or_(
                         Delivery.status == DeliveryStatus.PENDING,
                         and_(
@@ -294,7 +297,8 @@ async def _claim(engine: AsyncEngine, library_id: int, job_id: int) -> list[_Bat
         ).all()
     grouped: dict[int, list[Delivery]] = {}
     for row in rows:
-        grouped.setdefault(row.player_instance_id, []).append(row)
+        if row.player_instance_id is not None:
+            grouped.setdefault(row.player_instance_id, []).append(row)
     return [
         _Batch(
             player_instance_id,
@@ -377,7 +381,8 @@ async def _outcome(engine: AsyncEngine, job_id: int) -> tuple[int, dict[int, boo
     delivered = sum(1 for _, status, _ in rows if status == DeliveryStatus.DELIVERED)
     failed: dict[int, bool] = {}
     for player_instance_id, status, retryable in rows:
-        if status == DeliveryStatus.FAILED:
+        # A player deleted while the job ran fails nothing: there is no one to retry.
+        if status == DeliveryStatus.FAILED and player_instance_id is not None:
             failed[player_instance_id] = failed.get(player_instance_id, True) and bool(retryable)
     return delivered, failed
 

@@ -24,6 +24,15 @@
   out is kept. The whole result is validated first, so a refused change saves
   nothing (CFG-3). The instance's live plugin object is closed, and is built
   again with the new settings when it is next used.
+- ``DELETE /api/v1/plugins/instances/{instance_id}``: delete it, with its
+  stored secrets, and record that in the audit log (CFG-12). ``409
+  plugin_instance.in_use`` while a library stores its files in it, a
+  subscription finds recordings with it or a library notifies it as a player;
+  the refusal names each of them and nothing is changed. A player's deliveries
+  are kept, under the player's name; one still waiting is marked failed, as it
+  can no longer be sent. The instance's live plugin object is closed. Deleting
+  the default YouTube instance leaves the audit entry that records its
+  creation, so a restart does not create it again (SRC-9).
 - ``POST /api/v1/plugins/instances/{instance_id}/health``: run its health
   check now and keep the result with the time it ran (CFG-5).
 - ``POST /api/v1/plugins/instances/{instance_id}/test-notification``: send a
@@ -68,9 +77,9 @@ import datetime as dt
 from collections import defaultdict
 from typing import Annotated, Any, Final, cast
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,12 +89,23 @@ from ...auth import audit
 from ...auth.authorize import (
     PLUGIN_INSTANCES_CHECK_HEALTH,
     PLUGIN_INSTANCES_CREATE,
+    PLUGIN_INSTANCES_DELETE,
     PLUGIN_INSTANCES_SEND_TEST_NOTIFICATION,
     PLUGIN_INSTANCES_UPDATE,
     PLUGINS_READ,
     Actor,
 )
-from ...db.models import PluginInstance, PluginKind, utcnow
+from ...db.models import (
+    Delivery,
+    DeliveryStatus,
+    Library,
+    PlayerTarget,
+    PluginInstance,
+    PluginKind,
+    Secret,
+    Subscription,
+    utcnow,
+)
 from ...jobs.redact import redact
 from ...plugins.instances import (
     ConfigInvalid,
@@ -453,6 +473,55 @@ async def _commit(db: AsyncSession, kind: str, name: str) -> None:
         raise _name_taken(kind, name) from None
 
 
+#: What a delivery that was never sent says, once its player is deleted (CFG-12).
+_PLAYER_DELETED: Final = "The player was deleted before this change reached it."
+
+
+async def _users_of(db: AsyncSession, instance_id: int) -> list[str]:
+    """What uses the instance, for a person: each library and subscription, by name."""
+    users = [
+        f"the library {name!r} stores its files in it"
+        for name in await db.scalars(
+            select(Library.name)
+            .where(Library.storage_instance_id == instance_id)
+            .order_by(Library.name)
+        )
+    ]
+    users += [
+        f"the library {name!r} notifies it as a player"
+        for name in await db.scalars(
+            select(Library.name)
+            .join(PlayerTarget, PlayerTarget.library_id == Library.id)
+            .where(PlayerTarget.player_instance_id == instance_id)
+            .order_by(Library.name)
+        )
+    ]
+    subscriptions = await db.execute(
+        select(Subscription, Library.name)
+        .join(Library, Library.id == Subscription.library_id)
+        .where(Subscription.source_instance_id == instance_id)
+        .order_by(Library.name, Subscription.id)
+    )
+    users += [
+        f"the subscription {_subscription_name(subscription)!r} in the library {library!r}"
+        for subscription, library in subscriptions
+    ]
+    return users
+
+
+def _subscription_name(subscription: Subscription) -> str:
+    return subscription.title or subscription.source_url or subscription.external_id
+
+
+def _in_use(row: PluginInstance, users: list[str]) -> Conflict:
+    return Conflict(
+        f"{row.name!r} cannot be deleted while it is in use: {'; '.join(users)}.",
+        code="plugin_instance.in_use",
+        hint="Give each library another instance, or remove it from them, and delete the "
+        "subscriptions that use it; then delete it. To stop using it for now, disable it.",
+    )
+
+
 async def _instance(db: AsyncSession, instance_id: int) -> PluginInstance:
     row = await db.get(PluginInstance, instance_id)
     if row is None:
@@ -678,6 +747,78 @@ async def update_instance(
     await _commit(db, row.kind, row.name)
     await instances.forget(row.id)
     return await _out(db, instances, row)
+
+
+@router.delete("/instances/{instance_id}", status_code=204, operation_id="plugin_instances_delete")
+async def delete_instance(
+    instance_id: InstanceId,
+    actor: Annotated[Actor, require(PLUGIN_INSTANCES_DELETE)],
+    db: DbSession,
+    instances: PluginInstancesDep,
+) -> Response:
+    """Delete a plugin instance that nothing uses, with its secrets (CFG-12).
+
+    A refusal names what uses it, and changes nothing. A player's deliveries
+    are kept under its name.
+    """
+    # Locked, on PostgreSQL, so that no library or subscription can start to
+    # use it between the check and the delete: a player target would cascade.
+    row = await db.scalar(
+        select(PluginInstance).where(PluginInstance.id == instance_id).with_for_update()
+    )
+    if row is None:
+        raise _no_instance(instance_id)
+    users = await _users_of(db, row.id)
+    if users:
+        raise _in_use(row, users)
+    removed = sorted(
+        await db.scalars(select(Secret.field).where(Secret.plugin_instance_id == row.id))
+    )
+    await db.execute(delete(Secret).where(Secret.plugin_instance_id == row.id))
+    # A change the player was never told about can no longer be sent.
+    await db.execute(
+        update(Delivery)
+        .where(
+            Delivery.player_instance_id == row.id,
+            or_(
+                Delivery.status == DeliveryStatus.PENDING,
+                and_(Delivery.status == DeliveryStatus.FAILED, Delivery.retryable.is_(True)),
+            ),
+        )
+        .values(status=DeliveryStatus.FAILED, retryable=False, detail=_PLAYER_DELETED)
+        .execution_options(synchronize_session=False)
+    )
+    kept = await db.execute(
+        update(Delivery)
+        .where(Delivery.player_instance_id == row.id)
+        .values(player_name=row.name, player_instance_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    await audit.record(
+        db,
+        actor,
+        PLUGIN_INSTANCES_DELETE,
+        audit.Target("plugin_instance", row.id),
+        details={
+            "kind": row.kind,
+            "plugin": row.plugin,
+            "name": row.name,
+            "write_only_fields_removed": removed,
+            "deliveries_kept": int(getattr(kept, "rowcount", 0) or 0),
+        },
+    )
+    await db.delete(row)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A library or subscription the check did not see, which their RESTRICT keys
+        # will not lose. The lock, and SQLite's IMMEDIATE transaction, should make
+        # this unreachable; it is a refusal all the same.
+        await db.rollback()
+        row = await _instance(db, instance_id)
+        raise _in_use(row, await _users_of(db, row.id) or ["something else"]) from None
+    await instances.forget(instance_id)
+    return Response(status_code=204)
 
 
 @router.post(

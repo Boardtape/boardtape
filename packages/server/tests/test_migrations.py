@@ -500,6 +500,75 @@ def test_0011_keeps_the_id_an_instance_is_known_by_and_never_reuses_a_row_s(sett
     migrate.check(settings)
 
 
+def test_0012_keeps_a_deleted_player_s_deliveries_and_the_counter(settings: Settings):
+    """CFG-12: a delivery outlives its player once the key is SET NULL; the downgrade drops
+    such deliveries, which the older schema cannot hold, and keeps AUTOINCREMENT."""
+    assert migrate.upgrade("0011", settings) == "0011"
+    engine = create_sync_engine(_sync_url(settings))
+    try:
+        with engine.begin() as conn:
+            storage = _insert_instance(conn, "Synthetic Folder", uid="a" * 32)
+            player = _insert_instance(conn, "Synthetic Player", uid="b" * 32)
+            library = conn.execute(
+                text(
+                    "INSERT INTO libraries (name, storage_instance_id, path_layout, genre,"
+                    f" created_at, updated_at) VALUES ('Synthetic Library', {storage}, '{{title}}',"
+                    f" 'DJ Set', {_STAMP}, {_STAMP}) RETURNING id"
+                )
+            ).scalar_one()
+
+            def deliver(player_instance_id: object, player_name: object = None) -> int:
+                return conn.execute(
+                    text(
+                        "INSERT INTO deliveries (library_id, player_instance_id, player_name,"
+                        " event, change, status, created_at) VALUES (:library, :player, :name,"
+                        f" 'published', '{{}}', 'delivered', {_STAMP}) RETURNING id"
+                    ),
+                    {"library": library, "player": player_instance_id, "name": player_name},
+                ).scalar_one()
+
+            conn.execute(
+                text(
+                    "INSERT INTO deliveries (library_id, player_instance_id, event, change,"
+                    f" status, created_at) VALUES ({library}, {player}, 'published', '{{}}',"
+                    f" 'delivered', {_STAMP})"
+                )
+            )
+        assert migrate.upgrade("head", settings) == HEAD
+        with engine.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            conn.execute(text("UPDATE deliveries SET player_name = 'Synthetic Player'"))
+            conn.execute(text(f"DELETE FROM plugin_instances WHERE id = {player}"))
+            rows = conn.execute(text("SELECT player_instance_id, player_name FROM deliveries"))
+            assert [tuple(row) for row in rows] == [(None, "Synthetic Player")]
+            with pytest.raises(IntegrityError), conn.begin_nested():
+                deliver(None)  # a delivery names its player one way or the other
+            assert deliver(None, "Synthetic Player") > 1
+        migrate.downgrade("0011", settings)
+        with engine.begin() as conn:
+            assert "player_name" not in {c["name"] for c in inspect(conn).get_columns("deliveries")}
+            assert conn.execute(text("SELECT count(*) FROM deliveries")).scalar() == 0
+            table = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'")
+            ).scalar_one()
+            assert "AUTOINCREMENT" in table and "CASCADE" in table
+            # The counter survived both rebuilds.
+            assert (
+                conn.execute(
+                    text(
+                        "INSERT INTO deliveries (library_id, player_instance_id, event, change,"
+                        f" status, created_at) VALUES ({library}, {storage}, 'published', '{{}}',"
+                        f" 'delivered', {_STAMP}) RETURNING id"
+                    )
+                ).scalar_one()
+                > 2
+            )
+    finally:
+        engine.dispose()
+    assert migrate.upgrade("head", settings) == HEAD
+    migrate.check(settings)
+
+
 def test_creates_parent_dir_of_explicit_sqlite_url(tmp_path: Path):
     db = tmp_path / "elsewhere" / "deep" / "bt.db"
     settings = Settings(

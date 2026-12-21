@@ -4,12 +4,14 @@
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "./App";
+import { pendingHandoff, takeHandoffOnLoad } from "./lib/handoff";
 import { url } from "./lib/prefix";
 import { useRouter, useUnsavedChanges } from "./router/context";
 import { RouterProvider } from "./router/router";
+import type { Fetch } from "./session/http";
 import { mockServer } from "./test/mock-server";
 import { HOME_ASSISTANT_THEME_POLL_MS, THEME_KEY } from "./theme/theme";
-import { byText, click, queryText, render, servePage, settle, unmount } from "./test/dom";
+import { byText, click, field, queryText, render, servePage, settle, unmount } from "./test/dom";
 
 // Inside Home Assistant: the page is served under its Ingress path, in a frame
 // of Home Assistant's page (ADR-0023). Home Assistant's page is a stand-in
@@ -65,6 +67,7 @@ beforeAll(() => {
 beforeEach(() => {
   window.history.replaceState(null, "", url("/"));
   window.localStorage.clear();
+  window.sessionStorage.clear();
   document.documentElement.removeAttribute("data-theme");
   posted = [];
   homeAssistant.postMessage = (message: unknown) => posted.push(message);
@@ -218,4 +221,79 @@ test("the theme follows Home Assistant's dark mode, and the system's when it can
   vi.advanceTimersByTime(HOME_ASSISTANT_THEME_POLL_MS);
   await settle();
   expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+});
+
+// This frame as it loads when a bookmarklet opens Home Assistant at `address`:
+// at the app's root, with the export, if any, on Home Assistant's address.
+function loadedAt(address: string, hash = "") {
+  const location = { pathname: address, search: "", hash };
+  const top = { location, history: { state: null, replaceState: () => void (location.hash = "") } };
+  return { location, win: { document, location: window.location, parent: top, top } as unknown as Window };
+}
+
+test("a bookmarklet's address opens Ingest, leaves no entry of its own, and says once that signing in dropped the export", async () => {
+  takeHandoffOnLoad(loadedAt(`${PANEL}/ingest/bookmarklet`).win);
+  const answering = mockServer({ prefix: INGRESS, homeAssistantUser: USER, libraries: ["Synthetic Sets"] });
+  await render(<App fetch={answering.fetch} />);
+  await answer("/ingest/bookmarklet");
+  expect(heading()).toBe("Ingest");
+  expect(window.location.pathname).toBe(`${INGRESS}/ingest`);
+  // Not put in Home Assistant's address again, and replaced there.
+  expect(posted.slice(1)).toEqual([
+    { type: "home-assistant/navigate", path: `${PANEL}/ingest`, options: { replace: true } },
+  ]);
+  const notice = document.querySelector(".ingest-fell-back")!.textContent;
+  expect(notice).toContain("You were not signed in to Home Assistant");
+  expect(notice).toContain("Click the bookmarklet again");
+  expect(notice).toContain("downloaded a file");
+
+  // The next screen is a new entry again, and the notice is not repeated.
+  await click(byText("nav a", "Activity"));
+  expect(posted.at(-1)).toEqual({ type: "home-assistant/navigate", path: `${PANEL}/activity` });
+  await click(byText("nav a", "Ingest"));
+  expect(document.querySelector(".ingest-fell-back")).toBeNull();
+});
+
+test("a hand-off is taken from Home Assistant's address as the page loads, and only from a bookmarklet's", () => {
+  const opened = loadedAt(`${PANEL}/ingest/bookmarklet`, "#paste=too-long");
+  expect(takeHandoffOnLoad(opened.win)).toEqual({ kind: "paste", reason: "too-long" });
+  expect(opened.location.hash).toBe("");
+  expect(pendingHandoff()).toEqual({ kind: "paste", reason: "too-long" });
+  // Something else in the fragment is no hand-off, and is cleared too.
+  const other = loadedAt(`${PANEL}/ingest/bookmarklet`, "#elsewhere");
+  expect(takeHandoffOnLoad(other.win)).toEqual({ kind: "dropped" });
+  expect(other.location.hash).toBe("");
+  expect(pendingHandoff()).toEqual({ kind: "dropped" });
+
+  const elsewhere = loadedAt(`${PANEL}/ingest`, "#paste=too-long");
+  expect(takeHandoffOnLoad(elsewhere.win)).toBeNull();
+  expect(elsewhere.location.hash).toBe("#paste=too-long");
+  expect(pendingHandoff()).toBeNull();
+});
+
+test("the bookmarklet is made for Home Assistant's address and its panel's path", async () => {
+  const session = server();
+  const asked: string[] = [];
+  const fetchFn: Fetch = async (input, init) => {
+    const { pathname, searchParams } = new URL(input, window.location.origin);
+    if (!pathname.endsWith("/api/v1/bookmarklet")) return session.fetch(input, init);
+    asked.push(`${searchParams.get("origin")} ${searchParams.get("path")}`);
+    return new Response(JSON.stringify({ opens: "http://synthetic.test/opened", link: "javascript:void%280%29" }), {
+      headers: { "content-type": "application/json" },
+    });
+  };
+  window.history.replaceState(null, "", url("/settings/bookmarklet"));
+  await render(<App fetch={fetchFn} />);
+  const text = () => document.querySelector("main")!.textContent;
+  expect(text()).toContain("Asking Home Assistant for the address of Boardtape\u2019s panel.");
+  expect(queryText("button", "Make bookmarklet")).toBeUndefined();
+
+  await answer("/settings/bookmarklet");
+  expect(field("Home Assistant's address").value).toBe(window.location.origin);
+  expect(text()).toContain("The browser must be signed in to Home Assistant");
+  expect(text()).toContain(`It will open ${window.location.origin}${PANEL}/ingest/bookmarklet`);
+  expect(text()).not.toContain("hassio_ingress");
+  await click(byText("button", "Make bookmarklet"));
+  expect(asked).toEqual([`${window.location.origin} ${PANEL}`]);
+  expect(byText("a", "Send to Boardtape").getAttribute("href")).toBe("javascript:void%280%29");
 });

@@ -36,6 +36,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
   return [
     ["/ingest", "Or paste the tracklist"],
     [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
+    ["/ingest/bookmarklet", "Or paste the tracklist"],
     ["/activity", "Waits for"],
     [`/activity/${waitingJobId}`, "Waits for"],
     ["/archive", "Published"],
@@ -44,7 +45,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     ["/settings/subscriptions", "No subscriptions yet"],
     ["/settings/diagnostics", "log.format"],
     ["/settings/plugins", "Installed plugins"],
-    ["/settings/bookmarklet", "bookmarklet"],
+    ["/settings/bookmarklet", "Make bookmarklet"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],
   ];
@@ -128,6 +129,16 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
   await visit("default dark", DARK, DESKTOP);
   await visit("pale secondary text", PALE_SECONDARY_LIGHT, DESKTOP);
   await visit("dim secondary text", DIM_SECONDARY_DARK, DESKTOP);
+  // What Ingest says when Home Assistant's sign-in dropped the bookmarklet's export.
+  for (const theme of [LIGHT, DARK]) {
+    const frame = await openInHomeAssistant(page, "/ingest/bookmarklet", theme, { address: true });
+    await settled(frame, "Click the bookmarklet again");
+    const where = `the dropped export, ${theme.dark ? "dark" : "light"}`;
+    const contrast = await lowContrast(frame);
+    if (contrast.length > 0) low[where] = contrast;
+    const targets = await smallTargets(frame);
+    if (targets.length > 0) small[where] = targets;
+  }
   expect.soft(small).toEqual({});
   expect.soft(low).toEqual({});
 

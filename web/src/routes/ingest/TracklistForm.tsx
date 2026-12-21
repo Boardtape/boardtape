@@ -66,14 +66,17 @@ export const IMPORT_POLL_MS = 1000;
 // How many performances the search lists.
 const SEARCH_RESULTS = 8;
 
-// Why the bookmarklet fell back to a download, in plain words (ING-7).
-const FELL_BACK: Record<PasteReason | "unknown", string> = {
+// Why a tracklist did not come with the bookmarklet, in plain words: it fell
+// back to a download (ING-7), or Home Assistant's sign-in dropped it (HA-11).
+type FallBack = PasteReason | "unknown" | "dropped";
+const FELL_BACK: Record<FallBack, string> = {
   "popup-blocked": "Your browser blocked the tab the bookmarklet tried to open, so the tracklist could not come with it.",
   "tab-closed": "The tab the bookmarklet opened was closed before the tracklist could be handed over.",
   "no-compression": "This browser cannot pack the tracklist small enough to hand it over in the address.",
   "too-long": "The tracklist is too long to hand over in the address.",
   error: "Something went wrong in the bookmarklet as it handed the tracklist over.",
   unknown: "The bookmarklet could not hand the tracklist over.",
+  dropped: "You were not signed in to Home Assistant, and its sign-in page dropped the tracklist.",
 };
 
 // What a refused tracklist broke, in the operator's terms (ING-10): the same
@@ -139,7 +142,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     setAttachedTo(attach);
     setDraft((d) => attached(d, attach));
   }
-  const [fellBack, setFellBack] = useState<PasteReason | "unknown" | null>(null);
+  const [fellBack, setFellBack] = useState<FallBack | null>(null);
   const [unpacking, setUnpacking] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [previewed, setPreviewed] = useState<Previewed | null>(null);
@@ -170,8 +173,8 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
   // the page loaded, or now, if the address changed under the screen.
   const receive = useCallback(
     (handoff: Handoff) => {
-      if (handoff.kind === "paste") {
-        setFellBack(handoff.reason ?? "unknown");
+      if (handoff.kind !== "tracklist") {
+        setFellBack(handoff.kind === "dropped" ? "dropped" : (handoff.reason ?? "unknown"));
         return;
       }
       setFellBack(null);
@@ -534,7 +537,19 @@ function submitLabel(target: TracklistTarget | null): string {
 
 // Why the bookmarklet fell back (ING-7): the downloaded file first, the paste
 // box second, since the copy usually fails once a tab was opened.
-function FellBack({ reason }: { reason: PasteReason | "unknown" }) {
+function FellBack({ reason }: { reason: FallBack }) {
+  if (reason === "dropped") {
+    return (
+      <div className="ingest-fell-back" role="status">
+        <p className="ingest-fell-back-title">The tracklist did not come with the bookmarklet.</p>
+        <p>{FELL_BACK.dropped}</p>
+        <p>
+          <strong>Click the bookmarklet again</strong> on the tracklist&rsquo;s page, now that you are signed in.
+        </p>
+        <p>If the bookmarklet downloaded a file, you can drop it on this page or choose it below instead.</p>
+      </div>
+    );
+  }
   return (
     <div className="ingest-fell-back" role="status">
       <p className="ingest-fell-back-title">The tracklist did not come with the bookmarklet.</p>

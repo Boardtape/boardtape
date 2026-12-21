@@ -33,7 +33,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { followHomeAssistantAddress, showScreenInAddress } from "../lib/home-assistant";
 import { prefix } from "../lib/prefix";
 import { RouterContext, useRouter, type NavigateOptions, type RouteNote, type Router } from "./context";
-import { currentPath, href, isScreen, pageOf, pathOf } from "./routes";
+import { currentPath, href, INGEST_BOOKMARKLET, isScreen, pageOf, pathOf } from "./routes";
 
 function noteOf(value: unknown): RouteNote {
   if (typeof value !== "object" || value === null) return {};
@@ -182,8 +182,16 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
     [ask, go, restore, win],
   );
 
+  // The bookmarklet's address is only ever Home Assistant's own, so it is not
+  // put there again, and the screen's address takes its place: Home Assistant's
+  // Back would otherwise return to it, and be sent on again.
+  const fromBookmarklet = useRef(false);
   useEffect(() => {
-    if (panel.current !== null && state.path !== "") showScreenInAddress(panel.current, state.path, win);
+    if (panel.current === null || state.path === "") return;
+    if (state.path !== INGEST_BOOKMARKLET) {
+      showScreenInAddress(panel.current, state.path, win, { replace: fromBookmarklet.current });
+    }
+    fromBookmarklet.current = state.path === INGEST_BOOKMARKLET;
   }, [state, win]);
 
   const router = useMemo<Router>(

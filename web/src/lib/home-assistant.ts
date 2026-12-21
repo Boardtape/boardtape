@@ -10,7 +10,9 @@
 //
 //   1. the opener cut, in public/cut-opener.js;
 //   2. takeFragment(): read and clear the address's fragment, which the
-//      bookmarklet's hand-off puts on Home Assistant's address (decision 24);
+//      bookmarklet's hand-off puts on Home Assistant's address, once
+//      openedByBookmarklet() has seen that the address is the one the
+//      bookmarklet opens (decision 24);
 //   3. followHomeAssistantAddress() and showScreenInAddress(): the two messages
 //      that keep Home Assistant's address in step with the screen (decision 9);
 //   4. homeAssistantDarkMode(): whether Home Assistant is in dark mode (HA-7);
@@ -45,9 +47,25 @@ function homeAssistantPage(win: Window): Window | null {
 
 // --- 2. The fragment (decision 24) -------------------------------------------
 
+// The address a bookmarklet made for Home Assistant opens, below the panel's own
+// path (/<slug>, or /app/<slug>). The frame itself always loads at the app's
+// root, and learns the panel's path only later, from the first answer below.
+const PANEL_BOOKMARKLET = /^(?:\/[A-Za-z0-9_-]+){1,2}\/ingest\/bookmarklet\/?$/;
+
+// Whether Home Assistant's address is the one its bookmarklet opens. Always
+// false outside Home Assistant.
+export function openedByBookmarklet(win: Window = window): boolean {
+  const top = homeAssistantPage(win) ? win.top : null;
+  try {
+    return top !== null && PANEL_BOOKMARKLET.test(top.location.pathname);
+  } catch {
+    return false;
+  }
+}
+
 // The address's fragment, cleared at once: Home Assistant's inside Home
 // Assistant, this page's own otherwise. "" when there is none or it cannot be
-// read. For the Ingest screen at /ingest/bookmarklet (work package 7.10).
+// read.
 export function takeFragment(win: Window = window): string {
   const target = (homeAssistantPage(win) ? win.top : null) ?? win;
   try {
@@ -104,11 +122,18 @@ export function followHomeAssistantAddress(
 
 // Put the screen in Home Assistant's address, under the panel's prefix, without
 // reloading the frame. `path` is the screen's path below the app's root,
-// without its leading slash (archive). Does nothing outside Home Assistant.
-export function showScreenInAddress(panelPrefix: string, path: string, win: Window = window): void {
+// without its leading slash (archive). With `replace`, it takes the place of the
+// address now there instead of adding one. Does nothing outside Home Assistant.
+export function showScreenInAddress(
+  panelPrefix: string,
+  path: string,
+  win: Window = window,
+  { replace = false }: { replace?: boolean } = {},
+): void {
   const page = homeAssistantPage(win);
   if (!page) return;
-  page.postMessage({ type: "home-assistant/navigate", path: `${panelPrefix}/${path}` }, win.location.origin);
+  const message = { type: "home-assistant/navigate", path: `${panelPrefix}/${path}` };
+  page.postMessage(replace ? { ...message, options: { replace } } : message, win.location.origin);
 }
 
 // --- 4. Home Assistant's light or dark theme (HA-7) --------------------------

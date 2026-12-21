@@ -6,6 +6,7 @@
 // (boardtape.bookmarklet); this only says where an address leads, and to whom.
 
 import type { BootSetting } from "../../../api/schema";
+import { INGEST_BOOKMARKLET } from "../../../router/routes";
 
 function parsed(address: string): URL | null {
   try {
@@ -18,16 +19,17 @@ function parsed(address: string): URL | null {
 }
 
 // The screen a bookmarklet for this address opens, or null while it is not an
-// address the server would accept.
-export function opens(address: string): string | null {
+// address the server would accept. `panel` is the path of Home Assistant's panel
+// for Boardtape, or empty outside Home Assistant (ADR-0023 decision 22).
+export function opens(address: string, panel = ""): string | null {
   const url = parsed(address);
-  return url && `${url.origin}/ingest`;
+  return url && `${url.origin}${panel}/${panel ? INGEST_BOOKMARKLET : "ingest"}`;
 }
 
 const LOOPBACK = /^(?:localhost|.*\.localhost|127\.[0-9.]+|0\.0\.0\.0|\[::1?\])$/;
 
 // Whether the address names the computer the browser itself runs on, which
-// no other browser on the network can reach Boardtape by.
+// no other browser on the network can reach this server by.
 export function onlyThisComputer(address: string): boolean {
   const url = parsed(address);
   return url !== null && LOOPBACK.test(url.hostname);

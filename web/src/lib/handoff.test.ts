@@ -16,6 +16,7 @@ import {
   pendingHandoff,
   readHandoff,
   takeHandoff,
+  takeHandoffOnLoad,
   type Refusal,
 } from "./handoff";
 
@@ -147,6 +148,15 @@ test("only the Ingest screen's address takes a fragment", () => {
   window.history.replaceState(null, "", "/archive#tracklist=SyntheticPayload");
   expect(takeHandoff()).toBeNull();
   expect(window.location.hash).toBe("#tracklist=SyntheticPayload");
+  expect(pendingHandoff()).toBeNull();
+});
+
+test("a bookmarklet made with a path is read at its own address, and one with no export there says nothing outside Home Assistant", () => {
+  window.history.replaceState(null, "", "/ingest/bookmarklet#tracklist=SyntheticPayload");
+  expect(takeHandoffOnLoad()).toEqual({ kind: "tracklist", payload: "SyntheticPayload", length: 16 });
+  expect(window.location.hash).toBe("");
+  expect(pendingHandoff()).not.toBeNull();
+  expect(takeHandoffOnLoad()).toBeNull();
   expect(pendingHandoff()).toBeNull();
 });
 

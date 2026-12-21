@@ -59,6 +59,9 @@ services:
       BOARDTAPE__SERVER__BASE_URL: ${BT_BASE_URL:-}
       BOARDTAPE__SERVER__ALLOWED_HOSTS: ${BT_ALLOWED_HOSTS:-[]}
       BOARDTAPE__IMPORTS__ROOTS: '["/import"]'
+      # The PO-token sidecar below: the default for each YouTube source whose own
+      # settings give no address. Harmless while the sidecar is not started.
+      BOARDTAPE__YOUTUBE__POT_BASE_URL: http://pot:4416
     volumes:
       - ${BT_DATA:-./data}:/data
       - ${BT_LIBRARY:-./library}:/library
@@ -84,8 +87,6 @@ services:
     tmpfs:
       - /tmp:rw,size=64m,noexec,nosuid,nodev
     # No published ports: only the boardtape service can reach it, at
-    # http://pot:4416. Nothing passes that URL automatically: the default
-    # YouTube source instance uses http://127.0.0.1:4416, which does not reach
-    # this sidecar (#202). To use it, set the instance's pot_base_url to
-    # http://pot:4416 with PATCH /api/v1/plugins/instances/{id}.
+    # http://pot:4416, the address BOARDTAPE__YOUTUBE__POT_BASE_URL gives it.
+    # Settings, Sources says whether it answers and whether its version fits.
     expose: ["4416"]

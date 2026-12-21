@@ -17,14 +17,20 @@ What changed:
   from the stored metadata (SET-3), and the render writes the plan's only (PUB-1);
 - progress is machine-readable JSON lines, and the finished file is printed,
   both behind a per-job token (see ``StdoutMarkers``);
-- yt-dlp gets a private copy of the cookie file (see ``install_cookies``).
+- the cookies are a stored secret, and yt-dlp gets a private file of them for
+  each job (see ``install_cookies``);
+- a proxy reaches yt-dlp through its environment (see ``subprocess_env``).
 
 A job makes a ``StdoutMarkers`` and runs ``prepare_download``, or
 ``install_cookies`` then ``download_argv`` with the path it returned.
 ``download_argv`` only builds a list, but refuses to build one with cookies
-configured unless that copy exists: yt-dlp silently runs cookie-free when its
+configured unless that file exists: yt-dlp silently runs cookie-free when its
 cookie file is unreadable, and a configured credential must never be dropped
 silently.
+
+No argument holds a secret, because any user of the machine can read a
+process's arguments: ``--cookies`` names the job's file, and a proxy, whose
+URL can hold a password, is never an argument.
 
 ``extra_args`` is an escape hatch editable by anyone who can edit plugin config.
 ``check_extra_args`` parses it with yt-dlp's own option parser, and the rule is:
@@ -84,7 +90,6 @@ import contextlib
 import os
 import re
 import secrets
-import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -92,7 +97,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from pydantic import SecretStr
+
 from boardtape_sdk import PluginError
+
+from .credentials import check_cookies
 
 #: Stereo AAC first (SRC-6, ADR-0016 "Audio format"). 141 (256k AAC) needs
 #: Premium cookies. Without them the best stereo AAC stream (140) comes next:
@@ -106,7 +115,8 @@ FORMAT_CHAIN = (
 MATCH_FILTER = "!is_live & live_status!=is_upcoming"
 #: Right for a bare-metal install with the bgutil server on the same host. In a
 #: container 127.0.0.1 is the container itself: the compose stack's sidecar is
-#: ``COMPOSE_POT_BASE_URL``, set through the plugin instance config.
+#: ``COMPOSE_POT_BASE_URL``, which the Compose file sets as the install's default
+#: (the boot-time setting ``youtube.pot_base_url``, #202).
 DEFAULT_POT_BASE_URL = "http://127.0.0.1:4416"
 COMPOSE_POT_BASE_URL = "http://pot:4416"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -185,9 +195,10 @@ COOKIE_COPY_NAME = ".cookies.txt"
 # (2026.11.23); tests/test_youtube_extra_args.py re-checks every name against the
 # installed yt-dlp.
 
-DENIED_OPTIONS = frozenset(
-    {
-        # run programs or load code
+#: The refused options, by why each is refused: the reason ends the sentence
+#: "yt-dlp option --x is not allowed in extra_args: ..." (CFG-8).
+DENIED_BY_REASON: Mapping[str, tuple[str, ...]] = {
+    "it can run a program or load code": (
         "--exec",
         "--exec-before-download",
         "--netrc-cmd",
@@ -206,10 +217,10 @@ DENIED_OPTIONS = frozenset(
         "--update-to",
         "--alias",
         "--preset-alias",
-        # re-enable behaviour yt-dlp removed for safety (allow-unsafe-ext,
-        # allow-unsafe-exec-expansion, old filename sanitization); presets grow
-        "--compat-options",
-        # configuration and input files
+    ),
+    # allow-unsafe-ext, allow-unsafe-exec-expansion, old filename sanitization; presets grow
+    "it can turn on behaviour that yt-dlp removed for safety": ("--compat-options",),
+    "it reads a configuration or another file": (
         "--config-locations",
         "--batch-file",
         "--load-info-json",
@@ -219,11 +230,14 @@ DENIED_OPTIONS = frozenset(
         "--client-certificate",
         "--client-certificate-key",
         "--enable-file-urls",
-        # cookies: managed by the job (install_cookies); no silent cookie-free run
+    ),
+    # managed by the job (install_cookies); no silent cookie-free run
+    "cookies have a setting of their own": (
         "--cookies",
         "--no-cookies",
         "--cookies-from-browser",
-        # output locations and other files written outside the workdir
+    ),
+    "it changes where files are written": (
         "--output",
         "--paths",
         "--print-to-file",
@@ -231,15 +245,18 @@ DENIED_OPTIONS = frozenset(
         "--rm-cache-dir",
         "--download-archive",
         "--write-pages",
-        # attaches the unscrubbed info.json (cookie values, see infojson.py)
-        # to an mkv/mka output, which is published
-        "--embed-info-json",
-        # rewrite internal fields: "__finaldir" or "filepath" move files anywhere
+    ),
+    # attaches the unscrubbed info.json (cookie values, see infojson.py) to an
+    # mkv/mka output, which is published
+    "it can put cookies in the published file": ("--embed-info-json",),
+    # "__finaldir" or "filepath" move files anywhere
+    "it can change where files are written, through yt-dlp's own fields": (
         "--parse-metadata",
         "--replace-in-metadata",
         "--metadata-from-title",
-        # traffic to other hosts, or without TLS verification
-        "--proxy",
+    ),
+    "a proxy has a setting of its own": ("--proxy",),
+    "it sends requests to another host": (
         "--geo-verification-proxy",
         "--cn-verification-proxy",
         "--sponsorblock-mark",
@@ -248,11 +265,14 @@ DENIED_OPTIONS = frozenset(
         "--sponsorblock-api",
         "--force-generic-extractor",
         "--use-extractors",
+    ),
+    "it weakens the encryption of the connection": (
         "--no-check-certificates",
         "--legacy-server-connect",
         "--prefer-insecure",
-        # text on stdout, where it could mimic the job's marker lines
-        # (StdoutMarkers)
+    ),
+    # text on stdout, where it could mimic the job's marker lines (StdoutMarkers)
+    "it changes the output that Boardtape reads": (
         "--print",
         "--progress-template",
         "--get-url",
@@ -266,24 +286,24 @@ DENIED_OPTIONS = frozenset(
         "--dump-json",
         "--dump-single-json",
         "--print-json",
-        # secrets in the job log (request headers with cookies, raw pages;
-        # --verbose logs each media URL, whose pot= is the PO token, and
-        # ffmpeg's command line with it). DownloadOptions.verbose is the
-        # operator's switch for debugging.
+        # the builder passes --encoding utf-8, which the parser reads
+        "--encoding",
+    ),
+    # Request headers with cookies, raw pages; a media URL, whose pot= is the PO
+    # token, and ffmpeg's command line with it. --download-sections and
+    # --hls-prefer-ffmpeg hand the download to ffmpeg, which logs its input (the
+    # media URL) at the log level the job keeps (--no-quiet).
+    "it can put a secret in the job log": (
         "--print-traffic",
         "--dump-pages",
-        "--verbose",
-        # hand the download to ffmpeg, which logs its input (the media URL,
-        # with pot=) at the log level the job keeps (--no-quiet)
         "--download-sections",
         "--hls-prefer-ffmpeg",
-        # undo what the job relies on: the live/upcoming filter (extra
-        # --match-filters are combined with it instead, see match_filter_args)
-        # and UTF-8 output, which the parser reads (the builder passes
-        # --encoding utf-8)
-        "--no-match-filters",
-        "--encoding",
-        # print and exit
+    ),
+    # it logs each media URL: DownloadOptions.verbose is the operator's switch
+    "the verbose log has a setting of its own": ("--verbose",),
+    # extra --match-filters are combined with it instead (match_filter_args)
+    "it drops the filter that skips live streams": ("--no-match-filters",),
+    "it prints something and downloads nothing": (
         "--help",
         "--version",
         "--list-extractors",
@@ -293,8 +313,9 @@ DENIED_OPTIONS = frozenset(
         "--list-subs",
         "--list-thumbnails",
         "--ap-list-mso",
-    }
-)
+    ),
+}
+DENIED_OPTIONS = frozenset(name for names in DENIED_BY_REASON.values() for name in names)
 
 #: ``--extractor-args`` keys (yt-dlp lower-cases them) allowed in extra_args:
 #: YoutubeIE and YoutubeTabIE. Everything else is refused, notably
@@ -315,14 +336,13 @@ ALLOWED_EXTRACTOR_ARG_KEYS = frozenset({"youtube", "youtubetab"})
 #: Reviewed against yt-dlp 2026.11.23 and bgutil 2.0.2
 #: (``tests/test_youtube_extra_args_audit.py`` lists every ``youtube:`` argument
 #: the extractor and the installed plugins read).
-DENIED_EXTRACTOR_ARGS = frozenset(
-    {
-        ("youtube", "innertube_host"),
-        ("youtube", "pot_trace"),
-        ("youtube", "jsc_trace"),
-        ("youtube", "getpot_bgutil_baseurl"),
-    }
-)
+DENIED_EXTRACTOR_ARG_REASONS: Mapping[tuple[str, str], str] = {
+    ("youtube", "innertube_host"): "it sends YouTube's requests to another host",
+    ("youtube", "pot_trace"): "it puts PO tokens in the job log",
+    ("youtube", "jsc_trace"): "it puts challenge data in the job log",
+    ("youtube", "getpot_bgutil_baseurl"): "the sidecar's address has a setting of its own",
+}
+DENIED_EXTRACTOR_ARGS = frozenset(DENIED_EXTRACTOR_ARG_REASONS)
 
 #: The bgutil script PO-token providers (Node and Deno) run
 #: ``<server_home>/build/generate_once.js`` or ``<server_home>/src/generate_once.ts``
@@ -346,11 +366,15 @@ def _guard(option: Any, seen: list[tuple[str, object, str]]) -> Callable[..., An
     process = option.process
 
     def guarded(opt: str, value: object, values: object, parser: object) -> Any:
-        if _option_names(option) & DENIED_OPTIONS:
-            raise _Denied(f"yt-dlp option {opt} is not allowed in extra_args")
+        names = _option_names(option)
+        for reason, denied in DENIED_BY_REASON.items():
+            if not names.isdisjoint(denied):
+                raise _Denied(f"yt-dlp option {opt} is not allowed in extra_args: {reason}")
         result = process(opt, value, values, parser)
         if option.dest == "extractor_args":
             _check_extractor_args(opt, getattr(values, "extractor_args", None))
+        if option.dest == "headers":
+            _check_headers(opt, getattr(values, "headers", None))
         seen.append((option.dest, value, opt))
         return result
 
@@ -368,8 +392,25 @@ def _check_extractor_args(opt: str, parsed: object) -> None:
         if not isinstance(args, dict):
             raise _Denied(f"{opt} for {key!r} is not allowed in extra_args (unexpected value)")
         for name in args:
-            if (key, name) in DENIED_EXTRACTOR_ARGS:
-                raise _Denied(f"{opt} {key}:{name} is not allowed in extra_args")
+            if reason := DENIED_EXTRACTOR_ARG_REASONS.get((key, name)):
+                raise _Denied(f"{opt} {key}:{name} is not allowed in extra_args: {reason}")
+
+
+#: Request headers that are credentials. yt-dlp turns a ``Cookie`` header into
+#: cookies, which would get past the notice of CFG-9 and the secret store.
+_CREDENTIAL_HEADERS = frozenset({"cookie", "authorization", "proxy-authorization"})
+
+
+def _check_headers(opt: str, parsed: object) -> None:
+    """Refuse a credential in the ``--add-headers`` values yt-dlp has read so far."""
+    if not isinstance(parsed, dict):
+        raise _Denied(f"yt-dlp option {opt} is not allowed in extra_args (unexpected value)")
+    for name in parsed:
+        if str(name).strip().lower() in _CREDENTIAL_HEADERS:
+            raise _Denied(
+                f"{opt} {name} is not allowed in extra_args: it is a credential, which would be"
+                " saved and shown as plain text; cookies and a proxy have settings of their own"
+            )
 
 
 def check_extra_args(args: Sequence[str]) -> None:
@@ -523,14 +564,34 @@ def _is_pot_base_url(value: object) -> bool:
     return bool(parts.hostname)
 
 
+def check_pot_base_url(value: str) -> str:
+    """``value``, or ValueError unless it can be the sidecar's address.
+
+    It is pasted into an ``--extractor-args`` value, where ";" starts another
+    argument and "," another value.
+    """
+    if "@" in value:  # it is shown in Settings, in errors and in yt-dlp's arguments
+        raise ValueError("pot_base_url must not hold a user name or password")
+    if not _is_pot_base_url(value):
+        raise ValueError(
+            "pot_base_url must be an http(s) URL with a host, an optional port and"
+            " path, and no query, fragment, ';', ',', backslash, whitespace or"
+            f" control characters, not {value!r}"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class DownloadOptions:
-    #: bgutil PO-token server. Comes from the plugin instance config (Phase 1);
+    #: bgutil PO-token server. Comes from the plugin instance config;
     #: see ``DEFAULT_POT_BASE_URL`` for which value fits which install.
     pot_base_url: str = DEFAULT_POT_BASE_URL
-    #: Operator's cookie file. Validated and copied per job, never handed to
-    #: yt-dlp directly (see ``install_cookies``).
-    cookies: Path | None = None
+    #: The text of the operator's cookies.txt, from the secret store. Each job
+    #: writes a private file of it for yt-dlp (see ``install_cookies``).
+    cookies: SecretStr | None = None
+    #: The proxy's URL, with its user name and password if it has them. It goes
+    #: to yt-dlp's environment, never its arguments (see ``subprocess_env``).
+    proxy: SecretStr | None = None
     audio_quality: str = "256K"
     sleep_requests: float = 1
     sleep_interval: float = 5
@@ -544,14 +605,7 @@ class DownloadOptions:
     extra_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        # Pasted into an --extractor-args value, where ";" starts another
-        # argument and "," another value.
-        if not _is_pot_base_url(self.pot_base_url):
-            raise ValueError(
-                "pot_base_url must be an http(s) URL with a host, an optional port and"
-                " path, and no query, fragment, ';', ',', backslash, whitespace or"
-                f" control characters, not {self.pot_base_url!r}"
-            )
+        check_pot_base_url(self.pot_base_url)
         object.__setattr__(self, "extra_args", validate_extra_args(self.extra_args))
 
 
@@ -569,66 +623,50 @@ def cookie_copy_path(workdir: Path) -> Path:
 
 
 def install_cookies(options: DownloadOptions, workdir: Path) -> Path | None:
-    """Validate the configured cookie file and give this job a private copy.
+    """Write the configured cookies to this job's private cookie file, for yt-dlp.
 
-    A configured file that is missing, empty or unreadable is an error: the job
-    never silently falls back to cookie-free mode (the prototype refused to run
-    too). yt-dlp rewrites its cookie file on exit, non-atomically, so concurrent
-    jobs sharing one file would race, and a read-only secret mount would fail;
-    each job therefore gets its own copy (mode 0600) in its workdir.
+    The cookies are the text of a cookies.txt, kept in the secret store
+    (SRC-3). One that yt-dlp could not use is an error: the job never silently
+    falls back to cookie-free mode (the prototype refused to run too). The text
+    is checked again here, before every run, because yt-dlp skips a line it
+    cannot read and prints it, value and all. yt-dlp rewrites its cookie file on
+    exit, so concurrent jobs cannot share one: each gets its own (mode 0600) in
+    its workdir, and what yt-dlp writes there is thrown away with it.
 
-    The copy is written to a randomly named, exclusively created temporary file
-    that replaces the copy atomically, so two jobs sharing a workdir don't
-    collide. On any failure the temporary file is removed (no cookie data is
-    left behind), and an ``OSError`` (a full disk, a read-only workdir) becomes
-    ``PluginError("youtube.cookies_install_failed")``; the message never
-    includes cookie content.
+    The file is written to a randomly named, exclusively created temporary file
+    that replaces it atomically, so two jobs sharing a workdir don't collide. On
+    any failure the temporary file is removed (no cookie data is left behind),
+    and an ``OSError`` (a full disk, a read-only workdir) becomes
+    ``PluginError("youtube.cookies_install_failed")``; no message includes
+    cookie content.
     """
     if options.cookies is None:
         return None
-    source = options.cookies
-    hint = "Export a fresh cookies.txt, or clear the cookies setting to run cookie-free."
+    text = options.cookies.get_secret_value()
     try:
-        size = source.stat().st_size
-    except FileNotFoundError:
-        raise PluginError(
-            "youtube.cookies_invalid", f"cookies file {source} does not exist", hint=hint
-        ) from None
-    except OSError as exc:
-        raise PluginError(
-            "youtube.cookies_invalid", f"cookies file {source}: {exc.strerror}", hint=hint
-        ) from exc
-    if not source.is_file():
-        raise PluginError(
-            "youtube.cookies_invalid", f"cookies file {source} is not a file", hint=hint
-        )
-    if size == 0:
-        raise PluginError("youtube.cookies_invalid", f"cookies file {source} is empty", hint=hint)
-
-    try:
-        src = source.open("rb")
-    except OSError as exc:
+        check_cookies(text)
+    except ValueError as exc:
         raise PluginError(
             "youtube.cookies_invalid",
-            f"cookies file {source} is not readable: {exc.strerror}",
-            hint="Make the cookies file readable by the Boardtape user.",
-        ) from exc
+            f"The saved cookies cannot be used: {exc}",
+            hint="Save a fresh cookies.txt in the source's settings, or clear its cookies to "
+            "download without them.",
+        ) from None
 
     target = cookie_copy_path(workdir)
     partial: str | None = None
     try:
-        with src:
-            workdir.mkdir(parents=True, exist_ok=True)
-            _remove_legacy_partial(target)
-            # mkstemp: O_EXCL, mode 0600, a random name no other job uses.
-            fd, partial = tempfile.mkstemp(prefix=f"{target.name}.", suffix=".partial", dir=workdir)
-            with os.fdopen(fd, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-                dst.flush()
-                os.fsync(dst.fileno())
-            os.chmod(partial, 0o600)
-            os.replace(partial, target)
-            partial = None
+        workdir.mkdir(parents=True, exist_ok=True)
+        _remove_legacy_partial(target)
+        # mkstemp: O_EXCL, mode 0600, a random name no other job uses.
+        fd, partial = tempfile.mkstemp(prefix=f"{target.name}.", suffix=".partial", dir=workdir)
+        with os.fdopen(fd, "wb") as dst:
+            dst.write(text.encode("utf-8"))
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.chmod(partial, 0o600)
+        os.replace(partial, target)
+        partial = None
     except BaseException as exc:
         if partial is not None:
             with contextlib.suppress(OSError):
@@ -636,7 +674,7 @@ def install_cookies(options: DownloadOptions, workdir: Path) -> Path | None:
         if isinstance(exc, OSError):
             raise PluginError(
                 "youtube.cookies_install_failed",
-                f"could not copy the cookies file into the job's work directory: "
+                f"could not write the cookies into the job's work directory: "
                 f"{exc.strerror or type(exc).__name__}",
                 hint="Check that the work directory is writable and has free space.",
             ) from None
@@ -854,6 +892,8 @@ def prepare_download(
 SUBPROCESS_HOME_NAME = ".home"
 #: Variables ``subprocess_env`` copies from the server environment when set.
 _PASSED_ENV = ("LANG", "LC_ALL", "TZ")
+#: Variables that carry the proxy setting.
+_PROXY_ENV = ("http_proxy", "https_proxy", "all_proxy")
 
 
 def read_only_deno_dir(base: Mapping[str, str]) -> str | None:
@@ -875,7 +915,9 @@ def read_only_deno_dir(base: Mapping[str, str]) -> str | None:
     return value
 
 
-def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
+def subprocess_env(
+    workdir: Path, base: Mapping[str, str], *, proxy: SecretStr | None = None
+) -> dict[str, str]:
     """The complete environment for the yt-dlp subprocess of one job.
 
     Nothing else from ``base`` (the server's environment) is passed: no
@@ -883,6 +925,14 @@ def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
     ``PYTHON*`` variables (``PYTHONPATH`` would add plugin directories), no
     proxy variables (yt-dlp would send YouTube traffic through them; a proxy is
     an explicit setting, not something inherited), no ``SSL_*`` overrides.
+
+    ``proxy`` is that setting (SRC-5). It is passed here because its URL can
+    hold a password: other users of the machine can read a process's
+    arguments, but not its environment. yt-dlp takes it from ``all_proxy``,
+    ``http_proxy`` and ``https_proxy`` for its own requests, and ffmpeg, which it
+    may start, from ``http_proxy``. The PO-token plugin asks the sidecar
+    directly, and tells it the proxy, so that a token is made from the address
+    that uses it.
 
     ``HOME`` and the XDG base directories point inside ``workdir``: yt-dlp loads
     plugins from ``$XDG_CONFIG_HOME/yt-dlp/plugins``, ``~/.yt-dlp/plugins`` and
@@ -916,6 +966,8 @@ def subprocess_env(workdir: Path, base: Mapping[str, str]) -> dict[str, str]:
         env["DENO_DIR"] = deno_dir
     if "LANG" not in env and "LC_ALL" not in env:
         env["LANG"] = "C.UTF-8"
+    if proxy is not None:
+        env |= dict.fromkeys(_PROXY_ENV, proxy.get_secret_value())
     return env
 
 

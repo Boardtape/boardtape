@@ -479,6 +479,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plugins/instances/{instance_id}/downloader": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Downloader
+         * @description What a source instance downloads with: versions, and its sidecar (CFG-8).
+         */
+        get: operations["plugin_instances_show_downloader"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plugins/music-assistant/found": {
         parameters: {
             query?: never;
@@ -1650,6 +1670,50 @@ export interface components {
             created_at: string;
             /** Attempted At */
             attempted_at: string | null;
+        };
+        /**
+         * Downloader
+         * @description What a source instance downloads with, as it is now.
+         */
+        Downloader: {
+            /** Items */
+            items: components["schemas"]["DownloaderComponent"][];
+        };
+        /**
+         * DownloaderComponent
+         * @description One part of what a source downloads with (CFG-8).
+         */
+        DownloaderComponent: {
+            /**
+             * Id
+             * @description yt-dlp, deno, challenge-solver, pot-plugin or pot-sidecar. More values may be added.
+             */
+            id: string;
+            /**
+             * Name
+             * @description Its name, for people.
+             */
+            name: string;
+            /**
+             * Status
+             * @description ok, warn or fail. More values may be added.
+             */
+            status: string;
+            /**
+             * Version
+             * @description Null when it is missing, or cannot be told.
+             */
+            version: string | null;
+            /**
+             * Message
+             * @description What was found, or what is wrong. For yt-dlp, also why this one is used.
+             */
+            message: string | null;
+            /**
+             * Hint
+             * @description What to do about it, when Boardtape knows.
+             */
+            hint: string | null;
         };
         /**
          * DraftPlan
@@ -3971,6 +4035,8 @@ export type CheckScheduleOut = components['schemas']['CheckScheduleOut'];
 export type CreateAdmin = components['schemas']['CreateAdmin'];
 export type CreatedApiKey = components['schemas']['CreatedApiKey'];
 export type DeliveryOut = components['schemas']['DeliveryOut'];
+export type Downloader = components['schemas']['Downloader'];
+export type DownloaderComponent = components['schemas']['DownloaderComponent'];
 export type DraftPlan = components['schemas']['DraftPlan'];
 export type DraftRow = components['schemas']['DraftRow'];
 export type DraftTracklist = components['schemas']['DraftTracklist'];
@@ -4904,6 +4970,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibrarySourceList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    plugin_instances_show_downloader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plugin instance's id. */
+                instance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Downloader"];
                 };
             };
             /** @description Error */

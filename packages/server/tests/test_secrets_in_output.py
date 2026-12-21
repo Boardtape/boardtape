@@ -355,6 +355,56 @@ def plugin_secrets(run: Run) -> None:
             REDACTOR.discard(value)
 
 
+@case()
+def a_youtube_sources_credentials(run: Run) -> None:
+    """The YouTube source's cookies and proxy password: refused, saved, used and cleared (7.3).
+
+    Each cookie value is a secret, not only the text of all of them. The real
+    plugin runs here, so yt-dlp is asked for its version, and the sidecar for an
+    answer it does not give.
+    """
+    cookie = run.secret("cookie value", synthetic("cookie"))
+    refused = run.secret("refused cookie value", synthetic("refused-cookie"))
+    password = run.secret("proxy password", synthetic("proxy") + "/@")
+    run.secret("proxy password in a URL", quote(password, safe=""))
+    text = f".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\t{cookie}\n"
+    c = run.signed_in()
+    url = "/api/v1/plugins/instances"
+    (default,) = c.get(url, params={"kind": "source"}).json()["items"]
+    one = f"{url}/{default['id']}"
+    config = {
+        "pot_base_url": "http://127.0.0.1:9",
+        "cookies_notice_acknowledged": True,
+        "proxy": "http://proxy.invalid:3128",
+        "proxy_username": "dj",
+    }
+    credentials = {"cookies": text, "proxy_password": password}
+    try:
+        assert c.patch(one, json={"secrets": credentials}).status_code == 422  # not acknowledged
+        for broken in (f"SAPISID={refused}", json.dumps([{"value": refused}])):
+            r = c.patch(one, json={"config": config, "secrets": {"cookies": broken}})
+            assert r.status_code == 422
+        for wrong in (
+            {"proxy": f"http://dj:{quote(password, safe='')}@proxy.invalid:3128"},
+            {"pot_base_url": f"http://dj:{quote(password, safe='')}@pot.invalid/?x"},
+            {"cookies": text},
+            {"extra_args": ["--proxy", f"http://dj:{quote(password, safe='')}@proxy.invalid"]},
+            {"extra_args": ["--add-headers", f"Cookie:SAPISID={refused}"]},
+        ):
+            assert c.patch(one, json={"config": {**config, **wrong}}).status_code == 422
+        saved = c.patch(one, json={"config": config, "secrets": credentials})
+        assert saved.status_code == 200, saved.text
+        c.get(url)
+        c.get("/api/v1/plugins")
+        assert c.get(f"{one}/downloader").status_code == 200
+        c.post(f"{one}/health")
+        c.patch(one, json={"config": {}, "secrets": dict.fromkeys(credentials)})
+        c.get("/api/v1/audit-log")
+    finally:
+        for value in credentials.values():
+            REDACTOR.discard(value)
+
+
 # ---- Job logs (work package 3.5) ----------------------------------------------------
 
 

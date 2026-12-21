@@ -221,7 +221,10 @@ def assert_the_default(found: list[dict[str, Any]]) -> None:
     assert len(found) == 1, found
     assert {k: found[0][k] for k in DEFAULT} == DEFAULT
     assert found[0]["state"] == "ready"
-    assert found[0]["secrets"] == []
+    assert found[0]["secrets"] == [
+        {"name": "cookies", "is_set": False},
+        {"name": "proxy_password", "is_set": False},
+    ]
     assert found[0]["health"] is None
 
 

@@ -32,8 +32,10 @@ arguments from ``argv.py``:
 **Logging and redaction.** yt-dlp's log on stdout (``--no-quiet``) and
 everything on stderr go to ``ctx.log``, the job log, one record per line,
 through :func:`redact`: a ``pot=`` value (the PO token in a media URL, which
-the ffmpeg downloader can log even without ``--verbose``) and the value of a
-``Cookie``, ``Set-Cookie`` or ``Authorization`` header never reach it. Only
+the ffmpeg downloader can log even without ``--verbose``), the value of a
+``Cookie``, ``Set-Cookie`` or ``Authorization`` header, and the run's own
+``secrets`` (the instance's cookie values and proxy password, which yt-dlp's
+debug log shows in its proxy map) never reach it. Only
 ``ERROR:`` lines on stderr are kept for the error the job reports, and they
 are redacted too. stderr's ``WARNING:`` lines are logged as warnings, never
 turned into user-facing job warnings: yt-dlp prints harmless ones on every run.
@@ -60,11 +62,13 @@ import signal
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import TracebackType
 from typing import Self
+
+from pydantic import SecretStr
 
 from boardtape_sdk import JobContext, PluginError, RateLimitedError, RateLimitPolicy
 
@@ -94,8 +98,10 @@ _SECRET_HEADER = re.compile(
 )
 
 
-def redact(line: str) -> str:
-    """``line`` without PO tokens and without cookie or authorization header values."""
+def redact(line: str, secrets: Iterable[str] = ()) -> str:
+    """``line`` without ``secrets``, PO tokens, and cookie or authorization header values."""
+    for secret in sorted(secrets, key=len, reverse=True):  # one may contain another
+        line = line.replace(secret, REDACTED)
     line = _POT.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", line)
     return _SECRET_HEADER.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", line)
 
@@ -291,8 +297,12 @@ class YtDlpRun:
         grace: float = GRACE_SECONDS,
         kill_wait: float = KILL_WAIT_SECONDS,
         environ: dict[str, str] | None = None,
+        proxy: SecretStr | None = None,
+        secrets: Iterable[str] = (),
     ) -> None:
         self._argv = [str(executable), *args]
+        self._proxy = proxy
+        self._secrets = tuple(secrets)
         self._workdir = workdir
         self._markers = markers
         self._ctx = ctx
@@ -312,7 +322,7 @@ class YtDlpRun:
 
     async def __aenter__(self) -> Self:
         self._workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        env = subprocess_env(self._workdir, self._environ)
+        env = subprocess_env(self._workdir, self._environ, proxy=self._proxy)
         try:
             # create_subprocess_exec, with our protocol (see _Protocol).
             loop = asyncio.get_running_loop()
@@ -400,7 +410,7 @@ class YtDlpRun:
             self._report(Stage.DOWNLOADING, event)
         elif isinstance(event, LogLine):
             if event.text:
-                self._ctx.log.info("yt-dlp: %s", redact(event.text))
+                self._ctx.log.info("yt-dlp: %s", redact(event.text, self._secrets))
             if event.stage is not None and event.stage != self._stage:
                 self._report(event.stage, None)
             if _FILTERED.search(event.text):
@@ -436,7 +446,7 @@ class YtDlpRun:
     def _stderr_line(self, line: str) -> None:
         if not line:
             return
-        text = redact(line)
+        text = redact(line, self._secrets)
         if line.startswith("ERROR:"):
             self.result.errors.append(text[:_MESSAGE_LIMIT])
             self._ctx.log.error("yt-dlp: %s", text)
@@ -535,8 +545,8 @@ def failure(result: RunResult, what: str) -> PluginError:
         return PluginError(
             "youtube.sign_in_required",
             message,
-            hint="YouTube asked yt-dlp to sign in. Check that the PO-token sidecar is running "
-            "and reachable at the plugin's pot_base_url, then retry.",
+            hint="YouTube asked yt-dlp to sign in. Check the PO-token sidecar in the YouTube "
+            "section of Settings, then retry.",
         )
     if _RATE_LIMITED.search(joined):
         return RateLimitedError(message, hint="YouTube is limiting requests; the job will retry.")

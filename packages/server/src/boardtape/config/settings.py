@@ -336,6 +336,22 @@ class ToolsSettings(_Section):
         return value
 
 
+class YouTubeSettings(_Section):
+    #: The PO-token sidecar's address, for each YouTube source whose own
+    #: settings give none. A deployment sets it, so that a fresh install reaches
+    #: its sidecar: the Compose file gives ``http://pot:4416``. The default is a
+    #: sidecar on this machine.
+    pot_base_url: str = "http://127.0.0.1:4416"
+
+    @field_validator("pot_base_url")
+    @classmethod
+    def _sidecar_address(cls, value: str) -> str:
+        # The plugin's own check. Imported here: this module loads before the plugins.
+        from ..builtin.source_youtube.argv import check_pot_base_url
+
+        return check_pot_base_url(value)
+
+
 class ImportSettings(_Section):
     #: The import roots (IMP-1): directories on this machine that ``import-dir``
     #: and the Ingest screen may scan and copy ``.m4a`` files from. Nothing
@@ -631,6 +647,7 @@ class Settings(BaseSettings):
     tools: ToolsSettings = ToolsSettings()
     #: ``imports.roots`` in config.yaml, ``BOARDTAPE__IMPORTS__ROOTS`` in the environment.
     imports: ImportSettings = ImportSettings()
+    youtube: YouTubeSettings = YouTubeSettings()
     log: LogSettings = LogSettings()
     development: DevelopmentSettings = DevelopmentSettings()
 

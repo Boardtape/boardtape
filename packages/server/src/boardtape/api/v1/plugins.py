@@ -41,6 +41,14 @@
   to list, ``409 plugin_instance.unavailable`` for one that cannot run, and
   ``502`` (``504`` for no answer in time) when the server cannot be reached or
   refuses, with the player's message and hint.
+- ``GET /api/v1/plugins/instances/{instance_id}/downloader``: what a source
+  instance downloads with, for the Settings screen (CFG-8): today the YouTube
+  source's yt-dlp and why that one is used, Deno, the challenge solver, the
+  PO-token plugin and the PO-token sidecar, each with its version and whether
+  it is all right. Each call runs the programs and asks the sidecar; nothing
+  else is contacted, and nothing is kept. ``409 plugin_instance.no_downloader``
+  for an instance whose plugin has none to describe, and ``409
+  plugin_instance.unavailable`` for one that cannot run.
 
 **Secrets are write-only** (CFG-6). An instance in an answer lists its secret
 fields with whether each has a value, never the value; ``config`` never holds
@@ -96,6 +104,8 @@ from ..errors import ApiError, Conflict, FieldError, NotFound, ValidationFailed
 from ..paging import Page, PageQuery, Sort, fetch_page
 
 __all__ = [
+    "Downloader",
+    "DownloaderComponent",
     "HealthResult",
     "LibrarySource",
     "LibrarySourceList",
@@ -237,6 +247,28 @@ class LibrarySourceList(BaseModel):
     items: list[LibrarySource]
 
 
+class DownloaderComponent(BaseModel):
+    """One part of what a source downloads with (CFG-8)."""
+
+    id: str = Field(
+        description="yt-dlp, deno, challenge-solver, pot-plugin or pot-sidecar. More values may "
+        "be added."
+    )
+    name: str = Field(description="Its name, for people.")
+    status: str = Field(description="ok, warn or fail. More values may be added.")
+    version: str | None = Field(description="Null when it is missing, or cannot be told.")
+    message: str | None = Field(
+        description="What was found, or what is wrong. For yt-dlp, also why this one is used."
+    )
+    hint: str | None = Field(description="What to do about it, when Boardtape knows.")
+
+
+class Downloader(BaseModel):
+    """What a source instance downloads with, as it is now."""
+
+    items: list[DownloaderComponent]
+
+
 class PluginInstanceOut(BaseModel):
     """A plugin instance: its settings, which of its secrets are set, its state and health."""
 
@@ -300,13 +332,6 @@ class PluginInstanceUpdate(BaseModel):
 
 
 # ------------------------------------------------------------------ helpers
-
-
-def _config_schema(plugin: LoadedPlugin) -> dict[str, Any] | None:
-    try:
-        return plugin.cls.config_model.model_json_schema()
-    except Exception:  # a model pydantic cannot describe: the plugin's bug, not the list's
-        return None
 
 
 def _plugin_state(
@@ -453,7 +478,7 @@ async def list_plugins(db: DbSession, instances: PluginInstancesDep) -> PluginLi
             error=None,
             capabilities=sorted(getattr(plugin.cls, "capabilities", frozenset())),
             first_party=plugin.first_party,
-            config_schema=_config_schema(plugin),
+            config_schema=instances.config_schema(kind, plugin.name),
             secret_fields=list(secret_fields(plugin.cls.config_model)),
         )
         for kind, plugin in instances.plugins()
@@ -776,3 +801,74 @@ async def list_library_sources(
         if not row.enabled:  # built only for this list
             await instances.forget(row.id)
     return LibrarySourceList(items=items)
+
+
+class _DownloaderUnavailable(ApiError):
+    status_code = 502
+    code = "plugin_instance.downloader_unavailable"
+    default_message = "The source did not say what it downloads with."
+
+
+@router.get(
+    "/instances/{instance_id}/downloader",
+    operation_id="plugin_instances_show_downloader",
+    dependencies=[require(PLUGINS_READ)],
+)
+async def show_downloader(
+    instance_id: InstanceId, db: DbSession, instances: PluginInstancesDep
+) -> Downloader:
+    """What a source instance downloads with: versions, and its sidecar (CFG-8)."""
+    row = await _instance(db, instance_id)
+    plugin = instances.plugin(row.kind, row.plugin)
+    if (
+        row.kind != PluginKind.SOURCE
+        or plugin is None
+        or not callable(getattr(plugin.cls, "components", None))
+    ):
+        raise Conflict(
+            f"Plugin instance {instance_id} has no downloader to describe.",
+            code="plugin_instance.no_downloader",
+            hint="Only a YouTube source has one.",
+        )
+    try:
+        live = await instances.get(db, row, allow_disabled=True)
+    except InstanceUnavailable as exc:
+        raise ApiError.from_error(exc, status_code=409) from None
+    except Exception as exc:  # the plugin's constructor refused its settings
+        raise Conflict(
+            f"The plugin could not be started: {redact(str(exc)) or type(exc).__name__}",
+            code="plugin_instance.unavailable",
+            hint="Check the instance's settings.",
+        ) from None
+    await db.commit()  # hold no transaction while the programs and the sidecar answer
+    try:
+        async with asyncio.timeout(instances.health_timeout):
+            found = await live.components()  # type: ignore[attr-defined]  # checked above
+        items = [DownloaderComponent.model_validate(c, from_attributes=True) for c in found]
+    except TimeoutError:
+        raise _DownloaderUnavailable(
+            f"The source did not answer within {instances.health_timeout:g} seconds.",
+            hint="Try again. If it goes on, look in the server's log.",
+            retryable=True,
+            status_code=504,
+        ) from None
+    except Exception as exc:  # the plugin's bug: say what it was, never a traceback
+        text = redact(str(exc))
+        raise _DownloaderUnavailable(
+            f"{type(exc).__name__}: {text}" if text else type(exc).__name__,
+            hint="This is a bug in the plugin: report it to its authors.",
+        ) from None
+    finally:
+        if not row.enabled:  # built only for this answer
+            await instances.forget(row.id)
+    return Downloader(
+        items=[
+            item.model_copy(
+                update={
+                    "message": redact(item.message) if item.message else None,
+                    "hint": redact(item.hint) if item.hint else None,
+                }
+            )
+            for item in items
+        ]
+    )

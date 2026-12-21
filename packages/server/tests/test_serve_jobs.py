@@ -18,6 +18,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -264,29 +265,31 @@ def test_without_the_lifespan_the_dependencies_say_so(sqlite_settings: Settings)
         client.get("/api/v1/test/backend")
 
 
-def test_a_queued_job_runs_at_once_and_its_changes_reach_the_event_bus(settings: Settings):
+def test_a_queued_job_runs_at_once_and_its_changes_reach_the_event_bus(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+):
     """Queued through the shared backend, the job wakes the worker (no 2 s poll) and every
     change is published for the live streams (ACT-4, PERF-1)."""
+    # A worker that polls once an hour runs the job in time only if it is woken.
+    monkeypatch.setattr(app_module, "Worker", partial(Worker, poll_every=dt.timedelta(hours=1)))
     app = create_app(settings)
     app.state.job_handlers = {KIND: _succeed}
 
-    async def queue_and_watch() -> tuple[list[str], float]:
+    async def queue_and_watch() -> list[str]:
         statuses: list[str] = []
         with event_bus(app).subscribe() as subscription:
-            started = time.monotonic()
             await app.state.job_backend.enqueue(JobSpec(kind=KIND))
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(30):
                 while JobStatus.SUCCEEDED not in statuses:
                     await subscription.wait()
                     statuses += [event.job.status for event in subscription.drain()]
-            return statuses, time.monotonic() - started
+            return statuses
 
     with local_client(app) as client:
-        statuses, took = portal(client).call(queue_and_watch)
+        statuses = portal(client).call(queue_and_watch)
     assert statuses[0] == JobStatus.QUEUED
     assert JobStatus.RUNNING in statuses
     assert statuses[-1] == JobStatus.SUCCEEDED
-    assert took < 1.5  # the worker polls every 2 s; it was woken instead
 
 
 def test_the_scheduler_catch_up_tick_queues_a_run_that_the_worker_runs(settings: Settings):

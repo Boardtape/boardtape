@@ -32,7 +32,7 @@ from boardtape.auth.keys import KEY_PREFIX, hash_key
 from boardtape.auth.passwords import verify_password
 from boardtape.auth.sessions import SESSION_COOKIE
 from boardtape.auth.setup import create_administrator
-from boardtape.auth.throttle import FAILURE_LIMIT
+from boardtape.auth.throttle import FAILURE_LIMIT, STATE_KEY, SignInThrottle
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
@@ -116,6 +116,12 @@ def app(tmp_path: Path, database_url: str | None) -> FastAPI:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app, base_url="http://localhost") as c:
         yield c
+
+
+@pytest.fixture
+def frozen_throttle(app: FastAPI) -> None:
+    """Throttle on a clock that stands still: its first delay, a second, outlasts any stall."""
+    setattr(app.state, STATE_KEY, SignInThrottle(clock=lambda: 0.0))
 
 
 @pytest.fixture
@@ -246,6 +252,7 @@ def test_a_user_without_a_password_cannot_sign_in(app: FastAPI, client: TestClie
     assert entries(app)[-1].details == {"reason": "no_password"}
 
 
+@pytest.mark.usefixtures("frozen_throttle")
 def test_repeated_failures_are_slowed(client: TestClient):
     wrong = {"username": USERNAME, "password": "synthetic-wrong-password"}
     for _ in range(FAILURE_LIMIT):
@@ -371,6 +378,7 @@ def test_a_new_password_must_follow_the_rule(app: FastAPI, signed_in: TestClient
     assert verify_password(PASSWORD, the_user(app).password_hash).ok
 
 
+@pytest.mark.usefixtures("frozen_throttle")
 def test_wrong_current_passwords_are_slowed(signed_in: TestClient):
     wrong = {"current_password": "synthetic-wrong-password", "new_password": NEW_PASSWORD}
     for _ in range(FAILURE_LIMIT):

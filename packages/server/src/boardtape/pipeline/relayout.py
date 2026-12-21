@@ -64,9 +64,8 @@ again meanwhile is applied too.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Coroutine, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal, cast
@@ -75,14 +74,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from boardtape_sdk import (
-    JobContext,
-    ObjectExistsError,
-    ObjectNotFoundError,
-    PublishedChange,
-    PublishedEvent,
-    StorageDriver,
-)
+from boardtape_sdk import JobContext, PublishedChange, PublishedEvent, StorageDriver
 
 from ..db.models import (
     FileStatus,
@@ -108,6 +100,7 @@ from .layout import (
     publication_keys,
     render_key,
 )
+from .moves import Move, move_file, whole
 from .notify import queue_notify, record_change
 from .republish import request_republish
 
@@ -218,16 +211,6 @@ async def request_relayout(
 
 
 @dataclass(frozen=True)
-class _Move:
-    """One file to move, as the job's payload keeps it."""
-
-    rendition: str
-    old: str
-    new: str
-    content_hash: str
-
-
-@dataclass(frozen=True)
 class _Snapshot:
     """A publication as the job read it, before it claims anything."""
 
@@ -293,16 +276,16 @@ async def _chain_active(db: AsyncSession, performance_id: int) -> bool:
     return found is not None
 
 
-async def _pending(engine: AsyncEngine, job_id: int) -> dict[int, list[_Move]]:
+async def _pending(engine: AsyncEngine, job_id: int) -> dict[int, list[Move]]:
     """The moves an earlier attempt of this job claimed and did not finish."""
     async with AsyncSession(engine) as db:
         payload = await db.scalar(select(Job.payload).where(Job.id == job_id))
     stored: Mapping[str, Sequence[Mapping[str, str]]] = (payload or {}).get("pending") or {}
-    return {int(pid): [_Move(**move) for move in moves] for pid, moves in stored.items()}
+    return {int(pid): [Move(**move) for move in moves] for pid, moves in stored.items()}
 
 
 async def _set_pending(
-    db: AsyncSession, job_id: int, publication_id: int, moves: Sequence[_Move]
+    db: AsyncSession, job_id: int, publication_id: int, moves: Sequence[Move]
 ) -> None:
     """Write, or with no ``moves`` remove, one publication's moves in the job's payload."""
     payload = dict(await db.scalar(select(Job.payload).where(Job.id == job_id)) or {})
@@ -367,16 +350,16 @@ async def _snapshot(engine: AsyncEngine, publication_id: int) -> _Snapshot | Non
         )
 
 
-def _moves(snapshot: _Snapshot) -> list[_Move]:
+def _moves(snapshot: _Snapshot) -> list[Move]:
     """The files whose key the layout changes; letter case alone is no change (PUB-9)."""
     return [
-        _Move(rendition, key, snapshot.keys[rendition], content_hash)
+        Move(rendition, key, snapshot.keys[rendition], content_hash)
         for rendition, (key, content_hash) in snapshot.files.items()
         if rendition in snapshot.keys and fold_key(snapshot.keys[rendition]) != fold_key(key)
     ]
 
 
-def _renames_audio_with_cue(snapshot: _Snapshot, moves: Sequence[_Move]) -> bool:
+def _renames_audio_with_cue(snapshot: _Snapshot, moves: Sequence[Move]) -> bool:
     """Whether the audio's file name changes while a CUE sheet, which names it, is published."""
     if "cue" not in snapshot.files:
         return False
@@ -386,9 +369,7 @@ def _renames_audio_with_cue(snapshot: _Snapshot, moves: Sequence[_Move]) -> bool
     )
 
 
-async def _taken(
-    engine: AsyncEngine, snapshot: _Snapshot, moves: Sequence[_Move]
-) -> Outcome | None:
+async def _taken(engine: AsyncEngine, snapshot: _Snapshot, moves: Sequence[Move]) -> Outcome | None:
     """``path_taken`` when another performance publishes to a new key (PUB-7)."""
     async with AsyncSession(engine) as db:
         try:
@@ -400,7 +381,7 @@ async def _taken(
     return None
 
 
-async def _check(storage: StorageDriver, moves: Sequence[_Move]) -> Outcome | None:
+async def _check(storage: StorageDriver, moves: Sequence[Move]) -> Outcome | None:
     """Step 1: ``None`` when every file can be moved, else why the publication stays."""
     for move in moves:
         old = await storage.stat(move.old)
@@ -415,7 +396,7 @@ async def _check(storage: StorageDriver, moves: Sequence[_Move]) -> Outcome | No
 
 
 async def _claim(
-    engine: AsyncEngine, job_id: int, snapshot: _Snapshot, moves: Sequence[_Move], storage_id: int
+    engine: AsyncEngine, job_id: int, snapshot: _Snapshot, moves: Sequence[Move], storage_id: int
 ) -> Outcome | None:
     """Step 2: ``None`` once the new keys are claimed, else why they were not."""
     try:
@@ -467,48 +448,17 @@ async def _claim(
     return None
 
 
-async def _move(engine: AsyncEngine, storage: StorageDriver, library_id: int, move: _Move) -> bool:
-    """Step 3 for one file. ``False`` when someone else's file is at its new key."""
-    for _ in range(2):
-        try:
-            await storage.move(move.old, move.new)
-            return True
-        except (ObjectExistsError, ObjectNotFoundError):
-            pass
-        old = await storage.stat(move.old)
-        new = await storage.stat(move.new)
-        old_is_ours = old is not None and old.content_hash == move.content_hash
-        if new is None:
-            if old_is_ours:
-                continue  # it was not there a moment ago: move it again
-            return True  # gone, or changed outside Boardtape: nothing of ours to move
-        async with AsyncSession(engine) as db:
-            recorded = await db.scalar(
-                select(PublicationFile.content_hash).where(
-                    PublicationFile.library_id == library_id,
-                    PublicationFile.key_folded == fold_key(move.new),
-                )
-            )
-        if new.content_hash in (move.content_hash, recorded):
-            # Moved by an earlier attempt, or written there by a publish since.
-            if old_is_ours:
-                await storage.delete(move.old)
-            return True
-        return False
-    return True
-
-
 async def _finish(
     services: Services,
     storage: StorageDriver,
     job: JobRecord,
     library_id: int,
     publication_id: int,
-    moves: Sequence[_Move],
+    moves: Sequence[Move],
 ) -> None:
     """Steps 3 and 4 for one publication whose new keys are claimed."""
     conflicting = [
-        move for move in moves if not await _move(services.engine, storage, library_id, move)
+        move for move in moves if not await move_file(services.engine, storage, library_id, move)
     ]
     async with write_session(services.engine) as db:
         await _set_pending(db, job.id, publication_id, [])
@@ -532,16 +482,6 @@ async def _finish(
     )
 
 
-async def _whole[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Run ``coro`` to its end even if the job is cancelled meanwhile, then stop."""
-    task = asyncio.ensure_future(coro)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await task
-        raise
-
-
 async def _relayout_one(
     services: Services, storage: StorageDriver, job: JobRecord, snapshot: _Snapshot, storage_id: int
 ) -> Outcome:
@@ -558,7 +498,7 @@ async def _relayout_one(
         refused = await _claim(services.engine, job.id, snapshot, moves, storage_id)
     if refused is not None:
         return refused
-    await _whole(
+    await whole(
         _finish(services, storage, job, snapshot.library_id, snapshot.publication_id, moves)
     )
     return "moved"
@@ -588,7 +528,7 @@ async def run_relayout(services: Services, job: JobRecord, ctx: JobContext) -> d
 
     # What an earlier attempt claimed and did not finish moving.
     for publication_id, moves in (await _pending(services.engine, job.id)).items():
-        await _whole(_finish(services, storage, job, library_id, publication_id, moves))
+        await whole(_finish(services, storage, job, library_id, publication_id, moves))
         tally.add("moved", None, ctx)
         ids = [other for other in ids if other != publication_id]
 

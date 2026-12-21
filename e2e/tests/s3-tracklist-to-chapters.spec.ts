@@ -10,14 +10,11 @@
 // the server's preview row by row (ING-8), and finds the performance from the
 // recording the export names (ING-9). After the one confirmation the server's
 // import job stores the tracklist and republishes, crediting the export's DJ
-// as the performer in the tags and the CUE sheet (PUB-5). The library's layout
-// leaves the performer out of the paths, so the files stay where they are and
-// the cover, whose content does not change, is not written again: a layout
-// with the performer would move the files to the DJ's folder, which
-// packages/server/tests/test_performer_credit.py checks. That layout is
-// temporary: under the default one, publish writes the unchanged cover again
-// at its new path, so S3 does not hold yet. Issue #274 makes publish move such
-// a file, and puts this check back on the default layout. Then, from the
+// as the performer in the tags and the CUE sheet (PUB-5). The library has the
+// default layout, which names the performer, so the files move to the DJ's
+// folder: the audio, whose tags changed, is written there, and the cover, whose
+// content did not change, is moved, not written again (the same bytes, inode
+// and modification time at its new path). Then, from the
 // performance's page, Attach a tracklist opens Ingest with the performance
 // chosen (ARC-4).
 //
@@ -114,7 +111,6 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   const library = await created(page.request, "/api/v1/libraries", {
     name: "Synthetic Sets",
     storage_instance_id: storage.id,
-    path_layout: "{date} {title}/{title}.m4a", // until #274: see the comment at the top
   });
   await created(page.request, "/api/v1/plugins/instances", {
     kind: "source",
@@ -149,9 +145,13 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   const audio = before.filter((f) => f.endsWith(".m4a"));
   expect(audio).toHaveLength(1);
   const cover = audio[0].replace(/\.m4a$/, ".jpg");
-  const sidecar = audio[0].replace(/\.m4a$/, ".cue");
-  expect(before).toContain(cover);
-  expect(before).not.toContain(sidecar);
+  expect(before).toEqual([audio[0], cover].sort());
+  // The default layout names the performer: crediting the export's DJ moves the files there.
+  expect(audio[0].startsWith(`${STAND_IN.closingSet.uploader}/`)).toBe(true);
+  const moved = (path: string) => path.replaceAll(STAND_IN.closingSet.uploader, EXPORT.dj);
+  const newAudio = moved(audio[0]);
+  const newCover = moved(cover);
+  const sidecar = newAudio.replace(/\.m4a$/, ".cue");
   expect(await chaptersOf(join(folder, audio[0]))).toEqual([]);
   const coverBytes = await readFile(join(folder, cover));
   const coverStat = await stat(join(folder, cover));
@@ -187,7 +187,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
     .poll(async () => (await filesBelow(folder)).includes(sidecar), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
     .toBe(true);
   await expect
-    .poll(async () => (await chaptersOf(join(folder, audio[0]))).map((c) => c.title), {
+    .poll(async () => (await chaptersOf(join(folder, newAudio))).map((c) => c.title), {
       timeout: PUBLISHED_WITHIN_MS,
       intervals: [500],
     })
@@ -199,15 +199,16 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   expect(cue).toContain('TITLE "First Tune"');
   expect(cue).toContain('TITLE "Second Tune"');
   expect(cue).toContain("INDEX 01 00:04:00");
-  expect((await chaptersOf(join(folder, audio[0])))[1].start).toBeCloseTo(4, 1);
+  expect((await chaptersOf(join(folder, newAudio)))[1].start).toBeCloseTo(4, 1);
   // PUB-5: the export's DJ is credited, not the channel that uploaded the set.
   expect(cue).toContain(`PERFORMER "${EXPORT.dj}"`);
-  expect(await artistOf(join(folder, audio[0]))).toBe(EXPORT.dj);
+  expect(await artistOf(join(folder, newAudio))).toBe(EXPORT.dj);
 
-  // Its cover is not rewritten: the same bytes, never written again.
-  expect(await filesBelow(folder)).toEqual([...before, sidecar].sort());
-  expect((await readFile(join(folder, cover))).equals(coverBytes)).toBe(true);
-  const after = await stat(join(folder, cover));
+  // Only the files whose content changed are written: nothing is left at the old
+  // paths, and the cover is the same file, moved, never written again.
+  expect(await filesBelow(folder)).toEqual([newAudio, newCover, sidecar].sort());
+  expect((await readFile(join(folder, newCover))).equals(coverBytes)).toBe(true);
+  const after = await stat(join(folder, newCover));
   expect(after.mtimeMs).toBe(coverStat.mtimeMs);
   expect(after.ino).toBe(coverStat.ino);
 

@@ -69,7 +69,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -80,7 +80,6 @@ from boardtape_sdk import (
     KeyConflictError,
     PluginError,
     PluginHealth,
-    StorageDriver,
     StoredObject,
 )
 
@@ -102,10 +101,10 @@ from ..db.models import (
 from ..errors import BoardtapeError
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
 from ..jobs.scheduler import next_run_after
-from ..plugins.instances import PluginInstances
 from .core import CHAIN, DOWNLOAD, REPUBLISH, Services, enqueue_chain, write_session
 from .layout import fold_key
 from .media import working_copy_in_place
+from .storage import LibraryStorage, library_storage
 from .trash import RESTORE, TRASH
 
 __all__ = [
@@ -126,7 +125,6 @@ __all__ = [
     "run_check",
     "set_check_schedule",
     "source_audio",
-    "storage_of",
     "undo_confirmation",
 ]
 
@@ -332,16 +330,7 @@ class Seen:
     found: StoredObject | None
 
 
-async def storage_of(
-    instances: PluginInstances, db: AsyncSession, library: Library
-) -> StorageDriver:
-    """The library's live storage driver."""
-    row = await db.get(PluginInstance, library.storage_instance_id)
-    assert row is not None  # libraries.storage_instance_id is RESTRICT
-    return cast(StorageDriver, await instances.get(db, row))
-
-
-async def look_at(storage: StorageDriver, rows: Sequence[PublicationFile]) -> list[Seen]:
+async def look_at(storage: LibraryStorage, rows: Sequence[PublicationFile]) -> list[Seen]:
     """What the library holds now at each of ``rows``' keys."""
     seen: list[Seen] = []
     for row in rows:
@@ -443,7 +432,7 @@ def _name(performance: Performance) -> str:
 class _Listing:
     """The library's keys, case-folded, read once and only if a file is missing."""
 
-    def __init__(self, storage: StorageDriver) -> None:
+    def __init__(self, storage: LibraryStorage) -> None:
         self._storage = storage
         self._keys: set[str] | None = None
         self._folders: set[str] = set()
@@ -463,7 +452,7 @@ class _Listing:
 
 
 async def _find(
-    storage: StorageDriver, listing: _Listing, key: str, content_hash: str, size: int
+    storage: LibraryStorage, listing: _Listing, key: str, content_hash: str, size: int
 ) -> Finding:
     """What is at ``key``, against the recorded hash (REC-1)."""
     try:
@@ -587,7 +576,7 @@ async def run_check(services: Services, job: JobRecord, ctx: JobContext) -> dict
     if health.status == HealthStatus.FAIL:
         raise _unreachable(health.message, health.hint)
     async with AsyncSession(services.engine) as db:
-        storage = await storage_of(services.instances, db, library)
+        storage = await library_storage(services.instances, db, library)
     listing = _Listing(storage)
 
     ids = await _publication_ids(services.engine, library_id, performance_id)

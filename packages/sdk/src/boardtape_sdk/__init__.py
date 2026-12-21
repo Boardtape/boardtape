@@ -34,8 +34,10 @@ from .errors import (
     InvalidSetlistError,
     KeyConflictError,
     MediaUnavailableError,
+    NotALibraryError,
     ObjectExistsError,
     ObjectNotFoundError,
+    OtherLibraryError,
     PluginConfigError,
     PluginError,
     RateLimitedError,
@@ -52,6 +54,11 @@ from .keys import (
     check_key,
     check_prefix,
     sanitize_segment,
+)
+from .marker import (
+    LIBRARY_MARKER_NAME,
+    check_library_marker,
+    library_marker,
 )
 from .models import (
     CONTENT_HASH_PATTERN,
@@ -108,6 +115,7 @@ except PackageNotFoundError:  # pragma: no cover - running from a source tree
 
 __all__ = [
     "CONTENT_HASH_PATTERN",
+    "LIBRARY_MARKER_NAME",
     "MAX_DURATION_MS",
     "MAX_KEY_BYTES",
     "MAX_SEGMENT_BYTES",
@@ -129,10 +137,12 @@ __all__ = [
     "KeyConflictError",
     "LiveStatus",
     "MediaUnavailableError",
+    "NotALibraryError",
     "NotifyResult",
     "ObjectExistsError",
     "ObjectMeta",
     "ObjectNotFoundError",
+    "OtherLibraryError",
     "PerformanceQuery",
     "PlayerAdapter",
     "PlayerCapability",
@@ -172,9 +182,11 @@ __all__ = [
     "__version__",
     "check_hosts",
     "check_key",
+    "check_library_marker",
     "check_prefix",
     "clean_text",
     "host_declared",
+    "library_marker",
     "load_stored",
     "sanitize_segment",
 ]

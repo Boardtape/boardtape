@@ -226,12 +226,12 @@ export function mockServer(options: MockOptions = {}): MockServer {
       const root = String(storage.config.root);
       const folder = state.folders[root];
       if (folder === undefined) {
-        return error(409, "local.not_a_library", `The storage instance cannot hold the library: the library folder ${root} does not exist`, {
+        return error(409, "storage.not_a_library", `The storage instance cannot hold the library: the library folder ${root} does not exist`, {
           hint: "Create the folder, or mount the volume, first. Boardtape never creates it.",
         });
       }
       if (folder === "other-library") {
-        return error(409, "local.other_library", `The storage instance cannot hold the library: ${root} already holds another Boardtape library`, {
+        return error(409, "storage.other_library", `The storage instance cannot hold the library: ${root} already holds another Boardtape library`, {
           hint: "Choose another folder. If that library is no longer used, remove its .boardtape-library file first.",
         });
       }

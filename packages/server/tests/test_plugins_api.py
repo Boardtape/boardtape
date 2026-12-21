@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import secrets as std_secrets
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
@@ -738,7 +739,8 @@ async def test_a_health_check_runs_on_request_and_is_kept(
     (plugin,) = SyntheticPlayer.built
     assert plugin.context.secrets.get("token") == token
     assert plugin.config.token.get_secret_value() == token
-    assert plugin.context.instance_id == str(created["id"])
+    assert plugin.context.instance_id == row.uid
+    assert re.fullmatch("[0-9a-f]{32}", row.uid)  # not the row's number (ADR-0027)
 
     SyntheticPlayer.behaviour = "warn"
     r = await client.post(f"{INSTANCES}/{created['id']}/health")

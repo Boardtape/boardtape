@@ -45,6 +45,11 @@ player again if its result was not yet recorded, so a notification is
 delivered at least once, and a kill in the notify job's last attempt fails
 the job alone, leaving its delivery for the library's next notify job.
 
+A kill in the trash job (REC-7), after the first file's id is recorded or once
+the file has moved, and a kill in the restore job (REC-8) once the first file
+is back, must leave every file in the trash under its recorded id, or back at
+its path, and never lost to Boardtape (#295, ADR-0027).
+
 Runs on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL`` names
 one. Needs ffmpeg and ffprobe. All data is synthetic.
 """
@@ -84,11 +89,13 @@ from boardtape.api.v1.performances import AttentionStep
 from boardtape.api.v1.performances import (
     _attention as attention_of,  # pyright: ignore[reportPrivateUsage]
 )
+from boardtape.builtin.storage_local import TRASH_NAME
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     Delivery,
     DeliveryStatus,
+    FileStatus,
     Job,
     JobStatus,
     Performance,
@@ -97,6 +104,7 @@ from boardtape.db.models import (
     PublicationFile,
     utcnow,
 )
+from boardtape.pipeline import trash
 from boardtape.pipeline.core import CHAIN, DOWNLOAD, PLAN, PUBLISH, RENDER, STATE_DURING
 from boardtape.pipeline.notify import NOTIFY
 from boardtape.pipeline.republish import request_republish
@@ -482,6 +490,165 @@ async def test_a_server_killed_around_a_republish_s_move_restarts_to_the_same_pu
             )
         ).all()
     assert {row.key: row.content_hash for row in rows} == expected
+
+
+# ---------------------------------------------------------------- the trash (6.6, 7.16)
+
+
+async def published(world: World) -> int:
+    """The warm-up set, published in this process."""
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        live = reopen(
+            world.engine,
+            instances,
+            world.root,
+            world.work_dir,
+            world.library_id,
+            world.source_instance_id,
+            world.storage_instance_id,
+        )
+        worker = make_worker(live)
+        await worker.start()
+        try:
+            performance_id = await live.add(WARM_UP)
+            await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
+        finally:
+            await worker.stop(dt.timedelta(seconds=2))
+            await instances.aclose()
+    return performance_id
+
+
+async def delete_performance(world: World, performance_id: int) -> None:
+    """What ``DELETE /api/v1/performances/{id}`` does."""
+    async with AsyncSession(world.engine) as db, db.begin():
+        performance = await db.get(Performance, performance_id)
+        assert performance is not None
+        await trash.mark_deleted(db, performance)
+    await trash.after_delete(
+        world.backend,
+        world.engine,
+        performance_id=performance_id,
+        library_id=world.library_id,
+        created_by=None,
+    )
+
+
+async def restore_performance(world: World, performance_id: int) -> None:
+    """What ``POST /api/v1/performances/{id}/restore`` does."""
+    async with AsyncSession(world.engine) as db, db.begin():
+        performance = await db.get(Performance, performance_id)
+        assert performance is not None
+        await trash.check_restorable(db, performance)
+        await trash.mark_restored(db, performance)
+    await trash.queue_trash_job(
+        world.backend,
+        trash.RESTORE,
+        performance_id=performance_id,
+        library_id=world.library_id,
+        created_by=None,
+    )
+
+
+async def files_of(engine: AsyncEngine, performance_id: int) -> list[PublicationFile]:
+    async with AsyncSession(engine) as db:
+        return list(
+            await db.scalars(
+                select(PublicationFile)
+                .join(Publication)
+                .where(Publication.performance_id == performance_id)
+                .order_by(PublicationFile.id)
+            )
+        )
+
+
+def in_trash(root: Path) -> dict[str, str]:
+    """Each file in the library's trash: its id, and its name."""
+    found = [path for path in (root / TRASH_NAME).rglob("*") if path.is_file()]
+    return {path.parent.name: path.name for path in found}
+
+
+async def finish(
+    world: World, database_url: str, tmp_path: Path, kind: str, *, count: int = 1
+) -> Job:
+    """Start the server process that takes over, until every job of ``kind`` has succeeded."""
+    rescuer = await restart(world, database_url, tmp_path)
+    try:
+        jobs = await wait_for_job(world.engine, kind, JobStatus.SUCCEEDED, count=count, within=120)
+    finally:
+        rescuer.send_signal(signal.SIGTERM)
+        await asyncio.wait_for(rescuer.wait(), 60)
+    return jobs[-1]
+
+
+@pytest.mark.parametrize("point", ["performance.trash:recorded", "performance.trash:moved"])
+async def test_a_server_killed_while_it_trashes_a_file_loses_no_file(
+    engine: AsyncEngine, database_url: str, tmp_path: Path, point: str
+):
+    """#295: whatever the kill comes between, the restore brings every file back."""
+    world = await faulty_world(engine, tmp_path)
+    performance_id = await published(world)
+    before = library_files(world.root)
+    assert len(before) == 2
+    await delete_performance(world, performance_id)
+
+    await kill_server(world, database_url, tmp_path, point)
+    moved = point.endswith(":moved")
+    first = (await files_of(engine, performance_id))[0]
+    assert first.trash_key and first.status != FileStatus.TRASHED
+    assert in_trash(world.root) == ({first.trash_key: Path(first.key).name} if moved else {})
+    assert len(library_files(world.root)) == (1 if moved else 2)
+
+    job = await finish(world, database_url, tmp_path, trash.TRASH)
+    assert job.attempts == 2 and job.result == {"trashed": 2, "left": 0}
+    assert library_files(world.root) == {}
+    rows = await files_of(engine, performance_id)
+    assert {row.trash_key: Path(row.key).name for row in rows} == in_trash(world.root)
+    assert {row.status for row in rows} == {FileStatus.TRASHED}
+
+    await restore_performance(world, performance_id)
+    job = await finish(world, database_url, tmp_path, trash.RESTORE)
+    assert job.result == {"restored": 2, "missing": 0, "state": "published"}
+    assert library_files(world.root) == before
+    assert in_trash(world.root) == {}
+
+
+@pytest.mark.parametrize("deleted_again", [False, True])
+async def test_a_server_killed_while_it_restores_a_file_loses_no_file(
+    engine: AsyncEngine, database_url: str, tmp_path: Path, deleted_again: bool
+):
+    """The first file is back, and its row still has the id it had in the trash.
+
+    The restart finishes the restore. If the operator has deleted the
+    performance again by then, every file must go to the trash: none may stay
+    in the library because its row still has an id.
+    """
+    world = await faulty_world(engine, tmp_path)
+    performance_id = await published(world)
+    before = library_files(world.root)
+    await delete_performance(world, performance_id)
+    await finish(world, database_url, tmp_path, trash.TRASH)
+    await restore_performance(world, performance_id)
+
+    await kill_server(world, database_url, tmp_path, "performance.restore:moved")
+    first = (await files_of(engine, performance_id))[0]
+    assert first.trash_key and first.key in library_files(world.root)
+    assert first.trash_key not in in_trash(world.root)
+
+    if deleted_again:
+        await delete_performance(world, performance_id)
+        job = await finish(world, database_url, tmp_path, trash.TRASH, count=2)
+        assert job.result == {"trashed": 2, "left": 0}
+        assert library_files(world.root) == {}
+        rows = await files_of(engine, performance_id)
+        assert {row.trash_key: Path(row.key).name for row in rows} == in_trash(world.root)
+        return
+    job = await finish(world, database_url, tmp_path, trash.RESTORE)
+    assert job.attempts == 2
+    assert job.result == {"restored": 2, "missing": 0, "state": "published"}
+    assert library_files(world.root) == before
+    assert in_trash(world.root) == {}
+    assert {row.trash_key for row in await files_of(engine, performance_id)} == {None}
 
 
 # ---------------------------------------------------------------- the notify step (6.1)

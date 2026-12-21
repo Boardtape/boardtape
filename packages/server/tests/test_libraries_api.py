@@ -38,6 +38,7 @@ from boardtape.db.models import (
     AuditEntry,
     Library,
     PlayerTarget,
+    PluginInstance,
     Role,
     User,
 )
@@ -239,7 +240,8 @@ async def test_a_library_is_created_with_its_marker_and_defaults(
 
     # The driver wrote its marker, naming the instance (LIB-3, PUB-8).
     marker = json.loads((root / MARKER_NAME).read_text())
-    assert marker["instance"] == str(held["id"])
+    (instance,) = await rows(engine, PluginInstance)
+    assert marker["instance"] == instance.uid
 
     r = await client.get(f"{LIBRARIES}/{created['id']}")
     assert r.status_code == 200 and r.json() == created
@@ -272,10 +274,22 @@ async def test_a_library_has_its_own_settings(client: httpx.AsyncClient, tmp_pat
     assert created["player_instance_ids"] == [two, one]
 
 
-async def test_a_driver_without_a_marker_holds_a_library(client: httpx.AsyncClient):
+async def test_every_driver_is_asked_for_its_marker(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """The marker is part of the contract, not the local driver's own (ADR-0027)."""
+    asked: list[str] = []
+    original = InMemoryStorage.create_marker
+
+    async def create_marker(self: InMemoryStorage) -> None:
+        asked.append(self.context.instance_id)
+        await original(self)
+
+    monkeypatch.setattr(InMemoryStorage, "create_marker", create_marker)
     r = await client.post(INSTANCES, json={"kind": "storage", "plugin": "memory", "name": "Mem"})
     created = await library(client, r.json()["id"])
     assert created["storage"]["plugin"] == "memory"
+    assert len(asked) == 1
 
 
 async def test_a_folder_the_driver_refuses_saves_nothing(
@@ -285,7 +299,7 @@ async def test_a_folder_the_driver_refuses_saves_nothing(
     missing = await storage(client, tmp_path / "not-mounted", name="Missing")
     r = await client.post(LIBRARIES, json={"name": "Lost", "storage_instance_id": missing["id"]})
     assert r.status_code == 409, r.text
-    assert r.json()["code"] == "local.not_a_library"
+    assert r.json()["code"] == "storage.not_a_library"
     assert "cannot hold the library" in r.json()["message"]
     assert not (tmp_path / "not-mounted").exists()
 
@@ -296,7 +310,7 @@ async def test_a_folder_the_driver_refuses_saves_nothing(
     held = await storage(client, taken, name="Taken")
     r = await client.post(LIBRARIES, json={"name": "Taken", "storage_instance_id": held["id"]})
     assert r.status_code == 409, r.text
-    assert r.json()["code"] == "local.other_library"
+    assert r.json()["code"] == "storage.other_library"
     assert MARKER_NAME in (r.json()["hint"] or "")
     assert (taken / MARKER_NAME).read_text() == other_marker
 

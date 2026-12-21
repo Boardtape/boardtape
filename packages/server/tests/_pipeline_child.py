@@ -25,6 +25,12 @@ Points:
   to its new key, and has written nothing yet.
 - ``player.notify:during``: a player has been told, but its result is not yet
   recorded.
+- ``performance.trash:recorded``: the first file's trash id is recorded, and
+  the file is about to move to the trash.
+- ``performance.trash:moved``: the first file is in the trash, and its row is
+  not yet marked.
+- ``performance.restore:moved``: the first file is back at its key, and its row
+  still has its trash id.
 
 Without ``kill`` it runs until it is stopped.
 """
@@ -123,6 +129,23 @@ def arm(point: str, marker: Path) -> None:
             return stored
 
         LocalStorage.move = move  # type: ignore[method-assign]
+    elif point in ("performance.trash:recorded", "performance.trash:moved"):
+        original_trash = LocalStorage.trash
+
+        async def trash(self: LocalStorage, key: str, trash_id: str) -> None:
+            if point.endswith(":moved"):
+                await original_trash(self, key, trash_id)
+            die(point, marker)
+
+        LocalStorage.trash = trash  # type: ignore[method-assign]
+    elif point == "performance.restore:moved":
+        original_restore = LocalStorage.restore
+
+        async def restore(self: LocalStorage, trash_id: str, key: str) -> Any:
+            await original_restore(self, trash_id, key)
+            die(point, marker)
+
+        LocalStorage.restore = restore  # type: ignore[method-assign]
     elif point == "player.notify:during":
 
         async def record_results(*args: Any, **kwargs: Any) -> None:

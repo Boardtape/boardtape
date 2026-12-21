@@ -133,7 +133,10 @@ class ObjectNotFoundError(_FixedCodeError):
 
 
 class ObjectExistsError(_FixedCodeError):
-    """A ``move`` or ``restore`` would replace an object that is already there."""
+    """A ``move`` or ``restore`` would replace an object that is already there.
+
+    A ``trash`` whose trash id still holds an object may raise it too.
+    """
 
     CODE = "storage.exists"
 
@@ -151,6 +154,27 @@ class HashMismatchError(_FixedCodeError):
     """``put`` was given a ``content_hash`` that the source file does not have."""
 
     CODE = "storage.hash_mismatch"
+
+
+class NotALibraryError(_FixedCodeError):
+    """The storage's root holds no library marker, or is not there at all.
+
+    Retryable: an unmounted share or an unreachable bucket may come back.
+    :func:`~boardtape_sdk.check_library_marker` raises it.
+    """
+
+    CODE = "storage.not_a_library"
+    RETRYABLE = True
+
+
+class OtherLibraryError(_FixedCodeError):
+    """The storage's root holds another library's marker, or one that cannot be read.
+
+    Not retryable: someone must point the storage at the right place, or remove
+    the marker of a library that is no longer used.
+    """
+
+    CODE = "storage.other_library"
 
 
 # --------------------------------------------------------------------------- sources

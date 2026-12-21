@@ -68,13 +68,13 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from boardtape_sdk import JobContext, PublishedChange, PublishedEvent, StorageDriver
+from boardtape_sdk import JobContext, PublishedChange, PublishedEvent
 
 from ..db.models import (
     FileStatus,
@@ -83,7 +83,6 @@ from ..db.models import (
     Library,
     Performance,
     PerformanceState,
-    PluginInstance,
     Publication,
     PublicationFile,
     Recording,
@@ -103,6 +102,7 @@ from .layout import (
 from .moves import Move, move_file, whole
 from .notify import queue_notify, record_change
 from .republish import request_republish
+from .storage import LibraryStorage, library_storage
 
 __all__ = ["RELAYOUT", "relayout_key", "request_relayout", "run_relayout"]
 
@@ -255,13 +255,6 @@ def _name(performance: Performance) -> str:
     return f'performance {performance.id} ("{names}")' if names else f"performance {performance.id}"
 
 
-async def _driver(services: Services, library: Library) -> StorageDriver:
-    async with AsyncSession(services.engine) as db:
-        row = await db.get(PluginInstance, library.storage_instance_id)
-        assert row is not None  # libraries.storage_instance_id is RESTRICT
-        return cast(StorageDriver, await services.instances.get(db, row))
-
-
 async def _chain_active(db: AsyncSession, performance_id: int) -> bool:
     """Whether a step of the performance's chain, or its republish, may still run."""
     found = await db.scalar(
@@ -381,7 +374,7 @@ async def _taken(engine: AsyncEngine, snapshot: _Snapshot, moves: Sequence[Move]
     return None
 
 
-async def _check(storage: StorageDriver, moves: Sequence[Move]) -> Outcome | None:
+async def _check(storage: LibraryStorage, moves: Sequence[Move]) -> Outcome | None:
     """Step 1: ``None`` when every file can be moved, else why the publication stays."""
     for move in moves:
         old = await storage.stat(move.old)
@@ -450,7 +443,7 @@ async def _claim(
 
 async def _finish(
     services: Services,
-    storage: StorageDriver,
+    storage: LibraryStorage,
     job: JobRecord,
     library_id: int,
     publication_id: int,
@@ -483,7 +476,11 @@ async def _finish(
 
 
 async def _relayout_one(
-    services: Services, storage: StorageDriver, job: JobRecord, snapshot: _Snapshot, storage_id: int
+    services: Services,
+    storage: LibraryStorage,
+    job: JobRecord,
+    snapshot: _Snapshot,
+    storage_id: int,
 ) -> Outcome:
     """Move one publication's files, or say why not. See the module docstring."""
     moves = _moves(snapshot)
@@ -523,7 +520,8 @@ async def run_relayout(services: Services, job: JobRecord, ctx: JobContext) -> d
         )
     if library is None:
         return tally.result()
-    storage = await _driver(services, library)
+    async with AsyncSession(services.engine) as db:
+        storage = await library_storage(services.instances, db, library)
     storage_id = library.storage_instance_id
 
     # What an earlier attempt claimed and did not finish moving.

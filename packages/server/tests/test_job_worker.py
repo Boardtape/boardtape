@@ -897,11 +897,12 @@ async def test_a_killed_workers_job_is_reclaimed_exactly_once(
 
     # Before the victim's lease runs out, nobody takes the job.
     clock.advance(LEASE.total_seconds() - 5)
-    await make_worker({"synthetic": rescue}, owner="rescuer")
+    rescuer = await make_worker({"synthetic": rescue}, owner="rescuer")
     await settle(clock, 4, 4)
     assert runs == [] and job_id not in backend.leases
     # Once it has, the job is reclaimed, once.
     await settle(clock, 3, 3)
+    rescuer.notify()  # the clock now stands still: a worker that missed it would never poll
     job = await eventually(status_is(backend, job_id, JobStatus.SUCCEEDED))
     assert job.result == {"by": "rescuer"} and job.attempts == 2
     await settle(clock, 600, 10)

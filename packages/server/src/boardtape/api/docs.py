@@ -68,15 +68,18 @@ _PAGE = """<!doctype html>
 
 
 def mount_api_docs(app: FastAPI) -> None:
-    @app.get(DOCS_PATH, include_in_schema=False)
-    async def api_docs(request: Request) -> HTMLResponse:
-        page = _PAGE.format(
-            title=escape(app.title),
-            css=SWAGGER_CSS,
-            css_sri=SWAGGER_CSS_SRI,
-            js=SWAGGER_JS,
-            js_sri=SWAGGER_JS_SRI,
-            openapi_url=escape(url_prefix(request.scope) + OPENAPI_PATH, quote=True),
-            init=INIT_SCRIPT,
-        )
-        return HTMLResponse(page, headers={"Content-Security-Policy": DOCS_CSP})
+    app.get(DOCS_PATH, include_in_schema=False)(_api_docs)
+
+
+async def _api_docs(request: Request) -> HTMLResponse:
+    """The docs page. Not a closure over the app, for the reason ``app._openapi`` gives."""
+    page = _PAGE.format(
+        title=escape(request.app.title),
+        css=SWAGGER_CSS,
+        css_sri=SWAGGER_CSS_SRI,
+        js=SWAGGER_JS,
+        js_sri=SWAGGER_JS_SRI,
+        openapi_url=escape(url_prefix(request.scope) + OPENAPI_PATH, quote=True),
+        init=INIT_SCRIPT,
+    )
+    return HTMLResponse(page, headers={"Content-Security-Policy": DOCS_CSP})

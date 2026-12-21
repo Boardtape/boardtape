@@ -88,7 +88,7 @@ import contextlib
 import datetime as dt
 import logging
 import shutil
-from collections.abc import Coroutine, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -124,6 +124,7 @@ from ..jobs.worker import SYSTEM_CLOCK, Clock, is_retryable
 from .core import REPUBLISH, STEPS, Services, dedupe_key, write_session
 from .files import MEDIA_DIR, performance_dir
 from .layout import PathOwner, fold_key
+from .moves import whole
 from .notify import queue_notify, record_change
 from .relayout import RELAYOUT
 
@@ -431,26 +432,6 @@ async def _trash_and_record(
     return trash_id is not None
 
 
-async def _to_its_end[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Run ``coro`` to its end even if the job is stopped meanwhile, then stop.
-
-    The worker cancels a stopping handler again and again until it ends, so
-    every cancel is waited out, not only the first.
-    """
-    task = asyncio.ensure_future(coro)
-    stopped = False
-    while not task.done():
-        try:
-            await asyncio.wait([task])
-        except asyncio.CancelledError:
-            stopped = True
-    if stopped:
-        if not task.cancelled() and (failed := task.exception()) is not None:
-            log.warning("a stopped job's last write failed", exc_info=failed)
-        raise asyncio.CancelledError
-    return task.result()
-
-
 async def _trash_files(
     services: Services, storage: StorageDriver, performance_id: int, ctx: JobContext
 ) -> dict[str, int]:
@@ -466,7 +447,7 @@ async def _trash_files(
         current = await storage.stat(row.key)
         if current is not None and current.content_hash == row.content_hash:
             ctx.progress(stage="trash", message=f"Moving the {row.rendition} file to the trash.")
-            if await _to_its_end(_trash_and_record(services.engine, storage, row, ctx)):
+            if await whole(_trash_and_record(services.engine, storage, row, ctx)):
                 counts["trashed"] += 1
             continue
         counts["left"] += 1

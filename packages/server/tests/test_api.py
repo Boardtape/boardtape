@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import base64
+import gc
 import hashlib
 import logging
 import os
 import re
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -439,6 +441,24 @@ def test_api_docs_csp_is_relaxed_only_on_the_docs_route(docs_client: TestClient)
     assert "unsafe-inline" not in policy["script-src"]
     for path in ("/", "/ingest", "/api/v1/system/health", "/api/v1/openapi.json"):
         assert docs_client.get(path).headers["content-security-policy"] == DEFAULT_CSP
+
+
+@pytest.mark.parametrize("build", ["placeholder", "spa"])
+def test_an_app_that_has_answered_is_freed(settings: Settings, dist: Path, build: str):
+    """FastAPI keeps each endpoint it has called for the life of the process.
+
+    One that closes over the app would keep every app the tests make, and slow
+    each full garbage collection until it outlasts SQLite's busy timeout.
+    """
+    changes = {"server": {"api_docs": True}, "web": {"dist": dist if build == "spa" else None}}
+    app = create_app(Settings.model_validate({**settings.model_dump(), **changes}))
+    with local_client(app) as client:
+        for path in ("/", "/ingest", "/api/docs", api_docs.OPENAPI_PATH, "/api/v1/system/health"):
+            assert client.get(path).status_code == 200
+    alive = weakref.ref(app)
+    del app, client
+    gc.collect()
+    assert alive() is None
 
 
 def test_api_docs_follow_root_path(tmp_path: Path, dist: Path):

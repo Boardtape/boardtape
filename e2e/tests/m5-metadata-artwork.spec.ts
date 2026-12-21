@@ -15,11 +15,12 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 
 import type { APIRequestContext } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
+import { libraryFiles } from "../harness/library-files";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { prepare: installStandInSource } });
@@ -37,19 +38,6 @@ async function created(request: APIRequestContext, path: string, data: unknown):
   const response = await request.post(path, { data });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as { id: number };
-}
-
-// Every visible file below the library's folder, by its path there, with its SHA-256.
-async function libraryFiles(root: string): Promise<Record<string, string>> {
-  const found: Record<string, string> = {};
-  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name);
-    if (!entry.isFile() || relative(root, path).split("/").some((part) => part.startsWith("."))) continue;
-    found[relative(root, path)] = createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex");
-  }
-  return found;
 }
 
 function only(files: Record<string, string>, suffix: string): string[] {

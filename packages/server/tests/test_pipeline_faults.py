@@ -19,6 +19,12 @@ soon. The restart's own leases are the server's default: a one-second lease
 would run out whenever a CI runner stalled for a second, and the restart
 would then run its step a second time.
 
+A republish that changes a performance's paths (a new title, under the
+default layout) moves the cover, whose content did not change, rather than
+writing it again (#274). A kill just after its claim, or just after the move,
+must end with the same files as the uninterrupted republish, the cover the
+same file (its inode and modification time), and one ``moved`` change told.
+
 A kill during a job's last attempt (bug #167) leaves no attempt to re-run:
 the restart fails the job with ``job.lease_expired`` once its lease has run
 out, and the performance must then need attention, naming that step. A kill
@@ -91,8 +97,9 @@ from boardtape.db.models import (
     PublicationFile,
 )
 from boardtape.jobs.backend import DEFAULT_LEASE
-from boardtape.pipeline.core import CHAIN, DOWNLOAD, STATE_DURING
+from boardtape.pipeline.core import CHAIN, DOWNLOAD, PLAN, PUBLISH, RENDER, STATE_DURING
 from boardtape.pipeline.notify import NOTIFY
+from boardtape.pipeline.republish import request_republish
 from boardtape.pipeline.sweep import sweep_staging
 from boardtape.storage.atomic import tmp_owner
 
@@ -364,6 +371,117 @@ async def test_a_server_killed_while_its_step_is_cancelling_ends_it_cancelled(
     assert attention == {
         performance_id: AttentionStep(job_id=download.id, kind=DOWNLOAD, status="cancelled")
     }
+
+
+# ---------------------------------------------------------------- a republish that moves files
+
+#: The title a republish gives the warm-up set, so that its files' paths change.
+NEW_TITLE = "Synthetic Artist - Encore Set"
+
+
+async def retitle(world: World, performance_id: int) -> None:
+    """Give the performance a new title, and queue its republish (PIPE-4)."""
+    async with AsyncSession(world.engine) as db, db.begin():
+        await db.execute(
+            update(Performance).where(Performance.id == performance_id).values(title=NEW_TITLE)
+        )
+    assert await request_republish(world.backend, world.engine, performance_id=performance_id)
+
+
+async def published_then_retitled(engine: AsyncEngine, world: World, *, notified: bool) -> int:
+    """The warm-up set published in this process, then retitled with its republish queued."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(WARM_UP)
+        await wait_for(engine, performance_id, PerformanceState.PUBLISHED)
+        if notified:
+            await wait_for_job(engine, NOTIFY, JobStatus.SUCCEEDED, within=60)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+    await retitle(world, performance_id)
+    return performance_id
+
+
+@pytest.mark.parametrize("point", ["pipeline.publish:claimed", "pipeline.publish:moved"])
+async def test_a_server_killed_around_a_republish_s_move_restarts_to_the_same_published_result(
+    engine: AsyncEngine, database_url: str, tmp_path: Path, point: str
+):
+    """S4: a kill between the claim, a move and the rest of the publish loses nothing."""
+    # The reference: the same republish, uninterrupted.
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        reference_world = await make_world(
+            engine, instances, tmp_path / "reference", tmp_path / "work-reference",
+            name="Reference",
+        )  # fmt: skip
+        reference_id = await published_then_retitled(engine, reference_world, notified=False)
+        worker = make_worker(reference_world)
+        await worker.start()
+        try:
+            await wait_for(engine, reference_id, PerformanceState.PUBLISHED)
+        finally:
+            await worker.stop(dt.timedelta(seconds=2))
+            await instances.aclose()
+    expected = library_files(reference_world.root)
+    assert len(expected) == 2 and all(NEW_TITLE in key for key in expected)
+    await clear(engine)
+
+    told = tmp_path / "player.log"
+    async with httpx.AsyncClient() as http:
+        instances = make_instances(http)
+        world = await make_world(
+            engine, instances, tmp_path / "library", tmp_path / "work", name="Faulty"
+        )
+        await world.add_player(log=told)
+        performance_id = await published_then_retitled(engine, world, notified=True)
+        await instances.aclose()
+    before = library_files(world.root)
+    (old_cover,) = [key for key in before if key.endswith(".jpg")]
+    (new_cover,) = [key for key in expected if key.endswith(".jpg")]
+    cover_stat = (world.root / old_cover).stat()
+
+    # The server dies just before, or just after, the cover, whose content did not
+    # change, is moved to its new path; the new audio is not yet written.
+    await kill_server(world, database_url, tmp_path, point)
+    where = old_cover if point.endswith(":claimed") else new_cover
+    assert library_files(world.root) == {where: before[old_cover]}
+    jobs = await jobs_of(engine, performance_id)
+    killed = jobs[-1]
+    assert killed.kind == PUBLISH and killed.status == JobStatus.RUNNING
+    assert [move["new"] for move in killed.payload["moves"]] == [new_cover]
+
+    # The restart finishes the move it finds in the payload, then the rest of the plan.
+    rescuer = await restart(world, database_url, tmp_path)
+    try:
+        await wait_for(engine, performance_id, PerformanceState.PUBLISHED, within=120)
+        await wait_for_job(engine, NOTIFY, JobStatus.SUCCEEDED, count=2, within=120)
+    finally:
+        rescuer.send_signal(signal.SIGTERM)
+        await asyncio.wait_for(rescuer.wait(), 60)
+
+    assert library_files(world.root) == expected
+    after = (world.root / new_cover).stat()
+    assert (after.st_ino, after.st_mtime_ns) == (cover_stat.st_ino, cover_stat.st_mtime_ns)
+    # The players were told of the publication, then of one move, with the old and new paths.
+    ((created,), (moved,)) = logged_batches(told)
+    assert created["event"] == "publication.created"
+    assert moved["event"] == "publication.moved"
+    assert set(moved["paths"].values()) == set(expected)
+    assert set(moved["previous_paths"].values()) == set(before)
+    jobs = await jobs_of(engine, performance_id)
+    assert [job.kind for job in jobs] == [*CHAIN, PLAN, RENDER, PUBLISH]
+    assert all(job.status == JobStatus.SUCCEEDED for job in jobs)
+    assert jobs[-1].attempts == 2 and "moves" not in jobs[-1].payload
+    async with AsyncSession(engine) as db:
+        rows = (
+            await db.scalars(
+                select(PublicationFile)
+                .join(Publication)
+                .where(Publication.performance_id == performance_id)
+            )
+        ).all()
+    assert {row.key: row.content_hash for row in rows} == expected
 
 
 # ---------------------------------------------------------------- the notify step (6.1)

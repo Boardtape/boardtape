@@ -19,6 +19,10 @@ Points:
 - ``pipeline.render:during``: one rendered file is in place, the others not.
 - ``pipeline.publish:during``: half of the audio is copied into the library.
 - ``pipeline.publish:between``: the first file is in the library, the next not.
+- ``pipeline.publish:claimed``: a republish has claimed its new keys, and is
+  about to move its first unchanged file to its new key.
+- ``pipeline.publish:moved``: a republish has moved its first unchanged file
+  to its new key, and has written nothing yet.
 - ``player.notify:during``: a player has been told, but its result is not yet
   recorded.
 
@@ -101,6 +105,17 @@ def arm(point: str, marker: Path) -> None:
             return stored
 
         LocalStorage.put = put  # type: ignore[method-assign]
+    elif point in ("pipeline.publish:claimed", "pipeline.publish:moved"):
+        original_move = LocalStorage.move
+
+        async def move(self: LocalStorage, src_key: str, dst_key: str) -> Any:
+            if point.endswith(":claimed"):
+                die(point, marker)
+            stored = await original_move(self, src_key, dst_key)
+            die(point, marker)
+            return stored
+
+        LocalStorage.move = move  # type: ignore[method-assign]
     elif point == "player.notify:during":
 
         async def record_results(*args: Any, **kwargs: Any) -> None:

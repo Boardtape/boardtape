@@ -36,6 +36,10 @@ it whether someone has asked for the job to be cancelled.
   ``LeaseLostError``): the worker cancels the handler's task and writes
   nothing more for that attempt. Someone else may be running the job.
 
+An attempt that ends on an error also writes one line to the server log
+(``jobs.failures``): an error when the job has failed for good, a warning when
+it will be retried.
+
 The work directory is removed once the job has finished (succeeded, failed or
 cancelled), and kept while it will run again. The handler runs inside
 ``staging_as(lease.staging_tag)``, so every temp file it stages names its
@@ -74,6 +78,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Final, Protocol
 
 import httpx
@@ -87,8 +92,12 @@ from boardtape_sdk import JobContext, RateLimitedError
 
 from .backend import DEFAULT_LEASE, JobBackend, JobRecord, Lease, LeasedJob, LeaseLostError
 from .context import JobLogWriter, WorkerJobContext, logging_as_job
+from .failures import log_failed, log_retrying
+from .redact import RedactingFilter
 
 logger = logging.getLogger(__name__)
+# Its lines may carry a job's traceback, whose text can hold anything (SEC-7).
+logger.addFilter(RedactingFilter())
 
 #: What runs a job of one kind. It returns the job's result, or None.
 JobHandler = Callable[[JobRecord, JobContext], Awaitable[Mapping[str, Any] | None]]
@@ -522,12 +531,11 @@ class Worker:
         try:
             make_private_dir(context.workdir)
         except OSError as exc:
-            logger.error("job %s: could not create %s: %s", job.id, context.workdir, exc)
             error = WorkdirError(
                 "The job's work directory could not be created.",
                 hint="Check that the work directory is writable and the disk is not full.",
             )
-            await self._finish(attempt, error=error)
+            await self._finish(attempt, error=error, cause=exc)  # the server log gets its path
             return
         handler = self._handlers[job.kind]
         attempt.handler_task = asyncio.create_task(
@@ -563,12 +571,7 @@ class Worker:
         if isinstance(exc, CodedError):
             await self._finish(attempt, error=exc, cause=exc)
         else:
-            logger.error(
-                "job %s (%s) stopped on an unexpected error",
-                job.id,
-                job.kind,
-                exc_info=(type(exc), exc, exc.__traceback__),
-            )
+            # Its traceback goes to the server log with the line for the attempt's end.
             await self._finish(attempt, error=UnexpectedJobError.of(exc), cause=exc)
 
     @staticmethod
@@ -653,19 +656,26 @@ class Worker:
         cause: BaseException | None = None,
         release: bool = False,
     ) -> None:
-        """Record how the attempt ended: complete, fail (retrying if that may help) or release."""
+        """Record how the attempt ended: complete, fail (retrying if that may help) or release.
+
+        ``cause`` is what the attempt stopped on: ``error`` itself, or the
+        exception it stands for, whose traceback the server log then gets.
+        """
         job, lease, context = attempt.job, attempt.lease, attempt.context
         retry_at: dt.datetime | None = None
+        retry_in = ""
         if error is not None:
             context.add_log("error", error.message, code=error.code, hint=error.hint)
             if error.retryable and lease.attempt < job.max_attempts:
                 delay = self._backoff.delay(lease.attempt, error=cause, draw=self._draw())
                 retry_at = self._clock() + delay
+                retry_in = _seconds(delay)
                 context.add_log(
                     "info",
                     f"Attempt {lease.attempt} of {job.max_attempts} failed; "
-                    f"retrying in {_seconds(delay)}.",
+                    f"retrying in {retry_in}.",
                 )
+        traceback = cause if cause is not None and cause is not error else None
         try:
             await self._flush(attempt)
             lease = attempt.lease
@@ -680,6 +690,7 @@ class Worker:
                 "job %s: attempt %s lost its lease before it could record its end",
                 job.id,
                 lease.attempt,
+                exc_info=_exc_info(traceback),
             )
             return
         except Exception:
@@ -689,9 +700,52 @@ class Worker:
                 job.id,
                 lease.attempt,
             )
+            if traceback is not None:
+                logger.warning(
+                    "job %s: attempt %s had stopped on an unexpected error",
+                    job.id,
+                    lease.attempt,
+                    exc_info=_exc_info(traceback),
+                )
             return
+        if error is not None:
+            _log_end(job, lease, status, error, retry_in=retry_in, traceback=traceback)
         if status in FINISHED_STATUSES:
             await asyncio.to_thread(shutil.rmtree, context.workdir, ignore_errors=True)
+
+
+def _log_end(
+    job: JobRecord,
+    lease: Lease,
+    status: str,
+    error: CodedError,
+    *,
+    retry_in: str,
+    traceback: BaseException | None,
+) -> None:
+    """The server log's line for an attempt that ended on ``error`` (``jobs.failures``).
+
+    Nothing for a job that ended cancelled: it was asked to stop, and did.
+    """
+    if status == JobStatus.FAILED:
+        log_failed(job.id, job.kind, error.code, error.message, cause=traceback)
+    elif status == JobStatus.QUEUED:
+        log_retrying(
+            job.id,
+            job.kind,
+            attempt=lease.attempt,
+            max_attempts=job.max_attempts,
+            retry_in=retry_in,
+            code=error.code,
+            message=error.message,
+            cause=traceback,
+        )
+
+
+def _exc_info(
+    exc: BaseException | None,
+) -> tuple[type[BaseException], BaseException, TracebackType | None] | None:
+    return None if exc is None else (type(exc), exc, exc.__traceback__)
 
 
 def _seconds(delay: dt.timedelta) -> str:

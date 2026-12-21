@@ -24,7 +24,7 @@ import { createAdministrator } from "./calls";
 // refuses; the check here only saves a round trip.
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 1024;
-const PASSWORD_RULE = `At least ${MIN_PASSWORD_LENGTH} characters, and at most ${MAX_PASSWORD_LENGTH.toLocaleString("en-GB")}. Any characters will do.`;
+export const PASSWORD_RULE = `At least ${MIN_PASSWORD_LENGTH} characters, and at most ${MAX_PASSWORD_LENGTH.toLocaleString("en-GB")}. Any characters will do.`;
 
 type Field = "token" | "username" | "password" | "confirm";
 type Errors = Partial<Record<Field, string>>;

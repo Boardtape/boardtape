@@ -306,3 +306,64 @@ def test_the_page_and_its_parameters_are_in_the_schema(tmp_path: Path):
     ref = op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
     page = schema["components"]["schemas"][ref.rsplit("/", 1)[1]]
     assert set(page["required"]) == {"items", "next_cursor"}
+
+
+# ---- Every list route pages, or is a named exception ------------------------------
+
+# The lists API-4 returns whole, as PRD-0001 revision 19 names them (#360). Paths are
+# as the server spells them; the PRD writes each path parameter as ``{id}``.
+WHOLE_LISTS = frozenset(
+    {
+        "/api/v1/plugins",
+        "/api/v1/settings",
+        "/api/v1/performances/{performance_id}/tracklists",
+        "/api/v1/plugins/instances/{instance_id}/library-sources",
+        "/api/v1/plugins/instances/{instance_id}/downloader",
+        "/api/v1/plugins/music-assistant/found",
+    }
+)
+
+
+def _gets(schema: dict) -> dict[str, dict]:
+    return {path: ops["get"] for path, ops in schema["paths"].items() if "get" in ops}
+
+
+def _json_body(schema: dict, op: dict) -> dict | None:
+    body = op["responses"].get("200", {}).get("content", {}).get("application/json")
+    if body is None:
+        return None
+    found = body.get("schema", {})
+    if "$ref" in found:
+        found = schema["components"]["schemas"][found["$ref"].rsplit("/", 1)[1]]
+    return found
+
+
+def _is_list(schema: dict, op: dict) -> bool:
+    """An operation named as a list, or whose response is, or holds, an array of items."""
+    body = _json_body(schema, op)
+    if body is None:
+        return False
+    holds_items = body.get("properties", {}).get("items", {}).get("type") == "array"
+    return op["operationId"].endswith("_list") or body.get("type") == "array" or holds_items
+
+
+def _pages(schema: dict, op: dict) -> bool:
+    """It takes ``limit`` and ``cursor``, and its response is a ``Page``."""
+    params = {p["name"] for p in op.get("parameters", []) if p["in"] == "query"}
+    body = _json_body(schema, op) or {}
+    return {"limit", "cursor"} <= params and {"items", "next_cursor"} <= set(
+        body.get("required", [])
+    )
+
+
+def test_every_list_route_pages_or_is_one_api_4_returns_whole(tmp_path: Path):
+    with client(tmp_path) as c:
+        schema = c.get("/api/v1/openapi.json").json()
+    gets = _gets(schema)
+    lists = {path for path, op in gets.items() if _is_list(schema, op)}
+    unpaged = {path for path in lists if not _pages(schema, gets[path])}
+    assert unpaged <= WHOLE_LISTS, f"list routes that do not page: {sorted(unpaged - WHOLE_LISTS)}"
+    # The exceptions are real routes, so a renamed one cannot hide here.
+    assert not WHOLE_LISTS - lists, f"not list routes: {sorted(WHOLE_LISTS - lists)}"
+    # And the test sees the paged ones, its own synthetic route among them.
+    assert {"/api/v1/test-items", "/api/v1/performances", "/api/v1/jobs"} <= lists - unpaged

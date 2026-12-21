@@ -57,6 +57,15 @@ rebuilt from the ref's or item's id, never the string the operator typed
   or before ``since``. An item ref yields that item without running yt-dlp.
 
 The instance's runs share one ``runner.RunLimiter`` (SRC-7).
+
+**Cookies and a proxy** are opt-in settings of an instance (``YouTubeConfig``).
+The cookies are a stored secret, and need the notice of CFG-9 acknowledged:
+the model refuses them otherwise, so no way of saving an instance gets past it.
+Every run writes its own private file of them, and one that cannot be used
+fails the job; it never runs without them (SRC-3). See ``credentials.py``.
+
+``components`` says what a download runs with, and ``health`` sums it up
+(CFG-8): ``versions.py`` and ``sidecar.py``.
 """
 
 from __future__ import annotations
@@ -76,7 +85,16 @@ from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from boardtape_sdk import (
     DownloadedMedia,
@@ -99,10 +117,20 @@ from .argv import (
     DEFAULT_POT_BASE_URL,
     DownloadOptions,
     StdoutMarkers,
+    check_pot_base_url,
     discover_argv,
     install_cookies,
     metadata_argv,
     prepare_download,
+    validate_extra_args,
+)
+from .credentials import (
+    COOKIE_NOTICE,
+    check_cookies,
+    check_proxy,
+    cookie_values,
+    proxy_secrets,
+    proxy_url,
 )
 from .infojson import scrub_info_json
 from .metadata import LIVE_STATUS, metadata_from_info
@@ -118,6 +146,8 @@ from .runner import (
     failure,
     find_ytdlp,
 )
+from .sidecar import check_sidecar
+from .versions import PLUGIN_PACKAGE, Component, check_versions, package_version, with_server, worst
 
 VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{2,64}")
@@ -257,14 +287,52 @@ _LIVE_STATUS = LIVE_STATUS
 
 
 class YouTubeConfig(BaseModel):
-    """The settings of one YouTube source instance (ADR-0005)."""
+    """The settings of one YouTube source instance (ADR-0005, ADR-0016).
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    Each is checked beside its own field, so that an error names it. No error
+    holds a secret's value.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     pot_base_url: str = Field(
         title="PO-token sidecar address",
         default=DEFAULT_POT_BASE_URL,
         description="The PO-token sidecar's URL. In the Compose stack: http://pot:4416.",
+    )
+    # Before ``cookies``: its validator reads the answer, and a form shows the
+    # notice first.
+    cookies_notice_acknowledged: bool = Field(
+        title="I have read this notice about cookies and accept it",
+        default=False,
+        description=COOKIE_NOTICE,
+    )
+    cookies: SecretStr | None = Field(
+        title="Cookies",
+        default=None,
+        validate_default=False,
+        description="The contents of a cookies.txt file in the Netscape format, as a browser "
+        "extension exports it. Downloads work without cookies. Boardtape keeps them encrypted "
+        "and never shows them again.",
+        json_schema_extra={"contentMediaType": "text/plain"},
+    )
+    proxy: str | None = Field(
+        title="Proxy address",
+        default=None,
+        description="An http, https or socks5 proxy that yt-dlp sends this source's requests "
+        "through, such as http://proxy.lan:3128.",
+    )
+    proxy_username: str | None = Field(
+        title="Proxy user name",
+        default=None,
+        description="Only for a proxy that asks for one.",
+    )
+    proxy_password: SecretStr | None = Field(
+        title="Proxy password",
+        default=None,
+        description="Only for a proxy that asks for one. The proxy's address, user name and "
+        "password are also sent to the PO-token sidecar. Reach a sidecar on another machine "
+        "over https, or over a network you trust.",
     )
     verbose: bool = Field(
         title="Verbose log",
@@ -274,22 +342,57 @@ class YouTubeConfig(BaseModel):
     extra_args: tuple[str, ...] = Field(
         title="Extra yt-dlp options",
         default=(),
-        description="Extra yt-dlp options, for emergencies. Options that run programs, "
-        "read or write files elsewhere, or reach other hosts are refused.",
+        description="Extra yt-dlp options, for emergencies: an option on one line, and its "
+        "value on the next. Options that run programs, read or write files elsewhere, or reach "
+        "other hosts are refused.",
     )
 
+    @field_validator("pot_base_url")
+    @classmethod
+    def _sidecar_address(cls, value: str) -> str:
+        return check_pot_base_url(value)
+
+    @field_validator("cookies")
+    @classmethod
+    def _usable_cookies(cls, value: SecretStr | None, info: ValidationInfo) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        if not info.data.get("cookies_notice_acknowledged"):
+            raise ValueError(
+                "accept the notice about cookies first: cookies cannot be used before that"
+            )
+        check_cookies(value.get_secret_value())
+        return value
+
+    @field_validator("proxy")
+    @classmethod
+    def _proxy_address(cls, value: str | None) -> str | None:
+        return check_proxy(value) if value and value.strip() else None
+
+    @field_validator("extra_args")
+    @classmethod
+    def _allowed_options(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return validate_extra_args(value)
+
     @model_validator(mode="after")
-    def _valid_options(self) -> YouTubeConfig:
-        try:
-            self.options()
-        except (TypeError, ValueError) as exc:
-            raise ValueError(str(exc)) from None
+    def _credentials_have_a_proxy(self) -> YouTubeConfig:
+        # Silently unused, they would look as if they worked.
+        if self.proxy is None and (self.proxy_username or self.proxy_password):
+            raise ValueError("a proxy user name or password needs a proxy address")
         return self
 
     def options(self) -> DownloadOptions:
         return DownloadOptions(
-            pot_base_url=self.pot_base_url, verbose=self.verbose, extra_args=self.extra_args
+            pot_base_url=self.pot_base_url,
+            cookies=self.cookies,
+            proxy=proxy_url(self.proxy, self.proxy_username, self.proxy_password),
+            verbose=self.verbose,
+            extra_args=self.extra_args,
         )
+
+    def secret_values(self) -> frozenset[str]:
+        """What must not reach a job log: the core knows the cookies only as one text."""
+        return cookie_values(self.cookies) | proxy_secrets(self.proxy_password)
 
 
 def _invalid_ref(ref: SourceRef) -> PluginError:
@@ -457,20 +560,41 @@ class YouTubeSource(BuiltinPlugin):
             else YouTubeConfig.model_validate(config.model_dump())
         )
         self.options: DownloadOptions = settings.options()
+        self._secrets = settings.secret_values()
         #: The yt-dlp executable; None if there is none to run.
         self.ytdlp: Path | None = find_ytdlp()
         #: Seconds between SIGTERM and SIGKILL when a run is stopped.
         self.grace: float = GRACE_SECONDS
         self._limiter = RunLimiter(lambda: self.rate_limit)
 
+    async def components(self) -> list[Component]:
+        """What a download runs with now: each program's version, and the sidecar (CFG-8).
+
+        Runs yt-dlp and Deno for their versions, and asks the sidecar for its
+        own. It does not contact YouTube.
+        """
+        ours = self.ytdlp is None or with_server(self.ytdlp)
+        return [
+            *await check_versions(self.ytdlp),
+            await check_sidecar(
+                self.context.http,
+                self.options.pot_base_url,
+                package_version(PLUGIN_PACKAGE) if ours else None,
+            ),
+        ]
+
     async def health(self) -> PluginHealth:
-        if self.ytdlp is None:
-            return PluginHealth(
-                status=HealthStatus.FAIL,
-                message="yt-dlp is not installed",
-                hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
-            )
-        return PluginHealth(status=HealthStatus.OK)
+        components = await self.components()
+        status = worst(components)
+        if status == HealthStatus.OK:
+            found = ", ".join(f"{c.name} {c.version}" for c in components)
+            return PluginHealth(status=status, message=found)
+        wrong = [c for c in components if c.status != HealthStatus.OK]
+        return PluginHealth(
+            status=status,
+            message=" ".join(c.message for c in wrong if c.message),
+            hint=next((c.hint for c in wrong if c.status == status and c.hint), None),
+        )
 
     def claims(self, url: str) -> SourceRef | None:
         """A canonical ``SourceRef`` for a YouTube URL, else None (see module docstring)."""
@@ -486,7 +610,14 @@ class YouTubeSource(BuiltinPlugin):
                 hint="Boardtape's image bundles yt-dlp; on a bare-metal install, install it.",
             )
         return YtDlpRun(
-            self.ytdlp, args, workdir=workdir, markers=markers, ctx=ctx, grace=self.grace
+            self.ytdlp,
+            args,
+            workdir=workdir,
+            markers=markers,
+            ctx=ctx,
+            grace=self.grace,
+            proxy=self.options.proxy,
+            secrets=self._secrets,
         )
 
     async def discover(

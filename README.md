@@ -19,7 +19,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 
 - **Ingest.** Subscribe to YouTube playlists and channels, or add single URLs.
   - YouTube is the first source, and works today, cookie-free. A fresh install has a YouTube source instance already. Add a single URL, or subscribe to a playlist or a channel from its preview on the Ingest screen. The Settings screen lists the subscriptions; each can be run now, paused, resumed or deleted.
-  - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. The YouTube source does not use it by default ([#202](https://github.com/Boardtape/boardtape/issues/202)): to use it, set the instance's `pot_base_url` to `http://pot:4416` with `PATCH /api/v1/plugins/instances/{id}`. Downloads worked without it in the `0.1.0a2` release checks.
+  - The bgutil provider sidecar supplies PO tokens when YouTube asks for them, and its Compose profile, `youtube`, starts it. In the Compose stack the YouTube source looks for it there, with nothing to set; without it, downloads go ahead without PO tokens. Downloads worked without it in the `0.1.0a2` release checks.
+  - The Settings screen's *Sources* section shows what the YouTube source downloads with: the versions of yt-dlp, Deno and the parts they use, whether the sidecar answers and whether its version fits, and whether cookies are configured. It is also where its cookies, its proxy and extra yt-dlp options are set.
   - Files you already have can be imported: `.m4a` files named as yt-dlp names them, `Title [id].m4a`, in an import root (`imports.roots`). `boardtape import-dir DIRECTORY --library LIBRARY` reports what it would import and skip (`--dry-run`), then queues the rest; the Ingest screen does the same. The original files are only read.
   - More sources come as plugins.
 - **Enrich.** Import setlists through the bookmarklet's 1001tracklists export or a CUE/JSON/CSV file. YouTube chapters and description timestamps are used too.
@@ -154,7 +155,7 @@ The `youtube` profile starts the bgutil PO-token sidecar too (`--profile` goes b
 docker compose --profile youtube up -d
 ```
 
-The YouTube source does not use the sidecar unless its instance's `pot_base_url` is set to `http://pot:4416` (see [What it will do](#what-it-will-do) and [#202](https://github.com/Boardtape/boardtape/issues/202)). The sidecar runs read-only with every capability dropped and publishes no port.
+The Compose file tells Boardtape where the sidecar is (`youtube.pot_base_url`, under [Configuration](#configuration)), so there is nothing else to set; the Settings screen's *Sources* section says whether it answers. A YouTube source that has a sidecar address of its own, set by hand for an earlier version, keeps it. The sidecar runs read-only with every capability dropped and publishes no port.
 
 The image can talk to PostgreSQL out of the box. It uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
 
@@ -175,6 +176,7 @@ Boot-time settings come from, lowest priority first: built-in defaults, `config.
 - **`home_assistant.enabled`** turns on app mode, for the Home Assistant app; it is off by default, and a standalone install leaves it off. In app mode, a request that comes through Home Assistant's Ingress is served under its Ingress path, and Home Assistant's page may frame it. A request counts as one only when it comes from the Supervisor's address, `172.30.32.2`, with Home Assistant's headers; any other request has those headers removed. `server.forwarded_allow_ips` must be unset in app mode, and setting both stops startup with a configuration error.
 - **`imports.roots`** lists the import roots: absolute paths of folders that `boardtape import-dir` and the Ingest screen may import `.m4a` files from (`BOARDTAPE__IMPORTS__ROOTS='["/import"]'`, or comma-separated). Nothing outside them is read for an import, a symbolic link inside them is never followed, and nothing in them is changed. Empty, the default, local import is off. Compose sets it to `/import`.
 - **`log.format`** (`BOARDTAPE__LOG__FORMAT`) chooses the form of the server's log: `text`, the default, or `json`, one JSON object per line, for a log collector. Any other value stops startup. See [Logs](#logs).
+- **`youtube.pot_base_url`** (`BOARDTAPE__YOUTUBE__POT_BASE_URL`) is where the PO-token sidecar answers, for every YouTube source that has no sidecar address of its own: `http://127.0.0.1:4416` by default, for a sidecar on the same computer. Compose sets it to `http://pot:4416`.
 - **`web.dist`** serves the web UI from a directory instead of the copy built into the package, such as `web/dist` after `pnpm --dir web build`. A relative path is relative to the working directory. The directory must hold an `index.html`; if it doesn't, Boardtape logs an error and serves its placeholder page, and the API keeps working.
 - **API docs:** the interactive docs at `/api/docs` are off by default, because the page loads Swagger UI from a CDN. Turn them on with `server.api_docs: true`; the page then loads a pinned Swagger UI (5.36.0) with Subresource Integrity checks. The OpenAPI schema at `/api/v1/openapi.json` is always served.
 - **Database:** SQLite at `<data_dir>/boardtape.db` by default. For PostgreSQL, install `boardtape[postgres]` and set `database.url` to `postgresql+psycopg://user:password@host/dbname`. Unless the URL sets its own, Boardtape connects to PostgreSQL with a 10-second connect timeout and TCP keepalives, so an unreachable or silently dropped server fails instead of hanging. For debugging, `database.echo: true` logs every SQL statement the server runs, with its parameter values hidden, since they can hold a password.
@@ -384,9 +386,9 @@ The project follows the [REUSE](https://reuse.software/) specification: every fi
 
 Boardtape is for archiving recordings you have the right to keep. It does not circumvent DRM.
 
-- Account cookies are never required. Phase 1 will let you add them, opt-in per source instance, with a written notice of the risk. Cookies can't be configured yet.
+- Account cookies are never required. You can add them to a YouTube source, as a `cookies.txt` file, once you have accepted a notice about what they do. They are stored encrypted, are never shown again, and reach yt-dlp only as a private file in the job's own folder. Only use them for recordings you are otherwise authorized to archive.
 - 1001tracklists is only ever read from your own browser, through the bookmarklet.
-- Each download runs yt-dlp as a subprocess with a minimal environment, so no Boardtape settings and no proxy variables reach it. Its argument builder's `extra_args` escape hatch refuses options that run programs, write outside the job's folder, print to its output or send traffic to other hosts. Proxies aren't supported yet. See [ADR-0005](docs/adr/0005-ytdlp-lifecycle.md#downloads-run-as-subprocesses).
+- Each download runs yt-dlp as a subprocess with a minimal environment, so no Boardtape settings and no proxy variables of the server's own reach it. Its argument builder's `extra_args` escape hatch refuses options that run programs, write outside the job's folder, print to its output or send traffic to other hosts. A proxy is set per YouTube source (`http`, `https` or `socks5`), and its password is stored encrypted and never appears in yt-dlp's arguments. The proxy's address, user name and password are also sent to the PO-token sidecar, so that it can use the same proxy: reach a sidecar on another machine over `https`, or over a network you trust. See [ADR-0005](docs/adr/0005-ytdlp-lifecycle.md#downloads-run-as-subprocesses).
 
 ## Contributing
 

@@ -50,6 +50,7 @@ function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArc
     ["/settings/players/new/music_assistant", "Add Music Assistant"],
     [`/settings/players/${playerId}`, "library sources could not be listed"],
     ["/settings/diagnostics", "log.format"],
+    ["/settings/sources", "PO-token sidecar address"],
     ["/settings/plugins", "Installed plugins"],
     ["/settings/bookmarklet", "Make bookmarklet"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],

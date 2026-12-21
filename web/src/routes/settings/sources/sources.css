@@ -1,0 +1,11 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+.sources-source { display: grid; gap: var(--bt-space-2); }
+.sources-source > :is(h3, p) { margin: 0; }
+/* As cards, a table is only as wide as its first column to its caption. */
+.sources-source caption { white-space: nowrap; }
+
+/* The notice, the box that accepts it and the file belong together. */
+.sources-cookies { display: grid; gap: var(--bt-space-3); width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.sources-cookies legend { padding: 0; font-weight: var(--bt-weight-strong); }

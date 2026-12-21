@@ -403,8 +403,10 @@ class PluginInstances:
         http: httpx.AsyncClient,
         *,
         health_timeout: float = HEALTH_TIMEOUT,
+        defaults: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
     ) -> None:
         self.key = key
+        self._defaults = dict(defaults or {})
         self.http = http
         self.health_timeout = health_timeout
         self._plugins: dict[tuple[str, str], LoadedPlugin] = {}
@@ -438,6 +440,34 @@ class PluginInstances:
         """Every loaded plugin of the four kinds, with its kind, by kind and id."""
         return [(kind, self._plugins[(kind, name)]) for kind, name in sorted(self._plugins)]
 
+    def defaults(self, kind: str, name: str) -> Mapping[str, Any]:
+        """The settings the deployment gives ``kind``'s plugin ``name`` when an instance has none.
+
+        They come from the boot-time settings (``boardtape.api.app``), and only
+        for a first-party plugin: they stand in for the defaults of its model,
+        and are never stored with an instance.
+        """
+        plugin = self.plugin(kind, name)
+        return self._defaults.get((kind, name), {}) if plugin and plugin.first_party else {}
+
+    def config_schema(self, kind: str, name: str) -> dict[str, Any] | None:
+        """The JSON Schema of a loaded plugin's settings, with the deployment's defaults.
+
+        None when the plugin's settings cannot be described.
+        """
+        plugin = self.plugin(kind, name)
+        if plugin is None:
+            return None
+        try:
+            schema = plugin.cls.config_model.model_json_schema()
+        except Exception:  # a model pydantic cannot describe: the plugin's bug, not the caller's
+            return None
+        properties = schema.get("properties", {})
+        for field_name, value in self.defaults(kind, name).items():
+            if field_name in properties:
+                properties[field_name] = {**properties[field_name], "default": value}
+        return schema
+
     def failed(self) -> list[tuple[str | None, QuarantinedPlugin]]:
         """Every plugin that failed to load, with its kind, by kind and id.
 
@@ -468,7 +498,11 @@ class PluginInstances:
         ]
         config: BaseModel | None = None
         try:
-            config = validate_config(plugin.cls.config_model, row.config, secrets.values)
+            config = validate_config(
+                plugin.cls.config_model,
+                {**self.defaults(row.kind, row.plugin), **row.config},
+                secrets.values,
+            )
         except ConfigInvalid as exc:
             problems += [
                 p
@@ -476,10 +510,18 @@ class PluginInstances:
                 if not (p.location == "secrets" and p.field in secrets.unreadable)
             ]
         if problems or config is None:
+            message = "The saved settings are not valid for this version of the plugin."
+            hint = "Edit the instance and save its settings again."
+            if secrets.unreadable:
+                # A job that fails for this says so (SRC-3): there is no field beside it.
+                message = "A saved secret cannot be read: " + " ".join(
+                    f"{name}: {reason}" for name, reason in secrets.unreadable.items()
+                )
+                hint = "Set it again, or clear it, in the instance's settings."
             return InstanceCheck(
                 InstanceState.INVALID_CONFIGURATION,
-                "The saved settings are not valid for this version of the plugin.",
-                "Edit the instance and save its settings again.",
+                message,
+                hint,
                 secrets=secrets,
                 problems=tuple(problems),
             )
@@ -561,7 +603,8 @@ class PluginInstances:
             context = InstanceContext(
                 instance_id=f"builtin:{name}", log=logger, http=self.http, secrets=StoredSecrets()
             )
-            live = plugin.cls(validate_config(plugin.cls.config_model, {}, {}), context)
+            settings = self.defaults(kind, name)
+            live = plugin.cls(validate_config(plugin.cls.config_model, settings, {}), context)
             self._builtin[(kind, name)] = live
             return live
 

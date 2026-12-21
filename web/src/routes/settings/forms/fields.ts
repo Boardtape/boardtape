@@ -28,7 +28,8 @@ export type Widget =
   | { kind: "lines" }
   | { kind: "pairs" }
   | { kind: "json" }
-  | { kind: "secret"; isSet: boolean };
+  // `file`: a text of several lines, which is chosen as a file.
+  | { kind: "secret"; isSet: boolean; file: boolean };
 
 export interface ConfigField {
   name: string;
@@ -269,7 +270,11 @@ export function fieldsOf(plugin: Described, instance?: Settings): ConfigField[] 
     const saved = secret ? undefined : instance?.config[name];
     let widget: Widget;
     if (secret) {
-      widget = { kind: "secret", isSet: instance?.secrets.some((s) => s.name === name && s.is_set) ?? false };
+      widget = {
+        kind: "secret",
+        isSet: instance?.secrets.some((s) => s.name === name && s.is_set) ?? false,
+        file: typeof schema.contentMediaType === "string",
+      };
     } else {
       widget = widgetOf(schema, root, "default" in schema);
       // null is what "not set" means, unless the default is something else.

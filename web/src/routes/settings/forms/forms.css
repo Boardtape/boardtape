@@ -15,6 +15,9 @@
 .settings-form .field-hint { overflow-wrap: anywhere; }
 .settings-form .field-hint strong { color: var(--bt-ink-2); font-weight: inherit; }
 
+/* The browser's own button and file name, in the middle of the field. */
+.settings-secret input[type="file"] { width: 100%; padding-block: calc((var(--bt-target) - 1.75rem) / 2); }
+
 .settings-secret { display: grid; gap: var(--bt-space-1); width: 100%; }
 
 .settings-check { display: grid; grid-template-columns: var(--bt-target) 1fr; align-items: center; column-gap: var(--bt-space-1); }

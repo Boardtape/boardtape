@@ -34,7 +34,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 FIXTURES = Path(__file__).resolve().parent
 RECORDED_TOKEN = "0" * 32
@@ -193,6 +193,9 @@ def listing(url: str, argv: list[str]) -> int:
 def main() -> int:
     record_dir = Path(sys.argv[1])
     argv = sys.argv[2:]
+    if "--version" in argv:
+        out("2026.01.02")
+        return 0
     record = {
         "argv": argv,
         "env": dict(os.environ),
@@ -213,6 +216,14 @@ def main() -> int:
         f"videoplayback?id=1&pot={POT_TOKEN}&ip=0.0.0.0"
     )
     err(f"[debug] Request headers: Cookie: SID={COOKIE_VALUE}")
+    # yt-dlp reads the lower-case names; --verbose prints them.
+    if proxy := os.environ.get("all_proxy"):  # noqa: SIM112
+        err(f"[debug] Proxy map: {{'http': '{proxy}', 'https': '{proxy}'}}")
+        # As an error of a library that has decoded the address would name it.
+        err(f"ERROR: Cannot connect to proxy {unquote(proxy)}")
+    if cookies := value_after(argv, "--cookies"):
+        for line in Path(cookies).read_text(encoding="utf-8").splitlines():
+            err(f"WARNING: skipping cookie file entry due to invalid length: {line!r}")
 
     if "--flat-playlist" in argv:
         return listing(url, argv)

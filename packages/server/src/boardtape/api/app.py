@@ -22,7 +22,7 @@ from .. import __version__
 from ..auth.setup import SetupState
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
-from ..db.models import JobStatus
+from ..db.models import JobStatus, PluginKind
 from ..jobs import (
     DatabaseJobBackend,
     JobRecord,
@@ -259,12 +259,16 @@ async def _open_plugin_instances(
 
     Reads the secrets key from the data directory, creating it there the
     first time (``boardtape.secrets``), and opens the HTTP client the plugins
-    share. Shutdown closes every live plugin object, then the client.
+    share. Shutdown closes every live plugin object, then the client. The
+    deployment's own defaults for a built-in plugin are passed here (#202).
     """
     key = load_or_create_key(settings.data_dir)
     http = httpx.AsyncClient()
     stack.push_async_callback(http.aclose)
-    instances = PluginInstances(app.state.plugins, key, http)
+    defaults: dict[tuple[str, str], dict[str, str]] = {
+        (PluginKind.SOURCE, "youtube"): {"pot_base_url": settings.youtube.pot_base_url},
+    }
+    instances = PluginInstances(app.state.plugins, key, http, defaults=defaults)
     stack.push_async_callback(instances.aclose)
     app.state.plugin_instances = instances
     return instances

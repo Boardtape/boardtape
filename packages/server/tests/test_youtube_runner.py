@@ -511,7 +511,7 @@ def test_config_is_checked_like_the_argument_builder():
     with pytest.raises(ValidationError, match="pot_base_url"):
         YouTubeConfig(pot_base_url="http://pot:4416/?x=1")
     with pytest.raises(ValidationError):
-        YouTubeConfig(cookies="/tmp/cookies.txt")  # type: ignore[call-arg]
+        YouTubeConfig(cookies_file="/tmp/cookies.txt")  # type: ignore[call-arg]
 
 
 async def test_without_yt_dlp_the_source_says_so(ctx: FakeJobContext):

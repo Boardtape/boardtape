@@ -519,6 +519,53 @@ async def test_a_move_cut_short_is_finished_when_the_job_runs_again(
     assert (change.paths, change.previous_paths) == (after, before)
 
 
+@pytest.mark.ffmpeg
+async def test_a_cancel_waits_for_the_publication_being_moved(
+    client: httpx.AsyncClient,
+    world: World,
+    engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The worker cancels a stopping job on every tick; none of them stops the move part way."""
+    player_id = await world.add_player()
+    (performance_id,) = await publish(world, WARM_UP)
+    before = await keys_of(engine, performance_id)
+    hashes = library_files(world.root)
+    notified = await notify_jobs(engine)
+    await set_layout(client, world, BY_PERFORMER)
+
+    real_move = LocalStorage.move
+    moving = asyncio.Event()
+
+    async def slow_move(self: LocalStorage, src_key: str, dst_key: str):
+        moving.set()
+        await asyncio.sleep(0.5)  # several of the worker's ticks
+        return await real_move(self, src_key, dst_key)
+
+    monkeypatch.setattr(LocalStorage, "move", slow_move)
+    job = await relayout(client, world)
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await asyncio.wait_for(moving.wait(), 30)
+        await world.backend.cancel(job["id"])
+        (cancelled,) = await wait_for_job(engine, RELAYOUT, JobStatus.CANCELLED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    # Every file is at the key its row claims, and nothing is left to move.
+    after = await keys_of(engine, performance_id)
+    assert after != before
+    assert library_files(world.root) == {
+        after[rendition]: hashes[key] for rendition, key in before.items()
+    }
+    assert cancelled.payload["pending"] == {}
+
+    await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=notified + 1)
+    (change,) = await moved_changes(await world.player(player_id))
+    assert (change.paths, change.previous_paths) == (after, before)
+
+
 # ---------------------------------------------------------------- republished instead
 
 

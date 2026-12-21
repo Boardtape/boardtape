@@ -15,6 +15,7 @@ is therefore safe to call again for a move that already happened.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +29,8 @@ from ..db.models import PublicationFile
 from .layout import fold_key
 
 __all__ = ["Move", "move_file", "whole"]
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -81,10 +84,21 @@ async def move_file(
 
 
 async def whole[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Run ``coro`` to its end even if the job is cancelled meanwhile, then stop."""
+    """Run ``coro`` to its end even if the job is stopped meanwhile, then stop.
+
+    The worker cancels a stopping handler again and again until it ends, so
+    every cancel is waited out, not only the first. If ``coro`` fails once the
+    job is stopping, its error is logged and the job still stops.
+    """
     task = asyncio.ensure_future(coro)
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await task
-        raise
+    stopped = False
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError:
+            stopped = True
+    if stopped:
+        if not task.cancelled() and (failed := task.exception()) is not None:
+            log.warning("a stopping job's last move failed", exc_info=failed)
+        raise asyncio.CancelledError
+    return task.result()

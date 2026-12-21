@@ -29,8 +29,11 @@ implementation plan and the repository:
 
 ``--exit M7`` also fails on a **Must** that has neither a test, a CI job nor a
 release check, unless it names a work package of a later milestone: that is
-the milestone's exit (plan, M7 *Exit*). Without it, the script prints how many
-**Must** requirements still wait on a work package, and which.
+the milestone's exit (plan, M7 *Exit*). It also fails on a row whose *Note*
+starts with "Partly" and that names no work package, of any priority, so that
+a known gap cannot pass an exit unseen. Without it, the script prints how many
+**Must** requirements still wait on a work package, and the rows that are only
+partly checked with no work package, and which.
 """
 
 from __future__ import annotations
@@ -101,6 +104,12 @@ class Row:
     id: str
     priority: str
     checks: list[str]
+    note: str = ""
+
+    @property
+    def partial(self) -> bool:
+        """The row's note says that its checks prove only part of it."""
+        return self.note.startswith("Partly")
 
 
 @dataclass
@@ -108,6 +117,8 @@ class Report:
     problems: list[str] = field(default_factory=list)
     #: Must requirements that wait on a work package and have no other check.
     waiting: dict[str, list[str]] = field(default_factory=dict)
+    #: Rows only partly checked that name no work package to bring the rest.
+    gaps: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
 
 
@@ -154,7 +165,8 @@ def list_rows(text: str) -> list[Row]:
         if len(cells) < 3 or not re.fullmatch(r"[A-Z]+-\d+|S\d+", cells[0]):
             continue
         checks = [c.strip() for c in re.split(r"<br\s*/?>", cells[2]) if c.strip()]
-        rows.append(Row(number, cells[0], cells[1], checks))
+        note = cells[3].strip() if len(cells) > 3 else ""
+        rows.append(Row(number, cells[0], cells[1], checks, note))
     return rows
 
 
@@ -322,6 +334,13 @@ def check(root: Path, list_path: Path = LIST, exit_of: int | None = None) -> Rep
                     f"{at}: {row.id} is a Must with no check at the exit of M{exit_of}: "
                     f"work package {', '.join(packages)} is not after it"
                 )
+        if row.partial and not packages:
+            report.gaps.append(row.id)
+            if exit_of is not None:
+                report.problems.append(
+                    f"{at}: {row.id} is only partly checked at the exit of M{exit_of}, "
+                    "and names no work package for the rest"
+                )
     for ident in [i for i in requirements if i not in seen]:
         report.problems.append(f"{where}: {ident} ({requirements[ident].priority}) has no entry")
     musts = [r for r in requirements.values() if r.must]
@@ -349,6 +368,12 @@ def summary(report: Report) -> Iterable[str]:
         yield f"{c['musts waiting']} Must requirements wait on a work package:"
         for package in sorted(by_package, key=lambda p: tuple(map(int, p.split(".")))):
             yield f"  {package}: {', '.join(by_package[package])}"
+    if report.gaps:
+        rows = "1 row is" if len(report.gaps) == 1 else f"{len(report.gaps)} rows are"
+        yield (
+            f"{rows} only partly checked, with no work package for the rest "
+            f"(--exit fails on them): {', '.join(report.gaps)}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -362,7 +387,10 @@ def main(argv: list[str] | None = None) -> int:
         metavar="MILESTONE",
         type=lambda v: int(v.removeprefix("M")),
         default=None,
-        help="Also fail on a Must that has no check by this milestone's exit, such as M7.",
+        help=(
+            "Also fail, at this milestone's exit (such as M7), on a Must with no check "
+            "and on a partly checked row with no work package."
+        ),
     )
     args = parser.parse_args(argv)
     report = check(args.root, args.list, args.exit)

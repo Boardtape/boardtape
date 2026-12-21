@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-24.04
 """
 
-ROWS = {
+ROWS: dict[str, tuple[str, ...]] = {
     "S1": ("Success criterion", "`e2e/tests/s1.spec.ts`"),
     "ONE-1": ("Must", "`packages/server/tests/test_one.py::test_one_thing`"),
     "ONE-2": ("Should", "work package 7.2"),
@@ -104,10 +104,10 @@ def checker() -> ModuleType:
     return module
 
 
-def _table(rows: dict[str, tuple[str, str]]) -> str:
+def _table(rows: dict[str, tuple[str, ...]]) -> str:
     lines = ["| Requirement | Priority | Checks | Note |", "|---|---|---|---|"]
     lines += [
-        f"| {ident} | {priority} | {checks} | |" for ident, (priority, checks) in rows.items()
+        f"| {ident} | {row[0]} | {row[1]} | {''.join(row[2:])} |" for ident, row in rows.items()
     ]
     return "# Checks\n\n" + "\n".join(lines) + "\n"
 
@@ -130,7 +130,7 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _with(repo: Path, **rows: tuple[str, str] | None) -> Path:
+def _with(repo: Path, **rows: tuple[str, ...] | None) -> Path:
     table = dict(ROWS)
     for ident, row in rows.items():
         ident = ident.replace("_", "-")
@@ -277,6 +277,29 @@ def test_at_a_milestone_s_exit_a_must_needs_a_check_or_a_later_work_package(
     assert _problems(checker, _with(repo, ONE_1=("Must", "work package 8.4")), exit_of=7) == []
     # A Should may wait on any work package.
     assert _problems(checker, repo, exit_of=7) == []
+
+
+PARTLY = "Partly: the screen is not checked."
+
+
+@pytest.mark.parametrize(("ident", "priority"), [("ONE-1", "Must"), ("ONE-2", "Should")])
+def test_at_an_exit_a_partly_checked_row_needs_a_work_package(
+    checker: ModuleType, repo: Path, ident: str, priority: str
+) -> None:
+    def row(checks: str, note: str = PARTLY) -> Path:
+        return _with(repo, **{ident.replace("-", "_"): (priority, checks, note)})
+
+    test = "`packages/server/tests/test_one.py::test_one_thing`"
+    report = checker.check(row(test))
+    assert report.problems == []
+    assert report.gaps == [ident]
+    assert any("1 row is only partly checked" in line for line in checker.summary(report))
+    problems = _problems(checker, row(test), exit_of=7)
+    assert len(problems) == 1
+    assert f"{ident} is only partly checked at the exit of M7" in problems[0]
+    assert _problems(checker, row(f"{test}<br>work package 8.4"), exit_of=7) == []
+    # A note that does not start with "Partly" is not a gap.
+    assert _problems(checker, row(test, "The rest is release check 2's."), exit_of=7) == []
 
 
 def test_main_exits_1_with_the_problems_and_0_with_the_summary(

@@ -838,7 +838,10 @@ class Frozen:
 
 async def forever(job, context):
     context.progress(0.25, stage="victim")
-    marker.write_text(str(job.id))
+    # Renamed into place, so that the test never sees it without its content.
+    partial = marker.with_name(marker.name + ".partial")
+    partial.write_text(str(job.id))
+    os.replace(partial, marker)
     await asyncio.Event().wait()
 
 async def main():

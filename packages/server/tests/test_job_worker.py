@@ -54,7 +54,6 @@ from boardtape_sdk import (
     RateLimitedError,
     ServiceUnavailableError,
 )
-from boardtape_sdk.testing import offline_client
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 START = dt.datetime(2026, 3, 1, 12, 0, tzinfo=dt.UTC)
@@ -184,7 +183,6 @@ async def make_worker(
             handlers,
             work_dir=work_dir,
             write_log=job_log_writer(engine),
-            http=offline_client(),
             clock=clock,
             lease_for=LEASE,
             draw=lambda: 0.0,

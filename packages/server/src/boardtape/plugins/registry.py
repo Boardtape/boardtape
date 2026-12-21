@@ -17,8 +17,9 @@ An entry point is quarantined (kept out of the app, reported with its error) whe
   the class's default ``rate_limit`` isn't a ``RateLimitPolicy`` (an instance
   may replace it with its own, ADR-0011), or its ``thumbnail_hosts``, if it
   declares any, isn't a frozenset of host names, ``*.`` wildcards and IP
-  addresses (``boardtape_sdk.check_hosts``): the core needs all of them to build
-  and schedule an instance;
+  addresses (``boardtape_sdk.check_hosts``), or, for a plugin of any kind, the
+  ``hosts`` it declares on its class are not (ADR-0028): the core needs all of
+  them to build and schedule an instance;
 - it lacks the lifecycle methods (``health``, ``aclose``), its group's methods,
   or the methods of a capability it declares (``CAPABILITY_METHODS``: for
   ``boardtape.sources``, ``resolve`` when it declares the ``resolve``
@@ -195,6 +196,11 @@ def _check_attributes(group: str, ep: EntryPoint, obj: type) -> None:
         getattr(obj, "rate_limit", None), RateLimitPolicy
     ):
         raise PluginRejected(f"{ep.value}: a source must declare a RateLimitPolicy 'rate_limit'")
+    if hasattr(obj, "hosts"):
+        try:
+            check_hosts(getattr(obj, "hosts", None))
+        except ValueError as exc:
+            raise PluginRejected(f"{ep.value}: 'hosts': {exc}") from None
     if group == "boardtape.sources" and hasattr(obj, "thumbnail_hosts"):
         try:
             check_hosts(getattr(obj, "thumbnail_hosts", None))

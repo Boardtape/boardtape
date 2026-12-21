@@ -194,6 +194,10 @@ def plugin_class(
         ({"thumbnail_hosts": ("img.example.invalid",)}, "'thumbnail_hosts'"),
         ({"thumbnail_hosts": frozenset({"https://img.example.invalid"})}, "'thumbnail_hosts'"),
         ({"thumbnail_hosts": frozenset({"*"})}, "'thumbnail_hosts'"),
+        ({"hosts": None}, "'hosts': hosts must be a frozenset"),
+        ({"hosts": ["api.example.invalid"]}, "'hosts'"),
+        ({"hosts": frozenset({"api.example.invalid:443"})}, "'hosts'"),
+        ({"hosts": frozenset({"*"})}, "'hosts'"),
         ({"health": _sync}, "health: not async def"),
         ({"claims": _async}, "claims: async"),
         ({"claims": _iterator}, "claims: async"),  # an async generator is async too
@@ -431,6 +435,14 @@ def test_valid_fake_plugin_loads(monkeypatch: pytest.MonkeyPatch):
 def test_a_source_may_declare_thumbnail_hosts(monkeypatch: pytest.MonkeyPatch):
     hosts = frozenset({"img.example.invalid", "*.cdn.example.invalid"})
     cls = plugin_class("fake", attributes={"thumbnail_hosts": hosts})
+    (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
+    assert result == LoadedPlugin("boardtape.sources", "fake", cls, "third-party")
+
+
+def test_a_plugin_may_declare_hosts(monkeypatch: pytest.MonkeyPatch):
+    """ADR-0028 decision 14: a valid declaration on the class loads; the check is every kind's."""
+    hosts = frozenset({"api.example.invalid", "*.cdn.example.invalid", "192.0.2.7"})
+    cls = plugin_class("fake", attributes={"hosts": hosts})
     (result,) = run(monkeypatch, FakeEP("fake", returns(cls)))
     assert result == LoadedPlugin("boardtape.sources", "fake", cls, "third-party")
 

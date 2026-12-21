@@ -16,7 +16,7 @@ import json
 import re
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from email.utils import formatdate
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,7 @@ from boardtape.builtin.player_webhook import (
     Webhook,
     WebhookConfig,
 )
-from boardtape_sdk import JobContext, NotifyResult, PublishedChange
+from boardtape_sdk import NotifyResult, PluginContext, PublishedChange
 from boardtape_sdk.testing import FakeJobContext, FakePluginContext, FakeSecrets
 from boardtape_sdk.testing.contracts import PlayerAdapterContract
 
@@ -49,22 +49,44 @@ CHANGES = tuple(PlayerAdapterContract().sample_changes())
 type Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def make_webhook(secret: str | None = SECRET, **config: Any) -> Webhook:
+def make_webhook(
+    secret: str | None = SECRET, *, context: FakePluginContext | None = None, **config: Any
+) -> Webhook:
     """A webhook player built as the server builds one: validated settings, secrets apart."""
     settings = {"url": URL, **config}
     values = {"secret": secret} if secret is not None else {}
     validated = WebhookConfig.model_validate({**settings, **values})
-    webhook = Webhook(validated, FakePluginContext(secrets=FakeSecrets(dict(values))))
+    context = context or FakePluginContext()
+    context.secrets = FakeSecrets(dict(values))
+    webhook = Webhook(validated, context)
     webhook.clock = lambda: NOW
     return webhook
 
 
-def context(tmp_path: Path, handler: Handler) -> FakeJobContext:
+def receiving(handler: Handler) -> FakePluginContext:
+    """A plugin context whose HTTP client reaches ``handler`` only."""
+    return FakePluginContext(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+
+def connect(webhook: Webhook, tmp_path: Path, handler: Handler) -> FakeJobContext:
+    """Point ``webhook``'s own client at ``handler``, checked against its hosts as the core does.
+
+    Returns the job context to call ``notify`` with.
+    """
+    context = receiving(handler)
+    context.secrets = webhook.context.secrets  # type: ignore[assignment]  # a FakeSecrets
+    context.hosts = webhook.hosts
+    webhook.context = context
     workdir = tmp_path / "job"
     workdir.mkdir(exist_ok=True)
-    return FakeJobContext(
-        workdir=workdir, http=httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    )
+    return FakeJobContext(workdir=workdir)
+
+
+async def deliver(
+    webhook: Webhook, changes: Sequence[PublishedChange], tmp_path: Path, handler: Handler
+) -> NotifyResult:
+    """What ``webhook`` reports after telling ``handler`` about ``changes``."""
+    return await webhook.notify(changes, connect(webhook, tmp_path, handler))
 
 
 def down_or(receiver: Handler) -> Handler:
@@ -82,25 +104,29 @@ def down_or(receiver: Handler) -> Handler:
 
 
 class TestSignedWebhookContract(PlayerAdapterContract):
-    async def make_player(self, tmp_path: Path) -> Webhook:
-        return make_webhook()
+    async def make_player(self, tmp_path: Path, context: PluginContext) -> Webhook:
+        assert isinstance(context, FakePluginContext)
+        return make_webhook(context=context)
 
-    async def make_unreachable_player(self, tmp_path: Path) -> Webhook:
-        return make_webhook(url=DOWN)
+    async def make_unreachable_player(self, tmp_path: Path, context: PluginContext) -> Webhook:
+        assert isinstance(context, FakePluginContext)
+        return make_webhook(url=DOWN, context=context)
 
-    def make_job_context(self, tmp_path: Path) -> JobContext:
-        return context(tmp_path, down_or(Receiver(SECRET, clock=lambda: NOW)))
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        return receiving(down_or(Receiver(SECRET, clock=lambda: NOW)))
 
 
 class TestTemplatedWebhookContract(PlayerAdapterContract):
-    async def make_player(self, tmp_path: Path) -> Webhook:
-        return make_webhook(mode="template", headers={"X-Token": "${secret}"})
+    async def make_player(self, tmp_path: Path, context: PluginContext) -> Webhook:
+        assert isinstance(context, FakePluginContext)
+        return make_webhook(mode="template", headers={"X-Token": "${secret}"}, context=context)
 
-    async def make_unreachable_player(self, tmp_path: Path) -> Webhook:
-        return make_webhook(mode="template", url=DOWN)
+    async def make_unreachable_player(self, tmp_path: Path, context: PluginContext) -> Webhook:
+        assert isinstance(context, FakePluginContext)
+        return make_webhook(mode="template", url=DOWN, context=context)
 
-    def make_job_context(self, tmp_path: Path) -> JobContext:
-        return context(tmp_path, down_or(lambda request: httpx.Response(204)))
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        return receiving(down_or(lambda request: httpx.Response(204)))
 
 
 # ---------------------------------------------------------------- signed JSON
@@ -109,7 +135,7 @@ class TestTemplatedWebhookContract(PlayerAdapterContract):
 async def test_a_signed_delivery_passes_the_receivers_checks(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: NOW)
     webhook = make_webhook()
-    result = await webhook.notify(CHANGES, context(tmp_path, receiver))
+    result = await deliver(webhook, CHANGES, tmp_path, receiver)
     assert result == NotifyResult(
         delivered=True, detail="http://192.0.2.10:8096 answered HTTP 204."
     )
@@ -127,7 +153,7 @@ async def test_a_signed_delivery_passes_the_receivers_checks(tmp_path: Path):
 
 async def test_a_test_notification_is_signed_and_says_it_is_a_test(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: NOW)
-    result = await make_webhook().notify((), context(tmp_path, receiver))
+    result = await deliver(make_webhook(), (), tmp_path, receiver)
     assert result.delivered
     (document,) = receiver.accepted
     assert document["type"] == TYPE_TEST and document["changes"] == []
@@ -135,7 +161,7 @@ async def test_a_test_notification_is_signed_and_says_it_is_a_test(tmp_path: Pat
 
 async def test_the_signature_covers_the_body_the_timestamp_and_the_secret(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: NOW)
-    await make_webhook().notify(CHANGES, context(tmp_path, receiver))
+    await deliver(make_webhook(), CHANGES, tmp_path, receiver)
     (request,) = receiver.requests
     headers, body = dict(request.headers), request.content
     receiver.seen.clear()
@@ -158,7 +184,7 @@ async def test_the_signature_covers_the_body_the_timestamp_and_the_secret(tmp_pa
 
 async def test_a_replayed_delivery_is_rejected(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: NOW)
-    await make_webhook().notify(CHANGES, context(tmp_path, receiver))
+    await deliver(make_webhook(), CHANGES, tmp_path, receiver)
     (request,) = receiver.requests
     # The same request, captured and sent again, while its timestamp is fresh...
     async with httpx.AsyncClient(transport=httpx.MockTransport(receiver)) as http:
@@ -176,7 +202,7 @@ async def test_every_delivery_has_its_own_id_and_timestamp(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: clock[0])
     webhook = make_webhook()
     webhook.clock = lambda: clock[0]
-    ctx = context(tmp_path, receiver)
+    ctx = connect(webhook, tmp_path, receiver)
     assert (await webhook.notify(CHANGES[:1], ctx)).delivered
     clock[0] += 1
     assert (await webhook.notify(CHANGES[:1], ctx)).delivered  # a retry of the same batch
@@ -190,11 +216,12 @@ async def test_a_delivery_over_a_real_socket_verifies(tmp_path: Path):
     """The bytes on the wire, not only what the mock transport saw (127.0.0.1 only)."""
     receiver = Receiver(SECRET)
     with loopback(receiver) as url:
-        webhook = make_webhook(url=url)
-        async with httpx.AsyncClient() as http:
-            ctx = FakeJobContext(workdir=tmp_path, http=http)
+        context = FakePluginContext(http=httpx.AsyncClient())
+        webhook = make_webhook(url=url, context=context)
+        context.hosts = webhook.hosts  # 127.0.0.1, the one host it may contact
+        async with context.http:
             webhook.clock = time.time
-            result = await webhook.notify(CHANGES, ctx)
+            result = await webhook.notify(CHANGES, FakeJobContext(workdir=tmp_path))
     assert result.delivered, result.detail
     assert receiver.rejected == []
     (document,) = receiver.accepted
@@ -205,7 +232,7 @@ async def test_without_its_secret_nothing_is_sent(tmp_path: Path):
     receiver = Receiver(SECRET, clock=lambda: NOW)
     webhook = make_webhook()
     webhook.context = FakePluginContext()  # the secret could not be read
-    result = await webhook.notify(CHANGES, context(tmp_path, receiver))
+    result = await deliver(webhook, CHANGES, tmp_path, receiver)
     assert not result.delivered and not result.retryable
     assert "No secret" in (result.detail or "")
     assert receiver.requests == []
@@ -230,7 +257,7 @@ async def test_a_templated_request_fills_in_its_variables(tmp_path: Path):
         headers={"Authorization": 'MediaBrowser Token="${secret}"', "X-Count": "${count}"},
         body="${payload}",
     )
-    result = await webhook.notify(CHANGES, context(tmp_path, server))
+    result = await deliver(webhook, CHANGES, tmp_path, server)
     assert result.delivered, result.detail
     (request,) = seen
     assert request.method == "PUT"
@@ -255,7 +282,7 @@ async def test_a_templated_request_without_a_body_sends_none(tmp_path: Path):
         return httpx.Response(204)
 
     webhook = make_webhook(None, mode="template", method="GET", url="http://media.lan/scan")
-    assert (await webhook.notify((), context(tmp_path, server))).delivered
+    assert (await deliver(webhook, (), tmp_path, server)).delivered
     (request,) = seen
     assert request.method == "GET" and request.content == b""
     assert "content-type" not in request.headers
@@ -266,9 +293,7 @@ async def test_a_secret_with_a_line_break_is_never_put_in_a_header(tmp_path: Pat
     webhook = make_webhook(
         "synthetic\r\nX-Injected: yes", mode="template", headers={"X-Token": "${secret}"}
     )
-    result = await webhook.notify(
-        (), context(tmp_path, lambda r: seen.append(r) or httpx.Response(200))
-    )
+    result = await deliver(webhook, (), tmp_path, lambda r: seen.append(r) or httpx.Response(200))
     assert not result.delivered and not result.retryable
     assert "line break" in (result.detail or "")
     assert seen == []
@@ -309,7 +334,7 @@ async def test_each_answer_is_reported(
         return httpx.Response(status, headers=headers)
 
     webhook = make_webhook()
-    result = await webhook.notify(CHANGES, context(tmp_path, server))
+    result = await deliver(webhook, CHANGES, tmp_path, server)
     assert (result.delivered, result.retryable) == (delivered, retryable)
     assert result.retry_after_ms == retry_after_ms
     assert len(seen) == 1  # a redirect is never followed (SEC-5)
@@ -320,7 +345,7 @@ async def test_a_timeout_is_retryable(tmp_path: Path):
     def server(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("timed out", request=request)
 
-    result = await make_webhook(timeout_seconds=2).notify(CHANGES, context(tmp_path, server))
+    result = await deliver(make_webhook(timeout_seconds=2), CHANGES, tmp_path, server)
     assert not result.delivered and result.retryable
     assert result.detail == "http://192.0.2.10:8096 did not answer within 2 seconds."
 
@@ -335,7 +360,7 @@ async def test_a_detail_never_names_the_path_or_the_query(tmp_path: Path):
     webhook = make_webhook(
         secret, mode="template", url="https://media.example.test/hooks/abc?api_key=${secret}"
     )
-    result = await webhook.notify(CHANGES, context(tmp_path, server))
+    result = await deliver(webhook, CHANGES, tmp_path, server)
     assert result.retryable
     assert result.detail == "https://media.example.test could not be reached (ConnectError)."
 
@@ -438,7 +463,7 @@ async def test_the_readmes_receiver_accepts_a_delivery_and_refuses_a_replay(tmp_
     sent: list[httpx.Request] = []
     webhook = make_webhook()
     webhook.clock = time.time
-    ctx = context(tmp_path, lambda request: sent.append(request) or httpx.Response(204))
+    ctx = connect(webhook, tmp_path, lambda request: sent.append(request) or httpx.Response(204))
     assert (await webhook.notify(CHANGES, ctx)).delivered
     (request,) = sent
     assert len(accept(request.headers, request.content, SECRET)["changes"]) == len(CHANGES)

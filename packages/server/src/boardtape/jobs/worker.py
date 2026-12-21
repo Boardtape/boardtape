@@ -284,9 +284,9 @@ class Worker:
     :meth:`notify` wakes it when a job has just been queued, so it need not
     wait for its next poll.
 
-    ``http`` is the client jobs get as ``context.http``; without one, the
-    worker makes one on start and closes it on stop. ``owner`` names this
-    worker in each lease's token (default ``<host name>:<pid>``).
+    ``owner`` names this worker in each lease's token (default
+    ``<host name>:<pid>``). A job's context has no HTTP client (ADR-0028): a
+    plugin uses its instance's, and the core its own.
     """
 
     def __init__(
@@ -296,7 +296,6 @@ class Worker:
         *,
         work_dir: Path,
         write_log: JobLogWriter,
-        http: httpx.AsyncClient | None = None,
         clock: Clock = SYSTEM_CLOCK,
         concurrency: int = 4,
         limits: Mapping[str, int] | None = None,
@@ -324,8 +323,6 @@ class Worker:
         self._handlers = dict(handlers)
         self._work_dir = work_dir
         self._write_log = write_log
-        self._http = http
-        self._own_http = http is None
         self._clock = clock
         self._concurrency = concurrency
         self._limits = limits
@@ -362,8 +359,6 @@ class Worker:
         if self._state is not WorkerState.NEW:
             raise RuntimeError(f"the worker is {self._state}; it starts only once")
         make_private_dir(self._work_dir)
-        if self._http is None:
-            self._http = httpx.AsyncClient()
         self._state = WorkerState.RUNNING
         self._loop_task = asyncio.create_task(self._lease_loop(), name="boardtape-worker")
 
@@ -408,8 +403,6 @@ class Worker:
                 for task in abandoned:
                     task.cancel()
                 await asyncio.gather(*abandoned, return_exceptions=True)
-        if self._own_http and self._http is not None:
-            await self._http.aclose()
         self._state = WorkerState.STOPPED
 
     # ------------------------------------------------------------- waiting
@@ -489,7 +482,6 @@ class Worker:
             library_id=job.library_id,
             attempt=leased.lease.attempt,
             workdir=self._work_dir / f"job-{job.id}",
-            http=self._http_client,
             clock=self._clock,
         )
         attempt = _Attempt(leased, context)
@@ -509,11 +501,6 @@ class Worker:
                 attempt.job.id,
                 exc_info=(type(exc), exc, exc.__traceback__),
             )
-
-    @property
-    def _http_client(self) -> httpx.AsyncClient:
-        assert self._http is not None, "start() makes the client"
-        return self._http
 
     # ------------------------------------------------------------- one attempt
 

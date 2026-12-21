@@ -37,7 +37,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
-import httpx
 from sqlalchemy import Table, insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -220,14 +219,12 @@ class WorkerJobContext:
         library_id: int | None,
         attempt: int,
         workdir: Path,
-        http: httpx.AsyncClient,
         clock: Callable[[], dt.datetime],
     ) -> None:
         self._job_id = job_id
         self._library_id = library_id
         self._attempt = attempt
         self._workdir = workdir
-        self._http = http
         self._clock = clock
         self._cancelled = False
         self._progress: dict[str, Any] | None = None
@@ -255,10 +252,6 @@ class WorkerJobContext:
     @property
     def log(self) -> logging.Logger:
         return self._log
-
-    @property
-    def http(self) -> httpx.AsyncClient:
-        return self._http
 
     def progress(
         self,

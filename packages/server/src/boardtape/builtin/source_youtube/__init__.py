@@ -82,7 +82,7 @@ import stat
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from pydantic import (
@@ -110,6 +110,7 @@ from boardtape_sdk import (
     SourceKind,
     SourceMetadata,
     SourceRef,
+    url_host,
 )
 
 from .._skeleton import BuiltinPlugin
@@ -541,6 +542,16 @@ def _at_or_before(item: SourceItem, since: dt.datetime) -> bool:
     return item.published_at is not None and item.published_at <= since
 
 
+#: The hosts yt-dlp contacts for a page address that Boardtape makes from an id
+#: (ADR-0028 decision 16): YouTube's pages and API (``www``, and ``music`` for
+#: one of yt-dlp's clients), the media it serves from ``googlevideo.com``, and
+#: the thumbnails on ``ytimg.com``. yt-dlp is a program of its own, so the core
+#: does not check them: ADR-0005's rules on its arguments are the control.
+CONTACTED_HOSTS: Final = frozenset(
+    {"youtube.com", "*.youtube.com", "*.googlevideo.com", "*.ytimg.com"}
+)
+
+
 class YouTubeSource(BuiltinPlugin):
     id: ClassVar[str] = "youtube"
     capabilities: ClassVar[frozenset[str]] = frozenset(
@@ -549,6 +560,8 @@ class YouTubeSource(BuiltinPlugin):
     config_model: ClassVar[type[BaseModel]] = YouTubeConfig
     #: The default for every instance (ADR-0011); a request is one yt-dlp run.
     rate_limit: RateLimitPolicy = RateLimitPolicy(requests_per_minute=20)
+    #: What yt-dlp contacts for it (ADR-0028); each instance adds its sidecar and proxy.
+    hosts: frozenset[str] = CONTACTED_HOSTS
     #: YouTube's image host, where the thumbnails in its metadata are (SEC-5).
     thumbnail_hosts: frozenset[str] = frozenset({"*.ytimg.com"})
 
@@ -560,6 +573,11 @@ class YouTubeSource(BuiltinPlugin):
             else YouTubeConfig.model_validate(config.model_dump())
         )
         self.options: DownloadOptions = settings.options()
+        #: The PO-token sidecar, which it asks for its version through
+        #: ``context.http``, and the proxy yt-dlp goes through, if there is one.
+        self.hosts = CONTACTED_HOSTS | {url_host(settings.pot_base_url)}
+        if settings.proxy is not None:
+            self.hosts |= {url_host(settings.proxy)}
         self._secrets = settings.secret_values()
         #: The yt-dlp executable; None if there is none to run.
         self.ytdlp: Path | None = find_ytdlp()

@@ -132,7 +132,9 @@ async def run_preview(services: Services, job: JobRecord, ctx: JobContext) -> di
     if ref.kind == SourceKind.ITEM:
         ctx.progress(stage="metadata", message="Asking the source about the recording.")
         metadata = await source.metadata(SourceItem(ref=ref), ctx)
-        thumbnail = await fetch_thumbnail(ctx, metadata, thumbnail_hosts(source))
+        thumbnail = await fetch_thumbnail(
+            services.instances.http, ctx, metadata, thumbnail_hosts(source)
+        )
         ctx.progress(1.0, stage="metadata", message="The preview is ready.")
         return {
             "kind": SourceKind.ITEM,
@@ -236,15 +238,17 @@ async def _download(http: httpx.AsyncClient, url: str, hosts: frozenset[str]) ->
 
 
 async def fetch_thumbnail(
-    ctx: JobContext, metadata: SourceMetadata, hosts: frozenset[str]
+    http: httpx.AsyncClient, ctx: JobContext, metadata: SourceMetadata, hosts: frozenset[str]
 ) -> str | None:
     """The item's thumbnail as a small JPEG, base64; None if there is none or it fails.
 
-    Only a thumbnail at an ``https`` URL on one of ``hosts`` (the source's
-    ``thumbnail_hosts``) is fetched, and only redirects that stay on them are
-    followed (SEC-5). A thumbnail that is refused, cannot be fetched or cannot
-    be read leaves the preview without one, with a warning in the job's log:
-    it is only there to recognise the recording by.
+    ``http`` is the core's own client, not the source's (ADR-0028 decision 4):
+    the core fetches the image on the source's word. Only a thumbnail at an
+    ``https`` URL on one of ``hosts`` (the source's ``thumbnail_hosts``) is
+    fetched, and only redirects that stay on them are followed (SEC-5). A
+    thumbnail that is refused, cannot be fetched or cannot be read leaves the
+    preview without one, with a warning in the job's log: it is only there to
+    recognise the recording by.
     """
     if not metadata.thumbnails:
         return None
@@ -256,7 +260,7 @@ async def fetch_thumbnail(
         )
         return None
     try:
-        data = await _download(ctx.http, choice.url, hosts)
+        data = await _download(http, choice.url, hosts)
         if data is None:
             ctx.log.warning("The source's thumbnail could not be fetched; the preview has none.")
             return None

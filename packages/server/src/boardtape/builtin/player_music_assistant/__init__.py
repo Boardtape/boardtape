@@ -79,7 +79,7 @@ from boardtape_sdk import (
     PluginError,
     PluginHealth,
     PublishedChange,
-    check_hosts,
+    url_host,
 )
 
 from .._skeleton import BuiltinPlugin
@@ -191,13 +191,15 @@ def _ws_url(url: str) -> str:
         raise ValueError("must not hold a user name or password: the token goes in its own field")
     if parts.query or parts.fragment:
         raise ValueError("must not have a query (?...) or a fragment (#...)")
-    host = (parts.hostname or "").removesuffix(".")
-    if not host:
+    shown = (parts.hostname or "").removesuffix(".")
+    if not shown:
         raise ValueError("must name a host")
     try:
-        check_hosts(frozenset({host}))
+        host = url_host(url.strip())
     except ValueError:
-        raise ValueError(f"has a host that is not a host name or an IP address: {host!r}") from None
+        raise ValueError(
+            f"has a host that is not a host name or an IP address: {shown!r}"
+        ) from None
     ws_scheme = {"http": "ws", "https": "wss"}.get(scheme, scheme)
     path = parts.path
     if scheme in ("http", "https") or path in ("", "/"):
@@ -428,6 +430,9 @@ class MusicAssistant(BuiltinPlugin):
             else MusicAssistantConfig.model_validate(config.model_dump())
         )
         self.ws_url: str = _ws_url(self.settings.url)
+        #: What it contacts (ADR-0028): its server, through a WebSocket of its own,
+        #: which the core does not check.
+        self.hosts: frozenset[str] = frozenset({url_host(self.ws_url)})
         split = urlsplit(self.ws_url)
         #: The address people are shown: the scheme, host and port, never the path.
         self.address: str = f"{split.scheme}://{split.netloc}"

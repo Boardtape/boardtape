@@ -67,8 +67,8 @@ async def fetch(
     host: ImageHost, tmp_path: Path, meta: SourceMetadata, hosts: frozenset[str] = HOSTS
 ) -> str | None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(host)) as http:
-        ctx = FakeJobContext(workdir=tmp_path, http=http)
-        return await fetch_thumbnail(ctx, meta, hosts)
+        ctx = FakeJobContext(workdir=tmp_path)
+        return await fetch_thumbnail(http, ctx, meta, hosts)
 
 
 def is_jpeg(value: str | None) -> bool:

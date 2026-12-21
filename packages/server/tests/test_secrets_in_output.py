@@ -506,26 +506,24 @@ def a_job_that_logs_secrets(run: Run) -> None:
         job = (await backend.enqueue(JobSpec(kind="synthetic.sec7"))).job
         leased = await backend.lease("synthetic-host:1", kinds=["synthetic.sec7"])
         assert leased is not None
-        async with httpx.AsyncClient() as http:
-            context = WorkerJobContext(
-                job_id=job.id,
-                library_id=None,
-                attempt=leased.lease.attempt,
-                workdir=Path(run.app.state.settings.data_dir),
-                http=http,
-                clock=lambda: dt.datetime.now(dt.UTC),
-            )
-            for line in lines:
-                context.log.info(line)
-                context.log.info("%s", line)  # the same, as a format argument
-                context.emit_warning("synthetic.warning", line, hint=line)
-            try:
-                raise RuntimeError(lines[0])
-            except RuntimeError:
-                context.log.exception("The step failed: %s", lines[1])
-            for line in lines:  # what the worker adds about an attempt
-                context.add_log("error", line, code="synthetic.failed", hint=line)
-            await write_job_log(engine, context.take_log())
+        context = WorkerJobContext(
+            job_id=job.id,
+            library_id=None,
+            attempt=leased.lease.attempt,
+            workdir=Path(run.app.state.settings.data_dir),
+            clock=lambda: dt.datetime.now(dt.UTC),
+        )
+        for line in lines:
+            context.log.info(line)
+            context.log.info("%s", line)  # the same, as a format argument
+            context.emit_warning("synthetic.warning", line, hint=line)
+        try:
+            raise RuntimeError(lines[0])
+        except RuntimeError:
+            context.log.exception("The step failed: %s", lines[1])
+        for line in lines:  # what the worker adds about an attempt
+            context.add_log("error", line, code="synthetic.failed", hint=line)
+        await write_job_log(engine, context.take_log())
         await backend.fail(
             leased.lease,
             PluginError(code="synthetic.failed", message=" | ".join(lines), hint=lines[-1]),

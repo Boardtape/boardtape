@@ -5,16 +5,20 @@
 
 A provider that both imports and searches inherits both classes in one test
 class: their test names don't collide, and both use the ``provider`` fixture
-built by the async :meth:`make_provider` hook, which the suite closes with
-``aclose()`` exactly once after each test.
+built by the async :meth:`make_provider` hook from the ``PluginContext`` it is
+given, which the suite closes with ``aclose()`` exactly once after each test.
 
 An importer lists :meth:`SetlistImporterContract.sample_payloads`, payloads it
 reads; a searcher lists :meth:`SetlistSearcherContract.matching_queries`, queries
-that find something. A searcher talks to its service through the
-``PluginContext`` it is built with: hand it a ``FakePluginContext`` whose
-``http`` is an ``httpx.AsyncClient`` on an ``httpx.MockTransport``.
+that find something. A provider talks to its service through
+``context.http``: override :meth:`make_plugin_context` to return a
+``FakePluginContext`` whose ``http`` is an ``httpx.AsyncClient`` on an
+``httpx.MockTransport``.
 
 What the suites check, beyond the protocol's names:
+
+- ``hosts`` is a valid declaration (ADR-0028), and every request the provider
+  sends through ``context.http`` goes to one of them;
 
 - every candidate survives being stored, names the plugin as its ``provider``,
   and has at least one entry;
@@ -39,11 +43,19 @@ import pytest
 import pytest_asyncio
 
 from ...capabilities import SetlistCapability
-from ...context import JobContext
+from ...context import JobContext, PluginContext
 from ...errors import PluginError
 from ...models import ImportPayload, PerformanceQuery, SetlistCandidate
 from ...protocols import PluginBase, SetlistImporter, SetlistSearcher
-from ._base import assert_stored, check_plugin_base, job_context, refuse_fixture_override
+from ..fakes import FakePluginContext
+from ._base import (
+    assert_stored,
+    check_context,
+    check_plugin_base,
+    job_context,
+    refuse_fixture_override,
+    under_test,
+)
 
 #: Payloads ``accepts`` must survive without raising.
 ODD_PAYLOADS = (
@@ -91,24 +103,29 @@ class _ProviderLifecycle:
         super().__init_subclass__(**kwargs)
         refuse_fixture_override(cls, "provider", "make_provider")
 
-    async def make_provider(self, tmp_path: Path) -> Any:
-        """Build the provider under test. Don't close it: the contract calls ``aclose()``."""
+    async def make_provider(self, tmp_path: Path, context: PluginContext) -> Any:
+        """Build the provider under test with ``context``.
+
+        Don't close it: the contract calls ``aclose()``.
+        """
         raise NotImplementedError(f"{type(self).__name__} must override make_provider()")
+
+    def make_plugin_context(self, tmp_path: Path) -> FakePluginContext:
+        """The context a provider is built with; override it to give ``http`` a mock transport."""
+        return FakePluginContext()
 
     @pytest_asyncio.fixture
     async def provider(self, tmp_path: Path) -> AsyncIterator[Any]:
-        provider = await self.make_provider(tmp_path)
-        try:
+        context = check_context(self.make_plugin_context(tmp_path))
+        async with under_test(lambda c: self.make_provider(tmp_path, c), context) as provider:
             yield provider
-        finally:
-            await provider.aclose()
 
 
 class SetlistImporterContract(_ProviderLifecycle):
     """Subclass in a test module; override :meth:`make_provider` and :meth:`sample_payloads`."""
 
     def make_job_context(self, tmp_path: Path) -> JobContext:
-        """The context for ``import_``; override it to give a URL import a mock transport."""
+        """The context for ``import_``."""
         return job_context(tmp_path)
 
     def sample_payloads(self) -> Sequence[ImportPayload]:

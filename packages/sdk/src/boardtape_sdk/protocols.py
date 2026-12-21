@@ -60,6 +60,30 @@ from .models import (
 
 @runtime_checkable
 class PluginBase(Protocol):
+    """What every plugin has, whatever its kind.
+
+    **Hosts** (ADR-0028, PRD-0001 SEC-5). ``hosts`` is optional: the hosts the
+    plugin contacts, as a ``frozenset`` of lowercase host names
+    (``"api.example.org"``), wildcards for their subdomains (``"*.example.org"``,
+    which does not match ``example.org`` itself) or IP addresses, without ports or
+    schemes. It names everything the plugin contacts, through
+    ``PluginContext.http`` or any other way, a tool it runs included. Declare a
+    fixed service on the class (``hosts: frozenset[str] = frozenset({...})``,
+    which the registry checks); for an address from the settings, set
+    ``self.hosts`` in the constructor, with :func:`~boardtape_sdk.url_host`
+    (``self.hosts = frozenset({url_host(config.url)})``). The core reads it once,
+    after construction. A plugin that declares nothing has no hosts.
+
+    ``PluginContext.http`` refuses a request to any other host, on the first
+    address and on every redirect, with
+    :class:`~boardtape_sdk.HostNotDeclaredError`. A connection the plugin opens
+    itself (a WebSocket, a storage library's client, a program it runs) is not
+    checked: declaring it is the author's word. An invalid declaration on the
+    class quarantines the plugin; one on an instance makes that instance
+    unavailable, with a message that names the entry. There is no entry that
+    means "any host".
+    """
+
     id: ClassVar[str]
     version: ClassVar[str]
     requires_sdk: ClassVar[str]
@@ -92,6 +116,8 @@ class SourcePlugin(PluginBase, Protocol):
     the class (``thumbnail_hosts: frozenset[str] = frozenset({...})``, which the
     registry checks) and, if the plugin's configuration points it at another
     host, set ``self.thumbnail_hosts`` in the constructor, as for ``rate_limit``.
+    It is apart from ``hosts`` (ADR-0028 decision 4): ``thumbnail_hosts`` is what
+    the *core* fetches on the source's word, ``hosts`` what the source contacts.
     """
 
     @property
@@ -137,7 +163,8 @@ class SourceResolver(SourcePlugin, Protocol):
         """The full URL that ``url`` leads to, if this source knows the link, else None.
 
         Called before :meth:`claims` for a URL no source claims as it is. Uses the
-        instance's ``PluginContext.http``, and counts against its rate limit.
+        instance's ``PluginContext.http``, so the short link's host and every host
+        it redirects to must be in ``hosts``, and counts against its rate limit.
         """
         ...
 

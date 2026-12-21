@@ -53,6 +53,7 @@ function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArc
     ["/settings/sources", "PO-token sidecar address"],
     ["/settings/plugins", "Installed plugins"],
     ["/settings/bookmarklet", "Make bookmarklet"],
+    ["/settings/security", "Audit log, newest first"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],
   ];

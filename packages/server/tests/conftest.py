@@ -44,17 +44,18 @@ def _use_own_test_database() -> None:
     url = os.environ.get(TEST_DATABASE_ENV, "")
     if not worker or not url.startswith("postgresql"):
         return
-    import psycopg
-    from psycopg import sql
-    from sqlalchemy import make_url
+    from sqlalchemy import create_engine, make_url, text
 
     shared = make_url(url)
     own = shared.set(database=f"{shared.database}_{worker}")
-    name = sql.Identifier(str(own.database))
-    dsn = shared.set(drivername="postgresql").render_as_string(hide_password=False)
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
-        conn.execute(sql.SQL("CREATE DATABASE {}").format(name))
+    engine = create_engine(shared, isolation_level="AUTOCOMMIT")
+    name = engine.dialect.identifier_preparer.quote_identifier(str(own.database))
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    finally:
+        engine.dispose()
     os.environ[TEST_DATABASE_ENV] = own.render_as_string(hide_password=False)
 
 

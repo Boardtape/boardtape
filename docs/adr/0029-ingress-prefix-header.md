@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ADR-0029: The Ingress prefix comes from `X-Forwarded-Prefix`
 
-- **Status:** proposed (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes how a request is recognised as coming through Home Assistant, which is the control HA-9 asks for, and it sets the lowest Home Assistant release the app installs on, which users can observe.
+- **Status:** accepted (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes how a request is recognised as coming through Home Assistant, which is the control HA-9 asks for, and it sets the lowest Home Assistant release the app installs on, which users can observe.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-7, HA-9 and SEC-1, for issue [#194](https://github.com/Boardtape/boardtape/issues/194).
 - **Supersedes:** in part, [ADR-0023](0023-serving-inside-home-assistant.md): the second condition of decision 2 and the first sentence of decision 5. [Decision](#decision) lists the parts. The rest of ADR-0023 stands.
@@ -33,6 +33,12 @@ Two facts bound the choice. The Home Assistant app is not packaged yet (work pac
 - **C. Read `X-Forwarded-Prefix` only, and have the app require Home Assistant 2026.12.0** (chosen). One header, set by Home Assistant on every release the app can be installed on. `X-Ingress-Path`, while Home Assistant still sends it, must agree, so a request that carries two different prefixes is not believed; after 2027.12 it is simply absent. Nothing needs removing when Home Assistant drops the old header. The cost is that the app cannot be installed on Home Assistant before 2026.12, the release the spike ran on and the development VM runs, and Boardtape has no release on Home Assistant yet.
 
 ## Decision
+
+Accepted on 2026-12-21 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #369](https://github.com/Boardtape/boardtape/issues/369#issuecomment-7930290731):
+
+> Decision: accepted as recommended, 2026-12-21. As product owner and engineering lead, I accept ADR-0029's *Decision* section as written, including decision 4: the Home Assistant app requires Home Assistant 2026.12.0 or later.
+
+Option C. The decisions below are the decision.
 
 1. **An Ingress request** is one that arrives in app mode, on the Ingress port rather than HA-10's (ADR-0023 decision 26), and meets all of:
    - its TCP peer address is exactly `172.30.32.2` (unchanged);

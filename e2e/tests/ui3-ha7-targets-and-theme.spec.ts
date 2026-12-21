@@ -1,0 +1,177 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// UI-3 and HA-7 as a browser draws them: every pointer target is at least 44 by
+// 44 CSS pixels, standalone and inside Home Assistant, at desktop and phone
+// widths; and inside Home Assistant every text meets WCAG AA in its default
+// light and dark themes and in themes whose secondary text does not, while the
+// surfaces, tables, tabs and fields have Home Assistant's measurements. Home
+// Assistant is a stand-in (harness/home-assistant.ts), not the real one.
+
+import type { Frame, Locator, Page } from "@playwright/test";
+
+import { fillArchive, PUBLISHED_WITHIN_MS, type FilledArchive } from "../harness/archive";
+import { expect, FAKE_JOBS_ENV, test } from "../harness/fixtures";
+import {
+  DARK,
+  DIM_SECONDARY_DARK,
+  LIGHT,
+  openInHomeAssistant,
+  PALE_SECONDARY_LIGHT,
+  type HomeAssistantTheme,
+} from "../harness/home-assistant";
+import { lowContrast, smallTargets, textContrast } from "../harness/measure";
+import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
+
+test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
+test.setTimeout(PUBLISHED_WITHIN_MS + 60_000);
+
+const DESKTOP = { width: 1184, height: 900 }; // 1440 less Home Assistant's sidebar
+const PHONE = { width: 360, height: 800 };
+
+type Screen = [path: `/${string}`, settled: string];
+
+// Each screen, and a text that is there once it has loaded.
+function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
+  return [
+    ["/ingest", "Or paste the tracklist"],
+    [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
+    ["/activity", "Waits for"],
+    [`/activity/${waitingJobId}`, "Waits for"],
+    ["/archive", "Published"],
+    [`/archive/${performanceId}`, "Latest jobs"],
+    [`/archive/${performanceId}/editor`, "Chapter plan"],
+    ["/settings/subscriptions", "No subscriptions yet"],
+    ["/settings/diagnostics", "log.format"],
+  ];
+}
+
+async function settled(where: Page | Frame, text: string): Promise<void> {
+  await where.getByText(text).first().waitFor();
+  await where.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+const sideways = (where: Page | Frame) =>
+  where.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+test("standalone, every pointer target is at least 44 by 44 pixels", async ({ page, instance, fakeJobs }) => {
+  const filled = await fillArchive(page.request, instance, fakeJobs);
+  const small: Record<string, string[]> = {};
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    for (const [path, text] of screens(filled)) {
+      await page.goto(path);
+      await settled(page, text);
+      const found = await smallTargets(page);
+      if (found.length > 0) small[`${path} at ${size.width}`] = found;
+      expect.soft(await sideways(page), `${path} at ${size.width} scrolls sideways`).toBe(0);
+    }
+  }
+
+  // What Ingest shows on the way: the preview, and what adding it did.
+  await page.goto("/ingest");
+  await page.getByLabel("Address", { exact: true }).fill(STAND_IN.closingSet.url);
+  await page.getByRole("button", { name: "Preview" }).click();
+  const preview = page.getByRole("region", { name: "Preview" });
+  await expect(preview.getByText("Already, as")).toBeVisible();
+  small["the preview"] = await smallTargets(page);
+  await preview.getByRole("button", { name: "Add to Synthetic Sets" }).click();
+  await expect(page.getByRole("region", { name: "Added" })).toBeVisible();
+  small["the result"] = await smallTargets(page);
+  expect(small).toEqual({ "the preview": [], "the result": [] });
+});
+
+test("inside Home Assistant, targets, contrast and shapes hold in light, dark and custom themes", async ({
+  page,
+  instance,
+  fakeJobs,
+}) => {
+  const filled = await fillArchive(page.request, instance, fakeJobs);
+  const small: Record<string, string[]> = {};
+  const low: Record<string, string[]> = {};
+  const visit = async (name: string, theme: HomeAssistantTheme, size: typeof PHONE) => {
+    await page.setViewportSize(size);
+    for (const [path, text] of screens(filled)) {
+      const frame = await openInHomeAssistant(page, path, theme);
+      await settled(frame, text);
+      const where = `${path}, ${name}, at ${size.width}`;
+      const contrast = await lowContrast(frame);
+      if (contrast.length > 0) low[where] = contrast;
+      expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
+      if (theme !== LIGHT) continue; // The colours change no size.
+      const targets = await smallTargets(frame);
+      if (targets.length > 0) small[where] = targets;
+    }
+  };
+  await visit("default light", LIGHT, DESKTOP);
+  await visit("default light", LIGHT, PHONE);
+  await visit("default dark", DARK, DESKTOP);
+  await visit("pale secondary text", PALE_SECONDARY_LIGHT, DESKTOP);
+  await visit("dim secondary text", DIM_SECONDARY_DARK, DESKTOP);
+  expect.soft(small).toEqual({});
+  expect.soft(low).toEqual({});
+
+  // A secondary colour that passes is Home Assistant's own; one that does not
+  // keeps its hue and chroma and moves only in lightness.
+  const secondary = async (theme: HomeAssistantTheme) => {
+    const frame = await openInHomeAssistant(page, "/archive", theme);
+    const hint = "None chosen shows every state but Deleted.";
+    await settled(frame, hint);
+    const shown = (await textContrast(frame)).find((t) => t.text === hint)!.colour;
+    // The browser's own conversion of the theme's colour and of the one shown.
+    const [own, used] = await frame.getByText(hint).evaluate((element, colour) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = `oklch(from ${colour} l c h)`;
+      const both = [getComputedStyle(probe).color, getComputedStyle(element).color];
+      probe.remove();
+      return both.map((c) => c.match(/[\d.]+/g)!.map(Number));
+    }, theme.variables["--secondary-text-color"]);
+    return { shown, own, used };
+  };
+  expect.soft((await secondary(LIGHT)).shown).toBe("#5e5e5e");
+  expect.soft((await secondary(DARK)).shown).toBe("#9b9b9b");
+  for (const theme of [PALE_SECONDARY_LIGHT, DIM_SECONDARY_DARK]) {
+    const { own, used } = await secondary(theme);
+    expect.soft(used[0]).not.toBeCloseTo(own[0], 2);
+    expect.soft(used[1]).toBeCloseTo(own[1], 3);
+    expect.soft(used[2]).toBeCloseTo(own[2], 1);
+  }
+
+  // Home Assistant's own measurements: its divider around tables and cards,
+  // its data table, its tabs and its fields.
+  await page.setViewportSize(DESKTOP);
+  const divider = LIGHT.variables["--divider-color"];
+  const archive = await openInHomeAssistant(page, "/archive", LIGHT);
+  await settled(archive, "Published");
+  const table = archive.getByRole("table");
+  await expect.soft(table).toHaveCSS("border", `1px solid ${divider}`);
+  const head = archive.getByRole("columnheader");
+  await expect.soft(head.first()).toHaveCSS("border-bottom", `1px solid ${divider}`);
+  await expect.soft(head.first()).toHaveCSS("border-top-left-radius", "11px");
+  await expect.soft(head.last()).toHaveCSS("border-top-right-radius", "11px");
+  const cell = archive.getByRole("cell").first();
+  await expect.soft(cell).toHaveCSS("font-size", "14px");
+  await expect.soft(cell).toHaveCSS("padding-left", "16px");
+  const height = async (locator: Locator) => Math.round((await locator.boundingBox())!.height);
+  expect.soft(await height(head.first())).toBe(57); // 56 and the divider
+  expect.soft(await height(cell)).toBe(52);
+  expect.soft(await height(archive.getByRole("link", { name: "Archive", exact: true }))).toBe(56);
+
+  const field = archive.getByLabel("Search titles and performers");
+  expect.soft(await height(field)).toBe(56);
+  await expect.soft(field).toHaveCSS("background-color", "rgb(243, 243, 243)");
+  await expect.soft(field).toHaveCSS("border-width", "0px 0px 1px");
+  await expect.soft(field).toHaveCSS("border-bottom-color", "rgb(94, 94, 94)");
+  const [label, box] = [
+    (await archive.getByText("Search titles and performers").boundingBox())!,
+    (await field.boundingBox())!,
+  ];
+  expect.soft(label.y).toBeGreaterThanOrEqual(box.y);
+  expect.soft(label.y + label.height).toBeLessThanOrEqual(box.y + box.height);
+
+  // The sections of Settings are tabs too, not links in the text.
+  const settings = await openInHomeAssistant(page, "/settings/subscriptions", LIGHT);
+  const section = settings.getByRole("navigation", { name: "Settings sections" }).getByRole("link").first();
+  expect.soft(await height(section)).toBe(56);
+  await expect.soft(section).toHaveCSS("margin-left", "0px");
+});

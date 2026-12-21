@@ -7,7 +7,8 @@ Each case drives Boardtape through one path with known, synthetic secret
 values, and the test then searches everything Boardtape put out for each
 of them:
 
-- every log record, at every level, from every logger (with its traceback);
+- every log record, at every level, from every logger (with its traceback),
+  and every line the server's log makes of it, as text and as JSON;
 - every API response the case's clients received: status line, headers and
   body. ``Set-Cookie`` is the one header left out, since putting the session
   token there is its job; the token must still appear nowhere else;
@@ -42,12 +43,15 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import io
+import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
+from urllib.parse import quote, quote_plus
 
 import httpx
 import pytest
@@ -73,6 +77,7 @@ from boardtape.jobs import (
     write_job_log,
 )
 from boardtape.jobs.redact import REDACTOR
+from boardtape.logging import JsonFormatter, TextFormatter
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape_sdk import HealthStatus, PluginContext, PluginError, PluginHealth
@@ -581,11 +586,51 @@ def log_text(record: logging.LogRecord) -> str:
     return message
 
 
+class ServerLog:
+    """Both forms of the server's log (``boardtape.logging``), written as events happen."""
+
+    def __init__(self) -> None:
+        self.handlers = {
+            "text": logging.StreamHandler(io.StringIO()),
+            "json": logging.StreamHandler(io.StringIO()),
+        }
+        self.handlers["text"].setFormatter(TextFormatter())
+        self.handlers["json"].setFormatter(JsonFormatter())
+
+    def __enter__(self) -> ServerLog:
+        for handler in self.handlers.values():
+            logging.getLogger().addHandler(handler)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for handler in self.handlers.values():
+            logging.getLogger().removeHandler(handler)
+
+    def write(self, record: logging.LogRecord) -> None:
+        for handler in self.handlers.values():
+            handler.handle(record)
+
+    def lines(self) -> list[tuple[str, str]]:
+        """Each line as written, and a JSON one's strings as a reader decodes them too."""
+        found: list[tuple[str, str]] = []
+        for form, handler in self.handlers.items():
+            for line in handler.stream.getvalue().splitlines():
+                found.append((f"{form} log line", line))
+                if form == "json":
+                    values = json.loads(line).values()
+                    found.append(("json log line, decoded", "\n".join(map(str, values))))
+        return found
+
+
 def outputs(
-    run: Run, settings: Settings, records: list[logging.LogRecord]
+    run: Run,
+    settings: Settings,
+    records: list[logging.LogRecord],
+    server_log: ServerLog | None = None,
 ) -> list[tuple[str, str]]:
     """Everything Boardtape put out in the case, each with where it came from."""
     found = [(f"log {r.name} {r.levelname}", log_text(r)) for r in records]
+    found += server_log.lines() if server_log else []
     revealed = {id(response) for response, _ in run.revealed}
     found += [
         (f"response to {r.request.method} {r.request.url.path}", response_text(r))
@@ -615,24 +660,96 @@ def test_no_secret_reaches_any_output(
         caplog.set_level(logging.WARNING, logger=quiet)
     caplog.set_level(logging.DEBUG)  # last: each call also sets the capturing handler's level
     run = Run(create_app(settings))
-    try:
-        the_case.drive(run)
-    finally:
-        run.close()
+    with ServerLog() as server_log:
+        try:
+            the_case.drive(run)
+        finally:
+            run.close()
 
+    assert server_log.lines(), "the case logged something"
     assert run.secrets, "a case feeds at least one secret"
     assert run.responses, "a case's clients made requests"
     for response, value in run.revealed:
         assert value in response.text, "a revealed secret is in the response that reveals it"
     leaks = [
         f"{secret} in {where}"
-        for where, output in outputs(run, settings, caplog.records)
+        for where, output in outputs(run, settings, caplog.records, server_log)
         for secret, value in run.secrets.items()
         if value in output
     ]
     assert leaks == []
     if echo:  # the case's statements were logged, with their parameters hidden
         assert any(r.getMessage().endswith(PARAMETERS_HIDDEN) for r in caplog.records)
+
+
+def test_no_secret_reaches_the_server_s_log_from_a_logger_that_does_not_redact():
+    """Boardtape's own lines, uvicorn's and a library's: only the log's format cleans them.
+
+    Jobs' and plugins' loggers redact each record before any handler sees it.
+    No other logger does, so here the records hold the secrets, and the lines
+    must not: messages, arguments, tracebacks, stacks and requested addresses.
+    """
+    run = Run(FastAPI())
+    values = job_secrets(run)
+    # A known secret that percent-encoding, or JSON, writes another way.
+    odd = run.secret("odd plugin secret", synthetic("odd") + '/"é+& \\')
+    REDACTOR.add(odd)
+    lines = [*job_log_lines(values), f"The synthetic plugin answered for {odd}"]
+    targets = [
+        f"/items/{quote(odd, safe='')}?page=2",
+        f"/items?q={quote_plus(odd)}&page=2",
+        f"/items?page=2&api_key={values['api key']}",
+        f"/items?page=2&%61pi%5Fkey={values['api key']}",
+        f"/items?next={quote('https://x.test/?token=' + values['session key'], safe='')}",
+    ]
+    server_log = ServerLog()
+    logged = 0
+
+    def write(name: str, message: str, *args: object, **fields: Any) -> None:
+        # Straight to the two formats: pytest's own capture of the log does not redact.
+        nonlocal logged
+        exc_info = fields.pop("exc_info", None)
+        server_log.write(
+            logging.LogRecord(name, logging.ERROR, __file__, 1, message, args, exc_info, **fields)
+        )
+        logged += 1
+
+    try:
+        for name in ("boardtape.synthetic", "uvicorn.error", "synthetic.library"):
+            for line in lines:
+                write(name, line)
+                write(name, "%s", line)
+                write(name, "%d", line)  # a format its argument does not fit
+                try:
+                    raise RuntimeError(line)
+                except RuntimeError as exc:
+                    write(name, "It failed", exc_info=(type(exc), exc, exc.__traceback__))
+                write(name, "It is here", sinfo=line)
+        for target in targets:  # as uvicorn logs a request
+            write(
+                "uvicorn.access", '%s - "%s %s HTTP/%s" %d',
+                "192.0.2.1:50000", "GET", target, "1.1", 200,
+            )  # fmt: skip
+    finally:
+        forget_job_secrets(values)
+        REDACTOR.discard(odd)
+
+    # In a line of text, what is not printable is escaped: search for that form too.
+    forms = {
+        name: {value, quote(value, safe=""), quote_plus(value), json.dumps(value)[1:-1]}
+        for name, value in run.secrets.items()
+    }
+    found = server_log.lines()
+    leaks = [
+        f"{secret} in {where}: {line}"
+        for where, line in found
+        for secret, written in forms.items()
+        if any(form in line for form in written)
+    ]
+    assert leaks == []
+    assert [where for where, _ in found].count("text log line") == logged
+    assert [where for where, _ in found].count("json log line") == logged
+    assert sum("page=2" in line for _, line in found) >= 4 * 3  # the rest of an address stays
 
 
 def test_a_leak_is_found(tmp_path: Path):

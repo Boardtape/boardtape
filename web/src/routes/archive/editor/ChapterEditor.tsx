@@ -497,7 +497,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
 
       {refused && invalid.length > 0 && (
         <ErrorSummary title="The edit was not saved: correct the rows marked first.">
-          <ul>
+          <ul className="link-list">
             {invalid.map((row) => (
               <li key={row.key}>
                 <a href={`#${id}-${row.key}-timecode`}>

@@ -17,11 +17,16 @@
   align-items: center;
   justify-content: center;
   min-width: var(--bt-target);
-  min-height: var(--bt-target);
+  /* A tab's height, where the theme sets one (Home Assistant's are 56px). */
+  min-height: var(--bt-tab-height, var(--bt-target));
+  /* A box of its own: not the padding and margin a link in the text has. */
+  margin-inline: 0;
+  padding: 0;
   color: var(--bt-ink-2);
   text-decoration: none;
   border-block: 3px solid transparent;
 }
+.settings-nav a:focus-visible { outline-offset: 2px; }
 .settings-nav a:hover { color: var(--bt-ink); border-bottom-color: var(--bt-rule); }
 .settings-nav a[aria-current="page"] {
   color: var(--bt-ink);

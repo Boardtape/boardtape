@@ -102,16 +102,18 @@ button.danger:hover:not(:disabled) { background: var(--bt-fail-fill-hover); bord
 select,
 input:not([type="checkbox"], [type="radio"]),
 textarea {
-  border: var(--bt-rule-width) solid var(--bt-rule-strong);
-  border-radius: var(--bt-radius-control);
-  background: var(--bt-sheet);
-  padding: 0 var(--bt-space-2);
+  min-height: var(--bt-field-height);
+  border: solid var(--bt-rule-strong);
+  border-width: var(--bt-field-border-width);
+  border-radius: var(--bt-field-radius);
+  background: var(--bt-field-bg);
+  padding: 0 var(--bt-field-padding);
 }
 
 textarea { padding-block: var(--bt-space-2); }
 
 input::placeholder,
-textarea::placeholder { color: var(--bt-muted); opacity: 1; }
+textarea::placeholder { color: var(--bt-field-muted); opacity: 1; }
 
 input[type="checkbox"],
 input[type="radio"] { accent-color: var(--bt-accent); }
@@ -192,7 +194,7 @@ input[type="radio"] { accent-color: var(--bt-accent); }
   align-items: center;
   justify-content: center;
   height: 100%;
-  min-height: var(--bt-target);
+  min-height: var(--bt-tab-height);
   padding: 0 var(--bt-space-2);
   color: var(--bt-ink-2);
   text-decoration: none;
@@ -278,7 +280,7 @@ main { display: block; }
   gap: var(--bt-space-3);
   padding: var(--bt-space-3);
   background: var(--bt-sheet);
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
 }
 
@@ -303,7 +305,7 @@ main { display: block; }
   gap: var(--bt-space-2);
   padding-bottom: var(--bt-space-3);
   margin-bottom: var(--bt-space-4);
-  border-bottom: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border-bottom: var(--bt-rule-strong-width) solid var(--bt-frame);
 }
 .gate-wordmark {
   margin: 0;
@@ -312,7 +314,7 @@ main { display: block; }
   letter-spacing: var(--bt-tracking-stamp);
   text-transform: uppercase;
 }
-.gate .page { padding: var(--bt-space-4); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-rule-strong); border-radius: var(--bt-radius); }
+.gate .page { padding: var(--bt-space-4); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-frame); border-radius: var(--bt-radius); }
 .gate-loading { color: var(--bt-muted); }
 
 /* --- Forms --------------------------------------------------------------- */
@@ -326,7 +328,7 @@ main { display: block; }
 
 /* An error: the field's border in the failure colour and its words, beside the
    input, not the colour alone (UI-3). */
-.field[data-invalid] input { border: var(--bt-rule-strong-width) solid var(--bt-fail); }
+.field[data-invalid] input { border-color: var(--bt-fail); border-width: var(--bt-field-invalid-width); }
 .field-error {
   margin: 0;
   display: flex;
@@ -356,7 +358,7 @@ main { display: block; }
 .confirm-dialog {
   width: min(32rem, calc(100vw - 2 * var(--bt-space-3)));
   max-width: none;
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius-dialog);
   padding: var(--bt-space-4);
   background: var(--bt-sheet);
@@ -415,7 +417,7 @@ main { display: block; }
   width: 100%;
   border-collapse: collapse;
   background: var(--bt-sheet);
-  border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
 }
 .data-table caption {
   text-align: start;
@@ -425,11 +427,11 @@ main { display: block; }
 .data-table th,
 .data-table td {
   text-align: start;
-  padding: var(--bt-space-2);
+  padding: var(--bt-cell-block) var(--bt-cell-inline);
   border-bottom: var(--bt-rule-width) solid var(--bt-rule);
-  vertical-align: top;
+  vertical-align: var(--bt-cell-align);
 }
-.data-table td { font-size: var(--bt-text-sm); }
+.data-table td { font-size: var(--bt-cell-text); }
 .data-table thead th {
   background: var(--bt-panel);
   color: var(--bt-ink-2);
@@ -438,7 +440,9 @@ main { display: block; }
   font-weight: var(--bt-label-weight);
   letter-spacing: var(--bt-tracking-stamp);
   text-transform: var(--bt-label-transform);
-  border-bottom: var(--bt-rule-width) solid var(--bt-rule-strong);
+  border-bottom: var(--bt-rule-width) solid var(--bt-frame);
+  padding-block: var(--bt-head-block);
+  vertical-align: var(--bt-cell-align);
 }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table tbody tr:hover td { background: var(--bt-canvas); }
@@ -464,7 +468,7 @@ main { display: block; }
   .data-table tr {
     padding: var(--bt-space-2) var(--bt-space-3);
     background: var(--bt-sheet);
-    border: var(--bt-rule-strong-width) solid var(--bt-rule-strong);
+    border: var(--bt-rule-strong-width) solid var(--bt-frame);
     border-radius: var(--bt-radius);
   }
   .data-table tbody tr:hover td { background: none; }
@@ -503,9 +507,27 @@ main { display: block; }
   .meter-segment[data-lit] { background: CanvasText; }
 }
 
-/* A link that stands on its own, or opens a row's record, is a whole target
-   (UI-3); links inside prose are not. */
+/* Every link is a whole target (UI-3), whatever its text measures. In running
+   text, a table's cell or a fact, the target is padding around the words: an
+   inline box's block padding moves nothing, and the inline padding is taken
+   back by the margin, so the text sits where it would without it. Positioned,
+   so the words beside it do not cover the target; the focus ring stays close to
+   the words. :where() keeps this below any style a component gives its link. */
+:where(main) a {
+  position: relative;
+  padding: calc((var(--bt-target) - var(--bt-text-box)) / 2) 0.625rem;
+  margin-inline: -0.625rem;
+}
+:where(main) a:focus-visible { outline-offset: -0.5rem; }
+
+/* Links in a list, one under the other: each line is a target high. */
+ul.link-list { gap: 0; }
+.link-list li,
+.link-list + p { padding-block: calc((var(--bt-target) - 1lh) / 2); }
+
+/* A link that is alone on its line is a box of its own. */
 .skip-link,
 .back-link a,
-.archive-back a,
-.data-table td > a:first-child { display: inline-flex; align-items: center; min-height: var(--bt-target); }
+.archive-back a { display: inline-flex; align-items: center; min-height: var(--bt-target); }
+.back-link a,
+.archive-back a { padding-block: 0; }

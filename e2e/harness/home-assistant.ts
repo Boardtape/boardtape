@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 The Boardtape contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// A stand-in for Home Assistant's page around the UI, for the tests of how
+// Boardtape looks inside Home Assistant (HA-7, UI-3, ADR-0026). It is a page on
+// the instance's own origin whose <html> carries a theme's variables, with the
+// real UI in a frame under an Ingress path, so the UI reads the theme as it
+// does in Home Assistant and a browser computes the colours and the layout.
+//
+// What it is not: Home Assistant. The server never sees an Ingress request
+// (only the Supervisor can send one), so the browser's session is the one the
+// `signedIn` fixture made, and the page has none of Home Assistant's own
+// toolbar, sidebar or messages.
+
+import type { Frame, Page } from "@playwright/test";
+
+const INGRESS = "/api/hassio_ingress/Synthetic_Token-0123";
+const STAND_IN_PAGE = "/stand-in-home-assistant";
+
+export interface HomeAssistantTheme {
+  dark: boolean;
+  variables: Record<string, string>;
+}
+
+// Home Assistant's default theme: the colours of the frontend release that
+// web/src/theme/home-assistant/variables.json names (src/resources/theme/color).
+// The lengths and fonts are left out: the UI's fallbacks have the same values.
+export const LIGHT: HomeAssistantTheme = {
+  dark: false,
+  variables: {
+    "--primary-background-color": "#fafafa",
+    "--secondary-background-color": "#e5e5e5",
+    "--card-background-color": "#ffffff",
+    "--primary-text-color": "#141414",
+    "--secondary-text-color": "#5e5e5e",
+    "--divider-color": "rgba(0, 0, 0, 0.12)",
+    "--primary-color": "#009ac7",
+    "--error-color": "#db4437",
+    "--warning-color": "#ffa600",
+    "--success-color": "#43a047",
+    "--ha-color-focus": "#989898",
+    "--ha-color-border-neutral-quiet": "#e6e6e6",
+    "--ha-color-border-neutral-loud": "#5e5e5e",
+    "--ha-color-form-background": "#f3f3f3",
+    "--ha-color-fill-primary-loud-resting": "#009ac7",
+    "--ha-color-fill-primary-loud-hover": "#006787",
+    "--ha-color-on-primary-loud": "#ffffff",
+    "--ha-color-fill-primary-quiet-resting": "#eff9fe",
+    "--ha-color-fill-neutral-quiet-hover": "#e6e6e6",
+    "--ha-color-on-neutral-quiet": "#7a7a7a",
+    "--ha-color-fill-danger-loud-resting": "#dc3146",
+    "--ha-color-fill-danger-loud-hover": "#b30532",
+    "--ha-color-on-danger-loud": "#ffffff",
+  },
+};
+
+export const DARK: HomeAssistantTheme = {
+  dark: true,
+  variables: {
+    ...LIGHT.variables,
+    "--primary-background-color": "#111111",
+    "--secondary-background-color": "#282828",
+    "--card-background-color": "#1c1c1c",
+    "--primary-text-color": "#e1e1e1",
+    "--secondary-text-color": "#9b9b9b",
+    "--divider-color": "rgba(225, 225, 225, 0.12)",
+    "--ha-color-border-neutral-quiet": "#5e5e5e",
+    "--ha-color-border-neutral-loud": "#b1b1b1",
+    "--ha-color-form-background": "#363636",
+    "--ha-color-fill-primary-quiet-resting": "#001721",
+    "--ha-color-fill-neutral-quiet-hover": "#202020",
+    "--ha-color-on-neutral-quiet": "#b1b1b1",
+    "--ha-color-fill-danger-loud-resting": "#b30532",
+    "--ha-color-fill-danger-loud-hover": "#8a132c",
+  },
+};
+
+// The synthetic themes of issue 263, whose secondary text is below WCAG AA on
+// their own backgrounds: one light (2.26:1 on its page), one dark.
+export const PALE_SECONDARY_LIGHT: HomeAssistantTheme = {
+  dark: false,
+  variables: {
+    ...LIGHT.variables,
+    "--primary-background-color": "#fbf7ef",
+    "--card-background-color": "#fffdf8",
+    "--secondary-text-color": "#b3a58e",
+    "--primary-color": "#b99100",
+    "--ha-color-fill-primary-loud-resting": "#b99100",
+  },
+};
+
+export const DIM_SECONDARY_DARK: HomeAssistantTheme = {
+  dark: true,
+  variables: {
+    ...DARK.variables,
+    "--primary-background-color": "#14110c",
+    "--card-background-color": "#1f1b14",
+    "--secondary-text-color": "#6b5f4a",
+  },
+};
+
+function standInPage(theme: HomeAssistantTheme, path: string): string {
+  const style = Object.entries(theme.variables)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join("; ");
+  return `<!doctype html>
+<html lang="en" style="${style}">
+  <head><meta charset="utf-8"><title>Stand-in for Home Assistant</title>
+  <style>body { margin: 0 } iframe { display: block; width: 100vw; height: 100vh; border: 0 }</style></head>
+  <body>
+    <home-assistant></home-assistant>
+    <script>document.querySelector("home-assistant").hass = { themes: { darkMode: ${theme.dark} } };</script>
+    <iframe title="Boardtape" src="${INGRESS}${path}"></iframe>
+  </body>
+</html>`;
+}
+
+// Opens the UI at `path` inside the stand-in, with `theme`, and returns its
+// frame. The window's size is the frame's.
+export async function openInHomeAssistant(page: Page, path: `/${string}`, theme: HomeAssistantTheme): Promise<Frame> {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.route(
+    (url) => url.pathname === STAND_IN_PAGE,
+    (route) => route.fulfill({ contentType: "text/html", body: standInPage(theme, path) }),
+  );
+  await page.route(
+    (url) => url.pathname.startsWith(`${INGRESS}/`),
+    async (route) => {
+      const url = new URL(route.request().url());
+      url.pathname = url.pathname.slice(INGRESS.length);
+      // Only the page itself is changed, as the server changes it for an
+      // Ingress request (api/ui.py): its own files and <meta> take the prefix,
+      // and Home Assistant's page may frame it. The rest goes to the server as
+      // it is, the live event stream included.
+      if (route.request().resourceType() !== "document") {
+        await route.continue({ url: url.href });
+        return;
+      }
+      const response = await route.fetch({ url: url.href });
+      const body = (await response.text())
+        .replace(/(\s(?:src|href)=")\//g, `$1${INGRESS}/`)
+        .replace(/<meta name="boardtape-prefix" content="">/, `<meta name="boardtape-prefix" content="${INGRESS}">`);
+      const headers = response.headers();
+      headers["content-security-policy"] = (headers["content-security-policy"] ?? "").replace(
+        "frame-ancestors 'none'",
+        "frame-ancestors 'self'",
+      );
+      headers["x-frame-options"] = "SAMEORIGIN";
+      delete headers["content-length"];
+      await route.fulfill({ status: response.status(), headers, body });
+    },
+  );
+  await page.goto(STAND_IN_PAGE);
+  const frame = page.frames().find((f) => f.parentFrame() === page.mainFrame());
+  if (!frame) throw new Error("the stand-in page has no frame");
+  await frame.locator('html[data-host="home-assistant"] h1').waitFor();
+  return frame;
+}

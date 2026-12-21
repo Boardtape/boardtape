@@ -72,7 +72,7 @@ from contextlib import suppress
 from contextvars import ContextVar
 from functools import cache, lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 import yaml
@@ -115,6 +115,9 @@ KNOWN_ENV = frozenset(
 )
 
 log = logging.getLogger(__name__)
+
+#: The forms of the server's log (``log.format``; see ``boardtape.logging``).
+LogFormat = Literal["text", "json"]
 
 
 _HOST_LABEL = re.compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)")
@@ -362,6 +365,14 @@ class ImportSettings(_Section):
                 raise ValueError(f"{str(path)!r} is not an absolute path")
             roots.append(Path(os.path.normpath(path)))
         return list(dict.fromkeys(roots))
+
+
+class LogSettings(_Section):
+    #: The form of ``serve``'s log, which goes to standard output, one line per
+    #: event (OPS-2): ``text``, for a person to read, or ``json``, an object per
+    #: line, for a log collector. Both give the time, the level and, for a job's
+    #: event, the job's id.
+    format: LogFormat = "text"
 
 
 class DevelopmentSettings(_Section):
@@ -620,6 +631,7 @@ class Settings(BaseSettings):
     tools: ToolsSettings = ToolsSettings()
     #: ``imports.roots`` in config.yaml, ``BOARDTAPE__IMPORTS__ROOTS`` in the environment.
     imports: ImportSettings = ImportSettings()
+    log: LogSettings = LogSettings()
     development: DevelopmentSettings = DevelopmentSettings()
 
     @field_validator("data_dir", "work_dir", mode="before")

@@ -9,6 +9,20 @@
 
 import { useId, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
 
+// What ties a control to its label, its hint and its error.
+export interface ControlProps {
+  id: string;
+  "aria-invalid": true | undefined;
+  "aria-describedby": string | undefined;
+}
+
+export interface FieldProps {
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+  children: (control: ControlProps) => ReactNode;
+}
+
 export interface FormFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   label: string;
   hint?: ReactNode;
@@ -16,7 +30,9 @@ export interface FormFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   ref?: Ref<HTMLInputElement>;
 }
 
-export function FormField({ label, hint, error, ref, ...input }: FormFieldProps) {
+// The label, hint and error around any one control: a select, a textarea, or
+// FormField's input.
+export function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -29,13 +45,7 @@ export function FormField({ label, hint, error, ref, ...input }: FormFieldProps)
           {hint}
         </p>
       )}
-      <input
-        {...input}
-        ref={ref}
-        id={id}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-      />
+      {children({ id, "aria-invalid": error ? true : undefined, "aria-describedby": describedBy })}
       {error && (
         <p id={errorId} className="field-error">
           <span className="visually-hidden">Error: </span>
@@ -43,6 +53,14 @@ export function FormField({ label, hint, error, ref, ...input }: FormFieldProps)
         </p>
       )}
     </div>
+  );
+}
+
+export function FormField({ label, hint, error, ref, ...input }: FormFieldProps) {
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(control) => <input {...input} {...control} ref={ref} />}
+    </Field>
   );
 }
 

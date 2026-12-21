@@ -48,8 +48,8 @@
   --bt-sheet: var(--card-background-color, light-dark(var(--bt-sheet-light), var(--bt-sheet-dark)));
   --bt-panel: var(--secondary-background-color, light-dark(var(--bt-panel-light), var(--bt-panel-dark)));
   --bt-ink: var(--primary-text-color, light-dark(var(--bt-ink-light), var(--bt-ink-dark)));
-  --bt-ink-2: var(--secondary-text-color, light-dark(var(--bt-ink-2-light), var(--bt-ink-2-dark)));
-  --bt-muted: var(--secondary-text-color, light-dark(var(--bt-muted-light), var(--bt-muted-dark)));
+  --bt-ink-2-raw: var(--secondary-text-color, light-dark(var(--bt-ink-2-light), var(--bt-ink-2-dark)));
+  --bt-muted-raw: var(--secondary-text-color, light-dark(var(--bt-muted-light), var(--bt-muted-dark)));
   --bt-rule: var(--divider-color, light-dark(var(--bt-rule-light), var(--bt-rule-dark)));
   --bt-rule-strong: var(--ha-color-border-neutral-loud, light-dark(var(--bt-rule-strong-light), var(--bt-rule-strong-dark)));
   --bt-accent-raw: var(--ha-color-fill-primary-loud-resting, var(--primary-color, light-dark(var(--bt-accent-light), var(--bt-accent-dark))));
@@ -67,7 +67,13 @@
      ADR-0026 decision 6), its colour keeps its hue and chroma and moves only
      in lightness, and only as far as AA needs: white text on a fill needs
      OKLCH L <= 0.52; text on a light page the same, on a dark one L >= 0.70;
-     a focus ring or mark 3:1. A theme whose colours already pass is unchanged. */
+     a focus ring or mark 3:1. A theme whose colours already pass is unchanged.
+     Secondary text on a dark page needs only L >= 0.68, which leaves Home
+     Assistant's own #9b9b9b as it is; inside a field, whose dark background is
+     lighter, 0.76. */
+  --bt-ink-2: light-dark(oklch(from var(--bt-ink-2-raw) min(l, 0.52) c h), oklch(from var(--bt-ink-2-raw) max(l, 0.68) c h));
+  --bt-muted: light-dark(oklch(from var(--bt-muted-raw) min(l, 0.52) c h), oklch(from var(--bt-muted-raw) max(l, 0.68) c h));
+  --bt-field-muted: light-dark(var(--bt-muted), oklch(from var(--bt-muted-raw) max(l, 0.76) c h));
   --bt-accent-fill: oklch(from var(--bt-accent-raw) min(l, 0.52) c h);
   --bt-accent: light-dark(oklch(from var(--bt-accent-raw) min(l, 0.62) c h), oklch(from var(--bt-accent-raw) max(l, 0.6) c h));
   --bt-accent-text: light-dark(oklch(from var(--bt-accent-raw) min(l, 0.52) c h), oklch(from var(--bt-accent-raw) max(l, 0.7) c h));
@@ -87,6 +93,17 @@
   --bt-rule-width: 1px;
   --bt-rule-strong-width: 1px;
   --bt-control-border: 1px;
+  /* Its cards, tables and dialogs are framed by the divider, not by the strong
+     rule, which stays for the edge of a field (3:1, UI-3). */
+  --bt-frame: var(--bt-rule);
+
+  /* Fields: filled, 56px high, with a line along the bottom only. */
+  --bt-field-bg: var(--ha-color-form-background, var(--bt-panel));
+  --bt-field-height: 56px;
+  --bt-field-padding: var(--bt-space-3);
+  --bt-field-border-width: 0 0 1px;
+  --bt-field-invalid-width: 0 0 2px;
+  --bt-field-radius: var(--ha-border-radius-sm, 4px) var(--ha-border-radius-sm, 4px) 0 0;
 
   /* Buttons: Home Assistant's neutral outlined button, and a quiet hover. */
   --bt-button-bg: transparent;
@@ -105,6 +122,8 @@
   --bt-text-2xl: var(--ha-font-size-2xl, 24px);
   --bt-leading: var(--ha-line-height-normal, 1.6);
   --bt-leading-tight: var(--ha-line-height-condensed, 1.2);
+  /* A theme may bring any typeface: the least a line's box can be. */
+  --bt-text-box: 1em;
   --bt-weight-strong: var(--ha-font-weight-medium, 500);
   --bt-weight-title: var(--ha-font-weight-bold, 700);
   --bt-tracking-title: normal;
@@ -122,6 +141,15 @@
   --bt-space-4: var(--ha-space-6, 24px);
   --bt-space-5: var(--ha-space-8, 32px);
   --bt-content-width: 1280px;
+
+  /* Its data table and tabs: a 56px head, rows of at least 52px with their text
+     in the middle, 16px at each side of a cell, and 56px tabs. */
+  --bt-cell-inline: var(--bt-space-3);
+  --bt-cell-block: calc((52px - 1lh) / 2);
+  --bt-cell-text: var(--bt-text-md);
+  --bt-cell-align: middle;
+  --bt-head-block: calc((56px - 1lh) / 2);
+  --bt-tab-height: 56px;
 }
 
 /* Home Assistant's status marks are round. Their shapes still differ by tone,
@@ -131,8 +159,47 @@
 :root[data-host="home-assistant"] .status-badge[data-tone="failure"] .status-badge-mark { border-radius: 2px; }
 
 /* Home Assistant's data table: no outer frame on a card, a 12px medium head. */
-:root[data-host="home-assistant"] .data-table table { border-radius: var(--bt-radius); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+:root[data-host="home-assistant"] .data-table table { border-radius: var(--bt-radius); border-collapse: separate; border-spacing: 0; }
 :root[data-host="home-assistant"] .data-table thead th { background: var(--bt-sheet); }
+/* A table does not clip its cells to its rounded corners, so the corner cells
+   are rounded themselves, to the inside of the table's border. */
+:root[data-host="home-assistant"] .data-table { --bt-cell-radius: calc(var(--bt-radius) - var(--bt-rule-strong-width)); }
+:root[data-host="home-assistant"] .data-table thead th:first-child { border-start-start-radius: var(--bt-cell-radius); }
+:root[data-host="home-assistant"] .data-table thead th:last-child { border-start-end-radius: var(--bt-cell-radius); }
+:root[data-host="home-assistant"] .data-table tbody tr:last-child td:first-child { border-end-start-radius: var(--bt-cell-radius); }
+:root[data-host="home-assistant"] .data-table tbody tr:last-child td:last-child { border-end-end-radius: var(--bt-cell-radius); }
+
+/* A table of many columns, such as the jobs, takes the 8px its data table uses
+   where space is short, so that its dates do not break into four lines. */
+:root[data-host="home-assistant"] .data-table table:has(thead th:nth-child(9)) { --bt-cell-inline: var(--bt-space-2); }
+
+/* Home Assistant's dialog has no border: the scrim sets it apart. */
+:root[data-host="home-assistant"] .confirm-dialog { border: 0; }
+
+/* A field's label sits inside it, above the value, and its hint below it. A
+   label that wraps makes the field taller rather than covering the value. The
+   file field keeps its label above: it is a button and a name, not a box. */
+:root[data-host="home-assistant"] .field:has(> :is(select, textarea, input:not([type="file"]))) > label:not(.visually-hidden) {
+  grid-area: 1 / 1;
+  z-index: 1;
+  align-self: start;
+  padding: var(--bt-space-2) var(--bt-field-padding) 34px;
+  color: var(--bt-field-muted);
+  font-size: var(--bt-text-xs);
+  font-weight: var(--ha-font-weight-normal, 400);
+  line-height: var(--bt-leading-tight);
+  pointer-events: none;
+}
+:root[data-host="home-assistant"] .field > label:not(.visually-hidden) ~ :is(select, textarea, input:not([type="file"])) {
+  grid-area: 1 / 1;
+  align-self: stretch;
+  padding-block-start: 22px;
+}
+/* A browser indents a select's text by 4px of its own. */
+:root[data-host="home-assistant"] select { padding-inline-start: calc(var(--bt-field-padding) - 4px); }
+:root[data-host="home-assistant"] .field:has(> textarea) > label { margin-inline-end: var(--bt-space-3); padding-bottom: 0; background: var(--bt-field-bg); }
+:root[data-host="home-assistant"] .field > label ~ textarea { padding-block: 26px var(--bt-space-2); }
+:root[data-host="home-assistant"] input[type="file"] { min-height: var(--bt-target); padding: 0; border: 0; border-radius: 0; background: none; }
 
 /* Home Assistant has no segmented meter: the meter becomes its plain linear
    progress bar, a continuous pill in the primary colour. */

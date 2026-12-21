@@ -7,14 +7,31 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Settings has a *Diagnostics* section, at `settings/diagnostics`. So far it lists the boot-time settings the server started with, read-only: each one's name, its environment variable, its value, and whether that came from an option of `serve`, the environment, a Docker secret, `config.yaml` or the default (CFG-2). The API gives the same with `GET /api/v1/settings`, to administrators. A secret setting says only whether it is set, and the user name, password and query of a URL, such as `database.url`, are never sent (SEC-7).
+- **Operators:** the setting `log.format` (`BOARDTAPE__LOG__FORMAT`): `text`, the default, or `json`, which writes the server's log as one JSON object per line, for a log collector (PRD-0001 OPS-2). The README's [Logs](README.md#logs) section describes both.
 
 ### Changed
 
+- **Operators:** `boardtape serve` writes its whole log to standard output, one line per event, each with its time, level and logger and, for a job's event, the job's id (OPS-2). Before, uvicorn's lines had no time, warnings went to standard error as bare text, a traceback took many lines, and the server's, the jobs' and the plugins' informational lines were not shown at all. Anything that matches the old lines, such as an alert on uvicorn's `INFO:     ` prefix, needs changing. The setup token and the messages that stop startup are still plain text on standard error.
 - The Settings screen has a navigation between its sections, and each section has an address of its own, as its subscriptions now have at `settings/subscriptions` (CFG-1, UI-5). A section that is not built yet is not listed, and its address is not found. The address of a single subscription is unchanged.
+- Inside Home Assistant, Boardtape's cards, tables, tabs and fields look more like Home Assistant's own ([#265](https://github.com/Boardtape/boardtape/issues/265)): cards and tables are framed in the theme's divider colour, tables have all four rounded corners and Home Assistant's row heights, text size and spacing, tabs are 56 pixels high, and fields are filled, with the label inside and a line along the bottom. Nothing of this changes outside Home Assistant.
+
+### Fixed
+
+- Inside Home Assistant, a theme whose secondary text colour is too faint on its own backgrounds no longer makes Boardtape's hints, table headings and tabs hard to read: the colour is darkened or lightened only as far as WCAG AA contrast needs, as the theme's other colours already were ([#263](https://github.com/Boardtape/boardtape/issues/263)).
+- Links are easier to hit, inside Home Assistant and outside it: every link has a target of at least 44 by 44 pixels, where a job's link in a table was 30 by 14 ([#264](https://github.com/Boardtape/boardtape/issues/264)). Table rows are a little taller for it.
+
+### Fixed
+
+- `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
+
+### Security
+
+- Every line of the server's log is redacted as it is written, uvicorn's requests with their query strings and tracebacks included, and a value from outside, such as a title with a line break, cannot start a line of its own (SEC-7).
 
 ### Internal
 
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
+- A browser test measures every pointer target, and, in a stand-in for Home Assistant's page, the contrast of every text in Home Assistant's default themes and two synthetic ones.
 
 ## [0.1.0a3] - 2026-12-21
 

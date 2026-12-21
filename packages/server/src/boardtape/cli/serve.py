@@ -17,7 +17,6 @@ from .common import (
     fail,
     first_line,
     load_settings,
-    migration_logs,
     validation_summary,
 )
 
@@ -40,6 +39,9 @@ LIMIT_CONCURRENCY = 200
 KEEP_ALIVE_TIMEOUT = 5
 #: Seconds requests get to finish on shutdown before they are cancelled.
 GRACEFUL_SHUTDOWN_TIMEOUT = 10
+#: The exit status when the server could not start: uvicorn's own, which it keeps in
+#: a different module from one version to another.
+STARTUP_FAILURE = 3
 
 
 def serve(
@@ -49,6 +51,15 @@ def serve(
     ] = None,
 ) -> None:
     """Run the API and the web UI."""
+    from ..logging import server_log
+
+    with server_log() as log:
+        settings = load_settings()
+        log.use(settings.log.format)
+        _serve(settings, host, port)
+
+
+def _serve(settings: Settings, host: str | None, port: int | None) -> None:
     from pydantic import ValidationError
     from pydantic_settings import SettingsError
 
@@ -58,7 +69,6 @@ def serve(
     # Looked up on the package, where tests replace it, rather than in this module.
     from . import run_server
 
-    settings = load_settings()
     try:  # what only the app checks (no disk or database access yet)
         application = create_app(settings)
     except ValidationError as exc:
@@ -163,8 +173,7 @@ def _prepare_database(settings: Settings, where: str) -> None:
                     "nothing was changed"
                 )
             typer.echo(f"Backed up {database.absolute()} to {backup.absolute()}.", err=True)
-        with migration_logs():
-            now = m.upgrade("head", settings)
+        now = m.upgrade("head", settings)
         typer.echo(f"Upgraded {where} from revision {current} to {now}.", err=True)
     except SQLAlchemyError as exc:
         database_failure(where, exc)
@@ -237,6 +246,7 @@ def server_options(settings: Settings, host: str | None, port: int | None) -> di
         "limit_concurrency": LIMIT_CONCURRENCY,
         "timeout_keep_alive": KEEP_ALIVE_TIMEOUT,
         "timeout_graceful_shutdown": GRACEFUL_SHUTDOWN_TIMEOUT,
+        "log_config": None,  # uvicorn's lines go to the server's log (boardtape.logging)
     }
 
 
@@ -279,7 +289,6 @@ def run_server(application: Any, options: dict[str, Any]) -> None:
     from contextlib import suppress
 
     import uvicorn
-    from uvicorn.config import STARTUP_FAILURE
 
     server = server_class()(uvicorn.Config(application, **options))
     with suppress(KeyboardInterrupt):  # as uvicorn.run: Ctrl-C is a normal exit

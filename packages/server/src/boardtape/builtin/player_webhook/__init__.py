@@ -221,6 +221,7 @@ class WebhookConfig(BaseModel):
             "Template mode only: the request's body, which may use variables. Sent as "
             "application/json unless a Content-Type header says otherwise."
         ),
+        json_schema_extra={"contentMediaType": "text/plain"},  # several lines, in a form
     )
     secret: SecretStr | None = Field(
         default=None,

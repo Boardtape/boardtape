@@ -292,6 +292,8 @@ async def test_an_administrator_reads_the_settings(ask: Ask, monkeypatch: pytest
         "origin_name": "BOARDTAPE__DATABASE__URL",
     }
     assert items["server.allowed_hosts"]["value"] == []
+    # Another work package's setting, which nothing here names outside this test.
+    assert (items["log.format"]["value"], items["log.format"]["origin"]) == ("text", "default")
 
 
 async def test_only_an_administrator_reads_them_and_nobody_changes_them(ask: Ask):

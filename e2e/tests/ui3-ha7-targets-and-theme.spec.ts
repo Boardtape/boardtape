@@ -42,6 +42,7 @@ function screens({ performanceId, waitingJobId }: FilledArchive): Screen[] {
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
     ["/settings/subscriptions", "No subscriptions yet"],
+    ["/settings/diagnostics", "log.format"],
     ["/settings/plugins", "Installed plugins"],
     ["/settings/plugins/new/player/webhook", "Set up webhook"],
     ["/settings/plugins/new/source/youtube", "Set up youtube"],

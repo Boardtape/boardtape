@@ -23,12 +23,13 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from pipeline_harness import clear
 from sqlalchemy import Table, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Job, JobLog, JobStatus, Library, PluginInstance, Schedule
+from boardtape.db.models import Job, JobStatus, Library, PluginInstance, Schedule
 from boardtape.jobs import (
     DEFAULT_TICK,
     DatabaseJobBackend,
@@ -71,10 +72,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     engine = create_engine(url)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(cast(Table, JobLog.__table__)))
-            await conn.execute(delete(jobs))
-            await conn.execute(delete(schedules))
+        await clear(engine)
         yield engine
     finally:
         await engine.dispose()

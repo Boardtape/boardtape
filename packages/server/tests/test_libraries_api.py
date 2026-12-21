@@ -22,6 +22,7 @@ from typing import Any, cast
 import httpx
 import pytest
 from fastapi import FastAPI, Request
+from pipeline_harness import clear
 from sqlalchemy import Table, delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -35,7 +36,6 @@ from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
-    Base,
     Library,
     PlayerTarget,
     Role,
@@ -51,18 +51,6 @@ PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 USERNAME = "synthetic-libraries-admin"
 LIBRARIES = "/api/v1/libraries"
 INSTANCES = "/api/v1/plugins/instances"
-
-
-#: Tables a test of libraries may leave rows in, children first. Accounts are kept.
-_KEPT = {"users", "sessions", "api_keys", "alembic_version"}
-
-
-async def clear_libraries(engine: AsyncEngine) -> None:
-    """Empty every table but the accounts: PostgreSQL is one database shared by all tests."""
-    async with engine.begin() as conn:
-        for table in reversed(Base.metadata.sorted_tables):
-            if table.name not in _KEPT:
-                await conn.execute(delete(table))
 
 
 PLUGINS = [
@@ -99,9 +87,9 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url, pool_size=2, max_overflow=0, pool_timeout=2)
     try:
         await migrate.upgrade_async(engine)
-        await clear_libraries(engine)
+        await clear(engine)
         yield engine
-        await clear_libraries(engine)
+        await clear(engine)
     finally:
         await engine.dispose()
 

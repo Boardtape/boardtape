@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import Table, delete, insert, select, update
+from pipeline_harness import clear
+from sqlalchemy import Table, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -78,9 +79,7 @@ async def engine(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     engine = create_engine(url)
     try:
         await migrate.upgrade_async(engine)
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            await conn.execute(delete(cast(Table, JobLog.__table__)))
-            await conn.execute(delete(jobs))
+        await clear(engine)
         yield engine
         await _check_active_invariant(engine)
     finally:

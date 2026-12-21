@@ -28,7 +28,8 @@ import uvicorn
 from anyio.from_thread import BlockingPortal
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import Table, delete, insert
+from pipeline_harness import clear
+from sqlalchemy import Table, insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape import __version__, cli
@@ -49,7 +50,7 @@ from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Job, JobLog, JobStatus, Role, Schedule
+from boardtape.db.models import Job, JobStatus, Role, Schedule
 from boardtape.jobs import JobRecord, JobSpec, Scheduler, Worker, WorkerState
 from boardtape.jobs.events import EventBus
 from boardtape_sdk import JobContext
@@ -72,9 +73,7 @@ def portal(client: TestClient) -> BlockingPortal:
 async def _clear(url: str) -> None:
     engine = create_engine(url)
     try:
-        async with engine.begin() as conn:  # PostgreSQL: a shared database
-            for model in (JobLog, Job, Schedule):
-                await conn.execute(delete(cast(Table, model.__table__)))
+        await clear(engine)
     finally:
         await engine.dispose()
 

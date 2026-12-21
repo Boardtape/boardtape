@@ -37,6 +37,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pipeline_harness import clear
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,7 +52,7 @@ from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine, immediate
-from boardtape.db.models import AuditEntry, Base, PluginInstance
+from boardtape.db.models import AuditEntry, PluginInstance
 from boardtape.plugins.defaults import (
     CREATE_DEFAULT,
     DEFAULT_NOT_CREATED,
@@ -97,9 +98,7 @@ def _clear(url: str) -> None:
         engine = create_engine(url)
         try:
             await migrate.upgrade_async(engine)
-            async with engine.begin() as conn:
-                for table in reversed(Base.metadata.sorted_tables):
-                    await conn.execute(delete(table))
+            await clear(engine, accounts=True)
         finally:
             await engine.dispose()
 

@@ -19,9 +19,11 @@ names one. They publish, so they need ffmpeg and ffprobe. All data is synthetic.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -50,7 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
-from boardtape.builtin.storage_local import TRASH_NAME
+from boardtape.builtin.storage_local import TRASH_NAME, LocalStorage
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
@@ -65,6 +67,7 @@ from boardtape.db.models import (
     Performance,
     PerformanceState,
     PlayerTarget,
+    PluginInstance,
     Publication,
     PublicationFile,
     Recording,
@@ -72,6 +75,7 @@ from boardtape.db.models import (
     User,
     utcnow,
 )
+from boardtape.pipeline import core
 from boardtape.pipeline import trash as trash_module
 from boardtape.pipeline.core import CHAIN
 from boardtape.pipeline.files import MEDIA_DIR, performance_dir
@@ -434,6 +438,161 @@ async def test_a_restore_that_waited_out_the_busy_timeout_runs_again(
     assert job.attempts == 2
     assert job.result == {"restored": 2, "missing": 0, "state": "published"}
     assert states == [PerformanceState.PROCESSING, PerformanceState.PROCESSING]
+
+
+def failing_records(monkeypatch: pytest.MonkeyPatch, fail: Any) -> list[str]:
+    """Run ``fail(engine)`` before the write that records the first trashed file's id.
+
+    That is the first ``write_session`` a trash job opens. Returns a list with
+    an entry for each one opened.
+    """
+    opened: list[str] = []
+
+    @asynccontextmanager
+    async def write_session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+        opened.append("write")
+        if len(opened) == 1:
+            async with fail(engine), core.write_session(engine) as db:
+                yield db
+            return
+        async with core.write_session(engine) as db:
+            yield db
+
+    monkeypatch.setattr(trash_module, "write_session", write_session)
+    return opened
+
+
+@pytest.mark.ffmpeg
+async def test_a_locked_write_after_a_file_is_trashed_loses_nothing(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-8: the id of a file already moved is not recorded; the retry still trashes it."""
+    if engine.dialect.name != "sqlite":
+        pytest.skip("only SQLite has a busy timeout")
+    (performance_id,) = await publish(world, WARM_UP)
+    before = library_files(world.root)
+    await shorten_busy_timeout(engine)
+    opened = failing_records(monkeypatch, holding_the_write_lock)
+
+    job = await trashed(world, client, performance_id)
+    assert opened and job.attempts == 2
+    assert job.result == {"trashed": 2, "left": 0}
+    assert all(row.trash_key for row in await files_of(engine, performance_id))
+    assert len(in_trash(world.root)) == 2
+
+    await restore_it(client, performance_id)
+    (job,) = await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert job.result == {"restored": 2, "missing": 0, "state": "published"}
+    assert library_files(world.root) == before
+    assert in_trash(world.root) == []
+
+
+@pytest.mark.ffmpeg
+async def test_a_trashed_file_that_cannot_be_put_back_is_named_and_restored_as_missing(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """Its id is not recorded, and by then someone else's file is at its path."""
+    (performance_id,) = await publish(world, WARM_UP)
+    first = min(await files_of(engine, performance_id), key=lambda row: row.id)
+    foreign = world.root / first.key
+
+    @asynccontextmanager
+    async def taken(engine: AsyncEngine) -> AsyncIterator[None]:
+        foreign.parent.mkdir(parents=True, exist_ok=True)
+        foreign.write_bytes(b"someone else's synthetic file")
+        raise ConnectionError("synthetic: the database went away")
+        yield
+
+    failing_records(monkeypatch, taken)
+    job = await trashed(world, client, performance_id)
+    assert job.result == {"trashed": 1, "left": 1}
+    lost = next(row for row in await files_of(engine, performance_id) if row.id == first.id)
+    assert lost.trash_key is None
+    (folder,) = {path.parent.name for path in in_trash(world.root)} - {
+        row.trash_key for row in await files_of(engine, performance_id)
+    }
+    warning = next(w for w in await warnings_of(engine, job.id) if folder in w)
+    assert first.key in warning
+
+    foreign.unlink()
+    await restore_it(client, performance_id)
+    (job,) = await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert job.result == {"restored": 1, "missing": 1, "state": "needs_attention"}
+
+
+@pytest.mark.ffmpeg
+async def test_a_trash_job_stopped_while_it_moves_a_file_records_its_id(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-8, REL-3: a cancel or a shutdown between the move and the write loses no id."""
+    (performance_id,) = await publish(world, WARM_UP)
+    before = library_files(world.root)
+    moved = asyncio.Event()
+    trash = LocalStorage.trash
+
+    async def slow_trash(self: LocalStorage, key: str) -> str:
+        trash_id = await trash(self, key)
+        moved.set()
+        await asyncio.sleep(0.5)  # the job is stopped here
+        return trash_id
+
+    monkeypatch.setattr(LocalStorage, "trash", slow_trash)
+    answer = await delete_it(client, performance_id)
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await asyncio.wait_for(moved.wait(), 30)
+        await world.backend.cancel(answer["job"]["id"])
+        await wait_for_job(engine, TRASH, JobStatus.CANCELLED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+    (path,) = in_trash(world.root)
+    rows = await files_of(engine, performance_id)
+    assert [row.trash_key for row in rows if row.trash_key] == [path.parent.name]
+
+    await restore_it(client, performance_id)
+    (job,) = await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert job.result == {"restored": 2, "missing": 0, "state": "published"}
+    assert library_files(world.root) == before
+
+
+@pytest.mark.ffmpeg
+async def test_a_file_whose_id_a_crash_lost_is_missing_after_a_restore_and_can_be_repaired(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """The known window: never reported as restored, and written again by a repair (REC-3)."""
+    player_id = await world.add_player()
+    (performance_id,) = await publish(world, WARM_UP)
+    keys = await keys_of(engine, performance_id)
+    async with AsyncSession(engine) as db:
+        row = await db.get(PluginInstance, world.storage_instance_id)
+        assert row is not None
+        live = await world.instances.get(db, row)
+    assert isinstance(live, LocalStorage)
+    await live.trash(keys["audio"])  # and the server stopped before it wrote the id down
+
+    job = await trashed(world, client, performance_id)
+    assert job.result == {"trashed": 1, "left": 1}
+    await run_until(world, NOTIFY, JobStatus.SUCCEEDED, count=2)
+    await restore_it(client, performance_id)
+    (job,) = await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert job.result == {"restored": 1, "missing": 1, "state": "needs_attention"}
+    await run_until(world, NOTIFY, JobStatus.SUCCEEDED, count=3)
+    (back,) = changes(await world.player(player_id), PublishedEvent.CREATED)[1:]
+    assert back.paths == {"cover": keys["cover"]}
+    page = (await client.get(f"{PERFORMANCES}/{performance_id}")).json()
+    assert page["state"] == "needs_attention"
+    assert [p["code"] for p in page["problems"]] == ["files_missing"]
+
+    r = await client.post(f"{PERFORMANCES}/{performance_id}/republish", json={})
+    assert r.status_code == 202, r.text
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        await wait_for(engine, performance_id, PerformanceState.PUBLISHED)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+    assert sorted(library_files(world.root)) == sorted(keys.values())
 
 
 async def test_only_a_deleted_performance_is_restored(client: httpx.AsyncClient, world: World):

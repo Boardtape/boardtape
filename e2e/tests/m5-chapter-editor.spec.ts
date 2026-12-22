@@ -120,6 +120,8 @@ test("the operator edits the active tracklist from the performance's page, and t
   };
   await page.getByRole("link", { name: "Back to the performance" }).click();
   await kept();
+  // Closing the question gives the focus back to the link (UI-3).
+  await expect(page.getByRole("link", { name: "Back to the performance" })).toBeFocused();
   await page.goBack();
   await kept();
   // Leave goes, and the edit is gone; Forward returns to the editor, with a new one to keep.

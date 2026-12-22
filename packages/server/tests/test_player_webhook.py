@@ -274,6 +274,73 @@ async def test_a_templated_request_fills_in_its_variables(tmp_path: Path):
     assert HEADER_SIGNATURE not in request.headers
 
 
+#: The README's templated examples (PLY-4), read from the README itself.
+README = Path(__file__).resolve().parents[3] / "README.md"
+
+
+def readme_example(server: str) -> dict[str, Any]:
+    """The settings in the ```json block that follows the README's bullet for ``server``."""
+    text = README.read_text(encoding="utf-8")
+    found = re.search(rf"^- \*\*{server}\*\*.*?```json\n(.*?)```", text, re.M | re.S)
+    assert found, f"the README has no {server} example"
+    return json.loads(found.group(1))
+
+
+@pytest.mark.parametrize(
+    ("server", "method", "path", "check"),
+    [
+        (
+            "Jellyfin",
+            "POST",
+            "/Library/Refresh",
+            lambda r, s: r.headers["authorization"] == f'MediaBrowser Token="{s}"',
+        ),
+        (
+            "Plex",
+            "GET",
+            "/library/sections/3/refresh",
+            lambda r, s: r.headers["x-plex-token"] == s,
+        ),
+        (
+            "Navidrome",
+            "GET",
+            "/rest/startScan",
+            lambda r, s: (
+                dict(r.url.params)
+                == {"u": "admin", "p": s, "v": "1.16.1", "c": "boardtape", "f": "json"}
+            ),
+        ),
+    ],
+)
+async def test_the_readme_s_media_server_examples_send_what_each_server_reads(
+    tmp_path: Path,
+    server: str,
+    method: str,
+    path: str,
+    check: Callable[[httpx.Request, str], bool],
+):
+    """PLY-4: the README's Jellyfin, Plex and Navidrome settings, as written, are valid
+    and send each server's refresh request with the secret where that server reads it."""
+    seen: list[httpx.Request] = []
+
+    def media_server(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    secret = f"synthetic {server} key&x=1/2"  # characters that must not break the request
+    example = readme_example(server)
+    assert example["mode"] == "template"
+    webhook = make_webhook(secret, **example)
+    result = await deliver(webhook, CHANGES, tmp_path, media_server)
+    assert result.delivered, result.detail
+    (request,) = seen
+    assert request.method == method
+    assert (request.url.host, request.url.path) == ("192.168.1.20", path)
+    assert check(request, secret), request
+    assert request.content == b""
+    assert HEADER_SIGNATURE not in request.headers
+
+
 async def test_a_templated_request_without_a_body_sends_none(tmp_path: Path):
     seen: list[httpx.Request] = []
 

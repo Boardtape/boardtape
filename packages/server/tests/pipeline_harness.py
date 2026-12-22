@@ -435,6 +435,20 @@ def library_files(root: Path) -> dict[str, str]:
     return found
 
 
+def empty_folders(root: Path) -> list[str]:
+    """Every empty folder below the library's root, the root itself never included.
+
+    The trash's folders are left out: they are Boardtape's own (ADR-0027).
+    """
+    found = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != ".boardtape-trash"]
+        path = Path(folder)
+        if path != root and not dirs and not files:
+            found.append(path.relative_to(root).as_posix())
+    return sorted(found)
+
+
 def hidden_files(root: Path) -> list[str]:
     """Every hidden file below the library's root, but the marker."""
     found = []

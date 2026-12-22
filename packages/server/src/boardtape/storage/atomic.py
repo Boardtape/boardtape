@@ -1022,6 +1022,108 @@ def remove_library_tree(path: Path, *, root: Path) -> None:
             raise
 
 
+#: Why ``rmdir`` may leave a folder where it is: something is in it, or the
+#: folder is a mount point, or Boardtape may not remove it. None of them is an error.
+_KEEP_FOLDER = frozenset(
+    {errno.ENOTEMPTY, errno.EEXIST, errno.EBUSY, errno.EACCES, errno.EPERM, errno.EROFS}
+)
+
+
+def _is_debris(dir_fd: int, name: str) -> bool:
+    """Whether ``name`` is a regular file of Boardtape's own that a folder need not keep.
+
+    That is one whose name begins with ``.boardtape-`` (compared case-folded),
+    such as a write test left behind. A temp file (``*.boardtape-tmp``) is not
+    debris: it may be a write still in progress, and the staging sweep removes
+    the ones that are not.
+    """
+    folded = name.casefold()
+    if not folded.startswith(RESERVED_PREFIX) or folded.endswith(TMP_SUFFIX):
+        return False
+    try:
+        return stat.S_ISREG(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return True  # gone since the listing
+
+
+def _emptied(parent_fd: int, name: str) -> bool:
+    """Whether the folder ``name`` holds nothing, once its debris is removed.
+
+    Raises ``FileNotFoundError`` if there is no folder ``name``. Anything that is
+    not a folder (a file, a symlink), and a folder that cannot be read, is never
+    emptied.
+    """
+    unreadable = (errno.ENOTDIR, errno.ELOOP, errno.EACCES, errno.EPERM)
+    try:
+        fd = os.open(name, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in unreadable:
+            return False
+        raise
+    try:
+        try:
+            names = os.listdir(fd)
+        except OSError as exc:
+            if exc.errno in unreadable:
+                return False
+            raise
+        if not all(_is_debris(fd, entry) for entry in names):
+            return False
+        for entry in names:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(entry, dir_fd=fd)
+    finally:
+        os.close(fd)
+    return True
+
+
+def remove_empty_dirs(directory: Path, *, root: Path) -> list[Path]:
+    """Remove the folder ``directory`` inside ``root`` if it is empty, then its parent likewise.
+
+    It goes up one folder at a time and stops at the first that holds anything:
+    a file or a folder, a hidden one or a symlink included, Boardtape's own temp
+    files too. Only regular files whose name begins with ``.boardtape-`` do not
+    count; they are removed with their folder. ``root`` itself is never removed.
+    A folder that is not there is passed over, and its parent still looked at.
+    Nothing is followed through a symlink, and a folder that is a symlink, a
+    mount point, or one Boardtape may not remove, stays.
+
+    Returns the folders removed, deepest first. Other failures raise
+    :class:`LibraryWriteError`.
+    """
+    parts = _library_parts(root, directory)
+    removed: list[Path] = []
+    with _library_errors("remove the empty folder", root, directory):
+        while parts:
+            try:
+                parent_fd = _open_library_dir(root, parts[:-1], create=False)
+            except UnsafePathError:
+                break
+            except FileNotFoundError:
+                parts = parts[:-1]  # its parent is gone too: look further up
+                continue
+            except OSError as exc:
+                if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+                    break
+                raise
+            try:
+                if not _emptied(parent_fd, parts[-1]):
+                    break
+                os.rmdir(parts[-1], dir_fd=parent_fd)
+                _fsync_fd(parent_fd)
+                removed.append(Path(root, *parts))
+            except FileNotFoundError:
+                pass  # gone already
+            except OSError as exc:
+                if exc.errno in _KEEP_FOLDER:
+                    break
+                raise
+            finally:
+                os.close(parent_fd)
+            parts = parts[:-1]
+    return removed
+
+
 def fsync_dir(path: Path) -> None:
     """Persist a rename by fsyncing its directory.
 

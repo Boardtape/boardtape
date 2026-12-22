@@ -23,7 +23,10 @@ names the attempt's lease (``boardtape.jobs.backend.staging_tag``).
    a lease taken after it was asked has no file in the list.
 3. **Remove** the temp files whose lease is gone, at once; and those with no
    owner (made outside a job, or before this sweep existed) once they are older
-   than ``UNOWNED_AFTER``.
+   than ``UNOWNED_AFTER``. In a library, the driver then removes the folders
+   they leave empty, as it does after a ``delete`` (issue 258): a write killed
+   in a folder it had just made leaves that folder holding only its temp file.
+   Folders in ``work_dir`` are left as they are.
 
 It then removes the work directory (``work_dir/job-<id>``) of every job that
 has finished or no longer exists. The worker removes it when a job finishes, but

@@ -36,6 +36,7 @@ from pipeline_harness import (
     WARM_UP,
     World,
     clear,
+    empty_folders,
     library_files,
     make_instances,
     make_worker,
@@ -832,6 +833,7 @@ async def test_an_edit_that_moves_the_files_moves_the_cover_and_rewrites_the_aud
     (new_cover,) = [k for k in after if k.endswith(".jpg")]
     assert new_audio != audio and new_cover != cover
     assert set(after) == {new_audio, new_cover}  # nothing is left at the old paths
+    assert empty_folders(world.root) == []  # nor the folders that held them (issue 258)
     # The audio's tags changed, so it was written; the cover is the same file, moved.
     assert after[new_audio] != before[audio]
     assert after[new_cover] == before[cover] and stat_of(world, new_cover) == cover_stat
@@ -865,6 +867,36 @@ async def test_an_edit_that_moves_the_files_moves_the_cover_and_rewrites_the_aud
     assert moved.change["previous_paths"] == {"audio": audio, "cover": cover}
     # The moves are done: none is left in the job's payload for a retry.
     assert publish is not None and "moves" not in publish.payload
+
+
+@pytest.mark.ffmpeg
+async def test_a_folder_the_files_leave_keeps_someone_else_s_file(
+    world: World, client: httpx.AsyncClient
+):
+    """REC-4, issue 258: a publish removes only the folders it leaves empty."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        (audio,) = [k for k in library_files(world.root) if k.endswith(".m4a")]
+        performer, performance, _ = audio.split("/")
+        notes = world.root / performer / performance / ".synthetic-notes"
+        notes.write_bytes(b"someone else's")
+
+        r = await client.patch(
+            performance_url(performance_id), json={"performer": "Synthetic Guest"}
+        )
+        assert r.status_code == 200, r.text
+        await settled(world, performance_id)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    after = library_files(world.root)
+    assert audio not in after and all(k.startswith("Synthetic Guest/") for k in after)
+    assert notes.read_bytes() == b"someone else's"  # its folder, and the one above, stay
+    assert empty_folders(world.root) == []
+    assert (world.root / ".boardtape-library").is_file()
 
 
 @pytest.mark.ffmpeg

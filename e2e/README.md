@@ -2,7 +2,7 @@
 
 These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2, from a pasted URL to a published `.m4a` with tags and artwork and a notified player. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
 
-Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted.
+Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted, and fails the test (PRD-0001 SEC-2), as does anything a page's Content Security Policy refuses. A test that serves another origin itself, such as the stand-in tracklist page of the bookmarklet's tests, does so with a route of its own, which Playwright tries first.
 
 ## Running them
 
@@ -32,6 +32,7 @@ Put it in `tests/`, in a file named `*.spec.ts`, and import `test` and `expect` 
 | `instance` | a fresh server, not set up. `instance.setupToken` is the token from its log, `instance.log()` the log so far. |
 | `administrator` | the server set up through the API, with a synthetic administrator (`username`, `password`); the browser is not signed in. |
 | `signedIn` | as `administrator`, with the page's browser signed in. |
+| `elsewhere` | nothing more: what the browser tried to reach beyond the instance so far, `requests` and `violations`. Every test fails unless both are empty at its end; `tests/sec2-no-other-origin.spec.ts` reads and empties them to show that they are filled. |
 | `fakeJobs` | as `signedIn`, with `fakeJobs.queue({...})` to queue the development fake job through the API and `fakeJobs.get(id)` to read a job. The file must turn the fake job on, below. |
 
 `page.goto("/archive")` opens a screen of that test's server: `baseURL` is its address.

@@ -66,11 +66,24 @@ test.use({
   },
 });
 
-// http://127.0.0.1:<own port>, once the server says it listens there. The
-// harness goes on at the first socket's line; the second follows at once.
-async function ownPort(instance: Instance): Promise<string> {
+// http://127.0.0.1:<own port>, once the server answers there. uvicorn logs
+// "Uvicorn running on" for each port as it binds it, before the application
+// has started, and the harness goes on at the first such line: only an answer
+// says the server listens.
+async function ownPort(): Promise<string> {
   const own = `http://127.0.0.1:${ownPortNumber}`;
-  await expect.poll(() => instance.log()).toContain(`Uvicorn running on ${own}`);
+  await expect
+    .poll(
+      async () => {
+        try {
+          return (await fetch(`${own}/boardtape/api/v1/system/health`)).status;
+        } catch {
+          return 0; // not listening yet
+        }
+      },
+      { message: `the own port, ${own}, answers`, timeout: 30_000 },
+    )
+    .toBe(200);
   return own;
 }
 
@@ -79,7 +92,8 @@ test("on the own port the UI signs in under /boardtape/, and its cookie stays th
   context,
   instance,
 }) => {
-  const own = await ownPort(instance);
+  void instance; // the fixture starts the server
+  const own = await ownPort();
   // The fixture aborts every origin but the instance's first port.
   await context.route(
     (url) => url.origin === own,
@@ -119,7 +133,8 @@ test("on the own port the UI signs in under /boardtape/, and its cookie stays th
 });
 
 test("on the own port identity headers sign no one in", async ({ playwright, instance }) => {
-  const own = await ownPort(instance);
+  void instance; // the fixture starts the server
+  const own = await ownPort();
   const request = await playwright.request.newContext({ baseURL: own });
   try {
     const response = await request.get("/boardtape/api/v1/auth/session", {
@@ -186,7 +201,7 @@ test("the bookmarklet made on the own port opens it under /boardtape/, and Inges
   context,
   instance,
 }) => {
-  const own = await ownPort(instance);
+  const own = await ownPort();
   await context.route(
     (url) => url.origin === own,
     (route) => route.continue(),

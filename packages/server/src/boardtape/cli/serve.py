@@ -301,10 +301,17 @@ def run_server(application: Any, options: dict[str, Any]) -> None:
     sockets = None
     own_port = _own_port(application)
     if own_port is not None:
-        # Bound here, not by uvicorn, which binds one address; each bind logs
-        # where it listens, and a port that is taken exits with STARTUP_FAILURE.
+        # Bound here, not by uvicorn, which binds one address. Each bind logs
+        # "Uvicorn running on" as it binds, before the application has started:
+        # the server answers on either port only once startup is complete. A
+        # port that is taken is logged, and uvicorn exits: with 1 in older
+        # releases (0.35), with its STARTUP_FAILURE in newer ones, so serve
+        # gives its own either way.
         own = uvicorn.Config(application, **{**options, "port": own_port})
-        sockets = [config.bind_socket(), own.bind_socket()]
+        try:
+            sockets = [config.bind_socket(), own.bind_socket()]
+        except SystemExit:
+            sys.exit(STARTUP_FAILURE)
     with suppress(KeyboardInterrupt):  # as uvicorn.run: Ctrl-C is a normal exit
         server.run(sockets=sockets)
     if not server.started:  # e.g. the port is taken; uvicorn has logged why

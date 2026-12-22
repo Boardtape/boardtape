@@ -73,7 +73,7 @@ uv run python scripts/measure_performance.py --library /mnt/usb/boardtape-measur
 
 On macOS the memory figure is not comparable with Linux's, because macOS compresses the memory of an idle process; measure PERF-4 on Linux.
 
-`--help` lists the options: among them `--work-dir`, for the data directory and the recording, `--minutes`, for a shorter recording, and `--json`, which prints the figures as JSON as well.
+`--help` lists the options: among them `--work-dir`, for the data directory and the recording, `--minutes`, for a shorter recording, `--bitrate`, for its AAC bitrate (128 kb/s by default), and `--json`, which prints the figures as JSON as well.
 
 ## What to report
 

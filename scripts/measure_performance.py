@@ -57,7 +57,8 @@ MODULE = "boardtape_measure_source"
 RECORDING_ID = "MeasuredSet01"
 ITEM_URL = f"https://fake.invalid/item/{RECORDING_ID}"
 #: The audio a typical YouTube download gives: AAC, stereo, 44.1 kHz, 128 kb/s.
-BITRATE = "128k"
+#: --bitrate changes the bitrate, and so the file's size for the same length.
+BITRATE_KBPS = 128
 SAMPLE_RATE = 44100
 #: The generated audio is one chunk of this many seconds, repeated without re-encoding.
 CHUNK_S = 60
@@ -270,7 +271,9 @@ def _run(command: list[str], what: str) -> str:
     return out.stdout
 
 
-def make_recording(folder: Path, minutes: int, ffmpeg: str, ffprobe: str) -> tuple[Path, int]:
+def make_recording(
+    folder: Path, minutes: int, ffmpeg: str, ffprobe: str, bitrate_kbps: int = BITRATE_KBPS
+) -> tuple[Path, int]:
     """A ``minutes`` long stereo AAC ``.m4a`` of noise in ``folder``, and its duration in ms.
 
     One minute is encoded and then repeated without re-encoding, which is quick
@@ -281,7 +284,7 @@ def make_recording(folder: Path, minutes: int, ffmpeg: str, ffprobe: str) -> tup
     _run(
         [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
          f"anoisesrc=d={CHUNK_S}:c=pink:r={SAMPLE_RATE}:a=0.2",
-         "-ac", "2", "-c:a", "aac", "-b:a", BITRATE, str(chunk)],
+         "-ac", "2", "-c:a", "aac", "-b:a", f"{bitrate_kbps}k", str(chunk)],
         "encoding the audio",
     )  # fmt: skip
     listing = folder / "chunks.txt"
@@ -553,9 +556,9 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     data_dir.mkdir(mode=0o700)
     server: Server | None = None
     try:
-        say(f"Making a {args.minutes} minute recording to process...")
+        say(f"Making a {args.minutes} minute recording at {args.bitrate} kb/s to process...")
         began = time.monotonic()
-        audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe)
+        audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe, args.bitrate)
         say(f"  {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB, "
             f"in {time.monotonic() - began:.0f} s")  # fmt: skip
         install_source(data_dir, audio, duration_ms)
@@ -751,6 +754,12 @@ def main(argv: list[str] | None = None) -> int:
         "--minutes", type=int, default=120, help="The recording's length (default: 120)."
     )
     parser.add_argument(
+        "--bitrate",
+        type=int,
+        default=BITRATE_KBPS,
+        help=f"The recording's AAC bitrate in kb/s, 32 to 320 (default: {BITRATE_KBPS}).",
+    )
+    parser.add_argument(
         "--chapters",
         type=int,
         default=30,
@@ -786,6 +795,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--minutes, --chapters and --samples must be at least 1, and --timeout positive"
         )
+    if not 32 <= args.bitrate <= 320:
+        parser.error("--bitrate must be from 32 to 320 kb/s")
     if args.work_dir is not None and not args.work_dir.is_dir():
         parser.error(f"--work-dir {args.work_dir} is not a folder")
     try:

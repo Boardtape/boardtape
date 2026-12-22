@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).
 - CI's `test (py3.15, sqlite)` leg measures the line coverage of `boardtape` and `boardtape_sdk`, reports it in the job summary, and fails below 95%, the figure measured at `0.1.0b1`. `coverage` joins the dev dependency group.
 - CI installs ffmpeg through one composite action, `.github/actions/ffmpeg`, that keeps Ubuntu's package files in the Actions cache. A cached file is used only when its SHA256 matches the signed package index. While the runners' Ubuntu mirror is slow, the ffmpeg step no longer times out once the cache holds the files. The step also fetches less of the package index. The release workflow installs without the cache.
-- CI's `docker` job checks that a download larger than memory succeeds: the image, capped at 384 MiB of memory with no swap, downloads, processes and publishes a 553 MiB recording from a stand-in source (`.github/scripts/larger-than-memory.sh`, PRD-0001 PERF-5).
+- CI's `docker` job checks that a download larger than memory succeeds: the image, capped at 384 MiB of memory with no swap, downloads, processes and publishes a 551 MiB recording, four hours at 320 kb/s, from a stand-in source (`.github/scripts/larger-than-memory.sh`, PRD-0001 PERF-5).
 
 ## [0.1.0b1] - 2026-12-22
 

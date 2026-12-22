@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -82,6 +83,30 @@ def test_it_needs_a_library(tmp_path: Path) -> None:
     run = _run("--work-dir", tmp_path)
     assert run.returncode == 2
     assert "--library" in run.stderr
+
+
+@pytest.mark.ffmpeg
+def test_the_bitrate_sets_the_recording_s_size_not_its_length(
+    measure: ModuleType, tmp_path: Path
+) -> None:
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    assert ffmpeg and ffprobe
+    made = {}
+    for kbps in (128, 256):
+        folder = tmp_path / str(kbps)
+        folder.mkdir()
+        audio, duration_ms = measure.make_recording(folder, 1, ffmpeg, ffprobe, kbps)
+        made[kbps] = (audio.stat().st_size, duration_ms)
+    (small, small_ms), (large, large_ms) = made[128], made[256]
+    assert abs(small_ms - large_ms) < 100
+    assert 1.8 < large / small < 2.2
+
+
+def test_the_bitrate_is_checked(tmp_path: Path) -> None:
+    for kbps in ("16", "512"):
+        run = _run("--library", tmp_path, "--bitrate", kbps)
+        assert run.returncode == 2
+        assert "--bitrate must be from 32 to 320 kb/s" in run.stderr
 
 
 def test_the_tracklist_is_timed_across_the_recording(measure: ModuleType) -> None:

@@ -47,7 +47,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 from ..private_files import make_private_dir
-from ..storage.atomic import fsync_dir, make_tmp_sibling
+from ..storage.atomic import copy_file, fsync_dir, make_tmp_sibling
 from .errors import UnsafeMediaPath
 
 __all__ = [
@@ -228,7 +228,7 @@ def move_into(src: Path, dest: Path) -> None:
             raise
         tmp = make_tmp_sibling(dest)
         try:
-            shutil.copyfile(src, tmp, follow_symlinks=False)
+            copy_file(src, tmp)
             with open(tmp, "rb+") as fh:
                 os.fsync(fh.fileno())
             os.replace(tmp, dest)

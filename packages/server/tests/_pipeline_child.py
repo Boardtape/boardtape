@@ -127,7 +127,19 @@ def arm(point: str, marker: Path) -> None:
     elif point == "pipeline.publish:during":
         original_write = atomic._write_all  # pyright: ignore[reportPrivateUsage]
 
+        def into_the_library() -> bool:
+            """Whether this write is the copy into the library, not an earlier step's copy."""
+            frame = sys._getframe(2)  # pyright: ignore[reportPrivateUsage]
+            while frame is not None:
+                if frame.f_code is atomic.stage_copy_fd.__code__:
+                    return True
+                frame = frame.f_back
+            return False
+
         def write_all(fd: int, data: bytes) -> None:
+            if not into_the_library():
+                original_write(fd, data)
+                return
             original_write(fd, data[: len(data) // 2])
             os.fsync(fd)
             die(point, marker)

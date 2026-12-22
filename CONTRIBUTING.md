@@ -115,7 +115,7 @@ CI runs `uv sync --all-extras` and `uv run pytest -n auto --dist worksteal` with
   ```
 
 - **The bookmarklet.** `test_bookmarklet.py` compares the server's generator with `build.mjs` when `node` is installed, and skips that otherwise; CI's `web-ui-tests` job sets `BOARDTAPE_REQUIRE_NODE=1`. Both read the same list of accepted and refused addresses, `clients/bookmarklet/test/addresses.json`: add a case there, and both are tested with it.
-- **The browser tests.** `e2e/` drives the built UI in headless Chromium against a real `boardtape serve`, one server and temporary data directory per test; build the UI first. [`e2e/README.md`](e2e/README.md) says how to run them and how to add one.
+- **The browser tests.** `e2e/` drives the built UI in headless Chromium, Firefox and WebKit, at a desktop width and at 360 pixels, against a real `boardtape serve`, one server and temporary data directory per test; build the UI first. [`e2e/README.md`](e2e/README.md) says how to run them and how to add one.
 - **ffmpeg.** The media tests need `ffmpeg` and `ffprobe` and are skipped without them.
 - **Dependency ranges.** Besides the lock, the "Dependency range" workflow (`deps.yml`) tests the newest versions the packages allow and the lowest versions of their direct dependencies. So a lower bound in a `pyproject.toml` must be a version the code really works with. It is informational and doesn't block a pull request, but look at it when it fails. Its runs re-lock in the runner's working tree only; if you repeat them locally, don't commit the changed `uv.lock`.
 

@@ -94,6 +94,7 @@ from ...storage.atomic import (
     UnsafePathError,
     atomic_write_bytes,
     check_place,
+    copy_fd,
     find_staged,
     list_library_dir,
     list_library_files,
@@ -350,9 +351,7 @@ class LocalStorage(BuiltinPlugin):
             tmp = make_tmp_sibling(dest)
             try:
                 with os.fdopen(os.dup(fd), "rb") as fin, open(tmp, "wb") as fout:
-                    while chunk := fin.read(1024 * 1024):
-                        fout.write(chunk)
-                    fout.flush()
+                    copy_fd(fin.fileno(), fout.fileno())
                     os.fsync(fout.fileno())
                 os.replace(tmp, dest)
             except BaseException:

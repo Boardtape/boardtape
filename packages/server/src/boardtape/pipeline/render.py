@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -49,6 +48,7 @@ from ..private_files import make_private_dir
 from ..renditions.artwork import ArtworkError, normalize_artwork
 from ..renditions.mp4_chapters import ChapterError, remove_chapters, write_chapters
 from ..renditions.tags import PublicationTags, TagError, write_publication_tags
+from ..storage.atomic import copy_file
 from .core import PLAN, Services, load, upstream_result
 from .errors import PipelineInputMissing, RenderFailed
 from .files import move_into, recording_dir, relative, sha256_file
@@ -81,7 +81,7 @@ def _tags(plan: Mapping[str, Any]) -> PublicationTags:
 
 
 def _audio(source: Path, out: Path, plan: Mapping[str, Any], services: Services) -> None:
-    shutil.copyfile(source, out, follow_symlinks=False)
+    copy_file(source, out)
     chapters = [Chapter(c["start"], c["end"], c["title"]) for c in plan.get("chapters") or ()]
     duration = plan["duration_ms"] / 1000
     ffmpeg, ffprobe = services.tools.ffmpeg, services.tools.ffprobe

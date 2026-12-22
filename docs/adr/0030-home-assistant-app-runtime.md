@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ADR-0030: How the Home Assistant app runs: a root start that prepares the folders, and the sidecar inside
 
-- **Status:** proposed (2026-12-21). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): the app's container starts as root, which changes a control that [SECURITY.md](../../SECURITY.md) lists under *Deployment*; the app would redistribute software under licences Boardtape does not ship today; and the folder a library can live in is something users see.
+- **Status:** accepted (2026-12-22). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): the app's container starts as root, which changes a control that [SECURITY.md](../../SECURITY.md) lists under *Deployment*; the app would redistribute software under licences Boardtape does not ship today; and the folder a library can live in is something users see.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-1, HA-2, HA-3, HA-4 and HA-6, for issue [#304](https://github.com/Boardtape/boardtape/issues/304) (work package 7.15). Work package 7.9 builds it.
 - **Informed by:** the [spike on how the Home Assistant app runs](../spikes/2026-12-home-assistant-app-runtime.md), on the development VM, 2026-12-21.
@@ -49,7 +49,13 @@ Other decisions bound the choice:
 
 ## Decision
 
-Proposed; the product owner decides. Until then nothing here is in force.
+Accepted on 2026-12-22 by the product owner, @aegenes, in a [comment on #379](https://github.com/Boardtape/boardtape/issues/379#issuecomment-7932712610):
+
+> Decision: ADR-0030 accepted as recommended.
+>
+> I approve the root start of decisions 1 to 7, and the change it makes to `SECURITY.md`'s *Deployment* control for the Home Assistant app (decision 12). I approve `/media/boardtape` as the one library folder for v0.1; 7.9 checks that a full Home Assistant restore of the media folder leaves the library writable, and raises it in its pull request if not. I approve the sidecar inside the app, always on, and the licences it brings: the sidecar's GPL-3.0-only server with its source offer, its npm packages' licences, and the licences of the libraries that `canvas` bundles.
+
+Options C and E. The decisions below are the decision.
 
 ### The image
 
@@ -83,5 +89,6 @@ Proposed; the product owner decides. Until then nothing here is in force.
 - **The sidecar costs every app user about 85 MiB of memory and 19 MiB of download,** including those who never use YouTube. On a 2 GB Raspberry Pi with Music Assistant beside it that is noticeable but not decisive; an option to turn it off would be a change request.
 - **Boardtape becomes a distributor of the sidecar and its dependencies,** with licence work that 7.9 and the release checks carry. Should that prove too much, option F is the fallback, and costs a second install.
 - **Not decided here, for 7.9:** whether the app's backup is `hot` (the Supervisor's default; the spike's restore was clean, with no writes during the backup) or `cold`, which stops the app for the backup and so never catches the database between two writes; and why a stopped test app showed the state `error`.
-- **Not tried, for 7.9's check:** the restart of the sidecar, a PO token minted with Boardtape's Deno, an install from the app repository (so option F's host name and the arm64 image), and a full Home Assistant backup and restore of the media folder. If such a restore gives the library's files back to root, the server cannot rename or trash them; decision 4 would have to give the whole library folder to 1000, and 7.9 raises that in its pull request.
+- **Not tried, for 7.9's check:** the restart of the sidecar, a PO token minted with Boardtape's Deno, an install from the app repository (so option F's host name and the arm64 image), and a full Home Assistant backup and restore of the media folder.
+- **A condition of the decision:** 7.9 checks that a full Home Assistant restore of the media folder leaves the library writable, and raises it in its pull request if not. If such a restore gives the library's files back to root, the server cannot rename or trash them, and decision 4 would have to give the whole library folder to 1000.
 - **Worth revisiting** if the Supervisor gains a setting for the container's user or its capabilities, or if PO tokens stop being needed, when the sidecar could go.

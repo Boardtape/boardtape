@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- In Safari, a short link in a table, such as a job's number on the Activity screen or *Edit* in Settings, could be pressed only on its words and a little around them, not across the whole 44 by 44 pixel target that every other browser gives it (UI-3).
+
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.

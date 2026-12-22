@@ -70,7 +70,7 @@ After changing an API route or a model it uses, regenerate the UI's API client a
 pnpm --dir web generate:api
 ```
 
-It runs `uv run python scripts/openapi_schema.py`, which prints the schema `app.openapi()` builds from default settings (not the served `/api/v1/openapi.json`, which adds a `servers` entry for the request's prefix), and generates the types from it with openapi-typescript. CI's `api-client` job runs the same command and fails if the committed file differs. Its `openapi-diff` job lists what a pull request changes in the API against the base branch, in the job summary, and warns about a change that can break an existing client: list such a change in `CHANGELOG.md`. The UI calls the API only through `web/src/api` (`api().GET("/api/v1/...")`), whose client puts every path under the page's prefix.
+It runs `uv run python scripts/openapi_schema.py`, which prints the schema `app.openapi()` builds from default settings (not the served `/api/v1/openapi.json`, which adds a `servers` entry for the request's prefix), and generates the types from it with openapi-typescript. CI's `api-client` job runs the same command and fails if the committed file differs. Its `openapi-diff` job lists what a pull request changes in the API against the base branch, in the job summary, and fails on a change that can break an existing client. To make such a change on purpose, add a line for it to [`.github/api-breaking-changes.txt`](.github/api-breaking-changes.txt), as that file describes, and list it in `CHANGELOG.md`; the job fails if the changelog is unchanged. Only the lines a pull request adds count. The UI calls the API only through `web/src/api` (`api().GET("/api/v1/...")`), whose client puts every path under the page's prefix.
 
 
 Quote the bookmarklet glob: Node 24 treats a bare directory as a module, not a test folder. From inside `clients/bookmarklet`, `pnpm test` or `npm test` does the same.
@@ -96,6 +96,16 @@ CI runs `uv sync --all-extras` and `uv run pytest -n auto --dist worksteal` with
     -e POSTGRES_USER=boardtape -e POSTGRES_PASSWORD=boardtape -e POSTGRES_DB=boardtape postgres:17
   BOARDTAPE_TEST_DATABASE_URL=postgresql+psycopg://boardtape:boardtape@127.0.0.1:5432/boardtape uv run pytest
   ```
+
+- **Coverage.** The `test (py3.15, sqlite)` leg runs the suite under coverage and fails when the line coverage of `boardtape` and `boardtape_sdk` falls below the floor in `pyproject.toml` (`[tool.coverage.report] fail_under`); the job summary has the report. To see it locally:
+
+  ```bash
+  uv run coverage run -m pytest -n auto --dist worksteal
+  uv run coverage combine
+  uv run coverage report
+  ```
+
+  `[tool.coverage.run]`'s `patch = ["subprocess"]` measures the pytest-xdist workers, and any other Python process the tests start, so the data comes in one file per process until `coverage combine`.
 
 - **The built web UI.** The tests that check the server against the real UI build (`test_api.py -k built_ui`) read `web/dist`, and skip when it isn't built. CI's `web-ui-tests` job sets `BOARDTAPE_REQUIRE_WEB_DIST=1`, so a missing build fails instead:
 

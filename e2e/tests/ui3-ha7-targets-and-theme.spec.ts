@@ -21,6 +21,7 @@ import {
   type HomeAssistantTheme,
 } from "../harness/home-assistant";
 import { lowContrast, selectCaret, smallTargets, textContrast } from "../harness/measure";
+import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
@@ -91,7 +92,7 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
   }
 
   // What Ingest shows on the way: the preview, and what adding it did.
-  await page.goto("/ingest");
+  await openIngest(page);
   await page.getByLabel("Address", { exact: true }).fill(STAND_IN.closingSet.url);
   await page.getByRole("button", { name: "Preview" }).click();
   const preview = page.getByRole("region", { name: "Preview" });

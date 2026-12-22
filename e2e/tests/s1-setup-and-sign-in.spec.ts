@@ -12,6 +12,7 @@ import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { ADMINISTRATOR, expect, test } from "../harness/fixtures";
+import { expectSignedIn } from "../harness/shell";
 
 // The library's marker file, which the local storage driver writes (PUB-8).
 const MARKER = ".boardtape-library";
@@ -53,7 +54,7 @@ test("a fresh instance is set up and opens on the empty Archive, signed in", asy
   await expect(page.getByRole("heading", { level: 1, name: "Archive" })).toBeVisible();
   await expect(page).toHaveURL(/\/archive$/);
   await expect(page.getByText("The archive is empty.")).toBeVisible();
-  await expect(page.getByText(`Signed in as ${ADMINISTRATOR.username}`)).toBeVisible();
+  await expectSignedIn(page, ADMINISTRATOR.username);
 
   // The library exists, and its folder holds the marker naming its storage instance.
   const libraries = await page.request.get("/api/v1/libraries");
@@ -183,7 +184,7 @@ test("the administrator signs out and back in", async ({ page, administrator }) 
   await page.getByRole("button", { name: "Sign in" }).click();
   // The screen first asked for.
   await expect(page.getByRole("heading", { level: 1, name: "Archive" })).toBeVisible();
-  await expect(page.getByText(`Signed in as ${administrator.username}`)).toBeVisible();
+  await expectSignedIn(page, administrator.username);
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
@@ -194,5 +195,5 @@ test("the administrator signs out and back in", async ({ page, administrator }) 
 test("a signed-in browser opens on the Archive", async ({ page, signedIn }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "Archive" })).toBeVisible();
-  await expect(page.getByText(`Signed in as ${signedIn.username}`)).toBeVisible();
+  await expectSignedIn(page, signedIn.username);
 });

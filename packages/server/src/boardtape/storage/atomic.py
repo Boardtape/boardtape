@@ -111,11 +111,13 @@ class LibraryWriteError(OSError):
     """Writing into the library failed; ``str()`` names the library-relative destination.
 
     ``errno`` is the original one, ``filename`` is the library-relative path,
+    ``reason`` is why, as the end of the message says it (``permission denied``),
     ``hint`` says what to check (or is ``None``). The original error is the
     ``__cause__``. Raised as a subclass of the original built-in class too, so
     ``except PermissionError`` and ``except FileNotFoundError`` still match.
     """
 
+    reason: str = ""
     hint: str | None = None
 
     def __str__(self) -> str:
@@ -176,6 +178,7 @@ def _library_errors(action: str, root: Path, dest: Path) -> Iterator[None]:
             hint = "Is the library volume mounted?"
         err = _library_error_class(type(exc))(exc.errno, f"cannot {action} {rel}: {reason}")
         err.filename = rel
+        err.reason = reason
         err.hint = hint
         raise err from exc
 

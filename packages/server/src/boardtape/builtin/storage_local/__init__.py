@@ -195,9 +195,18 @@ class LocalStorage(BuiltinPlugin):
                 hint="Create the folder, or mount the volume, first. Boardtape never creates it.",
             )
         if self._marker() is None:
-            atomic_write_bytes(
-                self.root / MARKER_NAME, library_marker(self.context.instance_id), root=self.root
-            )
+            marker = library_marker(self.context.instance_id)
+            try:
+                atomic_write_bytes(self.root / MARKER_NAME, marker, root=self.root)
+            except LibraryWriteError as exc:
+                # Name the folder, not only the file (ADR-0030 decision 4): it is the
+                # folder the person chose, and the one they must change.
+                raise PluginError(
+                    "local.io_error",
+                    f"cannot write {MARKER_NAME} in the library folder {self.root}: {exc.reason}",
+                    hint=exc.hint,
+                    retryable=exc.errno in _TRANSIENT,
+                ) from exc
         try:
             # Read back what is there now: of two instances that wrote at once, the
             # last one's marker stays, and the other finds out here or at its next call.
@@ -215,7 +224,8 @@ class LocalStorage(BuiltinPlugin):
         """Make the root a library of this instance by writing its marker (LIB-3).
 
         The root must already be a directory, and is never created. Writing the
-        marker is what checks that the server can write there. Idempotent for
+        marker is what checks that the server can write there: if it cannot,
+        ``local.io_error`` names the folder and the reason. Idempotent for
         this instance; another instance's marker, or one that cannot be read,
         raises ``storage.other_library``.
         """

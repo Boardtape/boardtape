@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
+- CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).
+- CI's `test (py3.15, sqlite)` leg measures the line coverage of `boardtape` and `boardtape_sdk`, reports it in the job summary, and fails below 95%, the figure measured at `0.1.0b1`. `coverage` joins the dev dependency group.
 
 ## [0.1.0b1] - 2026-12-22
 

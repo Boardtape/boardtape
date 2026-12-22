@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
+
 ## [0.1.0b1] - 2026-12-22
 
 This beta brings the Settings screen, which sets up libraries, players, the YouTube source and plugins without the API, and Boardtape inside Home Assistant, beside Music Assistant. It is a beta for testing on a network you trust. Its database schema is the one later releases upgrade from, so a database from `0.1.0a2` or `0.1.0a3` is not kept.

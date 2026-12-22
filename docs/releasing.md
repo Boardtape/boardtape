@@ -110,7 +110,7 @@ The app's version is the Boardtape release it is built on: the product owner's [
 
 The app's `scripts/check_pins.py` checks the first three. Its CI reads the tagged commit from the image's `org.opencontainers.image.revision` label, and checks the sidecar against that commit's `deploy/versions.env`. To run the same check by hand, give it a checkout of the tag: `python3 scripts/check_pins.py --versions-env <checkout>/deploy/versions.env`.
 
-`stage: experimental` stays in `config.yaml` until [#383](https://github.com/Boardtape/boardtape/issues/383) is settled: the product owner's Decision on whether Boardtape must itself offer the source of the LGPL libraries that the sidecar's `canvas` package bundles. #383 blocks the app's `0.1.0`, so every release pull request before then leaves `stage` as it is.
+`stage: experimental` stays in `config.yaml` until [#383](https://github.com/Boardtape/boardtape/issues/383) is settled: the product owner's Decision on whether Boardtape must itself offer the source of the LGPL libraries that the sidecar's `canvas` package bundles. #383 blocks the app's `0.1.0`, so every release pull request before then leaves `stage` as it is. Boardtape itself is not tagged `0.1.0` until #383 is settled either, so that the two `0.1.0` releases go out together; release candidates do not wait for it (the product owner's [answer on #386](https://github.com/Boardtape/boardtape/pull/386#issuecomment-7935646506), 2026-12-22).
 
 **Who does what.** An agent or any contributor prepares the pull request and says in it what it ran. Only the product owner merges it, since that releases the app to every Home Assistant user who added the repository, as only the product owner tags a release and approves its deployments.
 
@@ -122,6 +122,8 @@ The `0.1.0a3` app keeps its database in the app's `/data`, at a revision that `0
 - to take a Home Assistant backup of the app first, which only the `0.1.0a3` app can restore;
 - then to uninstall the app with its data, install it again and set it up as new;
 - and that a library folder kept from the alpha needs its marker file removed once before the library is created again ([ADR-0027](adr/0027-library-marker-and-crash-safe-trash.md) decision 5; [Starting again with a library folder you already have](database.md#starting-again-with-a-library-folder-you-already-have)).
+
+The same pull request corrects the comment above `stage` in `config.yaml`, which still says "Until Boardtape 0.1.0b1": `stage: experimental` now stays until #383 is settled.
 
 Boardtape's own `0.1.0b1` notes in `CHANGELOG.md` say the same for every installation (the plan's [M7 exit](plans/phase1-implementation-plan.md#m7-settings-and-diagnostics)).
 
@@ -135,7 +137,7 @@ uvx --from 'uv==0.13.12' uv run --with coverage coverage run --source=boardtape,
 uvx --from 'uv==0.13.12' uv run --with coverage coverage report
 ```
 
-It is the line coverage of the two Python packages, `boardtape` and `boardtape_sdk`, from the whole suite. Run it as CI's `test (py3.15, sqlite)` leg runs: on Python 3.15, with `ffmpeg` and `ffprobe` installed, and with `BOARDTAPE_TEST_DATABASE_URL` unset, so the PostgreSQL tests are skipped. Leave out `-n`: `coverage run` does not follow pytest-xdist's workers, so the run is slower than CI's. Code that runs in a process the tests start is not counted. The web UI's coverage is not measured.
+It is the line coverage of the two Python packages, `boardtape` and `boardtape_sdk`, from the whole suite. Run it as CI's `test (py3.15, sqlite)` leg runs: on Python 3.15, with `ffmpeg` and `ffprobe` installed, and with `BOARDTAPE_TEST_DATABASE_URL` unset, so the PostgreSQL tests are skipped. Leave out `-n`: `coverage run` does not follow pytest-xdist's workers, so the run is slower than CI's. Code that runs in a process the tests start is not counted. The web UI's coverage is not measured, and is not part of v0.1's floor: 8.5 may add a report for it, but nothing fails on that report until a figure has been measured (the product owner's [answer on #386](https://github.com/Boardtape/boardtape/pull/386#issuecomment-7935646506), 2026-12-22).
 
 Write down `coverage report`'s `TOTAL` percentage, with the commit, coverage's version and the date, in the 8.5 row of the plan, in a pull request of its own, and quote it on the 8.5 issue. 8.5 takes its floor from there. Anyone may measure and record it; it publishes nothing.
 

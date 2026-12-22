@@ -45,7 +45,7 @@ REC-6 says: "A republish whose source audio is gone (the working copy was cleane
 - **After a restore** the library file is there, so the case is not REC-6's, and REC-6 says nothing against downloading.
 - **REC-6's own case**, both gone, is met as it stands. The repair that a check's finding leads to is Republish on the performance's page, and that route is unchanged: it says so, and offers **Download again**. An edit that republishes a set in that state now downloads it rather than failing at the render; the download says so in Activity (below), and a source that cannot be reached ends where REC-6 wants it, saying so and offering **Download again**.
 
-So this note finds no conflict with REC-6, and raises no change request. If the product owner reads REC-6 as forbidding a download the user did not ask for, a change request against REC-6 follows, and the code does not change while it is decided.
+So this note finds no conflict with REC-6, and raises no change request. The product owner agreed on 2026-12-22 ([comment](https://github.com/Boardtape/boardtape/pull/414#issuecomment-7957058237)); see [The product owner's answers](#the-product-owners-answers).
 
 ## What the user sees
 
@@ -65,7 +65,16 @@ The download replaces the working copy and the recording's metadata, as **Downlo
 
 ## Requests to a source that the user did not start
 
-The download goes to the source instance the user added the recording through, for the item they added, and is paced by that instance's rate limit. It follows a change the user made to that set. It sends nothing new: the request is the one the first download made. No new service is contacted (ADR-0028's hosts are unchanged), and no new data is stored. So it is not a new service or a change to what is sent under the [escalation rule](../process.md#escalation); the change a user can observe is the one the product owner decided on #399.
+The download goes to the source instance the user added the recording through, for the item they added, and is paced by that instance's rate limit. It follows a change the user made to that set. It sends nothing new: the request is the one the first download made. No new service is contacted (ADR-0028's hosts are unchanged), and no new data is stored. So it is not a new service or a change to what is sent under the [escalation rule](../process.md#escalation); the change a user can observe is the one the product owner decided on #399. The product owner confirmed on 2026-12-22 that that decision covers these downloads, and that a design note is enough ([comment](https://github.com/Boardtape/boardtape/pull/414#issuecomment-7957058237)).
+
+## The product owner's answers
+
+The pull request for #399 ([#414](https://github.com/Boardtape/boardtape/pull/414)) asked four questions. The product owner answered them on 2026-12-22 ([comment](https://github.com/Boardtape/boardtape/pull/414#issuecomment-7957058237)), each as recommended:
+
+1. **REC-6.** "Agreed: downloading again by itself does not conflict with REC-6. REC-6's case is a working copy cleaned up *and* a library file missing; after a restore the library file is there. No change request."
+2. **Republish on the performance's page**, after a library check found a file missing: "leave it as it is for 0.1.0. It asks first and offers **Download again**, as REC-6 says. If we want it to download by itself later, that is a change request against REC-6 after 0.1.0, not part of this pull request."
+3. **A change of the library's layout** that republishes many sets after a restore: "keep it as built. It is a change the user made, and the downloads go one at a time per source instance within its rate limit, which is better than every such set needing attention. If it turns out to surprise people, warning about it at the layout change is a later issue."
+4. **The escalation rule.** "Yes: my decision on #399 ([comment](https://github.com/Boardtape/boardtape/issues/399#issuecomment-7950550279)) covers these downloads. They go to the instance and item the user added, after a change the user made, and send nothing new. A design note is enough, no ADR."
 
 ## Tests
 

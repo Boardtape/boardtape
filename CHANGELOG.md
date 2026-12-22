@@ -14,17 +14,15 @@ All notable changes to this project are documented here. The format follows [Kee
 - In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
 - In Safari, a short link in a table, such as a job's number on the Activity screen or *Edit* in Settings, could be pressed only on its words and a little around them, not across the whole 44 by 44 pixel target that every other browser gives it (UI-3).
 - Inside Home Assistant, the bookmarklet could open the Archive instead of Ingest, and the tracklist it carried was not read. On a busy machine, Home Assistant's answer to which screen to show could arrive while Boardtape was still moving from its own front page to the Archive, and the Archive then won.
-
-### Security
-
-- `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
-
-### Fixed
-
+- In Safari, a link in a list of links one under another, such as the jobs Ingest lists after adding a recording, could not be pressed at the bottom edge of its target: that edge went to the link below. Each link now fills its line exactly (PRD-0001 UI-3).
 - On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
 - In WebKit on Linux, *Leave* in "Leave without saving?" left the focus on the page's body: the new screen's heading did not take it.
 - On the Activity screen, a job that waits because its source is limiting requests says so ("Rate limited by its source: next attempt at ..."), in the list and on the job's own page. It gave only the time.
 - At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
+
+### Security
+
+- `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
 ### Internal
 

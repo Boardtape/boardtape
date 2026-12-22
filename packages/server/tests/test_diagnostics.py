@@ -294,6 +294,22 @@ def test_doctor_creates_neither_a_database_nor_a_data_directory(
     assert "does not exist yet" in printed and "Start `boardtape serve` once" in printed
 
 
+def test_doctor_says_a_database_from_an_alpha_cannot_be_upgraded(settings: Settings):
+    """0.1.0a3's database (revision 0010): no "newer" and no "run migrate" (#321)."""
+    with sqlite3.connect(settings.data_dir / "boardtape.db") as conn:
+        conn.execute("UPDATE alembic_version SET version_num = '0010'")
+    conn.close()
+    check = doctor_checks(settings)["database.migrations"]
+    assert check.status == "fail"
+    assert check.value is None
+    assert check.message is not None
+    assert check.message.startswith(
+        "the database is at revision 0010, from an alpha of Boardtape, and an alpha's "
+        "database cannot be upgraded"
+    )
+    assert check.hint == 'See "A database from an alpha" in docs/database.md.'
+
+
 def test_an_integration_switched_off_is_listed_as_off_and_is_no_failure(
     server: Server, settings: Settings
 ):

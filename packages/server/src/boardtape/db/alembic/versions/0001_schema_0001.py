@@ -8,12 +8,20 @@ application imports, as every revision must be. ``ID`` and ``JSON`` are the
 models' ``Id`` and ``Json`` types; ``sa.DateTime(timezone=True)`` is their
 ``UTCDateTime``. Tables are created parents first and dropped children first.
 
+Before ``0.1.0b1`` the alphas' revisions ``0002`` to ``0012`` were squashed
+into this one (work package 7.8, the M1 schema policy), so it is the first
+revision a database from ``0.1.0b1`` on runs, and the one it keeps. A column
+those revisions added is still the last of its table, as they left it. Their
+ids are retired: no revision may use them again, and a database at one of
+them, or at the alphas' smaller ``0001``, is refused as an alpha's
+(``boardtape.db.migrate.AlphaDatabaseError``).
+
 The downgrade drops every table, and with them every row: going below 0001
 is a reset, not a step back (CLI-3).
 
 Revision ID: 0001
 Revises: 0000
-Create Date: 2026-12-18
+Create Date: 2026-12-18 (squashed 2026-12-21)
 """
 
 from collections.abc import Sequence
@@ -31,6 +39,15 @@ depends_on: str | Sequence[str] | None = None
 ID = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
 #: JSON documents: JSONB on PostgreSQL.
 JSON = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
+
+#: A column this revision has and the alphas' 0001 never had (it came with their
+#: 0012): ``boardtape.db.migrate`` refuses a database at 0001 without it as an
+#: alpha's. Keep it naming a column this revision creates.
+SQUASH_MARK = ("deliveries", "player_name")
+
+#: The rows ``uq_jobs_active_dedupe_key`` covers: active jobs with a dedupe key.
+#: ``migrate --check`` does not compare an index's ``WHERE``; a test does.
+ACTIVE_DEDUPE_KEY = "dedupe_key IS NOT NULL AND finished_at IS NULL"
 
 #: Every table, parents first.
 TABLES = (
@@ -135,6 +152,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("uid", sa.String(length=32), nullable=False),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -143,6 +161,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_plugin_instances")),
         sa.UniqueConstraint("kind", "name", name=op.f("uq_plugin_instances_kind_name")),
+        sa.UniqueConstraint("uid", name=op.f("uq_plugin_instances_uid")),
         sqlite_autoincrement=True,
     )
     with op.batch_alter_table("plugin_instances", schema=None) as batch_op:
@@ -216,6 +235,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("key_id", sa.String(length=64), nullable=False),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -436,6 +456,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("title_filter", sa.Text(), nullable=True),
+        sa.Column("title_filter_mode", sa.String(length=64), nullable=True),
+        sa.Column("baseline_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -489,6 +512,10 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("artwork", sa.Text(), nullable=True),
+        sa.Column("artwork_hash", sa.String(length=80), nullable=True),
+        sa.Column("performer_edited", sa.Boolean(), server_default=sa.false(), nullable=False),
+        sa.Column("source_performer", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -615,6 +642,14 @@ def upgrade() -> None:
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("retried_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("cancelled_with_id", ID, nullable=True),
+        sa.ForeignKeyConstraint(
+            ["cancelled_with_id"],
+            ["jobs.id"],
+            name=op.f("fk_jobs_cancelled_with_id_jobs"),
+            ondelete="SET NULL",
+        ),
         sa.ForeignKeyConstraint(
             ["created_by"], ["users.id"], name=op.f("fk_jobs_created_by_users"), ondelete="SET NULL"
         ),
@@ -646,9 +681,11 @@ def upgrade() -> None:
         sqlite_autoincrement=True,
     )
     with op.batch_alter_table("jobs", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_jobs_cancelled_with_id"), ["cancelled_with_id"], unique=False
+        )
         batch_op.create_index(batch_op.f("ix_jobs_created_at"), ["created_at"], unique=False)
         batch_op.create_index(batch_op.f("ix_jobs_created_by"), ["created_by"], unique=False)
-        batch_op.create_index(batch_op.f("ix_jobs_dedupe_key"), ["dedupe_key"], unique=False)
         batch_op.create_index(batch_op.f("ix_jobs_depends_on_id"), ["depends_on_id"], unique=False)
         batch_op.create_index(batch_op.f("ix_jobs_finished_at"), ["finished_at"], unique=False)
         batch_op.create_index("ix_jobs_lease", ["status", "run_after", "priority"], unique=False)
@@ -658,6 +695,13 @@ def upgrade() -> None:
         )
         batch_op.create_index(
             batch_op.f("ix_jobs_subscription_id"), ["subscription_id"], unique=False
+        )
+        batch_op.create_index(
+            "uq_jobs_active_dedupe_key",
+            ["dedupe_key"],
+            unique=True,
+            sqlite_where=sa.text(ACTIVE_DEDUPE_KEY),
+            postgresql_where=sa.text(ACTIVE_DEDUPE_KEY),
         )
 
     op.create_table(
@@ -715,6 +759,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", ID, nullable=True),
+        sa.Column("working_copy", sa.Text(), nullable=True),
+        sa.Column("working_copy_hash", sa.String(length=80), nullable=True),
         sa.ForeignKeyConstraint(
             ["created_by"],
             ["users.id"],
@@ -767,7 +813,7 @@ def upgrade() -> None:
         sa.Column(
             "player_instance_id",
             ID,
-            nullable=False,
+            nullable=True,
         ),
         sa.Column("job_id", ID, nullable=True),
         sa.Column("event", sa.String(length=64), nullable=False),
@@ -781,6 +827,11 @@ def upgrade() -> None:
         sa.Column("retryable", sa.Boolean(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("player_name", sa.String(length=255), nullable=True),
+        sa.CheckConstraint(
+            "player_instance_id IS NOT NULL OR player_name IS NOT NULL",
+            name=op.f("ck_deliveries_player_known"),
+        ),
         sa.ForeignKeyConstraint(
             ["job_id"], ["jobs.id"], name=op.f("fk_deliveries_job_id_jobs"), ondelete="SET NULL"
         ),
@@ -794,7 +845,7 @@ def upgrade() -> None:
             ["player_instance_id"],
             ["plugin_instances.id"],
             name=op.f("fk_deliveries_player_instance_id_plugin_instances"),
-            ondelete="CASCADE",
+            ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
             ["publication_id"],
@@ -870,9 +921,6 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_publication_files")),
-        sa.UniqueConstraint(
-            "library_id", "key_folded", name=op.f("uq_publication_files_library_id_key_folded")
-        ),
         sqlite_autoincrement=True,
     )
     with op.batch_alter_table("publication_files", schema=None) as batch_op:
@@ -881,6 +929,13 @@ def upgrade() -> None:
         )
         batch_op.create_index(
             batch_op.f("ix_publication_files_publication_id"), ["publication_id"], unique=False
+        )
+        batch_op.create_index(
+            "uq_publication_files_key",
+            ["library_id", "key_folded"],
+            unique=True,
+            sqlite_where=sa.text("status <> 'trashed'"),
+            postgresql_where=sa.text("status <> 'trashed'"),
         )
 
     op.create_table(

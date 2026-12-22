@@ -24,7 +24,7 @@ status = 'running' AND lease_expires_at >= now``, with two refinements:
 - ``cancelling`` counts as running: it is a running job that has been asked to
   stop, and its worker must still be able to heartbeat and finish it.
 
-The dedupe key relies on ``uq_jobs_active_dedupe_key`` (revision 0002). On
+The dedupe key relies on the partial unique index ``uq_jobs_active_dedupe_key``. On
 SQLite the write lock already serialises two enqueues; on PostgreSQL the second
 of two concurrent inserts fails on the index, and ``enqueue`` returns the job
 that won.

@@ -313,7 +313,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 | OPS-2 | Must | `packages/server/tests/test_server_log.py::test_every_line_serve_writes_to_standard_output_parses`<br>`packages/server/tests/test_server_log.py::test_the_two_formats`<br>`packages/server/tests/test_server_log.py::test_a_job_s_id_is_its_logger_s_or_the_context_s` |  |
 | OPS-3 | Must | `packages/server/tests/test_serve_jobs.py::test_health_reports_the_database_the_worker_and_the_scheduler`<br>`packages/server/tests/test_serve_jobs.py::test_health_is_degraded_when_the_worker_has_stopped`<br>`.github/workflows/ci.yml#docker` |  |
 | OPS-4 | Must | work package 8.4 | No test restores a data directory and shows that nothing needs repair. |
-| OPS-5 | Must | release check 7<br>`packages/server/tests/test_migrations.py::test_up_down_up_and_no_drift`<br>work package 7.8 | Partly: migrations from the 0000 baseline are tested; an upgrade of a real 0.1.0a1 install is release check 7, after 7.8's squash. |
+| OPS-5 | Must | release check 7<br>`packages/server/tests/test_migrations.py::test_up_down_up_and_no_drift`<br>`packages/server/tests/test_migrations.py::test_a_database_from_0_1_0a1_upgrades`<br>`packages/server/tests/test_migrations.py::test_a_database_at_an_alpha_s_revision_is_refused_as_an_alpha_s` | The tests upgrade a database at 0.1.0a1's baseline, 0000; release check 7 upgrades a real 0.1.0a1 install. |
 | OPS-6 | Must | `.github/workflows/ci.yml#compose`<br>work package 8.4<br>work package 8.5 | Partly: the Compose smoke test covers the library and data mounts, but never starts the sidecar profile; 8.5 starts it (product owner, 2026-12-21). |
 
 ## 10.5 Documentation

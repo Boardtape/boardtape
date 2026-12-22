@@ -23,7 +23,7 @@ directory on a scratch disk or leave it out of a backup. So it lives in the
 data directory, in ``data_dir/artwork/performance-<id>/``, made ``0700``, as
 ``artwork-<first 16 hex digits of its hash>``, the bytes as uploaded.
 ``performances.artwork`` holds its path relative to ``data_dir`` and
-``performances.artwork_hash`` its content hash (revision ``0008``). It outlasts
+``performances.artwork_hash`` its content hash. It outlasts
 every publish, as the working copy does; purging the performance removes the
 folder (REC-8, work package 6.6).
 

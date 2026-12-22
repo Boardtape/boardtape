@@ -45,7 +45,15 @@ keepalives, see ``db.engine``, notice a vanished client).
 
 A database at a revision these scripts don't know (written by a newer
 Boardtape) is refused up front with an ``UnknownRevisionError`` saying so,
-rather than Alembic's "Can't locate revision".
+rather than Alembic's "Can't locate revision". A database from an alpha is
+refused up front too, with an ``AlphaDatabaseError`` that says what to do
+instead: the alphas' revisions ``0002`` to ``0012`` were squashed into ``0001``
+before ``0.1.0b1`` (work package 7.8), so a database at one of those ids
+(``ALPHA_REVISIONS``, never used again), or at the alphas' own ``0001``, which
+lacks what the squash added, holds a schema these scripts cannot upgrade. The
+squashed revision names the column that tells the two ``0001`` apart
+(``SQUASH_MARK``); revision scripts without one, such as the tests' own, are
+taken at their word.
 
 The sync functions (``upgrade`` ...) call ``asyncio.run``; from inside a running
 event loop use the ``*_async`` variants, which accept a URL or an
@@ -68,10 +76,11 @@ from typing import Any
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
+from alembic.script import Script, ScriptDirectory
 from alembic.util import CommandError
-from sqlalchemy import pool, text
+from sqlalchemy import inspect, pool, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from ..config import Settings, get_settings
@@ -94,6 +103,11 @@ LOCK_POLL_SECONDS = 0.5
 #: The revision that creates the schema. Below it (``0000``, the empty baseline,
 #: or ``base``) the database has no tables, so ``downgrade`` refuses to go there.
 SCHEMA_REVISION = "0001"
+#: The alphas' revisions, squashed into ``0001`` before ``0.1.0b1`` (work package
+#: 7.8). No revision uses these ids again, so a database at one is an alpha's:
+#: ``0002`` to ``0004`` shipped in ``0.1.0a2``, up to ``0010`` in ``0.1.0a3``, and
+#: ``0011`` and ``0012`` only in development builds.
+ALPHA_REVISIONS = frozenset(f"{n:04d}" for n in range(2, 13))
 #: How many startup backups ``backup_sqlite`` keeps beside the database (CLI-2).
 KEEP_BACKUPS = 3
 
@@ -110,6 +124,12 @@ class UnknownRevisionError(MigrationError):
     """The database is at a revision this version doesn't know: a newer Boardtape wrote it."""
 
     code = "db.unknown_revision"
+
+
+class AlphaDatabaseError(MigrationError):
+    """The database is an alpha's, whose schema no revision upgrades (see the module docstring)."""
+
+    code = "db.alpha_database"
 
 
 class ResetRefusedError(BoardtapeError):
@@ -239,19 +259,57 @@ async def run_migration_work[T](target: Target, work: Callable[[Connection], T])
         await engine.dispose()
 
 
-def _refuse_unknown_revisions(current: tuple[str, ...], script: ScriptDirectory) -> None:
-    """UnknownRevisionError if the database is at a revision these scripts don't have."""
+def _alpha_database(revision: str) -> AlphaDatabaseError:
+    return AlphaDatabaseError(
+        f"the database is at revision {revision}, from an alpha of Boardtape, and an "
+        "alpha's database cannot be upgraded: keep it as a backup, and start with a fresh "
+        "data directory, or on PostgreSQL an empty database; a library folder you keep "
+        "needs its .boardtape-library file removed once, before you create the library "
+        "again (docs/database.md)",
+        hint='See "A database from an alpha" in docs/database.md.',
+    )
+
+
+def _lacks_squash_mark(revision: Script, sync_conn: Connection) -> bool:
+    """Whether a database at ``revision`` lacks the column its script says it has.
+
+    True only at the alphas' ``0001``: the squashed one names ``SQUASH_MARK``,
+    a column that revision never had. A script without one is taken at its word.
+    """
+    mark: tuple[str, str] | None = getattr(revision.module, "SQUASH_MARK", None)
+    if mark is None:
+        return False
+    table, column = mark
+    try:
+        columns = inspect(sync_conn).get_columns(table)
+    except NoSuchTableError:
+        return True
+    return column not in {c["name"] for c in columns}
+
+
+def _refuse_unupgradable(sync_conn: Connection, script: ScriptDirectory) -> tuple[str, ...]:
+    """The database's revisions, unless these scripts cannot upgrade it.
+
+    ``AlphaDatabaseError`` for an alpha's database, ``UnknownRevisionError`` for
+    one at a revision these scripts don't have (see the module docstring).
+    """
+    current = _current(sync_conn)
     for revision in current:
         try:
             known = script.get_revision(revision)
         except CommandError:  # alembic's ResolutionError ("Can't locate revision ...")
             known = None
+        if known is None and revision in ALPHA_REVISIONS:
+            raise _alpha_database(revision)
         if known is None:
             raise UnknownRevisionError(
                 f"the database is at revision {revision}, newer than this version of "
                 f"Boardtape knows (its latest is {script.get_current_head() or 'base'}); "
                 "upgrade Boardtape or restore a backup"
             )
+        if _lacks_squash_mark(known, sync_conn):
+            raise _alpha_database(revision)
+    return current
 
 
 def _current(sync_conn: Connection) -> tuple[str, ...]:
@@ -268,7 +326,7 @@ def _alembic(
         cfg = alembic_config()
         cfg.attributes["connection"] = sync_conn
         script = ScriptDirectory.from_config(cfg)
-        _refuse_unknown_revisions(_current(sync_conn), script)
+        _refuse_unupgradable(sync_conn, script)
         action(cfg)
         heads = _current(sync_conn)
         if after is not None:
@@ -360,17 +418,17 @@ async def status_async(url: str) -> tuple[str, str]:
 
     A plain read: no write lock, no advisory lock. Raises ``UnknownRevisionError`` if
     the database is at a revision this version doesn't know (a newer Boardtape
-    migrated it), and the driver's errors if it can't be opened.
+    migrated it), ``AlphaDatabaseError`` if an alpha wrote it, and the driver's
+    errors if it can't be opened.
     """
     ensure_sqlite_parent_dir(url)
+    script = ScriptDirectory.from_config(alembic_config())
     engine = create_engine(url, poolclass=pool.NullPool)
     try:
         async with engine.connect() as conn:
-            current = await conn.run_sync(_current)
+            current = await conn.run_sync(_refuse_unupgradable, script)
     finally:
         await engine.dispose()
-    script = ScriptDirectory.from_config(alembic_config())
-    _refuse_unknown_revisions(current, script)
     return ", ".join(current) or "base", script.get_current_head() or "base"
 
 

@@ -346,8 +346,8 @@ class PluginInstance(_Timestamps, _CreatedBy, Base):
     ``secrets`` (CFG-6). ``last_health`` is the last ``PluginHealth`` result.
     ``uid`` is what the plugin knows the instance by
     (``PluginContext.instance_id``), and what a library's marker names: random,
-    so that no two installations' instances share one (ADR-0027, revision
-    ``0011``). It never changes.
+    so that no two installations' instances share one (ADR-0027). It never
+    changes.
     """
 
     __tablename__ = "plugin_instances"
@@ -369,7 +369,7 @@ class Secret(_Timestamps, _CreatedBy, Base):
 
     ``ciphertext`` is unreadable without the secrets key, which is not in the
     database: a copy of the database alone reveals no secret. ``key_id`` names
-    the key that encrypted it (``boardtape.secrets``, revision ``0003``).
+    the key that encrypted it (``boardtape.secrets``).
     """
 
     __tablename__ = "secrets"
@@ -455,11 +455,11 @@ class Job(_CreatedBy, Base):
     lease_expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     heartbeat_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     #: When an operator last queued it again after it failed or was cancelled
-    #: (``JobBackend.retry``); NULL if never (revision 0005).
+    #: (``JobBackend.retry``); NULL if never.
     retried_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
     #: The job whose cancel took this one along, as one queued behind it
     #: (``JobBackend.cancel``); NULL for a job cancelled itself, or not
-    #: cancelled (revision 0007).
+    #: cancelled.
     cancelled_with_id: Mapped[int | None] = mapped_column(
         Id, ForeignKey("jobs.id", ondelete="SET NULL"), index=True
     )
@@ -533,9 +533,9 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     SDK's ``SourceRef``; ``cursor`` and ``since`` are what discovery stores
     between runs (ADR-0012). ``backfill`` is the choice of SUB-2: ``new``,
     ``recent`` (with ``backfill_count``) or ``all``; ``baseline_at`` is when
-    the first successful run applied it (revision ``0006``). ``title_filter``
+    the first successful run applied it. ``title_filter``
     and ``title_filter_mode`` (``include`` or ``exclude``) are SUB-7's filter
-    on the item title, NULL for none (revision ``0006``). The schedule is in
+    on the item title, NULL for none. The schedule is in
     ``schedules``. Deleting a subscription keeps its performances (SUB-4).
     """
 
@@ -576,16 +576,15 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     performer is the active tracklist's when that names one, otherwise the
     source's (``boardtape.pipeline.performer``): ``performer_edited`` says the
     operator set it, and ``source_performer`` keeps the source's, or an
-    import's, so that it comes back when no tracklist names one (revision
-    ``0010``). ``tracklist_chosen`` is true once the
+    import's, so that it comes back when no tracklist names one.
+    ``tracklist_chosen`` is true once the
     operator has picked or edited the active tracklist (SET-2). ``deleted_at``
     is when it moved to the trash (REC-7), for the 30 days of REC-8.
 
     ``artwork`` is the image the operator uploaded to replace the source's
     thumbnail as the cover (PUB-3), as a path inside the data directory, and
-    ``artwork_hash`` that file's content hash, recorded when it was put there
-    (revision ``0008``). Both are NULL while the cover comes from the source's
-    thumbnail. The image outlasts every publish, as the working copy does, and
+    ``artwork_hash`` that file's content hash, recorded when it was put there.
+    Both are NULL while the cover comes from the source's thumbnail. The image outlasts every publish, as the working copy does, and
     goes when the performance is purged (REC-8).
     """
 
@@ -623,7 +622,7 @@ class Recording(_Library, _Timestamps, _CreatedBy, Base):
 
     ``working_copy`` is where the recording's source audio is kept once it has
     been downloaded, relative to the work directory, and ``working_copy_hash``
-    its content hash, recorded when it was put there (revision ``0004``). Every
+    its content hash, recorded when it was put there. Every
     render starts from it, so a republish needs no new download; a working copy
     that is gone, or no longer has its hash, is gone (REC-6, PUB-11).
     """
@@ -718,7 +717,7 @@ class PublicationFile(_Library, _Timestamps, Base):
     letter case are the same path (PUB-9), and no two may share one in a
     library (PUB-7), whichever performances they belong to, unless one is in
     the trash: a deleted performance never blocks a new one at its path
-    (``uq_publication_files_key``, revision ``0009``). A trashed file keeps its
+    (``uq_publication_files_key``). A trashed file keeps its
     key, and a restore that would collide is refused (REC-8, work package
     6.6). ``trash_key`` is the id the file has in the library's trash. The core
     makes it, 32 random hexadecimal digits, and records it here *before* the
@@ -761,7 +760,7 @@ class Delivery(_Library, Base):
     and never changes its status (PIPE-2). ``change`` is the SDK's
     ``PublishedChange``, kept when the publication itself is purged.
 
-    A player's deliveries outlive it (CFG-12, revision ``0012``): deleting the
+    A player's deliveries outlive it (CFG-12): deleting the
     player instance sets ``player_instance_id`` to NULL, and its deletion first
     writes the player's name into ``player_name``. A delivery to a live player
     leaves ``player_name`` NULL and takes the instance's current name.

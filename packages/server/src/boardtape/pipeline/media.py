@@ -16,7 +16,7 @@ next attempt downloads again; one after it finds the copy in place.
 
 The source's thumbnail, when the download fetched one, is kept beside it as
 ``thumbnail``, for the cover (PUB-3). An image the operator uploaded in its
-place (``performances.artwork``, revision ``0008``) is the cover instead while
+place (``performances.artwork``) is the cover instead while
 it is in place (``cover_image``). The metadata the download learned
 replaces what was fetched before (ADR-0012). Then the tracklists in that
 metadata, the recording's chapters and the timestamps in its description,

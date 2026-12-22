@@ -111,8 +111,18 @@ test("a session that ended under an open screen asks to sign in, and returns to 
   signedIn,
 }) => {
   void signedIn;
+  // The Archive shows its heading before its own requests return. Ending the
+  // session while they are on their way would let the Archive, not the link,
+  // find it ended (as it should, and sooner in WebKit, whose requests are
+  // slower), so the screen is let finish first.
+  const loaded = Promise.all(
+    ["/api/v1/libraries", "/api/v1/performances"].map((path) =>
+      page.waitForResponse((response) => new URL(response.url()).pathname === path && response.ok()),
+    ),
+  );
   await page.goto("/archive");
   await expect(page.getByRole("heading", { level: 1, name: "Archive" })).toBeVisible();
+  await loaded;
   // Signed out elsewhere: the session's cookie is gone. The next request the
   // screen makes finds it ended.
   await page.context().clearCookies();

@@ -23,6 +23,9 @@ export interface NavigateOptions {
   note?: RouteNote;
   // Never asks about unsaved edits: they have just been saved.
   saved?: boolean;
+  // Only from this path: a redirect decided on a page that the address has
+  // left since, such as for Home Assistant's answer, does nothing.
+  onlyFrom?: string;
 }
 
 export interface Router {

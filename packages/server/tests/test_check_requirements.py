@@ -11,6 +11,7 @@ last tests check the real list.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import time
 from pathlib import Path
@@ -300,6 +301,127 @@ def test_at_an_exit_a_partly_checked_row_needs_a_work_package(
     assert _problems(checker, row(f"{test}<br>work package 8.4"), exit_of=7) == []
     # A note that does not start with "Partly" is not a gap.
     assert _problems(checker, row(test, "The rest is release check 2's."), exit_of=7) == []
+
+
+APP = "home-assistant-app"
+APP_ENTRY = {
+    "repository": "Boardtape/home-assistant-app",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tests": "tests/",
+}
+
+
+def _other_repository(repo: Path, tmp_path: Path, entry: dict[str, str] | None = None) -> Path:
+    """Name the app's repository in ``repo``, and make a checkout of it."""
+    (repo / "docs/requirement-checks-repositories.json").write_text(
+        json.dumps({APP: entry or APP_ENTRY})
+    )
+    checkout = tmp_path / "app-checkout"
+    (checkout / "tests").mkdir(parents=True)
+    (checkout / "tests/test_entrypoint.py").write_text(PY_TEST)
+    (checkout / ".github/workflows").mkdir(parents=True)
+    (checkout / ".github/workflows/ci.yml").write_text(WORKFLOW)
+    return checkout
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        f"`{APP}:tests/test_entrypoint.py::test_one_thing`",
+        f"`{APP}:tests/test_entrypoint.py::TestGroup::test_inside`",
+        f"`{APP}:tests/test_entrypoint.py`",
+        f"`{APP}:.github/workflows/ci.yml#lint`",
+    ],
+)
+def test_a_check_in_another_repository_is_read_in_its_checkout(
+    checker: ModuleType, repo: Path, tmp_path: Path, check: str
+) -> None:
+    checkout = _other_repository(repo, tmp_path)
+    _with(repo, ONE_1=("Must", check))
+    report = checker.check(repo, exit_of=7, checkouts={APP: checkout})
+    assert report.problems == []
+    assert report.unread == []
+    assert report.waiting == {}  # it counts as a check, at an exit too
+
+
+@pytest.mark.parametrize(
+    ("check", "problem"),
+    [
+        (
+            f"`{APP}:tests/test_entrypoint.py::test_missing`",
+            f"{APP}: tests/test_entrypoint.py has no test test_missing",
+        ),
+        (f"`{APP}:tests/test_gone.py`", f"{APP}: tests/test_gone.py does not exist"),
+        (
+            f"`{APP}:.github/workflows/ci.yml#gone`",
+            f"{APP}: .github/workflows/ci.yml has no job 'gone'",
+        ),
+        (f"`{APP}:scripts/helper.py`", f"{APP}: scripts/helper.py is not a test file"),
+        (f"`{APP}:tests/../secret.py`", "is not a test file"),
+        ("`elsewhere:tests/test_entrypoint.py`", "names no repository 'elsewhere'"),
+    ],
+)
+def test_a_check_in_another_repository_that_does_not_exist_fails(
+    checker: ModuleType, repo: Path, tmp_path: Path, check: str, problem: str
+) -> None:
+    checkout = _other_repository(repo, tmp_path)
+    _with(repo, ONE_1=("Must", check))
+    problems = checker.check(repo, checkouts={APP: checkout}).problems
+    assert len(problems) == 1
+    assert problem in problems[0]
+
+
+def test_without_a_checkout_another_repository_s_checks_are_listed_as_unread(
+    checker: ModuleType, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _other_repository(repo, tmp_path)
+    check = f"`{APP}:tests/test_entrypoint.py::test_missing`"
+    _with(repo, ONE_1=("Must", check))
+    report = checker.check(repo)
+    assert report.problems == []
+    assert report.unread == [check]
+    assert checker.main(["--root", str(repo)]) == 0
+    assert "1 checks in other repositories were not read" in capsys.readouterr().out
+    # Its form is still checked.
+    _with(repo, ONE_1=("Must", f"`{APP}:scripts/helper.py`"))
+    assert "is not a test file" in checker.check(repo).problems[0]
+
+
+def test_a_checkout_of_a_repository_the_list_does_not_name_fails(
+    checker: ModuleType, repo: Path, tmp_path: Path
+) -> None:
+    checkout = _other_repository(repo, tmp_path)
+    problems = checker.check(repo, checkouts={"elsewhere": checkout}).problems
+    assert problems == [
+        "--repository elsewhere: docs/requirement-checks-repositories.json names no such repository"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"commit": "main"}, "commit is not a full commit id"),
+        ({"tests": "../tests/"}, "is not a folder such as tests/"),
+        ({"tests": None}, "has no 'tests'"),
+    ],
+)
+def test_the_repositories_file_is_checked(
+    checker: ModuleType, repo: Path, tmp_path: Path, change: dict[str, str | None], problem: str
+) -> None:
+    entry = {k: v for k, v in {**APP_ENTRY, **change}.items() if v is not None}
+    _other_repository(repo, tmp_path, entry)
+    problems = checker.check(repo).problems
+    assert len(problems) == 1
+    assert problem in problems[0]
+
+
+def test_main_reads_a_checkout_given_with_repository(
+    checker: ModuleType, repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checkout = _other_repository(repo, tmp_path)
+    _with(repo, ONE_1=("Must", f"`{APP}:tests/test_entrypoint.py::test_missing`"))
+    assert checker.main(["--root", str(repo), "--repository", f"{APP}={checkout}"]) == 1
+    assert "has no test test_missing" in capsys.readouterr().err
 
 
 def test_main_exits_1_with_the_problems_and_0_with_the_summary(

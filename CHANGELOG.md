@@ -72,6 +72,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- `docs/requirement-checks.md` can name a test or a CI job in the Home Assistant app's repository, as `home-assistant-app:tests/...` or `home-assistant-app:.github/workflows/ci.yml#job`. `docs/requirement-checks-repositories.json` pins the commit, CI's `lint` job checks it out and reads the checks, and `scripts/check_requirements.py --repository home-assistant-app=PATH` does the same locally. HA-1 to HA-6 name the app's tests and release check 8 in place of work package 7.9.
 - Two tests no longer race the jobs they watch: the fault tests' kill in the notify step waits until the publish job is recorded, and the trash browser test reloads the page once the trash job has ended.
 - `main` carries the development version `0.1.0b1.dev0` after the `0.1.0a3` release. `BT_VERSION` in `.env.example` stays `0.1.0a3`.
 - `clients/bookmarklet/build.mjs` takes `--path`, and `--template` to write the copy the server fills in. It and the server are tested with one list of accepted and refused addresses, and `build.mjs` now also refuses some it accepted before, such as a shortened IPv4 address (`http://192.168.1`) or a percent-encoded host.

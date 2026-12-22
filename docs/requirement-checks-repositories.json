@@ -1,0 +1,7 @@
+{
+  "home-assistant-app": {
+    "repository": "Boardtape/home-assistant-app",
+    "commit": "54178ed029918557c4abd61370a35323f6761563",
+    "tests": "tests/"
+  }
+}

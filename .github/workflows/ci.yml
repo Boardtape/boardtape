@@ -121,9 +121,23 @@ jobs:
         run: python3 scripts/check_pins.py
       # Every requirement of PRD-0001 has an entry in docs/requirement-checks.md,
       # and every test, CI job, release check and work package it names exists
-      # (work package 7.19). Here, so that prose-only changes run it too.
+      # (work package 7.19). Here, so that prose-only changes run it too. A row
+      # may name a test or CI job in the Home Assistant app's repository: it is
+      # read there at the commit docs/requirement-checks-repositories.json pins.
+      - name: Read the pinned Home Assistant app commit
+        id: app-checks
+        run: echo "commit=$(python3 -c 'import json; print(json.load(open("docs/requirement-checks-repositories.json"))["home-assistant-app"]["commit"])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Boardtape/home-assistant-app
+          ref: ${{ steps.app-checks.outputs.commit }}
+          path: .home-assistant-app
+          sparse-checkout: |
+            tests
+            .github/workflows
+          persist-credentials: false
       - name: Every requirement has a check
-        run: python3 scripts/check_requirements.py
+        run: python3 scripts/check_requirements.py --repository home-assistant-app=.home-assistant-app
       # The UI's copy of the brand (web/src/theme/brand/) is the boardtape.org
       # site's tokens and fonts at the commit source.json pins. The first check
       # needs no network; the second checks the site itself at that commit.

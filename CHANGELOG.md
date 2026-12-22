@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - **A set restored from a backup no longer needs *Download again* before it can be changed.** When a change republishes a performance whose downloaded audio is gone, as after restoring a Home Assistant backup, which leaves it out, or a data directory restored without its work directory, Boardtape downloads the recording again from its source first, then publishes the change (PRD-0001 HA-4, OPS-4, [#399](https://github.com/Boardtape/boardtape/issues/399)). Activity shows the download and the probe as ordinary jobs, and the download says that it replaces audio that is gone. Only a set that is republished is downloaded, one at a time within its source's rate limit: a restore downloads nothing by itself. A set whose source has gone, or that was imported from a folder, still needs attention, and **Download again** or an import recovers it. **Republish** on the performance's page, the repair after a library check, still asks first and offers **Download again** (REC-6). See [Downloading a missing working copy again by itself](docs/design/download-again-by-itself.md).
+- In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
 
 ### Security
 

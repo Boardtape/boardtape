@@ -73,7 +73,7 @@ uv run python scripts/measure_performance.py --library /mnt/usb/boardtape-measur
 
 On macOS the memory figure is not comparable with Linux's, because macOS compresses the memory of an idle process; measure PERF-4 on Linux.
 
-`--help` lists the options: among them `--work-dir`, for the data directory and the recording, `--minutes`, for a shorter recording, `--bitrate`, for its AAC bitrate (128 kb/s by default), and `--json`, which prints the figures as JSON as well.
+`--help` lists the options: among them `--work-dir`, for the data directory and the recording, `--minutes`, for a shorter recording, `--bitrate`, for its AAC bitrate (128 kb/s by default), `--json`, which prints the figures as JSON as well, and `--make-recording` and `--recording`, to make the recording once and process it in another run, as CI's check of a download larger than memory does.
 
 With a distribution's `ffmpeg` 6.1, such as Ubuntu 24.04's, `--bitrate` above about 192 kb/s gives less than asked: on the script's noise, about 222 kb/s for 256 or 320. The `ffmpeg` 9.1 in the Boardtape image gives what it is asked for, and the default of 128 kb/s is unaffected.
 

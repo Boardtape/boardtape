@@ -79,6 +79,35 @@ def test_it_prints_both_figures_for_a_short_recording(tmp_path: Path) -> None:
     assert list(work.iterdir()) == []
 
 
+@pytest.mark.ffmpeg
+def test_a_recording_made_on_its_own_is_processed_and_left_in_place(tmp_path: Path) -> None:
+    """CI's PERF-5 check makes the recording outside the memory cap, then processes it."""
+    made = tmp_path / "input"
+    made.mkdir()
+    run = _run("--make-recording", made, "--minutes", "1")
+    assert run.returncode == 0, run.stderr[-4000:]
+    recording = made / "recording.m4a"
+    assert sorted(p.name for p in made.iterdir()) == ["recording.m4a"]
+    before = recording.read_bytes()
+
+    library, work = tmp_path / "usb", tmp_path / "work"
+    library.mkdir()
+    work.mkdir()
+    run = _run(
+        "--library", library, "--work-dir", work, "--recording", recording, "--chapters", "5",
+        "--settle", "0", "--samples", "1",
+    )  # fmt: skip
+    assert run.returncode == 0, run.stderr[-4000:]
+    assert "PERF-3  Processing a 0:01:00 recording" in run.stdout
+    assert recording.read_bytes() == before
+
+
+def test_a_recording_that_is_not_there_is_refused(tmp_path: Path) -> None:
+    run = _run("--library", tmp_path, "--recording", tmp_path / "missing.m4a")
+    assert run.returncode == 2
+    assert "is not a file" in run.stderr
+
+
 def test_it_needs_a_library(tmp_path: Path) -> None:
     run = _run("--work-dir", tmp_path)
     assert run.returncode == 2

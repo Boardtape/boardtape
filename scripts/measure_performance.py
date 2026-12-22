@@ -87,9 +87,10 @@ PLUGIN = '''\
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import io
-import shutil
+import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -119,6 +120,17 @@ class MeasureConfig(FakeSourceConfig):
     playlists: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
+def _download(src: Path, dst: Path) -> None:
+    # A real download arrives at the network's pace, which a disk keeps up
+    # with, and away from the event loop; a copy at memory speed would leave
+    # most of the recording waiting in memory to be written.
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        while chunk := fin.read(16 * 1024 * 1024):
+            fout.write(chunk)
+            fout.flush()
+            os.fsync(fout.fileno())
+
+
 class MeasureSource(FakeSource):
     id: ClassVar[str] = {source_id!r}
     config_model: ClassVar[type[BaseModel]] = MeasureConfig
@@ -132,7 +144,7 @@ class MeasureSource(FakeSource):
         ctx.progress(0.0, stage="download", done=0, total=size)
         path = ctx.workdir / f"{{recording.id}}.m4a"
         part = path.with_name(f".{{path.name}}.part")
-        shutil.copyfile(AUDIO, part)
+        await asyncio.to_thread(_download, AUDIO, part)
         part.replace(path)
         thumbnail = ctx.workdir / f"{{recording.id}}.png"
         out = io.BytesIO()
@@ -298,12 +310,16 @@ def make_recording(
     )  # fmt: skip
     chunk.unlink()
     listing.unlink()
+    return audio, duration_of(audio, ffprobe)
+
+
+def duration_of(audio: Path, ffprobe: str) -> int:
+    """``audio``'s duration in ms."""
     probed = _run(
         [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(audio)],
         "probing the audio",
     )
-    duration_ms = int(float(json.loads(probed)["format"]["duration"]) * 1000)
-    return audio, duration_ms
+    return int(float(json.loads(probed)["format"]["duration"]) * 1000)
 
 
 def tracklist(duration_ms: int, rows: int) -> dict[str, Any]:
@@ -556,11 +572,15 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     data_dir.mkdir(mode=0o700)
     server: Server | None = None
     try:
-        say(f"Making a {args.minutes} minute recording at {args.bitrate} kb/s to process...")
-        began = time.monotonic()
-        audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe, args.bitrate)
-        say(f"  {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB, "
-            f"in {time.monotonic() - began:.0f} s")  # fmt: skip
+        if args.recording is not None:
+            audio, duration_ms = args.recording, duration_of(args.recording, ffprobe)
+            say(f"Using {audio}: {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB")
+        else:
+            say(f"Making a {args.minutes} minute recording at {args.bitrate} kb/s to process...")
+            began = time.monotonic()
+            audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe, args.bitrate)
+            say(f"  {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB, "
+                f"in {time.monotonic() - began:.0f} s")  # fmt: skip
         install_source(data_dir, audio, duration_ms)
 
         say("Starting a Boardtape instance of its own...")
@@ -739,7 +759,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--library",
         type=Path,
-        required=True,
         help="A folder on the disk to publish to, such as a USB disk. A new folder is made "
         "inside it and removed afterwards; nothing else there is touched.",
     )
@@ -783,6 +802,19 @@ def main(argv: list[str] | None = None) -> int:
         default=10,
         help="Seconds over which memory is sampled, once a second; the most is kept (default: 10).",
     )
+    parser.add_argument(
+        "--recording",
+        type=Path,
+        default=None,
+        help="Process this .m4a, as --make-recording made it, instead of making one.",
+    )
+    parser.add_argument(
+        "--make-recording",
+        type=Path,
+        default=None,
+        metavar="FOLDER",
+        help="Only make the recording, as FOLDER/recording.m4a, and stop.",
+    )
     parser.add_argument("--json", action="store_true", help="Print the figures as JSON as well.")
     parser.add_argument(
         "--keep", action="store_true", help="Keep the data directory and the published files."
@@ -799,6 +831,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--bitrate must be from 32 to 320 kb/s")
     if args.work_dir is not None and not args.work_dir.is_dir():
         parser.error(f"--work-dir {args.work_dir} is not a folder")
+    if args.make_recording is not None:
+        return made(args)
+    if args.library is None:
+        parser.error("--library is required")
+    if args.recording is not None and not args.recording.is_file():
+        parser.error(f"--recording {args.recording} is not a file")
     try:
         result = measure(args)
     except MeasurementFailed as exc:
@@ -809,6 +847,23 @@ def main(argv: list[str] | None = None) -> int:
     print(report(result))
     if args.json:
         print(json.dumps(result, indent=2))
+    return 0
+
+
+def made(args: argparse.Namespace) -> int:
+    """``--make-recording``: make the recording in its folder, and say how large it is."""
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe or not args.make_recording.is_dir():
+        print("measure_performance: needs ffmpeg, ffprobe and an existing folder", file=sys.stderr)
+        return 1
+    try:
+        audio, duration_ms = make_recording(
+            args.make_recording, args.minutes, ffmpeg, ffprobe, args.bitrate
+        )
+    except MeasurementFailed as exc:
+        print(f"measure_performance: {exc}", file=sys.stderr)
+        return 1
+    say(f"Made {audio}: {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB")
     return 0
 
 

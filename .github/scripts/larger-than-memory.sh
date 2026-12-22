@@ -31,14 +31,32 @@ bitrate_kbps=320
 
 fail() { echo "::error::$*"; exit 1; }
 
+# The recording is this check's input, not Boardtape's work. It is made in a
+# container of its own, without the cap: ffmpeg writes it at memory speed, and
+# on a runner's slow disk what was left of it to write filled the cap before
+# Boardtape had started. The capped run reads it from a read-only mount, and
+# everything Boardtape does to it, from the download on, is inside the cap.
+input="$(mktemp -d)"
+trap 'rm -rf "$input"' EXIT
+chmod 0777 "$input"
+docker run --rm --network none \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs "/tmp:rw,size=64m,noexec,nosuid,nodev" \
+  -v "$input:/input" \
+  -v "$root/scripts/measure_performance.py:/opt/measure_performance.py:ro" \
+  --entrypoint python "$image" -I /opt/measure_performance.py \
+  --make-recording /input --minutes "$minutes" --bitrate "$bitrate_kbps" \
+  || fail "making the recording exited $?"
+
 status=0
 out="$(docker run --rm --network none \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs "/tmp:rw,size=64m,noexec,nosuid,nodev" \
   --memory "${memory_mib}m" --memory-swap "${memory_mib}m" \
+  -v "$input:/input:ro" \
   -v "$root/scripts/measure_performance.py:/opt/measure_performance.py:ro" \
   --entrypoint sh "$image" -euc '
-    memory_mib="$1" minutes="$2" bitrate_kbps="$3"
+    memory_mib="$1"
     limit="$(cat /sys/fs/cgroup/memory.max)"
     [ "$limit" = "$((memory_mib * 1024 * 1024))" ] || { echo "memory.max is $limit"; exit 1; }
     mkdir -p /data/measure /data/library
@@ -85,7 +103,7 @@ out="$(docker run --rm --network none \
     # If the run fails, what the cap did: memory.events counts the kills by the
     # kernel (oom_kill), and memory.peak is the most the container used.
     python -I /opt/measure_performance.py --library /data/library --work-dir /data/measure \
-      --minutes "$minutes" --bitrate "$bitrate_kbps" --chapters 30 --settle 0 --samples 1 --timeout 1200 \
+      --recording /input/recording.m4a --chapters 30 --settle 0 --samples 1 --timeout 1200 \
       --json --keep --verbose || {
       ran=$?
       kill "$sampler"
@@ -103,7 +121,7 @@ out="$(docker run --rm --network none \
     python -I -c "import sys; open(sys.argv[1], \"rb\").read()" "$audio" || killed=$?
     [ "$killed" = 137 ] || { echo "reading the recording into memory exited $killed, not 137"; exit 1; }
     echo "reading it into memory instead was killed, as it should be"
-  ' sh "$memory_mib" "$minutes" "$bitrate_kbps" 2>&1)" || status=$?
+  ' sh "$memory_mib" 2>&1)" || status=$?
 echo "$out"
 [[ "$status" == 0 ]] || fail "the run in $memory_mib MiB exited $status (137 is the kernel's kill)"
 size="$(sed -n 's/^published \([0-9]*\) .*/\1/p' <<<"$out" | sort -n | tail -n 1)"

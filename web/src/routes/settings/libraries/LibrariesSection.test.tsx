@@ -16,6 +16,7 @@ import { SettingsScreen } from "../SettingsScreen";
 import { placeOf } from "./addresses";
 import { freeName } from "./calls";
 import { DEFAULT_GENRE, DEFAULT_LAYOUT } from "./defaults";
+import { APP_FOLDER_MISSING } from "./LibraryForm";
 
 // The libraries' section (LIB-1 to LIB-5, PUB-6, PUB-12, REC-2), against a
 // stand-in for the server that keeps what it is sent. All data is synthetic.
@@ -207,6 +208,8 @@ test("the first library is made from a name, a folder and the server's defaults 
   await click(byText("a", "Create the first library"));
   expect(field("Name").value).toBe("Library");
   expect(field("Folder").value).toBe(CONTAINER_LIBRARY_FOLDER);
+  // Outside Home Assistant nothing is said of its app's folder.
+  expect(text()).not.toContain("The Boardtape app makes");
   expect(queryText("label", "Storage")).toBeUndefined();
   await previewed();
   expect(text()).toContain("Sample DJ/2026-05-01 Sample Set/Sample DJ - Sample Set.cue");
@@ -232,19 +235,53 @@ test("the first library is made from a name, a folder and the server's defaults 
   expect(byText("a", "Ingest").getAttribute("href")).toBe(`${PREFIX}/ingest`);
 });
 
-test("inside Home Assistant the first library is made here, with no folder offered while none is known (HA-3)", async () => {
+test("inside Home Assistant the first library starts from the folder the app makes (HA-3)", async () => {
   homeAssistant.inside = true;
   libraries = [];
+  instances = [instances[1]];
   await open("/settings/libraries/new");
-  expect(HOME_ASSISTANT_LIBRARY_FOLDER).toBeNull();
-  expect(firstLibraryFolder(true)).toBe("");
-  expect(field("Folder").value).toBe("");
+  expect(HOME_ASSISTANT_LIBRARY_FOLDER).toBe("/media/boardtape");
+  expect(firstLibraryFolder(true)).toBe(HOME_ASSISTANT_LIBRARY_FOLDER);
+  expect(field("Name").value).toBe("Library");
+  expect(field("Folder").value).toBe(HOME_ASSISTANT_LIBRARY_FOLDER);
+  expect(text()).toContain("The Boardtape app makes /media/boardtape each time it starts.");
+  expect(text()).toContain("media folder, where Music Assistant and Home Assistant's media browser can read it.");
+  await previewed();
+  expect(await violations()).toEqual([]);
+
+  // A missing folder is refused in the server's words, with what makes it.
+  const message = `The storage instance cannot hold the library: the library folder ${HOME_ASSISTANT_LIBRARY_FOLDER} does not exist`;
+  const hint = "Create the folder, or mount the volume, first. Boardtape never creates it.";
+  refusals["POST /api/v1/libraries"] = { status: 409, code: "storage.not_a_library", message, hint };
   await click(button("Create the library"));
-  expect(field("Folder").getAttribute("aria-invalid")).toBe("true");
-  expect(sent("POST /api/v1/plugins/instances")).toEqual([]);
-  await type(field("Folder"), FOLDER);
+  expect(alerts()).toContain(message);
+  expect(alerts()).toContain(APP_FOLDER_MISSING);
+  expect(alerts()).toContain(hint);
+  expect(field("Folder").value).toBe(HOME_ASSISTANT_LIBRARY_FOLDER);
+  expect(address()).toBe("/settings/libraries/new");
+
+  refusals = {};
   await click(button("Create the library"));
+  expect(sent("POST /api/v1/plugins/instances")).toEqual([
+    { kind: "storage", plugin: "local", name: "Library", enabled: true, config: { root: HOME_ASSISTANT_LIBRARY_FOLDER }, secrets: {} },
+  ]);
   expect(address()).toBe("/settings/libraries/5");
+});
+
+test("inside Home Assistant another folder that is missing is refused without the app's line", async () => {
+  homeAssistant.inside = true;
+  libraries = [];
+  instances = [instances[1]];
+  await open("/settings/libraries/new");
+  await type(field("Folder"), FOLDER);
+  refusals["POST /api/v1/libraries"] = {
+    status: 409,
+    code: "storage.not_a_library",
+    message: `The storage instance cannot hold the library: the library folder ${FOLDER} does not exist`,
+  };
+  await click(button("Create the library"));
+  expect(alerts()).toContain(`the library folder ${FOLDER} does not exist`);
+  expect(alerts()).not.toContain(APP_FOLDER_MISSING);
 });
 
 test("a folder that is refused keeps the form, says why in the server's words, and leaves nothing extra", async () => {

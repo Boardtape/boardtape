@@ -7,12 +7,16 @@
 // the storage plugin's own settings; the server writes the library's marker
 // there, and what it says about a folder it refuses is shown as it is
 // (ADR-0027). Where a library is stored does not change afterwards (LIB-5).
+// Inside Home Assistant the first library is offered the folder that the app
+// makes (HA-3, ADR-0030 decision 4), and the form says so.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { ErrorResponse, PluginInstanceOut } from "../../../api/schema";
 import { ErrorSummary, Field, FormField } from "../../../components/FormField";
+import { insideHomeAssistant } from "../../../lib/home-assistant";
 import type { LibraryOut } from "../../../lib/libraries";
+import { HOME_ASSISTANT_LIBRARY_FOLDER } from "../../../lib/server-paths";
 import { useUnsavedChanges } from "../../../router/context";
 import { Link } from "../../../router/router";
 import { settingsSectionPath } from "../../../router/routes";
@@ -105,6 +109,11 @@ function Refusal({ refused }: { refused: Refused | null }) {
 }
 
 const CORRECT = { title: "Nothing was saved. Correct the fields marked below." };
+
+// Said when the folder that the Home Assistant app makes is not there. The app
+// makes it each time it starts, before the server runs (ADR-0030 decision 4).
+export const APP_FOLDER_MISSING =
+  "The Boardtape app makes this folder each time it starts. Restart the app in Home Assistant, then create the library again.";
 
 function NameField({ form }: { form: DetailsForm }) {
   return (
@@ -274,6 +283,11 @@ export function NewLibrary({
   const instance = ready.find((i) => place === `instance:${i.id}`);
   const plugin = plugins.find((p) => place === `new:${p.id}`) ?? plugins[0];
   const storage = useConfigForm(plugin, undefined, offered.config);
+  // The folder the Home Assistant app makes, when this form offers it.
+  const appFolder =
+    plugin.id === LOCAL && insideHomeAssistant() && offered.config.root === HOME_ASSISTANT_LIBRARY_FOLDER
+      ? HOME_ASSISTANT_LIBRARY_FOLDER
+      : null;
   const [busy, setBusy] = useState(false);
   useUnsavedChanges(form.dirty || storage.dirty);
 
@@ -317,6 +331,11 @@ export function NewLibrary({
         storage.refuse({ ...error, fields: [{ location: "body", field: "config.root", message, code: error.code }] });
       }
     }
+    // The server's words stay as they are; inside Home Assistant this says what
+    // makes the folder that was offered.
+    if (appFolder && error.code === "storage.not_a_library" && settings?.config.root === appFolder) {
+      rest = [...rest, APP_FOLDER_MISSING];
+    }
     form.fail(onFields);
     form.setRefused({ title: error.message, hint: error.hint, rest });
   };
@@ -353,6 +372,12 @@ export function NewLibrary({
       ) : (
         <>
           <ConfigFields form={storage} />
+          {appFolder && (
+            <p>
+              The Boardtape app makes <code>{appFolder}</code> each time it starts. It is in Home Assistant&apos;s
+              media folder, where Music Assistant and Home Assistant&apos;s media browser can read it.
+            </p>
+          )}
           {plugin.id === LOCAL && (
             <p>
               The folder has to exist, and Boardtape has to be able to write in it. Boardtape keeps a{" "}

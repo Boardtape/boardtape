@@ -338,6 +338,27 @@ async def test_switching_makes_the_operator_s_choice_active_and_republishes(
     assert later in [t["id"] for t in listed]
 
 
+async def test_switching_to_another_tracklist_twice_queues_one_republish(
+    world: World, client: httpx.AsyncClient
+):
+    """API-5: the second switch finds the choice made, and queues nothing more."""
+    performance_id = await world.add(CLOSING)
+    await finished_chain(world, performance_id)
+    chapters = await store(world, performance_id, "Chapters", TracklistOrigin.SOURCE_CHAPTERS)
+    await store(world, performance_id, "Imported", TracklistOrigin.IMPORT)
+
+    first = await client.post(activate_url(performance_id, chapters))
+    assert first.status_code == 200, first.text
+    assert first.json()["republish"]["kind"] == PLAN
+    waiting = await queued(world, performance_id)
+
+    again = await client.post(activate_url(performance_id, chapters))
+    assert again.status_code == 200, again.text
+    assert again.json()["republish"] is None
+    assert again.json()["tracklists"] == first.json()["tracklists"]
+    assert await queued(world, performance_id) == waiting
+
+
 async def test_switching_to_the_active_tracklist_records_the_choice_and_queues_nothing(
     world: World, client: httpx.AsyncClient
 ):

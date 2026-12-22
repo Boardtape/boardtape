@@ -353,6 +353,44 @@ async def test_a_performance_check_checks_only_that_performance(
     assert CHECK in {j["kind"] for j in (await page(client, warm_up))["jobs"]}
 
 
+async def jobs_of_kind(engine: AsyncEngine, kind: str) -> list[int]:
+    async with AsyncSession(engine) as db:
+        return list((await db.scalars(select(Job.id).where(Job.kind == kind))).all())
+
+
+@pytest.mark.ffmpeg
+async def test_a_check_asked_for_twice_is_one_job(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """API-5: asking again, of the library or of a performance, while the check waits."""
+    (performance_id,) = await publish(world, WARM_UP)
+    for path in (f"{LIBRARIES}/{world.library_id}/check", f"{PERFORMANCES}/{performance_id}/check"):
+        first = await client.post(path)
+        assert first.status_code == 202, first.text
+        again = await client.post(path)
+        assert again.status_code == 202, again.text
+        assert again.json() == first.json()
+    assert len(await jobs_of_kind(engine, CHECK)) == 2  # one for the library, one for the set
+
+
+@pytest.mark.ffmpeg
+async def test_a_republish_asked_for_twice_is_one_job(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """API-5: the second request, while the republish waits, answers with the same job."""
+    (performance_id,) = await publish(world, WARM_UP)
+    (world.root / (await files_of(engine, performance_id))["cover"].key).unlink()
+
+    first = await republish(client, performance_id)
+    assert first.status_code == 202, first.text
+    assert first.json()["republish"] is not None
+    queued = await chain_jobs(engine, performance_id)
+    again = await republish(client, performance_id)
+    assert again.status_code == 202, again.text
+    assert again.json()["republish"]["id"] == first.json()["republish"]["id"]
+    assert [j.id for j in await chain_jobs(engine, performance_id)] == [j.id for j in queued]
+
+
 @pytest.mark.ffmpeg
 async def test_an_unreachable_storage_stops_the_check_before_it_records_anything(
     client: httpx.AsyncClient, world: World, engine: AsyncEngine

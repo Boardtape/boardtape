@@ -497,6 +497,27 @@ async def test_a_subscription_can_be_run_now(
     assert await audited(world.engine, "subscriptions.run") == 1
 
 
+async def test_running_a_subscription_twice_queues_one_run(
+    client: httpx.AsyncClient, world: World, worker: Worker
+):
+    """API-5: while a run is queued, asking again answers with the same run."""
+    subscription_id = await subscribed(client, world)
+    await worker.stop(dt.timedelta(seconds=2))  # so that the run stays queued
+    first = await client.post(f"{SUBSCRIPTIONS}/{subscription_id}/run")
+    assert first.status_code == 202, first.text
+    again = await client.post(f"{SUBSCRIPTIONS}/{subscription_id}/run")
+    assert again.status_code == 202, again.text
+    assert first.json()["active_run"] is not None
+    assert again.json()["active_run"]["id"] == first.json()["active_run"]["id"]
+    async with AsyncSession(world.engine) as db:
+        runs = (
+            await db.scalars(
+                select(Job.id).where(Job.kind == DISCOVER, Job.status == JobStatus.QUEUED)
+            )
+        ).all()
+    assert runs == [first.json()["active_run"]["id"]]
+
+
 async def test_a_subscription_whose_last_three_runs_failed_needs_attention(
     client: httpx.AsyncClient, world: World, worker: Worker
 ):

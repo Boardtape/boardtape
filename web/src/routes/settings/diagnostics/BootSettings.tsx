@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import type { BootSetting, ErrorResponse } from "../../../api/schema";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary } from "../../../components/FormField";
+import { insideHomeAssistant } from "../../../lib/home-assistant";
 import { clientFor, useFetch } from "../../../session/http";
 import { attempt } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
@@ -37,11 +38,22 @@ export function BootSettings() {
 
   return (
     <>
-      <p className="settings-muted">
-        What this server started with. These settings are not changed here: set the environment variable, a Docker secret
-        or the name in config.yaml, then restart Boardtape. An environment variable wins over a Docker secret, and a
-        Docker secret over config.yaml.
-      </p>
+      {/* Inside Home Assistant the user can set no environment variable,
+          Docker secret or config.yaml (HA-2): the app sets these, and its
+          Configuration tab has two of them (#404). */}
+      {insideHomeAssistant() ? (
+        <p className="settings-muted">
+          What this server started with. Inside Home Assistant the Boardtape app sets these settings. Its Configuration tab
+          changes only Boardtape&apos;s own port and the host names for it: change them there, then restart the app. The
+          others cannot be changed from Home Assistant.
+        </p>
+      ) : (
+        <p className="settings-muted">
+          What this server started with. These settings are not changed here: set the environment variable, a Docker
+          secret or the name in config.yaml, then restart Boardtape. An environment variable wins over a Docker secret,
+          and a Docker secret over config.yaml.
+        </p>
+      )}
       {state.kind === "loading" && <p className="empty">Reading the boot-time settings.</p>}
       {state.kind === "failed" && (
         <ErrorSummary title="The boot-time settings could not be read.">

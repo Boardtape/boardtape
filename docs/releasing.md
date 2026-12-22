@@ -2,6 +2,8 @@
 
 Releases are cut by pushing a `v*` tag on a commit that is already on `main`, whose version matches both `packages/*/pyproject.toml` files. Release-please will open those version-bump pull requests once Phase 1 begins; until then, the version bumps and `CHANGELOG.md` are done by hand.
 
+Each release is followed by a second pull request, in the Home Assistant app's repository, once its image is published ([below](#the-home-assistant-app)).
+
 ## What `release.yml` does
 
 | Job | OIDC token | Does |
@@ -94,6 +96,49 @@ PyPI never accepts the same file twice. A re-run of failed jobs reuses the run's
 
 If the published files themselves are wrong, don't re-tag. Yank the release on PyPI and release a new version. An image already pushed under that version stays; delete it from GHCR if it must not be pulled.
 
+## The Home Assistant app
+
+The Home Assistant app has a repository of its own, [`Boardtape/home-assistant-app`](https://github.com/Boardtape/home-assistant-app). Home Assistant builds it on each user's device, `FROM` the image this repository publishes, pinned by digest ([ADR-0030](adr/0030-home-assistant-app-runtime.md) decision 1). Nothing in that repository publishes an image, a tag or a release. Home Assistant offers an update when `version` in the app's `boardtape/config.yaml` changes on that repository's `main`, so merging the app's release pull request is what releases the app.
+
+The app's version is the Boardtape release it is built on: the product owner's [decision 2 on home-assistant-app#2](https://github.com/Boardtape/home-assistant-app/pull/2#issuecomment-7934212543), for 0.x. So every Boardtape release, pre-releases included, is followed by one pull request there, opened once this release's image is on GHCR and titled `chore(release): <version>`. It changes, in one commit:
+
+- **`BOARDTAPE_IMAGE`** in `boardtape/Dockerfile`: `ghcr.io/boardtape/boardtape:<version>@sha256:<digest>`, with the digest of the multi-arch index, which `docker buildx imagetools inspect ghcr.io/boardtape/boardtape:<version>` prints as `Digest:`. Never one architecture's digest: Home Assistant builds the app on amd64 and on aarch64.
+- **`version`** in `boardtape/config.yaml`, which must equal that tag.
+- **`BGUTIL_IMAGE`** in `boardtape/Dockerfile`, the PO-token sidecar, which must equal `BGUTIL_IMAGE_TAG` in `deploy/versions.env` at the release's tagged commit (ADR-0030 decision 8). It moves only when the release moved that pin.
+- **`boardtape/CHANGELOG.md`**: its *Unreleased* section becomes `## [<version>] - <YYYY-MM-DD>`. Home Assistant shows it when it offers the update, so it says what changes for a Home Assistant user, and links to this repository's notes for the release.
+- **`README.md`'s status and `boardtape/DOCS.md`**, if the release changes what they say.
+
+The app's `scripts/check_pins.py` checks the first three. Its CI reads the tagged commit from the image's `org.opencontainers.image.revision` label, and checks the sidecar against that commit's `deploy/versions.env`. To run the same check by hand, give it a checkout of the tag: `python3 scripts/check_pins.py --versions-env <checkout>/deploy/versions.env`.
+
+`stage: experimental` stays in `config.yaml` until [#383](https://github.com/Boardtape/boardtape/issues/383) is settled: the product owner's Decision on whether Boardtape must itself offer the source of the LGPL libraries that the sidecar's `canvas` package bundles. #383 blocks the app's `0.1.0`, so every release pull request before then leaves `stage` as it is.
+
+**Who does what.** An agent or any contributor prepares the pull request and says in it what it ran. Only the product owner merges it, since that releases the app to every Home Assistant user who added the repository, as only the product owner tags a release and approves its deployments.
+
+### `0.1.0b1`: the alpha app's data is not kept
+
+The `0.1.0a3` app keeps its database in the app's `/data`, at a revision that `0.1.0b1` refuses: the migrations were squashed ([#384](https://github.com/Boardtape/boardtape/pull/384); [A database from an alpha](database.md#a-database-from-an-alpha)). After the update to the `0.1.0b1` app, the server stops with the message for an alpha's database and changes nothing. So the app's `0.1.0b1` pull request says, in its `boardtape/CHANGELOG.md` section and under *Updates* in `boardtape/DOCS.md`:
+
+- that the update from the `0.1.0a3` app keeps none of its data;
+- to take a Home Assistant backup of the app first, which only the `0.1.0a3` app can restore;
+- then to uninstall the app with its data, install it again and set it up as new;
+- and that a library folder kept from the alpha needs its marker file removed once before the library is created again ([ADR-0027](adr/0027-library-marker-and-crash-safe-trash.md) decision 5; [Starting again with a library folder you already have](database.md#starting-again-with-a-library-folder-you-already-have)).
+
+Boardtape's own `0.1.0b1` notes in `CHANGELOG.md` say the same for every installation (the plan's [M7 exit](plans/phase1-implementation-plan.md#m7-settings-and-diagnostics)).
+
+## The coverage figure at `0.1.0b1`
+
+Work package 8.5 of the [plan](plans/phase1-implementation-plan.md#m8-hardening-and-release) adds a coverage report to CI, and sets its floor at the figure measured at `0.1.0b1`. CI measures no coverage today, and no coverage tool is in `uv.lock`, so that figure is measured once, by hand, on the tagged commit, after the tag is pushed:
+
+```bash
+git switch --detach v0.1.0b1
+uvx --from 'uv==0.13.12' uv run --with coverage coverage run --source=boardtape,boardtape_sdk -m pytest
+uvx --from 'uv==0.13.12' uv run --with coverage coverage report
+```
+
+It is the line coverage of the two Python packages, `boardtape` and `boardtape_sdk`, from the whole suite. Run it as CI's `test (py3.15, sqlite)` leg runs: on Python 3.15, with `ffmpeg` and `ffprobe` installed, and with `BOARDTAPE_TEST_DATABASE_URL` unset, so the PostgreSQL tests are skipped. Leave out `-n`: `coverage run` does not follow pytest-xdist's workers, so the run is slower than CI's. Code that runs in a process the tests start is not counted. The web UI's coverage is not measured.
+
+Write down `coverage report`'s `TOTAL` percentage, with the commit, coverage's version and the date, in the 8.5 row of the plan, in a pull request of its own, and quote it on the 8.5 issue. 8.5 takes its floor from there. Anyone may measure and record it; it publishes nothing.
+
 ## Checklist
 
 ### Prepare the release pull request
@@ -135,5 +180,7 @@ If the published files themselves are wrong, don't re-tag. Yank the release on P
 ### Afterwards
 
 - Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
+- Open the app's release pull request in `Boardtape/home-assistant-app`: its image pin, its `version`, the sidecar's pin and its changelog ([The Home Assistant app](#the-home-assistant-app)). It needs the image on GHCR, so it comes after the release, never before. The product owner merges it once its CI is green. For `0.1.0b1`, it carries the [notice for the alpha app's data](#010b1-the-alpha-apps-data-is-not-kept).
+- For `0.1.0b1` only: measure and record [the coverage figure](#the-coverage-figure-at-010b1).
 - Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.
 - In a pull request titled `chore(release): move main to the development version <next>.dev0`, move `main` to the next release's first development version, `<next>.dev0` (after `0.1.0a1`, `0.1.0a2.dev0`), so that nothing built from `main` carries a released version. Change the same places as for a release (`web/package.json` takes the semver form, `0.1.0-alpha.2.dev.0`), except `BT_VERSION` in `deploy/compose/.env.example`, which keeps naming the release just made. Then run `uvx --from 'uv==0.13.12' uv lock` and `python3 scripts/check_pins.py`.

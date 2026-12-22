@@ -11,6 +11,11 @@
 #   reaches it at http://receiver:8080/hooks/boardtape on the Compose network;
 #   the test reads what it received through a port published on 127.0.0.1.
 #
+# - pot, the youtube profile's PO-token sidecar, runs as compose.yaml says, but
+#   on an internal network only (sidecar), which boardtape joins as well, so
+#   the sidecar has no way out of the machine and boardtape reaches it at
+#   http://pot:4416 as on the default network. CI never contacts YouTube.
+#
 # The import root, /import, is compose.yaml's own mount (work package 6.7):
 # the test only sets BT_IMPORT. A later check that needs another mount adds it
 # to compose.yaml itself, or here if only the test needs it.
@@ -19,6 +24,7 @@ services:
   boardtape:
     image: ${SMOKE_IMAGE:?}
     pull_policy: never
+    networks: [default, sidecar]
 
   receiver:
     image: ${SMOKE_IMAGE:?}
@@ -37,3 +43,11 @@ services:
       - ${SMOKE_DIR:?}/receiver.py:/smoke/receiver.py:ro
     ports:
       - "127.0.0.1:${SMOKE_RECEIVER_PORT:?}:8080"
+
+  # Only the networks change: compose.yaml's image, profile and hardening stay.
+  pot:
+    networks: [sidecar]
+
+networks:
+  sidecar:
+    internal: true

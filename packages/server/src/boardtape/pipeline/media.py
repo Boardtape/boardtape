@@ -12,7 +12,11 @@ source plugin to download into it, within the instance's rate limit
 file inside the job's directory (SEC-8). Its hash is taken, it is renamed to
 ``work_dir/media/recording-<id>/audio.<ext>``, and only then are its path and
 hash recorded. A crash before that leaves no recorded working copy, so the
-next attempt downloads again; one after it finds the copy in place.
+next attempt downloads again; one after it finds the copy in place. A
+download that replaces a working copy recorded before, which is gone or
+changed, says so in its progress and its log (REC-6): **Download again**
+queues it, and so does a republish that needs the working copy (#399,
+``republish.steps_for``).
 
 The source's thumbnail, when the download fetched one, is kept beside it as
 ``thumbnail``, for the cover (PUB-3). An image the operator uploaded in its
@@ -73,8 +77,10 @@ from .files import (
 from .ingest import apply_metadata
 from .storage import LibraryStorage, library_storage
 from .tracklists import import_source_tracklists
+from .working_copy import kept_copy
 
 __all__ = [
+    "AGAIN_MESSAGE",
     "THUMBNAIL_NAME",
     "CoverImage",
     "check_library_space",
@@ -86,7 +92,6 @@ __all__ = [
     "thumbnail_of",
     "uploaded_artwork",
     "working_copy",
-    "working_copy_in_place",
 ]
 
 #: Bytes per second of published audio assumed when sizing a download: 320 kbit/s,
@@ -96,6 +101,9 @@ LIBRARY_BYTES_PER_SECOND: Final = 40_000
 LIBRARY_HEADROOM_BYTES: Final = 64 * 1024 * 1024
 #: Assumed when the recording's duration is not known yet: three hours.
 DEFAULT_DURATION_MS: Final = 3 * 3600 * 1000
+
+#: A download's progress, when it replaces a working copy that is gone (REC-6, #399).
+AGAIN_MESSAGE: Final = "Downloading the recording again: the earlier download is gone."
 
 #: The source's thumbnail in the recording's folder, whatever its format.
 THUMBNAIL_NAME = "thumbnail"
@@ -118,29 +126,9 @@ def _missing() -> WorkingCopyMissing:
     )
 
 
-def _in_place(work_dir: Path, recording: Recording, *, verify: bool) -> Path | None:
-    """The working copy, if it is recorded and in place (with its recorded hash, if ``verify``)."""
-    if recording.working_copy is None or recording.working_copy_hash is None:
-        return None
-    path = file_in_work_dir(work_dir, recording.working_copy)
-    try:
-        if not path.is_file() or path.is_symlink():
-            return None
-        if verify and sha256_file(path) != recording.working_copy_hash:
-            return None
-    except OSError:
-        return None
-    return path
-
-
-async def working_copy_in_place(work_dir: Path, recording: Recording) -> bool:
-    """Whether the recording's working copy is recorded and its file is there, unread (REC-6)."""
-    return await asyncio.to_thread(_in_place, work_dir, recording, verify=False) is not None
-
-
 async def working_copy(work_dir: Path, recording: Recording, *, verify: bool = False) -> Path:
     """The recording's working copy; ``WorkingCopyMissing`` if it is gone (REC-6)."""
-    path = await asyncio.to_thread(_in_place, work_dir, recording, verify=verify)
+    path = await asyncio.to_thread(kept_copy, work_dir, recording, verify=verify)
     if path is None:
         raise _missing()
     return path
@@ -313,7 +301,7 @@ async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> d
     async with AsyncSession(services.engine, expire_on_commit=False) as db:
         loaded = await load(db, job.performance_id)
         recording, library = loaded.recording, loaded.library
-        in_place = await asyncio.to_thread(_in_place, services.work_dir, recording, verify=True)
+        in_place = await asyncio.to_thread(kept_copy, services.work_dir, recording, verify=True)
         found = None if in_place else await source_for(services, db, recording)
         storage = None if found is None else await _library_storage(services, db, library)
     if found is None:
@@ -324,7 +312,14 @@ async def run_download(services: Services, job: JobRecord, ctx: JobContext) -> d
     await check_library_space(storage, library, library_bytes_needed(recording.duration_ms), ctx)
     # PUB-11: never build on what an earlier attempt left behind.
     await asyncio.to_thread(empty_dir, ctx.workdir)
-    ctx.progress(0.0, stage="download", message="Downloading the recording.")
+    if recording.working_copy is None:
+        ctx.progress(0.0, stage="download", message="Downloading the recording.")
+    else:  # REC-6, #399: Download again, or a republish that needs the working copy
+        ctx.log.info(
+            "The recording's downloaded audio is gone, or is no longer the file that was "
+            "downloaded: downloading it again from its source."
+        )
+        ctx.progress(0.0, stage="download", message=AGAIN_MESSAGE)
     async with services.limiter.download(instance_id, source.rate_limit, ctx):
         media = await source.download(source_item(recording), ctx)
     audio = file_in_job(ctx.workdir, media.path, "download")

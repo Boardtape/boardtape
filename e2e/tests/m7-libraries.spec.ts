@@ -5,8 +5,10 @@
 // LIB-5, PUB-6, PUB-12, HA-3): a library's layout is changed, and its published
 // files move only when that is asked for; and inside Home Assistant's frame,
 // which is a stand-in (harness/home-assistant.ts), Ingest leads from no library
-// to a first one. All data is synthetic.
+// to a first one, whose form starts from the folder the Home Assistant app makes.
+// All data is synthetic.
 
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -19,6 +21,10 @@ import { installStandInSource } from "../harness/stand-in-source";
 test.use({ instanceOptions: { prepare: installStandInSource } });
 
 const MOVED_WITHIN_MS = 15_000;
+
+// The folder the Home Assistant app makes for the first library (ADR-0030
+// decision 4). Outside a real app it is not there, so the server refuses it.
+const APP_FOLDER = "/media/boardtape";
 
 test("a layout is changed, and the files move when that is pressed", async ({ page, instance, signedIn }) => {
   void signedIn;
@@ -68,12 +74,26 @@ test("inside Home Assistant, Ingest leads from no library to a first one", async
   await expect(page).toHaveURL(new RegExp(`${PANEL}/settings/libraries/new$`));
   await expect(frame.getByRole("heading", { name: "Create the first library" })).toBeVisible();
 
-  // A folder that is not there is refused in the server's words, and the form is kept.
+  // The form starts from the app's folder, and says that the app makes it.
   const field = frame.getByLabel("Folder", { exact: true });
-  await field.fill(folder);
+  await expect(field).toHaveValue(APP_FOLDER);
+  await expect(frame.getByText(`The Boardtape app makes ${APP_FOLDER} each time it starts.`)).toBeVisible();
+
+  // That folder is not there outside a real app: it is refused in the server's
+  // words, with what makes it, and the form is kept.
+  expect(existsSync(APP_FOLDER), `${APP_FOLDER} must not exist on the machine that runs this test`).toBe(false);
   const create = frame.getByRole("button", { name: "Create the library" });
   await create.click();
-  await expect(frame.getByRole("alert")).toContainText(folder);
+  const alert = frame.getByRole("alert");
+  await expect(alert).toContainText(`the library folder ${APP_FOLDER} does not exist`);
+  await expect(alert).toContainText("The Boardtape app makes this folder each time it starts.");
+  await expect(field).toHaveValue(APP_FOLDER);
+
+  // Another folder that is not there is refused too, without the app's line.
+  await field.fill(folder);
+  await create.click();
+  await expect(alert).toContainText(folder);
+  await expect(alert).not.toContainText("The Boardtape app makes this folder");
   await expect(field).toHaveValue(folder);
 
   await mkdir(folder);

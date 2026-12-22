@@ -12,14 +12,15 @@
 export const CONTAINER_LIBRARY_FOLDER = "/library";
 
 // The folder in Home Assistant's media folder that the Home Assistant app
-// prepares for the first library (HA-3). It is not known yet: how the app gives
-// Boardtape its folders is work package 7.15, issue 304. Until this is set, the
-// form inside Home Assistant starts with no folder, and the user enters one.
-export const HOME_ASSISTANT_LIBRARY_FOLDER: string | null = null;
+// prepares for the first library (HA-3): its entrypoint creates it, if it is
+// missing, each time the app starts, and gives it to the server's user
+// (ADR-0030 decision 4). Music Assistant and Home Assistant's media browser
+// read Home Assistant's media folder.
+export const HOME_ASSISTANT_LIBRARY_FOLDER = "/media/boardtape";
 
-// The folder that the form for the first library starts with; empty for none.
+// The folder that the form for the first library starts with.
 export function firstLibraryFolder(insideHomeAssistant: boolean): string {
-  return insideHomeAssistant ? (HOME_ASSISTANT_LIBRARY_FOLDER ?? "") : CONTAINER_LIBRARY_FOLDER;
+  return insideHomeAssistant ? HOME_ASSISTANT_LIBRARY_FOLDER : CONTAINER_LIBRARY_FOLDER;
 }
 
 // Whether a path starts at the root of a POSIX filesystem. The server decides

@@ -331,7 +331,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 |---|---|---|---|
 | HA-1 | Must | work package 7.9<br>release check 8 |  |
 | HA-2 | Must | work package 7.9<br>release check 8 |  |
-| HA-3 | Must | `web/src/routes/settings/libraries/LibrariesSection.test.tsx::inside Home Assistant the first library is made here, with no folder offered while none is known (HA-3)`<br>`e2e/tests/m7-libraries.spec.ts::inside Home Assistant, Ingest leads from no library to a first one`<br>work package 7.9 | Partly: the first library can be made inside Home Assistant, but the shared media folder is not yet offered by default (7.9). |
+| HA-3 | Must | `web/src/routes/settings/libraries/LibrariesSection.test.tsx::inside Home Assistant the first library starts from the folder the app makes (HA-3)`<br>`e2e/tests/m7-libraries.spec.ts::inside Home Assistant, Ingest leads from no library to a first one`<br>release check 8 | Inside Home Assistant the first library's form starts from `/media/boardtape`, the folder in Home Assistant's media folder that the app makes ([ADR-0030](adr/0030-home-assistant-app-runtime.md) decision 4). The tests run outside a real app, where that folder does not exist: they check that the form offers it, says that the app makes it, and that the server's refusal of it says so too. That the app makes the folder and a library made there is read by Music Assistant is release check 8; the app's own test of the folder's owner and mode is in the Home Assistant app's repository (ADR-0030 decision 7). |
 | HA-4 | Must | work package 7.9 |  |
 | HA-5 | Must | work package 7.9<br>release check 8 |  |
 | HA-6 | Must | work package 7.9 |  |

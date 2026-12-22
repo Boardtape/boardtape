@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The README covers each way to install Boardtape: as a Home Assistant app, with Docker Compose, with Docker alone and from PyPI. It also covers the first run, adding a recording, subscriptions, the bookmarklet, backups and restoring them, upgrades, and moving a library's folder. It says that the work directory keeps each performance's downloaded audio until the performance is purged. [Troubleshooting](docs/troubleshooting.md) lists every error code a job can end with, with its cause and its fix, and the problems met at startup.
+
+### Security
+
+- `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
+
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.

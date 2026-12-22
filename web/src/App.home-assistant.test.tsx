@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
+import { useLayoutEffect, useRef } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "./App";
 import { pendingHandoff, takeHandoffOnLoad } from "./lib/handoff";
 import { url } from "./lib/prefix";
 import { useRouter, useUnsavedChanges } from "./router/context";
-import { RouterProvider } from "./router/router";
+import { Link, RouterProvider } from "./router/router";
 import type { Fetch } from "./session/http";
 import { mockServer } from "./test/mock-server";
 import { HOME_ASSISTANT_THEME_POLL_MS, THEME_KEY } from "./theme/theme";
@@ -252,6 +253,46 @@ test("a bookmarklet's address opens Ingest, leaves no entry of its own, and says
   expect(posted.at(-1)).toEqual({ type: "home-assistant/navigate", path: `${PANEL}/activity` });
   await click(byText("nav a", "Ingest"));
   expect(document.querySelector(".ingest-fell-back")).toBeNull();
+});
+
+// Home Assistant's first answer as a frame under load got it, once a
+// bookmarklet had opened Home Assistant: after the Archive, which the frame's
+// root leads to, was drawn, and before the Archive's effects ran.
+function AnswersOnTheArchive() {
+  const { path } = useRouter();
+  const answered = useRef(false);
+  useLayoutEffect(() => {
+    if (path !== "archive" || answered.current) return;
+    answered.current = true;
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "home-assistant/properties", narrow: false, route: { prefix: PANEL, path: "/ingest/bookmarklet" } },
+        origin: window.location.origin,
+        source: homeAssistant,
+      }),
+    );
+  }, [path]);
+  return (
+    <main>
+      <h1>{path}</h1>
+      <Link to="archive">Archive</Link>
+    </main>
+  );
+}
+
+test("the screen drawn before Home Assistant's first answer is not put in Home Assistant's address", async () => {
+  window.history.replaceState(null, "", url("/activity"));
+  await render(
+    <RouterProvider>
+      <AnswersOnTheArchive />
+    </RouterProvider>,
+  );
+  await click(byText("main a", "Archive"));
+  await settle();
+  expect(heading()).toBe("ingest/bookmarklet");
+  // Home Assistant would otherwise go to the Archive, and say so, and the frame
+  // would follow it there.
+  expect(navigations()).toEqual([]);
 });
 
 test("a hand-off is taken from Home Assistant's address as the page loads, and only from a bookmarklet's", () => {

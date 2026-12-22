@@ -769,7 +769,7 @@ def test_the_revision_and_the_model_index_the_same_active_jobs():
     """``migrate --check`` compares an index's columns and uniqueness, not its ``WHERE``."""
     from boardtape.db.models import ACTIVE_DEDUPE_KEY
 
-    (revision,) = Path(migrate.SCRIPT_LOCATION, "versions").glob("0002_*.py")
+    (revision,) = Path(migrate.SCRIPT_LOCATION, "versions").glob("0001_*.py")
     assert f'ACTIVE_DEDUPE_KEY = "{ACTIVE_DEDUPE_KEY}"' in revision.read_text(encoding="utf-8")
     (index,) = [i for i in jobs.indexes if i.name == "uq_jobs_active_dedupe_key"]
     for dialect in ("sqlite", "postgresql"):

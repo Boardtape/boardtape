@@ -21,8 +21,9 @@ _SCRIPTS = ScriptDirectory.from_config(_migrate.alembic_config())
 #: The real scripts' head, and the steps from it down to the empty baseline 0000.
 HEAD = _SCRIPTS.get_current_head() or "none"
 HEAD_DEPTH = len(list(_SCRIPTS.walk_revisions())) - 1
-#: A throwaway revision on top of the real head (``scripts_with_extra``).
-EXTRA = f"{int(HEAD) + 1:04d}"
+#: A throwaway revision on top of the real head (``scripts_with_extra``), numbered
+#: as the next real one would be: never one of the alphas' retired ids.
+EXTRA = f"{max(int(HEAD) + 1, 13):04d}"
 
 
 @pytest.fixture
@@ -309,6 +310,8 @@ def _sqlite_state(db: Path) -> tuple[str | None, list[str]]:
 #: Where a downgrade starts: the first revision with tables, or the throwaway
 #: one above the real head; and the steps from it down to the baseline 0000.
 DOWN_STARTS = {"schema": (_migrate.SCHEMA_REVISION, 1), "extra": (EXTRA, HEAD_DEPTH + 1)}
+#: Where `--down -1` lands from a start that is more than one step above 0000.
+ONE_STEP_DOWN = {EXTRA: HEAD}
 
 
 @pytest.mark.parametrize("target", ["base", "0000", "to-0000", "past-0000", "-1"])
@@ -329,7 +332,7 @@ def test_migrate_down_refuses_a_full_reset(
     result = run("migrate", "--down", target)
     if target == "-1" and depth > 1:  # one step, still above the baseline: allowed
         assert result.exit_code == 0, result.output
-        assert _sqlite_state(db)[0] == f"{int(start) - 1:04d}"
+        assert _sqlite_state(db)[0] == ONE_STEP_DOWN[start]
         return
     assert result.exit_code == 2, result.output
     assert result.output.startswith(f"error: refusing to downgrade to '{target}'")
@@ -713,6 +716,48 @@ def test_database_newer_than_this_version_is_explained(
     assert result.exit_code == 1, result.output
     assert result.output == NEWER.format(head=head)
     assert uvicorn_calls == []
+
+
+ALPHA = (
+    "error: the database is at revision {revision}, from an alpha of Boardtape, and an "
+    "alpha's database cannot be upgraded: keep it as a backup, and start with a fresh data "
+    "directory, or on PostgreSQL an empty database; a library folder you keep needs its "
+    ".boardtape-library file removed once, before you create the library again "
+    "(docs/database.md)\n"
+)
+
+
+@pytest.mark.parametrize("revision", ["0004", "0010", "0012"])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("migrate",),
+        ("migrate", "--check"),
+        ("migrate", "--down", "-1"),
+        ("serve",),
+        ("create-admin", "synthetic-admin", "--password-stdin"),
+    ],
+)
+def test_a_database_from_an_alpha_is_explained(
+    db: Path, uvicorn_calls: list[dict], args: tuple[str, ...], revision: str
+):
+    """0.1.0a2's last revision, 0.1.0a3's, and the last before the squash (#321).
+
+    ``serve`` stops before its backup: nothing beside the database changes.
+    """
+    import sqlite3
+
+    assert run("migrate").exit_code == 0
+    with sqlite3.connect(db) as conn:
+        conn.execute(f"UPDATE alembic_version SET version_num = '{revision}'")
+    conn.close()
+    files = sorted(p.name for p in db.parent.iterdir())
+    result = run(*args)
+    assert result.exit_code == 1, result.output
+    assert result.output == ALPHA.format(revision=revision)
+    assert uvicorn_calls == []
+    assert sorted(p.name for p in db.parent.iterdir()) == files
+    assert _sqlite_state(db)[0] == revision
 
 
 # ---- serve migrates SQLite at startup, after a backup (CLI-2) -----------------------

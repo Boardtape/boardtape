@@ -21,8 +21,8 @@ reveals no secret; a backup of the data directory holds both (OPS-4).
   would make every stored secret unreadable.
 
 ``SecretsKey.key_id`` is a short, stable name for the key, derived from it
-one way, which ``secrets.key_id`` stores beside each value (revision
-``0003``). It reveals nothing about the key.
+one way, which ``secrets.key_id`` stores beside each value. It reveals
+nothing about the key.
 """
 
 from __future__ import annotations

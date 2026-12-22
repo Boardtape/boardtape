@@ -214,7 +214,7 @@ def test_the_migrations_import_nothing_from_boardtape():
 
 def test_known_values_are_open_strings():
     """No CHECK pins a stored value (ADR-0007): the only CHECKs say that one of two columns
-    is set, a user's identity and a delivery's player (revision ``0012``)."""
+    is set, a user's identity and a delivery's player."""
     checks = [
         str(c.name)
         for t in Base.metadata.tables.values()
@@ -351,7 +351,7 @@ async def test_a_trashed_file_holds_no_path(session):
         trashed.status = FileStatus.UNCHECKED
         with pytest.raises(IntegrityError):
             await s.commit()
-    async with session() as s:  # revision 0009's downgrade refuses two such files
+    async with session() as s:  # leave no two files at one path behind
         await s.execute(delete(PublicationFile))
         await s.commit()
 

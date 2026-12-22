@@ -197,14 +197,19 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
   // The bookmarklet's address is only ever Home Assistant's own, so it is not
   // put there again, and the screen's address takes its place: Home Assistant's
   // Back would otherwise return to it, and be sent on again.
+  //
+  // It reads the prefix from the render, not from `panel`: Home Assistant's
+  // first answer can come between a render and its effect, and the screen
+  // drawn before the answer must not then be put in Home Assistant's address,
+  // over the screen the answer named.
   const fromBookmarklet = useRef(false);
   useEffect(() => {
-    if (panel.current === null || state.path === "") return;
+    if (panelPrefix === null || state.path === "") return;
     if (state.path !== INGEST_BOOKMARKLET) {
-      showScreenInAddress(panel.current, state.path, win, { replace: fromBookmarklet.current });
+      showScreenInAddress(panelPrefix, state.path, win, { replace: fromBookmarklet.current });
     }
     fromBookmarklet.current = state.path === INGEST_BOOKMARKLET;
-  }, [state, win]);
+  }, [state, panelPrefix, win]);
 
   const router = useMemo<Router>(
     () => ({
@@ -214,6 +219,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       changes: state.changes,
       panel: panelPrefix,
       navigate: (path, options = {}) => {
+        if (options.onlyFrom !== undefined && pathOf(options.onlyFrom) !== currentPath(win.location.pathname, base)) return;
         const move = () => go(path, options);
         if (holds.current > 0 && !options.saved && pathOf(path) !== current.current.path) ask({ leave: move, stay() {} });
         else move();
@@ -224,7 +230,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       },
       hold,
     }),
-    [state, panelPrefix, ask, go, hold],
+    [state, panelPrefix, ask, go, hold, base, win],
   );
 
   return (
@@ -272,10 +278,15 @@ export function Link({
 }
 
 // Moves to another page once rendered, replacing the address (no new history
-// entry), for the redirects between sign-in, setup and the screens.
+// entry), for the redirects between sign-in, setup and the screens. Only from
+// the page it was rendered on: inside Home Assistant, the address Home
+// Assistant names can arrive between the render and the move, and then wins.
 export function Redirect({ to, quiet = false, note }: { to: string; quiet?: boolean; note?: RouteNote }) {
-  const { navigate } = useRouter();
+  const { navigate, path } = useRouter();
   const from = note?.from;
-  useEffect(() => navigate(to, { replace: true, quiet, note: { from } }), [navigate, to, quiet, from]);
+  useEffect(
+    () => navigate(to, { replace: true, quiet, note: { from }, onlyFrom: path }),
+    [navigate, to, quiet, from, path],
+  );
   return null;
 }

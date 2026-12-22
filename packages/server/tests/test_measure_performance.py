@@ -91,15 +91,19 @@ def test_the_bitrate_sets_the_recording_s_size_not_its_length(
 ) -> None:
     ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
     assert ffmpeg and ffprobe
+    # 64 and 192 kb/s: rates both ffmpeg builds deliver on this noise. Ubuntu
+    # 24.04's ffmpeg 6.1, which CI's test jobs use, gives 222 kb/s when asked
+    # for 256 or 320; the image's ffmpeg 9.1 gives what it is asked for.
     made = {}
-    for kbps in (128, 256):
+    for kbps in (64, 192):
         folder = tmp_path / str(kbps)
         folder.mkdir()
         audio, duration_ms = measure.make_recording(folder, 1, ffmpeg, ffprobe, kbps)
         made[kbps] = (audio.stat().st_size, duration_ms)
-    (small, small_ms), (large, large_ms) = made[128], made[256]
-    assert abs(small_ms - large_ms) < 100
-    assert 1.8 < large / small < 2.2
+    assert abs(made[64][1] - made[192][1]) < 100
+    for kbps, (size, duration_ms) in made.items():
+        delivered = size * 8 / duration_ms  # bits per ms = kb/s
+        assert kbps * 0.97 < delivered < kbps * 1.06, (kbps, delivered)
 
 
 def test_the_bitrate_is_checked(tmp_path: Path) -> None:

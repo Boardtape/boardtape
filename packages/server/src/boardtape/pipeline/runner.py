@@ -156,6 +156,7 @@ class Pipeline:
             self.services.backend,
             self.services.engine,
             performance_id=performance_id,
+            work_dir=self.services.work_dir,
             created_by=created_by,
         )
 

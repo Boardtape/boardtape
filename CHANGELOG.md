@@ -4,13 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The README covers each way to install Boardtape: as a Home Assistant app, with Docker Compose, with Docker alone and from PyPI. It also covers the first run, adding a recording, subscriptions, the bookmarklet, backups and restoring them, upgrades, and moving a library's folder. It says that the work directory keeps each performance's downloaded audio until the performance is purged. [Troubleshooting](docs/troubleshooting.md) lists every error code a job can end with, with its cause and its fix, and the problems met at startup.
+
 ### Fixed
 
+- **A set restored from a backup no longer needs *Download again* before it can be changed.** When a change republishes a performance whose downloaded audio is gone, as after restoring a Home Assistant backup, which leaves it out, or a data directory restored without its work directory, Boardtape downloads the recording again from its source first, then publishes the change (PRD-0001 HA-4, OPS-4, [#399](https://github.com/Boardtape/boardtape/issues/399)). Activity shows the download and the probe as ordinary jobs, and the download says that it replaces audio that is gone. Only a set that is republished is downloaded, one at a time within its source's rate limit: a restore downloads nothing by itself. A set whose source has gone, or that was imported from a folder, still needs attention, and **Download again** or an import recovers it. **Republish** on the performance's page, the repair after a library check, still asks first and offers **Download again** (REC-6). See [Downloading a missing working copy again by itself](docs/design/download-again-by-itself.md).
 - In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
+
+### Security
+
+- `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
 ### Internal
 
+- A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
+- CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).
+- CI's `test (py3.15, sqlite)` leg measures the line coverage of `boardtape` and `boardtape_sdk`, reports it in the job summary, and fails below 95%, the figure measured at `0.1.0b1`. `coverage` joins the dev dependency group.
+- CI installs ffmpeg through one composite action, `.github/actions/ffmpeg`, that keeps Ubuntu's package files in the Actions cache. A cached file is used only when its SHA256 matches the signed package index. While the runners' Ubuntu mirror is slow, the ffmpeg step no longer times out once the cache holds the files. The step also fetches less of the package index. The release workflow installs without the cache.
 
 ## [0.1.0b1] - 2026-12-22
 

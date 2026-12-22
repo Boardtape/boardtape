@@ -35,16 +35,58 @@ out="$(docker run --rm --network none \
     limit="$(cat /sys/fs/cgroup/memory.max)"
     [ "$limit" = "$((memory_mib * 1024 * 1024))" ] || { echo "memory.max is $limit"; exit 1; }
     mkdir -p /data/measure /data/library
+    # What fills the cap, sampled every half second from memory.stat: anon is
+    # what the processes hold, file the page cache, file_dirty and
+    # file_writeback the part of it not yet on disk, which the kernel cannot
+    # free at once. Two samples are kept: the one with the most anon, and the
+    # one with the most memory in use. Both go to the log, on success too, so
+    # that a passing run can be set beside a failing one. With the most anon
+    # go the seconds since the start and the processes holding most (VmRSS,
+    # with their command lines), from /proc, as the image has no ps.
+    cg=/sys/fs/cgroup
+    started="$(date +%s)"
+    processes() {
+      for proc in /proc/[0-9]*; do
+        rss="$(awk "/^VmRSS:/ { print int(\$2 / 1024) }" "$proc/status" 2>/dev/null || true)"
+        [ -n "$rss" ] || continue
+        echo "  $rss MiB, $(tr "\\000" " " < "$proc/cmdline" 2>/dev/null | cut -c1-90)"
+      done | sort -n -r | head -n 8
+    }
+    sample() {
+      most_anon=0 most_used=0
+      while :; do
+        used="$(cat "$cg/memory.current")"
+        stat="$(awk "\$1 ~ /^(anon|file|file_dirty|file_writeback|kernel|sock|shmem)\$/ { printf \"%s %d MiB, \", \$1, \$2 / 1048576 }" "$cg/memory.stat")"
+        anon="$(awk "\$1 == \"anon\" { print \$2 }" "$cg/memory.stat")"
+        if [ "$anon" -gt "$most_anon" ]; then
+          most_anon="$anon"
+          { echo "most anon, $(( $(date +%s) - started )) s in: in use $((used / 1048576)) MiB: $stat"; processes; } > /tmp/most-anon
+        fi
+        if [ "$used" -gt "$most_used" ]; then
+          most_used="$used"
+          echo "most in use: in use $((used / 1048576)) MiB: $stat" > /tmp/most-used
+        fi
+        sleep 0.5
+      done
+    }
+    report() {
+      cat /tmp/most-anon /tmp/most-used 2>/dev/null || true
+      echo "memory.peak: $(cat "$cg/memory.peak" 2>/dev/null || echo unknown)"
+      echo "memory.events:"; cat "$cg/memory.events"
+    }
+    sample & sampler=$!
     # If the run fails, what the cap did: memory.events counts the kills by the
     # kernel (oom_kill), and memory.peak is the most the container used.
     python -I /opt/measure_performance.py --library /data/library --work-dir /data/measure \
       --minutes "$minutes" --chapters 30 --settle 0 --samples 1 --timeout 1200 \
       --json --keep --verbose || {
       ran=$?
-      echo "memory.events:"; cat /sys/fs/cgroup/memory.events
-      echo "memory.peak: $(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unknown)"
+      kill "$sampler"
+      report
       exit "$ran"
     }
+    kill "$sampler"
+    report
     # The published audio, still there with --keep, is larger than the cap.
     find /data/library -name "*.m4a" -exec stat -c "published %s %n" {} +
     # And the cap bites: a process that reads the recording into memory is

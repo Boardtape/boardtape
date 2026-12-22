@@ -640,6 +640,10 @@ jobs:
           cache-to: type=gha,scope=ci-${{ matrix.platform }},mode=max
       - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
         run: .github/scripts/smoke-test.sh boardtape:ci
+      # A download larger than memory (PRD-0001 PERF-5), in a container capped
+      # below the recording's size.
+      - if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
+        run: .github/scripts/larger-than-memory.sh boardtape:ci
 
   # The Compose smoke test (.github/scripts/compose-smoke-test.sh): the real
   # deploy/compose/compose.yaml, on the image this commit builds, with the

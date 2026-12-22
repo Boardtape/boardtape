@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A download larger than memory (PRD-0001 PERF-5, ADR-0016): the image, in a
+# container whose memory is capped below the size of the recording, with no
+# swap, runs scripts/measure_performance.py. That script starts a boardtape
+# serve of its own with a stand-in source, whose download writes a generated
+# recording into the job's work directory, and waits for the publication with
+# its chapters and CUE sheet. The work directory and the library are on disk
+# (/data), not on the tmpfs /tmp, whose pages count against the cap. A part of
+# Boardtape that held the recording in memory would take the container past
+# its cap, and the kernel would kill it. Nothing reaches the network.
+# Usage: larger-than-memory.sh <image>
+set -euo pipefail
+
+image="${1:?image required}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+# 384 MiB of memory; 598 minutes of 128 kb/s AAC is about 555 MiB. The
+# stand-in source takes at most 10 hours, and 600 joined minutes come out a
+# few milliseconds longer.
+memory_mib=384
+minutes=598
+
+fail() { echo "::error::$*"; exit 1; }
+
+status=0
+out="$(docker run --rm --network none \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs "/tmp:rw,size=64m,noexec,nosuid,nodev" \
+  --memory "${memory_mib}m" --memory-swap "${memory_mib}m" \
+  -v "$root/scripts/measure_performance.py:/opt/measure_performance.py:ro" \
+  --entrypoint sh "$image" -euc '
+    memory_mib="$1" minutes="$2"
+    limit="$(cat /sys/fs/cgroup/memory.max)"
+    [ "$limit" = "$((memory_mib * 1024 * 1024))" ] || { echo "memory.max is $limit"; exit 1; }
+    mkdir -p /data/measure /data/library
+    python -I /opt/measure_performance.py --library /data/library --work-dir /data/measure \
+      --minutes "$minutes" --chapters 30 --settle 0 --samples 1 --timeout 1200 \
+      --json --keep --verbose
+    # The published audio, still there with --keep, is larger than the cap.
+    find /data/library -name "*.m4a" -exec stat -c "published %s %n" {} +
+    # And the cap bites: a process that reads the recording into memory is
+    # killed by the kernel (status 137).
+    audio="$(find /data/library -name "*.m4a" | head -n 1)"
+    killed=0
+    python -I -c "import sys; open(sys.argv[1], \"rb\").read()" "$audio" || killed=$?
+    [ "$killed" = 137 ] || { echo "reading the recording into memory exited $killed, not 137"; exit 1; }
+    echo "reading it into memory instead was killed, as it should be"
+  ' sh "$memory_mib" "$minutes" 2>&1)" || status=$?
+echo "$out"
+[[ "$status" == 0 ]] || fail "the run in $memory_mib MiB exited $status (137 is the kernel's kill)"
+size="$(sed -n 's/^published \([0-9]*\) .*/\1/p' <<<"$out" | sort -n | tail -n 1)"
+[[ -n "$size" ]] || fail "no published .m4a"
+(( size > memory_mib * 1024 * 1024 )) \
+  || fail "the published recording is $size bytes, not larger than $memory_mib MiB"
+echo "a $((size / 1024 / 1024)) MiB recording was downloaded and published in $memory_mib MiB of memory"

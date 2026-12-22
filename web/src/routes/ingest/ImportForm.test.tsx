@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import type { ImportQueued, ImportReport, ImportRoots } from "../../api/schema";
 import { App } from "../../App";
@@ -119,11 +119,22 @@ function importServer(roots: ImportRoots): ImportServer {
   return server;
 }
 
+// The page reads its prefix once, so whether it came through Home Assistant is
+// answered here; the browser test goes through a real frame.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
+
 let server: ImportServer;
 
 beforeAll(() => servePage(PREFIX));
 beforeEach(() => window.sessionStorage.clear());
-afterEach(() => unmount());
+afterEach(() => {
+  unmount();
+  homeAssistant.inside = false;
+});
 
 const sleep = (ms: number) =>
   act(async () => {
@@ -154,10 +165,24 @@ test("opening Ingest asks nothing about import roots until asked (ING-15)", asyn
   await open();
   expect(section()).toContain("Import files from a folder");
   expect(section()).toContain("boardtape import-dir");
+  expect(section()).not.toContain("share folder");
   expect(server.requests).toEqual([]);
   await findRoots();
   expect(server.requests).toEqual(["GET /api/v1/ingest/import-roots"]);
   expect(section()).toContain(`Import root: ${ROOT}`);
+  expect(await violations()).toEqual([]);
+});
+
+test("inside Home Assistant, the import section names the share folder and no command (ING-15, HA-2)", async () => {
+  homeAssistant.inside = true;
+  await open({ roots: [{ path: "/share" }], hint: null });
+  expect(section()).toContain("Home Assistant's share folder");
+  expect(section()).toContain("Samba share app");
+  expect(section()).toContain("Title [id].m4a");
+  expect(section()).not.toContain("boardtape import-dir");
+  expect(section()).not.toContain("command line");
+  await findRoots();
+  expect(section()).toContain("Import root: /share");
   expect(await violations()).toEqual([]);
 });
 

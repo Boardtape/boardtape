@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import type { LibraryOut, PerformanceDetail, PerformanceSummary } from "../../api/schema";
 import { App } from "../../App";
@@ -20,11 +20,22 @@ import { archiveServer, detail, library, performance, type ArchiveServer } from 
 const PREFIX = "/boardtape";
 const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
 
+// The page reads its prefix once, so whether it came through Home Assistant is
+// answered here; the browser test goes through a real frame.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
+
 let server: ArchiveServer;
 let session: ReturnType<typeof mockServer>;
 
 beforeAll(() => servePage(PREFIX));
-afterEach(() => unmount());
+afterEach(() => {
+  unmount();
+  homeAssistant.inside = false;
+});
 
 interface Options {
   performances?: PerformanceSummary[];
@@ -141,6 +152,20 @@ test("an empty archive explains import-dir (ARC-2)", async () => {
   expect(sentence.textContent).toContain("boardtape import-dir");
   expect(sentence.textContent).toContain("Title [id].m4a");
   expect(sentence.textContent).toContain("import root");
+  expect(await violations()).toEqual([]);
+});
+
+test("inside Home Assistant, an empty archive names the share folder and no command (ARC-2, HA-2)", async () => {
+  homeAssistant.inside = true;
+  await open("/archive");
+  const sentence = document.querySelector(".archive-empty-import")!.textContent ?? "";
+  expect(sentence).toContain("Title [id].m4a");
+  expect(sentence).toContain("Home Assistant's share folder");
+  expect(sentence).toContain("Samba share app");
+  expect(sentence).toContain("import them on the Ingest screen");
+  expect(sentence).not.toContain("boardtape");
+  expect(sentence).not.toContain("import-dir");
+  expect(sentence).not.toContain("import root");
   expect(await violations()).toEqual([]);
 });
 

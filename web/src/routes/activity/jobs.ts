@@ -187,15 +187,20 @@ export function progressMessage(job: Pick<JobSummary, "progress">): string | nul
 }
 
 // Why a queued job has not started (ACT-8): it waits for another job, or for
-// the time of its next attempt (a rate limit, or a retry's backoff), which is
-// later than its last change. A job queued to run at once has its next attempt
-// at the time it was queued.
-export type Waiting = { kind: "job"; id: number } | { kind: "time"; at: string };
+// the time of its next attempt, which is later than its last change. That is a
+// rate limit when its last attempt ended on its source's (the error the worker
+// queued it again with), and otherwise a retry's backoff. A job queued to run
+// at once has its next attempt at the time it was queued.
+export type Waiting = { kind: "job"; id: number } | { kind: "time"; at: string; rateLimited: boolean };
+
+export const RATE_LIMITED = "plugin.rate_limited";
 
 export function waitingFor(job: JobSummary): Waiting | null {
   if (job.status !== "queued") return null;
   if (job.depends_on_id !== null) return { kind: "job", id: job.depends_on_id };
-  if (Date.parse(job.run_after) > Date.parse(job.updated_at)) return { kind: "time", at: job.run_after };
+  if (Date.parse(job.run_after) > Date.parse(job.updated_at)) {
+    return { kind: "time", at: job.run_after, rateLimited: job.error?.code === RATE_LIMITED };
+  }
   return null;
 }
 

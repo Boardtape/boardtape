@@ -25,7 +25,15 @@ implementation plan and the repository:
     ``it(...)`` or ``describe(...)`` call;
   - a CI job, in backticks: ``.github/workflows/<file>.yml#<job id>``;
   - ``release check N``: one of the manual release checks of PRD section 11.2;
-  - ``work package X.Y``: a row of the implementation plan that brings the check.
+  - ``work package X.Y``: a row of the implementation plan that brings the check;
+  - a test or CI job in another Boardtape repository, in backticks, after that
+    repository's name and a colon: ``home-assistant-app:tests/test_x.py::name``
+    or ``home-assistant-app:.github/workflows/ci.yml#job``. The repositories
+    are those ``docs/requirement-checks-repositories.json`` names, each with
+    the commit it is read at and the folder its tests are in. They are checked
+    in a checkout given with ``--repository NAME=PATH``, as CI's ``lint`` job
+    does. Without one, the reference's form is checked, and the script lists
+    the references it could not read.
 
 ``--exit M7`` also fails on a **Must** that has neither a test, a CI job nor a
 release check, unless it names a work package of a later milestone: that is
@@ -40,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import re
 import sys
 from collections.abc import Iterable
@@ -50,6 +59,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LIST = Path("docs/requirement-checks.md")
 PRD = Path("docs/prd/0001-phase1-v0.1.md")
 PLAN = Path("docs/plans/phase1-implementation-plan.md")
+#: The other repositories whose tests and CI jobs a row may name.
+REPOSITORIES = Path("docs/requirement-checks-repositories.json")
 
 #: A requirement in the PRD, and a success criterion.
 REQUIREMENT = re.compile(r"^- \*\*([A-Z]+-\d+) \(([^)]+)\)\.\*\*", re.MULTILINE)
@@ -68,6 +79,8 @@ TEST_FILE = re.compile(
     r"|clients/bookmarklet/test/.+\.(?:mjs|js))$"
 )
 WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
+#: A check in another repository: its name, a colon, and the reference there.
+OTHER = re.compile(r"^([a-z][a-z0-9-]*):(?!:)(.+)$")
 #: A quoted string: its quote (group 1) and its body (group 2). A backslash is
 #: only ever the start of an escape: the other branch cannot match one, so each
 #: string has one way to be matched, and a long run of backslashes cannot make
@@ -119,6 +132,8 @@ class Report:
     waiting: dict[str, list[str]] = field(default_factory=dict)
     #: Rows only partly checked that name no work package to bring the rest.
     gaps: list[str] = field(default_factory=list)
+    #: References to another repository that were not read: it had no checkout.
+    unread: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
 
 
@@ -215,17 +230,29 @@ def _workflow_jobs(source: str) -> set[str]:
 class Checker:
     """Checks one reference at a time, reading each file once."""
 
-    def __init__(self, root: Path, checks: set[int], packages: set[str]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        checks: set[int],
+        packages: set[str],
+        repositories: dict[str, str] | None = None,
+        checkouts: dict[str, Path] | None = None,
+    ) -> None:
         self.root = root
         self.release_checks = checks
         self.work_packages = packages
-        self._sources: dict[str, str | None] = {}
+        #: Each other repository's name and the folder its tests are in.
+        self.repositories = repositories or {}
+        self.checkouts = checkouts or {}
+        self.unread: list[str] = []
+        self._sources: dict[tuple[Path, str], str | None] = {}
 
-    def _source(self, path: str) -> str | None:
-        if path not in self._sources:
-            file = self.root / path
-            self._sources[path] = file.read_text(encoding="utf-8") if file.is_file() else None
-        return self._sources[path]
+    def _source(self, path: str, root: Path | None = None) -> str | None:
+        key = (root or self.root, path)
+        if key not in self._sources:
+            file = key[0] / path
+            self._sources[key] = file.read_text(encoding="utf-8") if file.is_file() else None
+        return self._sources[key]
 
     def kind(self, check: str) -> str:
         """``test``, ``ci``, ``manual`` or ``work package``; raises ValueError with the problem."""
@@ -243,27 +270,60 @@ class Checker:
                 "`.github/workflows/<file>.yml#<job>`, 'release check N' or 'work package X.Y'"
             )
         reference = m.group(1)
+        if other := OTHER.match(reference):
+            return self._other(other.group(1), other.group(2), check)
         if "#" in reference and "::" not in reference:
             return self._ci_job(reference)
         self._test(reference)
         return "test"
 
-    def _ci_job(self, reference: str) -> str:
+    def _other(self, repository: str, reference: str, check: str) -> str:
+        """A test or CI job in another repository, read in its checkout if there is one."""
+        if repository not in self.repositories:
+            raise ValueError(f"{REPOSITORIES} names no repository {repository!r}")
+        tests = re.compile(rf"^{re.escape(self.repositories[repository])}.+\.py$")
+        root = self.checkouts.get(repository)
+        ci = "#" in reference and "::" not in reference
+        try:
+            if ci:
+                kind = self._ci_job(reference, root, read=root is not None)
+            else:
+                self._test(reference, root, tests, read=root is not None)
+                kind = "test"
+        except ValueError as error:
+            raise ValueError(f"{repository}: {error}") from None
+        if root is None:
+            self.unread.append(check)
+        return kind
+
+    def _ci_job(self, reference: str, root: Path | None = None, read: bool = True) -> str:
         path, _, job = reference.partition("#")
         if not WORKFLOW.match(path):
             raise ValueError(f"{path} is not a workflow under .github/workflows/")
-        source = self._source(path)
+        if not job:
+            raise ValueError(f"{reference} names no job")
+        if not read:
+            return "ci"
+        source = self._source(path, root)
         if source is None:
             raise ValueError(f"{path} does not exist")
         if job not in _workflow_jobs(source):
             raise ValueError(f"{path} has no job {job!r}")
         return "ci"
 
-    def _test(self, reference: str) -> None:
+    def _test(
+        self,
+        reference: str,
+        root: Path | None = None,
+        pattern: re.Pattern[str] = TEST_FILE,
+        read: bool = True,
+    ) -> None:
         path, _, name = reference.partition("::")
-        if path.startswith("/") or ".." in Path(path).parts or not TEST_FILE.match(path):
+        if path.startswith("/") or ".." in Path(path).parts or not pattern.match(path):
             raise ValueError(f"{path} is not a test file")
-        source = self._source(path)
+        if not read:
+            return
+        source = self._source(path, root)
         if source is None:
             raise ValueError(f"{path} does not exist")
         if not name:
@@ -284,7 +344,36 @@ def milestone(package: str) -> int:
     return int(package.split(".")[0])
 
 
-def check(root: Path, list_path: Path = LIST, exit_of: int | None = None) -> Report:
+def repositories(root: Path) -> dict[str, str]:
+    """The other repositories a row may name, and the folder each one's tests are in.
+
+    Raises ValueError when the file is not as described.
+    """
+    file = root / REPOSITORIES
+    if not file.is_file():
+        return {}
+    data = json.loads(file.read_text(encoding="utf-8"))
+    found: dict[str, str] = {}
+    for name, entry in data.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+            raise ValueError(f"{name!r} is not a repository name: lower case, digits and -")
+        for key in ("repository", "commit", "tests"):
+            if not isinstance(entry.get(key), str):
+                raise ValueError(f"{name} has no {key!r}")
+        if not re.fullmatch(r"[0-9a-f]{40}", entry["commit"]):
+            raise ValueError(f"{name}'s commit is not a full commit id")
+        if not re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)+", entry["tests"]) or ".." in entry["tests"]:
+            raise ValueError(f"{name}'s tests is not a folder such as tests/")
+        found[name] = entry["tests"]
+    return found
+
+
+def check(
+    root: Path,
+    list_path: Path = LIST,
+    exit_of: int | None = None,
+    checkouts: dict[str, Path] | None = None,
+) -> Report:
     report = Report()
     where = str(list_path)
     try:
@@ -294,8 +383,16 @@ def check(root: Path, list_path: Path = LIST, exit_of: int | None = None) -> Rep
     except OSError as exc:
         report.problems.append(f"cannot read {exc.filename}: {exc.strerror}")
         return report
+    try:
+        others = repositories(root)
+    except (ValueError, AttributeError, json.JSONDecodeError) as exc:
+        report.problems.append(f"{REPOSITORIES}: {exc}")
+        return report
+    for name in checkouts or {}:
+        if name not in others:
+            report.problems.append(f"--repository {name}: {REPOSITORIES} names no such repository")
+    checker = Checker(root, release_checks(prd), work_packages(plan), others, checkouts)
     requirements = prd_requirements(prd)
-    checker = Checker(root, release_checks(prd), work_packages(plan))
     seen: dict[str, int] = {}
     kinds = {"test": 0, "ci": 0, "manual": 0, "work package": 0}
     for row in list_rows(listed):
@@ -341,6 +438,7 @@ def check(root: Path, list_path: Path = LIST, exit_of: int | None = None) -> Rep
                     f"{at}: {row.id} is only partly checked at the exit of M{exit_of}, "
                     "and names no work package for the rest"
                 )
+    report.unread = checker.unread
     for ident in [i for i in requirements if i not in seen]:
         report.problems.append(f"{where}: {ident} ({requirements[ident].priority}) has no entry")
     musts = [r for r in requirements.values() if r.must]
@@ -368,6 +466,11 @@ def summary(report: Report) -> Iterable[str]:
         yield f"{c['musts waiting']} Must requirements wait on a work package:"
         for package in sorted(by_package, key=lambda p: tuple(map(int, p.split(".")))):
             yield f"  {package}: {', '.join(by_package[package])}"
+    if report.unread:
+        yield (
+            f"{len(report.unread)} checks in other repositories were not read, with no "
+            "--repository checkout for them (CI's lint job reads them)."
+        )
     if report.gaps:
         rows = "1 row is" if len(report.gaps) == 1 else f"{len(report.gaps)} rows are"
         yield (
@@ -392,8 +495,21 @@ def main(argv: list[str] | None = None) -> int:
             "and on a partly checked row with no work package."
         ),
     )
+    parser.add_argument(
+        "--repository",
+        metavar="NAME=PATH",
+        action="append",
+        default=[],
+        help=f"A checkout of a repository {REPOSITORIES} names, at its commit, to read its checks.",
+    )
     args = parser.parse_args(argv)
-    report = check(args.root, args.list, args.exit)
+    checkouts: dict[str, Path] = {}
+    for value in args.repository:
+        name, sep, path = value.partition("=")
+        if not sep or not name or not path:
+            parser.error(f"--repository {value!r}: give NAME=PATH")
+        checkouts[name] = Path(path)
+    report = check(args.root, args.list, args.exit, checkouts)
     for problem in report.problems:
         print(problem, file=sys.stderr)
     if report.problems:

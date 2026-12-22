@@ -23,6 +23,7 @@ A check is one of these, one per line of the *Checks* cell:
 |---|---|
 | `` `path::name` `` | A test: in Python, a test function, a class, or `Class::method`; in TypeScript or JavaScript, the exact title of a `test(...)`, `it(...)` or `describe(...)` call. A path alone is a whole test file. Test files are server and SDK tests under `packages/*/tests/`, the SDK's contract suites in `packages/sdk/src/boardtape_sdk/testing/`, the UI's component tests `web/src/**/*.test.ts(x)`, the browser tests in `e2e/tests/` and the bookmarklet's in `clients/bookmarklet/test/`. |
 | `` `.github/workflows/<file>.yml#<job>` `` | A CI job. |
+| `` `home-assistant-app:<test or job>` `` | A test or a CI job, written as above, in the repository [`docs/requirement-checks-repositories.json`](requirement-checks-repositories.json) names: here [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), at the commit that file pins. Its tests are under `tests/`. CI's `lint` job checks out that commit and reads them; without `--repository NAME=PATH`, a local run only checks the form and lists them as not read. Move the pin when the app's tests change. |
 | release check *N* | One of the manual release checks of [PRD section 11.2](prd/0001-phase1-v0.1.md#112-manual-release-checks), recorded when the release is checked (work package 8.2). |
 | work package *X.Y* | No check exists yet; that work package of the [implementation plan](plans/phase1-implementation-plan.md) brings it. |
 
@@ -45,7 +46,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 | S3 | Success criterion | `e2e/tests/s3-tracklist-to-chapters.spec.ts::S3: a bookmarklet export for a published recording gives it chapters and a CUE sidecar after one confirmation, and its cover is not rewritten`<br>release check 2 | The browser test runs against a native server; the Compose smoke test does not run it, and release check 2 covers real browsers. |
 | S4 | Success criterion | `packages/server/tests/test_pipeline_faults.py::test_a_server_killed_at_any_point_restarts_to_the_same_published_result`<br>`packages/server/tests/test_pipeline_faults.py::test_a_server_killed_around_a_republish_s_move_restarts_to_the_same_published_result` |  |
 | S5 | Success criterion | `.github/workflows/ci.yml#lint`<br>`packages/server/tests/test_check_requirements.py::test_the_real_list_names_every_requirement_and_every_check_exists`<br>work package 8.7 | Partly: this list and its check in the lint job; the release's exit criteria (section 11.3) are checked at the release (8.7). `--exit M7` runs at M7's exit and `--exit M8` before the release candidate (product owner, 2026-12-21). |
-| S6 | Success criterion | release check 8<br>work package 7.9 |  |
+| S6 | Success criterion | release check 8 | Run on the development VM for work package 7.9, with the browser tests' stand-in source and a manual Music Assistant sync ([results](https://github.com/Boardtape/home-assistant-app/pull/2#issuecomment-7936687241)). |
 
 ## 8. The pipeline
 
@@ -309,7 +310,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 
 | Requirement | Priority | Checks | Note |
 |---|---|---|---|
-| OPS-1 | Must | `.github/workflows/ci.yml#compose`<br>`.github/workflows/ci.yml#package`<br>release check 6<br>release check 8<br>work package 8.4 | Partly: the image and Compose routes run in CI and PyPI only as a wheel build; the documented steps come with 8.4 and the Home Assistant app with 7.9. |
+| OPS-1 | Must | `.github/workflows/ci.yml#compose`<br>`.github/workflows/ci.yml#package`<br>`home-assistant-app:.github/workflows/ci.yml#image`<br>release check 6<br>release check 8<br>work package 8.4 | Partly: the image and Compose routes run in CI and PyPI only as a wheel build; the Home Assistant app's image builds in its repository's CI, for amd64 and arm64; the documented steps come with 8.4. |
 | OPS-2 | Must | `packages/server/tests/test_server_log.py::test_every_line_serve_writes_to_standard_output_parses`<br>`packages/server/tests/test_server_log.py::test_the_two_formats`<br>`packages/server/tests/test_server_log.py::test_a_job_s_id_is_its_logger_s_or_the_context_s` |  |
 | OPS-3 | Must | `packages/server/tests/test_serve_jobs.py::test_health_reports_the_database_the_worker_and_the_scheduler`<br>`packages/server/tests/test_serve_jobs.py::test_health_is_degraded_when_the_worker_has_stopped`<br>`.github/workflows/ci.yml#docker` |  |
 | OPS-4 | Must | work package 8.4 | No test restores a data directory and shows that nothing needs repair. |
@@ -320,7 +321,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 
 | Requirement | Priority | Checks | Note |
 |---|---|---|---|
-| DOC-1 | Must | work package 8.4<br>work package 7.9<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
+| DOC-1 | Must | work package 8.4<br>`home-assistant-app:.github/workflows/ci.yml#lint`<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). The Home Assistant app's `DOCS.md` is checked in its repository's `lint` job: its links, and that it holds no image. |
 | DOC-2 | Must | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
 | DOC-3 | Must | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
 | DOC-4 | Should | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
@@ -329,12 +330,12 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 
 | Requirement | Priority | Checks | Note |
 |---|---|---|---|
-| HA-1 | Must | work package 7.9<br>release check 8 |  |
-| HA-2 | Must | work package 7.9<br>release check 8 |  |
-| HA-3 | Must | `web/src/routes/settings/libraries/LibrariesSection.test.tsx::inside Home Assistant the first library starts from the folder the app makes (HA-3)`<br>`e2e/tests/m7-libraries.spec.ts::inside Home Assistant, Ingest leads from no library to a first one`<br>release check 8 | Inside Home Assistant the first library's form starts from `/media/boardtape`, the folder in Home Assistant's media folder that the app makes ([ADR-0030](adr/0030-home-assistant-app-runtime.md) decision 4). The tests run outside a real app, where that folder does not exist: they check that the form offers it, says that the app makes it, and that the server's refusal of it says so too. That the app makes the folder and a library made there is read by Music Assistant is release check 8; the app's own test of the folder's owner and mode is in the Home Assistant app's repository (ADR-0030 decision 7). |
-| HA-4 | Must | work package 7.9 |  |
-| HA-5 | Must | work package 7.9<br>release check 8 |  |
-| HA-6 | Must | work package 7.9 |  |
+| HA-1 | Must | `home-assistant-app:.github/workflows/ci.yml#image`<br>release check 8 | The image builds from the app's repository for amd64 and arm64 in CI. That the Supervisor installs it from the repository is release check 8; it was run on the development VM for work package 7.9 ([results](https://github.com/Boardtape/home-assistant-app/pull/2#issuecomment-7936687241)). |
+| HA-2 | Must | `home-assistant-app:tests/test_entrypoint.py::test_the_options_set_the_own_port_and_host_names`<br>`home-assistant-app:tests/test_entrypoint.py::test_by_default_the_own_port_is_off`<br>release check 8 | The tests check the app's options. That everything is done in Boardtape's UI through Ingress, with no shell, is release check 8. |
+| HA-3 | Must | `web/src/routes/settings/libraries/LibrariesSection.test.tsx::inside Home Assistant the first library starts from the folder the app makes (HA-3)`<br>`e2e/tests/m7-libraries.spec.ts::inside Home Assistant, Ingest leads from no library to a first one`<br>`home-assistant-app:tests/test_entrypoint.py::test_the_library_folder_is_prepared_and_nothing_else_in_media`<br>release check 8 | Inside Home Assistant the first library's form starts from `/media/boardtape`, the folder in Home Assistant's media folder that the app makes ([ADR-0030](adr/0030-home-assistant-app-runtime.md) decision 4). The tests run outside a real app, where that folder does not exist: they check that the form offers it, says that the app makes it, and that the server's refusal of it says so too. That the app makes the folder and a library made there is read by Music Assistant is release check 8; the app's own test, in its repository, checks the folder's owner and mode, and that nothing else in the media folder changes (ADR-0030 decision 7). |
+| HA-4 | Must | `home-assistant-app:tests/test_entrypoint.py::test_data_is_the_servers_and_private`<br>`home-assistant-app:tests/test_entrypoint.py::test_links_in_data_are_not_followed`<br>work package 8.2 | Partly: the tests start the app on the files a restore gives back, all owned by root, and check that `/data` is the server's again. A Home Assistant backup and its restore need Home Assistant OS, and no release check covers them yet (change request [#397](https://github.com/Boardtape/boardtape/issues/397)). On the development VM a restored set needed **Download again** before it could be republished ([results](https://github.com/Boardtape/home-assistant-app/pull/2#issuecomment-7936687241), [#394](https://github.com/Boardtape/boardtape/issues/394), [#395](https://github.com/Boardtape/boardtape/issues/395)). |
+| HA-5 | Must | release check 8 | Run on the development VM for work package 7.9, between two builds at migration `0001` ([results](https://github.com/Boardtape/home-assistant-app/pull/2#issuecomment-7936687241)). |
+| HA-6 | Must | `home-assistant-app:tests/test_entrypoint.py::test_the_sidecar_runs_as_its_own_user_with_no_capabilities`<br>`home-assistant-app:tests/test_entrypoint.py::test_the_sidecar_listens_on_loopback_only`<br>`home-assistant-app:tests/test_entrypoint.py::test_the_sidecar_is_restarted_when_it_exits`<br>`home-assistant-app:tests/test_entrypoint.py::test_the_sidecar_major_matches_the_plugins`<br>release check 8 | The tests check the sidecar's user, address, restart and version. Boardtape's YouTube source reaches it at its default `pot_base_url`, `http://127.0.0.1:4416`, so the user enters nothing. That a download is given its PO token is release check 8's run through S6, which adds a YouTube URL. |
 
 ## Inside Home Assistant
 

@@ -71,5 +71,7 @@ e2e/playwright-report/
 
 # A checkout of Boardtape/boardtape.org made by CI (scripts/sync_brand.py --check-site)
 .brand-site/
+# A checkout of Boardtape/home-assistant-app's tests made by CI (scripts/check_requirements.py)
+.home-assistant-app/
 .home-assistant-frontend/
 **/.impeccable/hook.cache.json

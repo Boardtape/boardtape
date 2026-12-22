@@ -10,6 +10,7 @@
 
 import type { Tone } from "../../components/StatusBadge";
 import type { JobSummary } from "../../api/schema";
+import { archivePerformancePath, settingsSubscriptionPath } from "../../router/routes";
 
 export type { JobSummary };
 
@@ -198,12 +199,18 @@ export function waitingFor(job: JobSummary): Waiting | null {
   return null;
 }
 
-// What a job works on (ACT-1). Performances and subscriptions have no pages
-// until milestones M4 and M6, so they are named, not linked, for now.
+// What a job works on (ACT-1), and the page of it: a performance's on the
+// Archive screen, a subscription's in Settings.
 export function targetText(job: Pick<JobSummary, "performance_id" | "subscription_id">): string {
   if (job.performance_id !== null) return `Performance ${job.performance_id}`;
   if (job.subscription_id !== null) return `Subscription ${job.subscription_id}`;
   return "None";
+}
+
+export function targetPath(job: Pick<JobSummary, "performance_id" | "subscription_id">): string | null {
+  if (job.performance_id !== null) return archivePerformancePath(job.performance_id);
+  if (job.subscription_id !== null) return settingsSubscriptionPath(job.subscription_id);
+  return null;
 }
 
 export function libraryText(job: Pick<JobSummary, "library_id">): string {

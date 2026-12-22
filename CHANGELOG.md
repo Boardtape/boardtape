@@ -18,10 +18,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
 - At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
 
 ### Internal
 
+- CI's Compose smoke test starts `compose.yaml`'s `youtube` profile, and checks that Boardtape finds the PO-token sidecar with the version it is made for (PRD-0001 OPS-6). New server tests: every route that queues work is listed with a test that sends it twice (API-5), real API responses are held to the OpenAPI schema (API-1), no published file holds a cookie value or token (SRC-4), and a running server reaches out only when asked to (SEC-6).
 - A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
 - CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).

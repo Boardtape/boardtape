@@ -692,6 +692,21 @@ async def test_only_a_deleted_performance_is_restored(client: httpx.AsyncClient,
     assert r.json()["code"] == "performance.not_deleted"
 
 
+async def test_restoring_twice_queues_one_restore(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """API-5: the second request finds the performance restored, and queues nothing."""
+    performance_id = await world.add(WARM_UP)
+    await trashed(world, client, performance_id)
+    restored = await restore_it(client, performance_id)
+    again = await client.post(f"{PERFORMANCES}/{performance_id}/restore")
+    assert again.status_code == 409, again.text
+    assert again.json()["code"] == "performance.not_deleted"
+    async with AsyncSession(engine) as db:
+        restores = (await db.scalars(select(Job.id).where(Job.kind == RESTORE))).all()
+    assert restores == [restored["job"]["id"]]
+
+
 async def test_a_restore_waits_for_the_trash_job(
     client: httpx.AsyncClient, world: World, engine: AsyncEngine
 ):

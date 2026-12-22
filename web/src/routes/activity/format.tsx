@@ -6,7 +6,8 @@
 
 import { ProgressMeter } from "../../components/ProgressMeter";
 import { StatusBadge } from "../../components/StatusBadge";
-import { progressText, statusLabel, statusTone, type JobSummary } from "./jobs";
+import { Link } from "../../router/router";
+import { progressText, statusLabel, statusTone, targetPath, targetText, type JobSummary } from "./jobs";
 
 export function JobStatus({ status }: { status: string }) {
   return <StatusBadge tone={statusTone(status)}>{statusLabel(status)}</StatusBadge>;
@@ -24,4 +25,12 @@ export function Progress({ job }: { job: Pick<JobSummary, "progress"> }) {
       <span className="tc">{text}</span>
     </span>
   );
+}
+
+// What a job works on, linked to its page (ACT-1).
+export function JobTarget({ job }: { job: Pick<JobSummary, "performance_id" | "subscription_id"> }) {
+  const path = targetPath(job);
+  const text = targetText(job);
+  if (path === null) return text;
+  return <Link to={path}>{text}</Link>;
 }

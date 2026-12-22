@@ -11,14 +11,20 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - **A set restored from a backup no longer needs *Download again* before it can be changed.** When a change republishes a performance whose downloaded audio is gone, as after restoring a Home Assistant backup, which leaves it out, or a data directory restored without its work directory, Boardtape downloads the recording again from its source first, then publishes the change (PRD-0001 HA-4, OPS-4, [#399](https://github.com/Boardtape/boardtape/issues/399)). Activity shows the download and the probe as ordinary jobs, and the download says that it replaces audio that is gone. Only a set that is republished is downloaded, one at a time within its source's rate limit: a restore downloads nothing by itself. A set whose source has gone, or that was imported from a folder, still needs attention, and **Download again** or an import recovers it. **Republish** on the performance's page, the repair after a library check, still asks first and offers **Download again** (REC-6). See [Downloading a missing working copy again by itself](docs/design/download-again-by-itself.md).
+- In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
 - In Safari, a short link in a table, such as a job's number on the Activity screen or *Edit* in Settings, could be pressed only on its words and a little around them, not across the whole 44 by 44 pixel target that every other browser gives it (UI-3).
 
 ### Security
 
 - `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
+### Fixed
+
+- On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
+
 ### Internal
 
+- CI's Compose smoke test starts `compose.yaml`'s `youtube` profile, and checks that Boardtape finds the PO-token sidecar with the version it is made for (PRD-0001 OPS-6). New server tests: every route that queues work is listed with a test that sends it twice (API-5), real API responses are held to the OpenAPI schema (API-1), no published file holds a cookie value or token (SRC-4), and a running server reaches out only when asked to (SEC-6).
 - A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
 - CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).

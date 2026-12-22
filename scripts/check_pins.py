@@ -31,6 +31,11 @@
 - deploy/docker/licenses/deno-third-party-notices.txt was generated (its ``deno:``
   line) for the Dockerfile's Deno version, and the Dockerfile copies it to
   /opt/boardtape/licenses/deno/; after a Deno bump, run scripts/deno_notices.py
+- deploy/docker/licenses/python-wheel-notices.txt was written (its ``wheel:``
+  lines) for the versions uv.lock has, and the Dockerfile copies it to
+  /opt/boardtape/licenses/python-wheels/; after such a wheel's version changes,
+  establish what the new one compiles in, update WHEELS in scripts/wheel_notices.py
+  and run it
 - .github/workflows: BuildKit is pinned too. Every docker/setup-buildx-action step
   sets ``driver-opts: image=moby/buildkit:<tag>@sha256:<digest>`` and every ``sbom:``
   input is ``generator=docker/buildkit-syft-scanner:<tag>@sha256:<digest>``, one
@@ -121,6 +126,12 @@ DENO_NOTICES_COPY = (
     f"COPY --chmod=644 {DENO_NOTICES} /opt/boardtape/licenses/deno/THIRD_PARTY_NOTICES.txt"
 )
 DENO_NOTICES_VERSION = re.compile(r"^deno: (\d+\.\d+\.\d+)$", re.M)
+WHEEL_NOTICES = "deploy/docker/licenses/python-wheel-notices.txt"
+WHEEL_NOTICES_COPY = (
+    f"COPY --chmod=644 {WHEEL_NOTICES} "
+    "/opt/boardtape/licenses/python-wheels/THIRD_PARTY_NOTICES.txt"
+)
+WHEEL_LINE = re.compile(r"^wheel: (\S+) (\S+)$", re.M)
 BGUTIL_LICENSE = re.compile(
     r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
     r"https://raw\.githubusercontent\.com/Brainicism/bgutil-ytdlp-pot-provider/(\S+)/LICENSE "
@@ -495,6 +506,31 @@ def deno_notices(dockerfile: str, notices: str | None) -> list[str]:
     return errors
 
 
+def wheel_notices(dockerfile: str, notices: str | None, lock: dict[str, str]) -> list[str]:
+    """Each wheel the notices were written for has that version in uv.lock; the image ships them.
+
+    ``lock`` maps normalised package names to their locked versions.
+    """
+    errors = []
+    if WHEEL_NOTICES_COPY not in dockerfile.splitlines():
+        errors.append(f"Dockerfile: expected the line {WHEEL_NOTICES_COPY!r}")
+    if notices is None:
+        errors.append(f"{WHEEL_NOTICES} is missing; run scripts/wheel_notices.py")
+        return errors
+    wheels = WHEEL_LINE.findall(notices)
+    if not wheels:
+        errors.append(f"{WHEEL_NOTICES} names no wheel; run scripts/wheel_notices.py")
+    for name, version in wheels:
+        have = lock.get(normalize(name))
+        if have != version:
+            errors.append(
+                f"{WHEEL_NOTICES} was written for {name} {version}, uv.lock has {have}: "
+                "establish what that version compiles in, update WHEELS in "
+                "scripts/wheel_notices.py, and run it"
+            )
+    return errors
+
+
 def sidecar_tag_errors(tag: str, plugin: str | None) -> list[str]:
     """The sidecar tag is an exact -deno release whose major is the plugin's."""
     if not SIDECAR_TAG.fullmatch(tag):
@@ -564,6 +600,16 @@ def main() -> int:
     errors += deno_notices(
         dockerfile,
         notices_path.read_text(encoding="utf-8") if notices_path.is_file() else None,
+    )
+    notices_path = ROOT / WHEEL_NOTICES
+    errors += wheel_notices(
+        dockerfile,
+        notices_path.read_text(encoding="utf-8") if notices_path.is_file() else None,
+        {
+            normalize(p["name"]): p["version"]
+            for p in toml("uv.lock").get("package", [])
+            if "version" in p
+        },
     )
     workflows = {
         str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")

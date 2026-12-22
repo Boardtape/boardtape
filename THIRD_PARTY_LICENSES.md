@@ -5,7 +5,7 @@ Boardtape depends on, and the container image bundles, third-party software unde
 - Python packages: their `*.dist-info/` directories in `/opt/boardtape/venv/`;
 - Python itself: `/usr/local/lib/python3.12/LICENSE.txt`;
 - Debian packages (tini, ca-certificates, libpq5 and the libraries it uses, and the base system): `/usr/share/doc/<package>/copyright`;
-- FFmpeg, Deno and the bgutil plugin (whose wheel carries no licence file): `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/` and `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. Boardtape is AGPL-3.0-or-later except its plugin SDK, `boardtape-sdk`, which is Apache-2.0; its `LICENSE` and `NOTICE` are in its own `*.dist-info/`. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
+- FFmpeg, Deno, the bgutil plugin (whose wheel carries no licence file) and the code some wheels compile in: `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/`, `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/` and `/opt/boardtape/licenses/python-wheels/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. Boardtape is AGPL-3.0-or-later except its plugin SDK, `boardtape-sdk`, which is Apache-2.0; its `LICENSE` and `NOTICE` are in its own `*.dist-info/`. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
 
 ## Bundled in the container image
 
@@ -69,12 +69,12 @@ Every Python distribution in the image's environment besides Boardtape's own two
 | charset-normalizer | MIT |
 | click | BSD-3-Clause |
 | cronsim | BSD-3-Clause |
-| cryptography | Apache-2.0 OR BSD-3-Clause; compiles in OpenSSL 3, Apache-2.0, and Rust crates |
+| cryptography | Apache-2.0 OR BSD-3-Clause; compiles in OpenSSL 4, Apache-2.0, and Rust crates |
 | fastapi | MIT |
 | greenlet | MIT AND PSF-2.0 |
 | h11 | MIT |
 | httpcore | BSD-3-Clause |
-| httptools | MIT; compiles in llhttp, MIT |
+| httptools | MIT; compiles in llhttp and http-parser, MIT |
 | httpx | BSD-3-Clause |
 | idna | BSD-3-Clause |
 | mako | MIT |
@@ -114,7 +114,19 @@ Every Python distribution in the image's environment besides Boardtape's own two
 
 ### Code compiled into the wheels
 
-Some of these wheels are built with other projects' code compiled in: the "compiles in" notes above. Pillow's `LICENSE` carries the licences of the libraries it bundles in `pillow.libs/`. The others ship only their own licence files, so the image does not yet carry the notices of libffi, OpenSSL, llhttp, libuv, libyaml, the Argon2 reference implementation, or the Rust crates in cryptography, pydantic-core and watchfiles.
+Some of these wheels are built with other projects' code compiled in: the "compiles in" notes above. Pillow's `LICENSE` carries the licences of the libraries it bundles in `pillow.libs/`. The others ship only their own licence files, so the image carries the notices of that code in `/opt/boardtape/licenses/python-wheels/THIRD_PARTY_NOTICES.txt`, written by `scripts/wheel_notices.py` (`deploy/docker/licenses/python-wheel-notices.txt` in this repository). For each wheel's version, the file records what the wheel compiles in and how that was found: from its binaries on amd64 and arm64, and from the project's sources at its release tag. It then gives the licence texts of:
+
+- libffi 3.4.6 (cffi), OpenSSL 4.1.1 (cryptography), llhttp 9.4.3 and http-parser 2.9.4 (httptools), libuv 1.52.1 (uvloop), libyaml 0.2.6 (PyYAML) and the Argon2 reference implementation (argon2-cffi-bindings), each from its source at the commit the wheel is built from;
+- every crates.io crate in the `Cargo.lock` of cryptography, pydantic-core and watchfiles at their release tags;
+- the Rust standard library of the rustc that built each of those three, with the crates in its `library/Cargo.lock`.
+
+`scripts/check_pins.py` fails when `uv.lock` has a different version of one of these wheels than the file was written for, so a new version comes with a new finding.
+
+What could not be established is listed as such in the file:
+
+- which of the crates in each `Cargo.lock` are linked into the wheel. A binary names only some of them, so all are included;
+- the licence of the utility code that Cython copies into the C files it generates, from which httptools, uvloop and PyYAML are built, among others;
+- the version of libffi in cffi, which is taken from cffi's release workflow, because the binary carries none.
 
 ## Run alongside Boardtape (not bundled)
 

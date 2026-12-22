@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The browser tests run in Firefox and WebKit as well as Chromium, each at a desktop width and at 360 pixels wide (PRD-0001 UI-2, UI-4): CI's `e2e-engine` jobs run one engine each, and the required `e2e` check passes when all three do. `pnpm --dir e2e install-browser` downloads all three engines.
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
 
 ## [0.1.0b1] - 2026-12-22

@@ -1,6 +1,8 @@
 # Browser end-to-end tests
 
-These tests drive the real UI in headless Chromium against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2, from a pasted URL to a published `.m4a` with tags and artwork and a notified player. CI runs them in the `e2e` job of `.github/workflows/ci.yml`.
+These tests drive the real UI in headless Chromium, Firefox and WebKit against a real `boardtape serve`, with [Playwright](https://playwright.dev/). They are PRD-0001's browser checks: S1, from a fresh install, through the setup wizard and its first library, to a signed-in, empty Archive; and S2, from a pasted URL to a published `.m4a` with tags and artwork and a notified player. CI runs them in the `e2e-engine` jobs of `.github/workflows/ci.yml`, one engine a job, and its required `e2e` check passes when all three pass.
+
+Every test runs in six projects: each engine at a desktop width (`chromium`, `firefox`, `webkit`), and at 360 pixels wide, the narrowest window every screen must work in (`chromium-360`, `firefox-360`, `webkit-360`; PRD-0001 UI-2 and UI-4). The 360 pixel projects are narrow windows, not emulated phones, since Firefox has no mobile emulation.
 
 Each test starts its own server on a free port of `127.0.0.1`, with its own temporary data directory and SQLite database. The server serves the UI built in `web/dist`. Nothing in your environment configures it: the harness drops every `BOARDTAPE_` variable and starts it in its data directory, so your `config.yaml` and your database are never read. The browser can reach only that server; any other request is aborted.
 
@@ -16,9 +18,10 @@ pnpm --dir e2e install-browser
 pnpm --dir e2e test
 ```
 
-`install-browser` downloads the Chromium headless shell that the locked `@playwright/test` version names, once, into Playwright's cache. Build the UI again after changing it: the tests run the build, not the source. `pnpm test` builds the bookmarklet into the server's package by itself.
+`install-browser` downloads the Chromium headless shell, Firefox and WebKit that the locked `@playwright/test` version names, once, into Playwright's cache. On Linux, Firefox and WebKit also need system libraries: `pnpm --dir e2e exec playwright install-deps firefox webkit`, which asks for `sudo`. Build the UI again after changing it: the tests run the build, not the source. `pnpm test` builds the bookmarklet into the server's package by itself.
 
-- `pnpm --dir e2e test --headed` (or `--ui`) shows the browser; that needs the full Chromium, `pnpm --dir e2e exec playwright install chromium`.
+- `pnpm --dir e2e test --project=firefox` runs one project, and `--project='webkit*'` one engine at both widths, as CI does.
+- `pnpm --dir e2e test --headed` (or `--ui`) shows the browser; in Chromium that needs the full browser, `pnpm --dir e2e exec playwright install chromium`.
 - `pnpm --dir e2e exec playwright show-report` opens the last report, with a trace and a screenshot of each failure. Every test also attaches its server's log, `serve.log`.
 - `BOARDTAPE_E2E_SERVER` names another `boardtape` executable than `.venv/bin/boardtape`, and `BOARDTAPE_E2E_WEB_DIST` another UI build than `web/dist`.
 - `pnpm --dir e2e typecheck` checks the tests' types; CI runs it too.
@@ -48,6 +51,7 @@ test("the Activity screen is empty", async ({ page, signedIn }) => {
 - Find elements by role and accessible name, or by label (`getByRole`, `getByLabel`), as a person using a screen reader would. No CSS classes or test ids.
 - Synthetic data only: no real artist names, set titles, video IDs or media.
 - A test must not depend on another. Each has its own server, so they run in parallel.
+- It must pass in every engine and at both widths. Where the UI differs by width on purpose, ask the harness, as `expectSignedIn` (`harness/shell.ts`) does for the masthead, which drops the signed-in name below 40rem. `browserName` says which engine runs; use it only for what Playwright itself can do in one engine and not another, such as reading the clipboard.
 
 ### Starting the server with other settings
 

@@ -451,16 +451,25 @@ jobs:
         env:
           BOARDTAPE_REQUIRE_NODE: "1"
 
-  # The browser end-to-end tests (e2e/README.md): headless Chromium, through
-  # the UI the web job built, against `boardtape serve` with a temporary data
-  # directory for each test. The browser can reach only that server. The
-  # browser build is the one the locked @playwright/test names: downloaded by
-  # Playwright once per version and cached under that version.
-  e2e:
+  # The browser end-to-end tests (e2e/README.md): one engine a job, each at a
+  # desktop width and at 360 pixels (PRD-0001 UI-2, UI-4), through the UI the
+  # web job built, against `boardtape serve` with a temporary data directory
+  # for each test. The browser can reach only that server. The browser build is
+  # the one the locked @playwright/test names: downloaded by Playwright once per
+  # version and cached under that version; Firefox and WebKit also need system
+  # libraries, installed each run. The required check is the e2e job below.
+  e2e-engine:
     needs: [changes, web]
     if: needs.changes.outputs.code == 'true'
+    name: e2e (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -500,21 +509,41 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-${{ matrix.engine }}-headless
       - name: Download the browser
         if: steps.browser.outputs.cache-hit != 'true'
-        run: pnpm --dir e2e install-browser
-      - run: pnpm --dir e2e test
+        run: pnpm --dir e2e exec playwright install --only-shell "$ENGINE"
+      - name: The browser's system libraries
+        if: matrix.engine != 'chromium'
+        timeout-minutes: 5
+        run: pnpm --dir e2e exec playwright install-deps "$ENGINE"
+      - run: pnpm --dir e2e test --project="$ENGINE" --project="$ENGINE-360"
       - name: Keep the report and traces of a failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-report
+          name: e2e-report-${{ matrix.engine }}
           path: |
             e2e/playwright-report/
             e2e/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # The required check for the browser tests: it passes only when every
+  # engine's job above passed. A ruleset names a job, and a matrix's jobs are
+  # named one per engine. Skipped, as they are, for a change to prose only.
+  e2e:
+    needs: [changes, e2e-engine]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every engine passed
+        env:
+          RESULT: ${{ needs.e2e-engine.result }}
+        run: |
+          echo "The browser tests in every engine: $RESULT"
+          test "$RESULT" = success
 
   # The wheels and sdists, built as release.yml builds them (web UI and
   # bookmarklet included)

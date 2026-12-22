@@ -632,11 +632,13 @@ jobs:
         run: .github/scripts/larger-than-memory.sh boardtape:ci
 
   # The Compose smoke test (.github/scripts/compose-smoke-test.sh): the real
-  # deploy/compose/compose.yaml, on the image this commit builds, with the
+  # deploy/compose/compose.yaml, on the image this commit builds, with its
+  # youtube profile's PO-token sidecar (on a network with no way out), the
   # stand-in source in the plugin install directory and a test webhook
   # receiver (compose-smoke/) run from the same image. It adds one item and
   # checks the published files and the receiver's one correctly signed
-  # delivery (PRD-0001 S2, PLY-1, PLY-3). amd64 only: the docker job checks the
+  # delivery (PRD-0001 S2, PLY-1, PLY-3), and that Boardtape finds the sidecar
+  # at compose.yaml's address with the version it is made for (OPS-6). amd64 only: the docker job checks the
   # arm64 image itself. It reads the docker job's amd64 build cache, and writes
   # none, so the two never race over it.
   compose:

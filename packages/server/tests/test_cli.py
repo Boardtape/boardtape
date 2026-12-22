@@ -9,7 +9,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+import typer
 from alembic.script import ScriptDirectory
+from typer.core import TyperGroup
 from typer.testing import CliRunner
 
 from boardtape import __version__, cli
@@ -1196,7 +1198,10 @@ def test_force_quit_still_runs_the_app_shutdown():
 #: Synthetic passwords: long enough for AUTH-2, and easy to search output for.
 ADMIN_PASSWORD = "synthetic-password-0123"
 NEW_ADMIN_PASSWORD = "synthetic-password-4567"
-COMMANDS = ("serve", "migrate", "version", "create-admin", "reset-password")
+#: Every command (CLI-1). test_cli_every_command.py runs each of them as installed.
+COMMANDS = (
+    "serve", "migrate", "version", "create-admin", "reset-password", "import-dir", "doctor",
+)  # fmt: skip
 
 
 def _users(db: Path) -> list[tuple[str, str, str | None]]:
@@ -1269,11 +1274,14 @@ def admin(migrated: Path) -> Path:
     return migrated
 
 
-def test_help_lists_the_admin_commands():
+def test_help_lists_every_command():
     result = run("--help")
     assert result.exit_code == 0
     for command in COMMANDS:
         assert command in result.output
+    group = typer.main.get_command(app)
+    assert isinstance(group, TyperGroup)
+    assert sorted(group.commands) == sorted(COMMANDS)  # a new command joins the list
 
 
 @pytest.mark.parametrize("command", COMMANDS)

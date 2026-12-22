@@ -48,6 +48,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0027](adr/0027-library-marker-and-crash-safe-trash.md) | The library marker and a crash-safe trash in the storage contract |
   | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts |
   | [0029](adr/0029-ingress-prefix-header.md) | The Ingress prefix comes from `X-Forwarded-Prefix` |
+  | [0030](adr/0030-home-assistant-app-runtime.md) | How the Home Assistant app runs: a root start that prepares the folders, and the sidecar inside |
 
 ## Phase 0 spikes
 

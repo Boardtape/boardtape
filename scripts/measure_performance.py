@@ -73,6 +73,8 @@ SETUP_TOKEN = re.compile(r"^Boardtape setup token: ([A-Za-z0-9_-]+)$", re.MULTIL
 
 START_TIMEOUT_S = 60.0
 STOP_TIMEOUT_S = 20.0
+#: How long the jobs may take to be marked finished once the performance is published.
+JOBS_TIMEOUT_S = 30.0
 
 #: The stand-in source. It is the SDK's FakeSource serving one recording, whose
 #: download copies the generated file into the job's work directory, as a real
@@ -493,6 +495,38 @@ def idle_memory(server: Server, settle_s: float, samples: int = 10) -> float:
     return most
 
 
+def succeeded_steps(jobs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The first job of each kind that succeeded and has finished, by kind."""
+    last: dict[str, dict[str, Any]] = {}
+    for job in sorted(jobs, key=lambda j: j["id"]):
+        if job["status"] == "succeeded" and job["finished_at"]:
+            last.setdefault(job["kind"], job)
+    return last
+
+
+def finished_steps(
+    server: Server, library_id: int, performance_id: int, timeout_s: float, every_s: float = 0.25
+) -> dict[str, dict[str, Any]]:
+    """The download's and each step's job, once every one of them has finished.
+
+    The performance shows as published while its publish job is still being
+    marked finished, so the jobs are read again until they all have.
+    """
+    jobs: list[dict[str, Any]] = []
+
+    def finished() -> dict[str, dict[str, Any]] | None:
+        nonlocal jobs
+        jobs = [j for j in jobs_of(server, library_id) if j["performance_id"] == performance_id]
+        last = succeeded_steps(jobs)
+        return last if all(k in last for k in (DOWNLOAD, *STEPS)) else None
+
+    try:
+        return wait_for("the jobs to finish", finished, timeout_s=timeout_s, every_s=every_s)
+    except MeasurementFailed:
+        missing = [k for k in (DOWNLOAD, *STEPS) if k not in succeeded_steps(jobs)]
+        raise MeasurementFailed(f"no succeeded job for {', '.join(missing)}: {jobs}") from None
+
+
 def _at(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -597,15 +631,7 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
             return answer if answer["state"] == "published" else None
 
         wait_for("the publication", published, timeout_s=args.timeout, every_s=0.5)
-
-        jobs = [j for j in jobs_of(server, library_id) if j["performance_id"] == performance_id]
-        last: dict[str, dict[str, Any]] = {}
-        for job in sorted(jobs, key=lambda j: j["id"]):
-            if job["status"] == "succeeded" and job["finished_at"]:
-                last.setdefault(job["kind"], job)  # the first of each kind that succeeded
-        missing = [k for k in (DOWNLOAD, *STEPS) if k not in last]
-        if missing:
-            raise MeasurementFailed(f"no succeeded job for {', '.join(missing)}: {jobs}")
+        last = finished_steps(server, library_id, performance_id, timeout_s=JOBS_TIMEOUT_S)
         downloaded = _at(last[DOWNLOAD]["finished_at"])
         processing_s = (_at(last[PUBLISH]["finished_at"]) - downloaded).total_seconds()
         steps = {

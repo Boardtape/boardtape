@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [0.1.0b1] - 2026-12-22
 
-Boardtape is now feature-complete for 0.1: the Settings screen sets up libraries, players, the YouTube source and plugins without the API, and Boardtape works inside Home Assistant, beside Music Assistant. It is a beta for testing on a network you trust. Its database schema is the one later releases upgrade from, so a database from `0.1.0a2` or `0.1.0a3` is not kept.
+This beta brings the Settings screen, which sets up libraries, players, the YouTube source and plugins without the API, and Boardtape inside Home Assistant, beside Music Assistant. It is a beta for testing on a network you trust. Its database schema is the one later releases upgrade from, so a database from `0.1.0a2` or `0.1.0a3` is not kept.
 
 ### Highlights
 

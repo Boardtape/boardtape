@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
+
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.

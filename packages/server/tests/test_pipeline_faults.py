@@ -393,7 +393,9 @@ async def retitle(world: World, performance_id: int) -> None:
         await db.execute(
             update(Performance).where(Performance.id == performance_id).values(title=NEW_TITLE)
         )
-    assert await request_republish(world.backend, world.engine, performance_id=performance_id)
+    assert await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
 
 
 async def published_then_retitled(engine: AsyncEngine, world: World, *, notified: bool) -> int:

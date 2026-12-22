@@ -35,9 +35,16 @@ out="$(docker run --rm --network none \
     limit="$(cat /sys/fs/cgroup/memory.max)"
     [ "$limit" = "$((memory_mib * 1024 * 1024))" ] || { echo "memory.max is $limit"; exit 1; }
     mkdir -p /data/measure /data/library
+    # If the run fails, what the cap did: memory.events counts the kills by the
+    # kernel (oom_kill), and memory.peak is the most the container used.
     python -I /opt/measure_performance.py --library /data/library --work-dir /data/measure \
       --minutes "$minutes" --chapters 30 --settle 0 --samples 1 --timeout 1200 \
-      --json --keep --verbose
+      --json --keep --verbose || {
+      ran=$?
+      echo "memory.events:"; cat /sys/fs/cgroup/memory.events
+      echo "memory.peak: $(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unknown)"
+      exit "$ran"
+    }
     # The published audio, still there with --keep, is larger than the cap.
     find /data/library -name "*.m4a" -exec stat -c "published %s %n" {} +
     # And the cap bites: a process that reads the recording into memory is

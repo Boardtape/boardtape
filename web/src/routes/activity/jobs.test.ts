@@ -99,7 +99,17 @@ test("progress, stage and status in words", () => {
 test("a queued job says what it waits for (ACT-8)", () => {
   expect(waitingFor(job(1))).toBeNull();
   expect(waitingFor(job(2, { depends_on_id: 1 }))).toEqual({ kind: "job", id: 1 });
-  expect(waitingFor(job(3, { run_after: at(900), updated_at: at(60) }))).toEqual({ kind: "time", at: at(900) });
+  expect(waitingFor(job(3, { run_after: at(900), updated_at: at(60) }))).toEqual({
+    kind: "time",
+    at: at(900),
+    rateLimited: false,
+  });
+  const limited = { code: "plugin.rate_limited", message: "Too many requests.", hint: null, retryable: true };
+  expect(waitingFor(job(4, { run_after: at(900), updated_at: at(60), error: limited }))).toEqual({
+    kind: "time",
+    at: at(900),
+    rateLimited: true,
+  });
   expect(waitingFor(job(3, { status: "running", depends_on_id: 1 }))).toBeNull();
 });
 

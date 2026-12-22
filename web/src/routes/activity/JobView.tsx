@@ -225,7 +225,8 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
         )}
         {waiting?.kind === "time" && (
           <p className="activity-waits">
-            Next attempt at <Time value={waiting.at} />.
+            {waiting.rateLimited ? "Rate limited by its source: next attempt at " : "Next attempt at "}
+            <Time value={waiting.at} />.
           </p>
         )}
       </section>

@@ -97,3 +97,51 @@ def test_the_tracklist_is_timed_across_the_recording(measure: ModuleType) -> Non
 
 def test_it_measures_the_memory_of_a_process(measure: ModuleType) -> None:
     assert 1 < measure.memory_mib(os.getpid()) < 4096
+
+
+def _job(number: int, kind: str, status: str = "succeeded") -> dict:
+    finished = f"2026-01-01T20:00:0{number}Z" if status == "succeeded" else None
+    return {
+        "id": number,
+        "kind": kind,
+        "status": status,
+        "performance_id": 1,
+        "started_at": "2026-01-01T20:00:00Z",
+        "finished_at": finished,
+    }
+
+
+class _Jobs:
+    """A stand-in for the script's server: each read of the jobs gives the next list."""
+
+    def __init__(self, *reads: list[dict]) -> None:
+        self.reads = list(reads)
+
+    def expect(self, method: str, path: str, status: int, body: object = None) -> dict:
+        assert (method, status) == ("GET", 200) and path.startswith("/api/v1/jobs?library_id=1")
+        items = self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
+        return {"items": items, "next_cursor": None}
+
+
+def test_it_waits_for_the_publish_job_to_be_marked_finished(measure: ModuleType) -> None:
+    # The performance shows as published while its publish job is still running.
+    kinds = [measure.DOWNLOAD, *measure.STEPS]
+    running = [_job(n, k) for n, k in enumerate(kinds[:-1], 1)]
+    running.append(_job(len(kinds), measure.PUBLISH, status="running"))
+    done = [*running[:-1], _job(len(kinds), measure.PUBLISH)]
+    server = _Jobs(running, done)
+
+    last = measure.finished_steps(server, 1, 1, timeout_s=5, every_s=0)
+
+    assert set(last) == set(kinds)
+    assert last[measure.PUBLISH]["finished_at"] == done[-1]["finished_at"]
+    assert server.reads == [done]
+
+
+def test_a_step_that_never_finishes_names_it(measure: ModuleType) -> None:
+    kinds = [measure.DOWNLOAD, *measure.STEPS]
+    jobs = [_job(n, k) for n, k in enumerate(kinds[:-1], 1)]
+    jobs.append(_job(len(kinds), measure.PUBLISH, status="running"))
+
+    with pytest.raises(measure.MeasurementFailed, match=r"no succeeded job for pipeline\.publish"):
+        measure.finished_steps(_Jobs(jobs), 1, 1, timeout_s=0, every_s=0)

@@ -49,6 +49,11 @@ export function ConfirmDialog({
       cancel.current?.focus();
     } else if (!open && d.open) {
       d.close();
+      // WebKit (Linux, Playwright 1.66) keeps the rest of the page inert after
+      // close() until its next style update, and a focus() before then does
+      // nothing: neither the element below nor a new screen's heading would
+      // take it. Reading the layout makes that update now.
+      d.ownerDocument.body.getBoundingClientRect();
       returnTo.current?.focus();
       returnTo.current = null;
     }

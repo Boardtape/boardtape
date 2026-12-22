@@ -84,6 +84,60 @@ test("the list comes from the snapshot fetched after the stream is ready, newest
   expect(await violations()).toEqual([]);
 });
 
+test("each job's target links to its performance or subscription, and its queued, started and last-updated times are shown (ACT-1)", async () => {
+  await open("/activity", [
+    job(1, { status: "running", performance_id: 7, library_id: 1, created_at: at(10), started_at: at(20), updated_at: at(30) }),
+    job(2, { subscription_id: 3, created_at: at(40), updated_at: at(50) }),
+    job(3, { created_at: at(60), updated_at: at(60) }),
+  ]);
+  await ready();
+  const row = (id: number) => {
+    const tr = [...document.querySelectorAll(".activity-list tbody tr")].find((r) => r.textContent?.includes(`Job ${id}`));
+    if (!tr) throw new Error(`no row for job ${id}`);
+    return tr;
+  };
+  const targetLink = (id: number) =>
+    [...row(id).querySelectorAll("a")].filter((a) => !a.textContent?.startsWith("Job ")).map((a) => [a.textContent, a.getAttribute("href")]);
+  expect(targetLink(1)).toEqual([["Performance 7", url("/archive/7")]]);
+  expect(targetLink(2)).toEqual([["Subscription 3", url("/settings/subscriptions/3")]]);
+  expect(targetLink(3)).toEqual([]);
+  expect(rowOf(3)).toContain("None");
+  // Queued, started and last updated, in that order; a job not yet started has no start.
+  const times = (id: number) => [...row(id).querySelectorAll("time")].map((t) => Date.parse(t.dateTime));
+  expect(times(1)).toEqual([at(10), at(20), at(30)].map(Date.parse));
+  expect(times(2)).toEqual([at(40), at(50)].map(Date.parse));
+  expect(timesWithoutZone(7)).toEqual([]);
+
+  await click(byText("a", "Performance 7"));
+  expect(window.location.pathname).toBe(url("/archive/7"));
+});
+
+test("a queued job held by its source's rate limit says so, with the time of its next attempt (ACT-8)", async () => {
+  const limited = { code: "plugin.rate_limited", message: "Too many requests.", hint: null, retryable: true };
+  const backoff = { code: "plugin.network", message: "The connection failed.", hint: null, retryable: true };
+  await open("/activity", [
+    job(1, { attempts: 1, run_after: at(900), updated_at: at(60), error: limited }),
+    job(2, { attempts: 1, run_after: at(960), updated_at: at(70), error: backoff }),
+  ]);
+  await ready();
+  const note = (id: number) => {
+    const tr = [...document.querySelectorAll(".activity-list tbody tr")].find((r) => r.textContent?.includes(`Job ${id}`));
+    const el = tr?.querySelector(".activity-status-note");
+    return { text: el?.textContent ?? "", at: Date.parse(el?.querySelector("time")?.dateTime ?? "") };
+  };
+  expect(note(1).text).toMatch(/^Rate limited by its source: next attempt at /);
+  expect(note(1).at).toBe(Date.parse(at(900)));
+  expect(note(2).text).toMatch(/^Next attempt at /);
+  expect(note(2).at).toBe(Date.parse(at(960)));
+
+  await click(byText("a", "Job 1"));
+  await settle();
+  const waits = document.querySelector(".activity-waits");
+  expect(waits?.textContent).toMatch(/^Rate limited by its source: next attempt at /);
+  expect(Date.parse(waits?.querySelector("time")?.dateTime ?? "")).toBe(Date.parse(at(900)));
+  expect(await violations()).toEqual([]);
+});
+
 test("a job event updates its row live, and a new job appears at the top, each once", async () => {
   await open("/activity", [job(1, { status: "queued" })]);
   await ready();

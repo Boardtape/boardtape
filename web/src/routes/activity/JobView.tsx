@@ -18,7 +18,7 @@ import { activityJobPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { cancelJob, getJob, jobLogSince, retryJob, type Result } from "./calls";
 import type { Feed } from "./feed";
-import { JobStatus, Progress } from "./format";
+import { JobStatus, JobTarget, Progress } from "./format";
 import { Time } from "../../components/Time";
 import {
   attemptsText,
@@ -28,7 +28,6 @@ import {
   progressMessage,
   stageText,
   statusLabel,
-  targetText,
   waitingFor,
   type JobSummary,
 } from "./jobs";
@@ -197,7 +196,9 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
             {progressMessage(job) && <span className="activity-status-note">{progressMessage(job)}</span>}
           </Fact>
           <Fact term="Attempts">{attemptsText(job)}</Fact>
-          <Fact term="Target">{targetText(job)}</Fact>
+          <Fact term="Target">
+            <JobTarget job={job} />
+          </Fact>
           <Fact term="Library">{libraryText(job)}</Fact>
           <Fact term="Queued">
             <Time value={job.created_at} />
@@ -225,7 +226,8 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
         )}
         {waiting?.kind === "time" && (
           <p className="activity-waits">
-            Next attempt at <Time value={waiting.at} />.
+            {waiting.rateLimited ? "Rate limited by its source: next attempt at " : "Next attempt at "}
+            <Time value={waiting.at} />.
           </p>
         )}
       </section>

@@ -8,7 +8,7 @@
 // requests must come from the Supervisor's address, which a browser cannot
 // send from; the server tests and the check on the Home Assistant VM cover it.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { ADMINISTRATOR, expect, test } from "../harness/fixtures";
@@ -129,6 +129,44 @@ test("a folder that holds another library is refused, and another folder is take
   expect(await readFile(join(taken, MARKER), "utf8")).toBe(other);
   const marker = JSON.parse(await readFile(join(free, MARKER), "utf8")) as { instance: string };
   expect(marker.instance).toMatch(INSTANCE_ID);
+});
+
+test("a folder Boardtape cannot write to is refused and named, and the form says the path is the server's (LIB-3)", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  // A superuser writes through any mode, so there the folder would be taken.
+  test.skip(process.getuid?.() === 0, "the server runs as root, which can write to any folder");
+  const locked = await libraryFolder(instance.dataDir, "locked");
+  await chmod(locked, 0o555);
+  const free = await libraryFolder(instance.dataDir, "writable");
+  try {
+    await page.goto("/setup/library");
+    await expect(page.getByRole("heading", { level: 1, name: "Create the first library" })).toBeVisible();
+    // The path is the server's, and in a container the container's.
+    await expect(page.getByText("as the server sees it. If Boardtape runs in a container, this is the path inside the container")).toBeVisible();
+
+    await page.getByLabel("Folder").fill(locked);
+    await page.getByRole("button", { name: "Create the library" }).click();
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText(`cannot write ${MARKER} in the library folder ${locked}: permission denied`);
+    await expect(alert).toContainText("Check that the Boardtape user can write to the library.");
+    await expect(page.getByLabel("Folder")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByLabel("Folder")).toBeFocused();
+    expect(await readdir(locked)).toEqual([]);
+
+    await page.getByLabel("Folder").fill(free);
+    await page.getByRole("button", { name: "Create the library" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Archive" })).toBeVisible();
+  } finally {
+    // So that the instance's temporary directory can be removed.
+    await chmod(locked, 0o755);
+  }
+  const instances = await page.request.get("/api/v1/plugins/instances?kind=storage");
+  const items = ((await instances.json()) as { items: { config: { root: string } }[] }).items;
+  expect(items.map((i) => i.config.root)).toEqual([free]);
 });
 
 test("the administrator signs out and back in", async ({ page, administrator }) => {

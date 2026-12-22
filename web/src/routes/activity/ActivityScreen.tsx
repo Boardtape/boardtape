@@ -19,7 +19,7 @@ import { activityJobOf, activityJobPath } from "../../router/routes";
 import { useSession } from "../../session/context";
 import { Page } from "../../shell/Page";
 import { useJobFeed, type Feed } from "./feed";
-import { JobStatus, Progress } from "./format";
+import { JobStatus, JobTarget, Progress } from "./format";
 import { Time } from "../../components/Time";
 import {
   attemptsText,
@@ -30,7 +30,6 @@ import {
   stageText,
   statusLabel,
   STATUSES,
-  targetText,
   waitingFor,
   type Filters,
   type JobSummary,
@@ -196,7 +195,8 @@ function StatusCell({ job }: { job: JobSummary }) {
       )}
       {waiting?.kind === "time" && (
         <span className="activity-status-note">
-          Next attempt at <Time value={waiting.at} timeOnly />
+          {waiting.rateLimited ? "Rate limited by its source: next attempt at " : "Next attempt at "}
+          <Time value={waiting.at} timeOnly />
         </span>
       )}
     </span>
@@ -206,7 +206,7 @@ function StatusCell({ job }: { job: JobSummary }) {
 const COLUMNS: Column<JobSummary>[] = [
   { key: "job", header: "Job", cell: (job) => <Link to={activityJobPath(job.id)}>Job {job.id}</Link> },
   { key: "operation", header: "Operation", cell: (job) => kindLabel(job.kind) },
-  { key: "target", header: "Target", cell: (job) => targetText(job) },
+  { key: "target", header: "Target", cell: (job) => <JobTarget job={job} /> },
   { key: "library", header: "Library", cell: (job) => libraryText(job) },
   { key: "status", header: "Status", cell: (job) => <StatusCell job={job} /> },
   { key: "stage", header: "Stage", cell: (job) => stageText(job) ?? <span className="activity-none">None</span> },

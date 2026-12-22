@@ -180,6 +180,26 @@ test("Stay finds the way back past the entry the UI loaded on", async () => {
   expect(queryText("button", "Undo")).toBeDefined();
 });
 
+// Firefox, given a link to the place already on show, replaces the entry with
+// one that has no state, and says so as it does for a new one (Chromium and
+// WebKit keep the entry as it was).
+test("Stay finds the way back after a second link to the same place", async () => {
+  await press("Main");
+  window.history.replaceState(null, "", window.location.href);
+  window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  await arrived();
+  await go(-1);
+  await go(1);
+  await press("One");
+  await press("Edit");
+  await go(-2);
+  expect([asks(), address(), window.location.hash]).toEqual([true, url("/archive"), ""]);
+  await press("Stay");
+  await arrived();
+  expect([asks(), address()]).toEqual([false, url("/settings/plugins/1")]);
+  expect(queryText("button", "Undo")).toBeDefined();
+});
+
 test("a reload in the middle of the history changes nothing of it", async () => {
   await openForm();
   await render(

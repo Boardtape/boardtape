@@ -665,6 +665,7 @@ async def run_import(services: Services, job: JobRecord, ctx: JobContext) -> dic
             services.backend,
             services.engine,
             performance_id=performance_id,
+            work_dir=services.work_dir,
             created_by=job.created_by,
         )
     ctx.progress(1.0, stage="import", message="The tracklist is stored.")
@@ -772,6 +773,10 @@ async def import_source_tracklists(
             changed = changed or stored.changed
     if changed:
         await request_republish(
-            services.backend, services.engine, performance_id=performance_id, created_by=created_by
+            services.backend,
+            services.engine,
+            performance_id=performance_id,
+            work_dir=services.work_dir,
+            created_by=created_by,
         )
     return stored

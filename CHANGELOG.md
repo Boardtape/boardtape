@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
+### Fixed
+
+- At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
+
 ### Internal
 
 - A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.

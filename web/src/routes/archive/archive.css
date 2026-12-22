@@ -29,9 +29,11 @@
 
 /* ARC-6: a long title, performer or path wraps rather than being cut. A path
    or a title may break anywhere; other text only where a word cannot fit, and
-   numbers not at all. */
-.archive td,
-.archive dd { overflow-wrap: break-word; }
+   numbers not at all. A fact's value breaks a word too long for its line with
+   `anywhere`, not `break-word`: with `break-word` the word still sets the
+   grid's least width, and at 360 pixels the page ran past the window. */
+.archive td { overflow-wrap: break-word; }
+.archive dd { overflow-wrap: anywhere; }
 .archive-path,
 .archive-list td:first-child a { overflow-wrap: anywhere; }
 .archive td.numeric { white-space: nowrap; }

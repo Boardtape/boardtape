@@ -43,7 +43,8 @@ a {
 }
 a:hover { color: var(--bt-accent-text); }
 
-h1, h2, h3 { text-wrap: balance; }
+/* A word too long for its line breaks rather than running past the window (ARC-6, UI-2). */
+h1, h2, h3 { text-wrap: balance; overflow-wrap: anywhere; }
 p { text-wrap: pretty; }
 
 code { font-family: var(--bt-font-mono); font-size: 0.9375em; }

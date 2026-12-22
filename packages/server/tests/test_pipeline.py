@@ -1256,7 +1256,13 @@ async def test_a_working_copy_that_is_gone_is_reported(world: World, worker):
     await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     render = [j for j in await jobs_of(world.engine, performance_id) if j.kind == RENDER][-1]
     assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"
-    assert "download" in (render.error["hint"] or "")
+    # The way back is Download again, not a retry of the download job, which
+    # succeeded and cannot be retried (#394).
+    hint = render.error["hint"] or ""
+    assert "Download again on the performance's page" in hint
+    assert "Retry" not in hint and "download job" not in hint
+    download = next(j for j in await jobs_of(world.engine, performance_id) if j.kind == DOWNLOAD)
+    assert download.status == JobStatus.SUCCEEDED  # so ``job.not_retryable``
 
 
 @pytest.mark.parametrize("tools", [ToolsSettings(ffprobe="synthetic-missing-ffprobe")])

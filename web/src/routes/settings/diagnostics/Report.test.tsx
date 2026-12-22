@@ -12,10 +12,19 @@ import { DiagnosticsSection } from "./DiagnosticsSection";
 
 // The diagnostics report (7.2; CFG-10, CFG-11, SEC-7). All data is synthetic.
 
+// The page reads its prefix once, so whether it came through Home Assistant is
+// answered here; the browser test goes through a real frame.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
+
 beforeAll(() => servePage(""));
 afterEach(() => {
   unmount();
   vi.unstubAllGlobals();
+  homeAssistant.inside = false;
 });
 
 const check = (id: string, group: string, fields: Partial<DiagnosticCheck> = {}): DiagnosticCheck => ({
@@ -95,6 +104,18 @@ test("the report lists each group's checks, with their status in words", async (
   expect(row("Something new")[1].textContent).toBe("novel_status");
   expect(document.querySelector("main p .status-badge")?.textContent).toBe("A check failed");
   expect(await violations()).toEqual([]);
+});
+
+test("the report's lead names boardtape doctor outside Home Assistant only (HA-2)", async () => {
+  const lead = () => byText("p", /^How this installation is doing/).textContent ?? "";
+  await open(() => json(200, REPORT));
+  expect(lead()).toContain("as boardtape doctor also prints it");
+  unmount();
+  homeAssistant.inside = true;
+  await open(() => json(200, REPORT));
+  expect(lead()).toBe(
+    "How this installation is doing. It changes nothing, and runs no plugin's health check: each plugin instance shows its last one.",
+  );
 });
 
 test("the report is copied as the server's text, or selected where there is no clipboard", async () => {

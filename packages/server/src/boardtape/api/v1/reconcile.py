@@ -26,7 +26,10 @@
   publish, as when it was added. A download whose working copy is there
   downloads nothing. Refused with ``409`` when the source item is not known
   or its source instance is gone (``performance.not_downloadable``), and while
-  a step of its chain is queued or running (``performance.busy``).
+  a step of its chain is queued or running (``performance.busy``). A step
+  that waits for good, behind a step that failed or was cancelled, does not
+  count: it is cancelled, and the new chain publishes what it would have
+  (``reconcile.stalled``, #395).
 - ``POST /api/v1/libraries/{library_id}/check``: check every published file
   of the library; ``202`` with the job.
 - ``GET`` and ``PUT /api/v1/libraries/{library_id}/check-schedule``: the
@@ -354,7 +357,10 @@ async def download_performance(
             code="performance.not_downloadable",
             hint="Add the recording again through an instance of its source, or import the file.",
         )
-    if await reconcile.chain_active(db, performance_id):
+    # Steps that wait for good behind a failed or cancelled step do not make
+    # it busy: the new chain stands in for them (#395).
+    stalled = await reconcile.stalled(db, performance_id)
+    if await reconcile.chain_active(db, performance_id, besides=stalled):
         raise Conflict(
             f"Performance {performance_id} is being downloaded or published already.",
             code="performance.busy",
@@ -368,7 +374,11 @@ async def download_performance(
     )
     await db.commit()  # the backend queues on a connection of its own
     jobs = await reconcile.download_again(
-        backend, performance_id=performance_id, library_id=library_id, created_by=actor.user_id
+        backend,
+        performance_id=performance_id,
+        library_id=library_id,
+        created_by=actor.user_id,
+        replacing=stalled,
     )
     job = await backend.get(jobs[DOWNLOAD])
     assert job is not None

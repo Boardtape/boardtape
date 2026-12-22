@@ -23,6 +23,7 @@ import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
 import { activityJobPath, archiveEditorOf, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
+import { insideHomeAssistant } from "../../lib/home-assistant";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { Time } from "../../components/Time";
@@ -186,11 +187,21 @@ function Empty({ loaded, error, filtered }: { loaded: boolean; error: ErrorRespo
         Add a recording on the <Link to="ingest">Ingest screen</Link>: paste a link to it, and Boardtape downloads,
         tags and publishes it to your library. It appears here as soon as it is added.
       </p>
-      <p className="archive-empty-import">
-        Recordings you already have can be imported: put the <code>.m4a</code> files, named <code>Title [id].m4a</code>{" "}
-        as yt-dlp names them, in an import root, and run <code>boardtape import-dir</code> with the folder and the
-        library, or import them on the Ingest screen.
-      </p>
+      {/* Inside Home Assistant there is no shell to run import-dir in (HA-2):
+          the app's import root is Home Assistant's share folder. */}
+      {insideHomeAssistant() ? (
+        <p className="archive-empty-import">
+          Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
+          <code>Title [id].m4a</code> as yt-dlp names them, in Home Assistant&apos;s <code>share</code> folder, or a
+          folder in it, for example with the Samba share app, and import them on the Ingest screen.
+        </p>
+      ) : (
+        <p className="archive-empty-import">
+          Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
+          <code>Title [id].m4a</code> as yt-dlp names them, in an import root, and run <code>boardtape import-dir</code>{" "}
+          with the folder and the library, or import them on the Ingest screen.
+        </p>
+      )}
     </div>
   );
 }

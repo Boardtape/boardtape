@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import type { BootSetting } from "../../../api/schema";
 import { RouterProvider } from "../../../router/router";
@@ -13,8 +13,19 @@ import { BootSettings } from "./BootSettings";
 // The boot-time settings (CFG-2, SEC-7). All data is synthetic, and none of
 // the settings is one that Boardtape has.
 
+// The page reads its prefix once, so whether it came through Home Assistant is
+// answered here; the browser test goes through a real frame.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
+
 beforeAll(() => servePage(""));
-afterEach(() => unmount());
+afterEach(() => {
+  unmount();
+  homeAssistant.inside = false;
+});
 
 const setting = (name: string, fields: Partial<BootSetting> = {}): BootSetting => ({
   name,
@@ -103,4 +114,25 @@ test("settings that cannot be read say why", async () => {
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "The boot-time settings could not be read.It broke.Try again.",
   );
+});
+
+const lead = () => document.querySelector("main p.settings-muted")?.textContent ?? "";
+
+test("outside Home Assistant, the lead says how the settings are set", async () => {
+  await open(() => json(200, { items: [setting("synthetic.option")] }));
+  expect(lead()).toContain("set the environment variable, a Docker secret or the name in config.yaml");
+  expect(lead()).not.toContain("Home Assistant");
+});
+
+test("inside Home Assistant, the lead names the app's Configuration tab, and no environment variable (HA-2)", async () => {
+  homeAssistant.inside = true;
+  await open(() => json(200, { items: [setting("synthetic.option")] }));
+  expect(lead()).toBe(
+    "What this server started with. Inside Home Assistant the Boardtape app sets these settings. Its Configuration tab " +
+      "changes only Boardtape's own port and the host names for it: change them there, then restart the app. The " +
+      "others cannot be changed from Home Assistant.",
+  );
+  expect(lead()).not.toContain("environment variable");
+  expect(lead()).not.toContain("config.yaml");
+  expect(await violations()).toEqual([]);
 });

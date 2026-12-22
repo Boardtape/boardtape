@@ -38,6 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI installs ffmpeg through one composite action, `.github/actions/ffmpeg`, that keeps Ubuntu's package files in the Actions cache. A cached file is used only when its SHA256 matches the signed package index. While the runners' Ubuntu mirror is slow, the ffmpeg step no longer times out once the cache holds the files. The step also fetches less of the package index. The release workflow installs without the cache.
 - Every `boardtape` command is now run as installed, natively beside a `boardtape serve` of its own (`test_cli_every_command.py`) and in the container through `docker exec` (`.github/scripts/smoke-test.sh`), with the same outcomes; the container check also covers path errors described as mounts (PRD-0001 CLI-1, CLI-8).
 - The job worker's test of a job that fails for good waits for its server log line, which the worker writes just after the failure is stored, rather than reading the log as soon as the status shows `failed` (PRD-0001 OPS-2).
+- Two browser tests of the form that creates a library wait for its layout's example before they press *Create the library*. The example comes a moment after the form, above the button, and a press while it came was let go below the button, so in WebKit the form was not sent.
 
 ## [0.1.0b1] - 2026-12-22
 

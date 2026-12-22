@@ -83,6 +83,10 @@ test("inside Home Assistant, Ingest leads from no library to a first one", async
   // words, with what makes it, and the form is kept.
   expect(existsSync(APP_FOLDER), `${APP_FOLDER} must not exist on the machine that runs this test`).toBe(false);
   const create = frame.getByRole("button", { name: "Create the library" });
+  // The layout's example comes a moment after the form, above the button, and
+  // moves it down: a press as it comes lands on the button and is let go
+  // below it, so no click. A person presses once the form is all there.
+  await expect(frame.getByText(/^For example, /)).toBeVisible();
   await create.click();
   const alert = frame.getByRole("alert");
   await expect(alert).toContainText(`the library folder ${APP_FOLDER} does not exist`);

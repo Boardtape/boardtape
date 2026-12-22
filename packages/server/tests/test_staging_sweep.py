@@ -158,6 +158,7 @@ async def test_only_a_dead_jobs_staging_files_go(world: World, instances: Plugin
     assert result.job_dirs == [dead_dir]
     assert [p.exists() for p in dead_files] == [False] * len(dead_files)
     assert [p.exists() for p in live_files] == [True] * len(live_files)
+    assert folder.is_dir()  # a write still under way keeps its folder (issue 258)
     assert not dead_dir.exists()
     assert (live_dir / "download.part").exists()
     assert not (world.work_dir / ".boardtape-sweep").exists() or not os.listdir(
@@ -169,6 +170,7 @@ async def test_only_a_dead_jobs_staging_files_go(world: World, instances: Plugin
     result = await sweep_staging(world.engine, instances, world.work_dir, now=now())
     assert sorted(result.files) == sorted(live_files)
     assert result.job_dirs == [live_dir]
+    assert not (world.root / "Synthetic Channel").exists()  # then its folders go with them
 
 
 async def test_an_expired_lease_or_a_taken_over_job_is_dead(
@@ -252,15 +254,18 @@ async def test_the_folders_a_swept_temp_file_leaves_empty_go_too(
     shared = stage(world.root / "Other Act" / "Set" / "Set.m4a", None)
     kept = world.root / "Other Act" / "Set" / "Notes.txt"
     kept.write_bytes(b"someone's own")
+    stale = stage(world.root / "Third Act" / "Set" / "Set.m4a", None)
+    writing = stage(world.root / "Third Act" / "Set" / "Set.jpg", None)  # fresh: under way
     in_work = stage(world.work_dir / "media" / "recording-1" / "audio.m4a", None)
-    for path in (alone, shared, in_work):
+    for path in (alone, shared, stale, in_work):
         age(path, 7200)
 
     swept = await sweep_staging(world.engine, instances, world.work_dir, now=now())
 
-    assert sorted(swept.files) == sorted([alone, shared, in_work])
+    assert sorted(swept.files) == sorted([alone, shared, stale, in_work])
     assert not (world.root / "Synthetic Act").exists()  # its set's folder, and the one above
     assert kept.read_bytes() == b"someone's own"  # a folder that holds a file stays
+    assert writing.exists()  # and so does one that holds a temp file still being written
     assert in_work.parent.is_dir()  # work_dir's folders are not the library's
     assert (world.root / ".boardtape-library").is_file()
 

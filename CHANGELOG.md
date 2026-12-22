@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
+### Fixed
+
+- On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
+
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.

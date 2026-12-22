@@ -64,6 +64,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- `SECURITY.md`'s *Deployment* item says how the Home Assistant app runs: its container starts as root only to prepare `/data` and `/media/boardtape`, then Boardtape and the PO-token sidecar run without root, capabilities or new privileges, and the sidecar listens on the container's loopback only; and which controls the Supervisor leaves the container (ADR-0030 decision 12).
 - Every line of the server's log is redacted as it is written, uvicorn's requests with their query strings and tracebacks included, and a value from outside, such as a title with a line break, cannot start a line of its own (SEC-7).
 - The HTTP client a plugin instance gets sends requests only to the hosts the plugin declares, and checks every redirect before following it, so a plugin cannot be led to another host, such as one on your network, by a redirect or an address it read (SEC-5, ADR-0028). Each instance has its own client, so two instances no longer share cookies. Connections a plugin opens itself, such as yt-dlp's and the Music Assistant player's WebSocket, are declared but not checked; [SECURITY.md](SECURITY.md) says what the check covers and what it does not.
 

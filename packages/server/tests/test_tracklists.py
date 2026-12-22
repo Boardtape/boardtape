@@ -771,14 +771,19 @@ async def seeded(world: World) -> int:
 async def test_a_republish_with_no_chain_yet_queues_nothing(world: World):
     performance_id = await seeded(world)
     assert (
-        await request_republish(world.backend, world.engine, performance_id=performance_id) is None
+        await request_republish(
+            world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+        )
+        is None
     )
 
 
 async def test_a_republish_folds_into_a_plan_that_has_not_started(world: World):
     performance_id = await seeded(world)
     plan = await add_job(world, performance_id, PLAN, JobStatus.QUEUED)
-    job = await request_republish(world.backend, world.engine, performance_id=performance_id)
+    job = await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
     assert job is not None and job.id == plan
 
 
@@ -786,7 +791,9 @@ async def test_a_republish_after_a_finished_chain_queues_plan_render_and_publish
     performance_id = await seeded(world)
     for kind in (PLAN, RENDER, PUBLISH):
         await add_job(world, performance_id, kind, JobStatus.SUCCEEDED)
-    job = await request_republish(world.backend, world.engine, performance_id=performance_id)
+    job = await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
     assert job is not None and job.kind == PLAN and job.depends_on_id is None
     queued = [
         j for j in await jobs_of(world.engine, performance_id) if j.status == JobStatus.QUEUED
@@ -799,8 +806,12 @@ async def test_a_republish_behind_a_running_chain_waits_for_it_and_folds(world: 
     await add_job(world, performance_id, PLAN, JobStatus.RUNNING)
     await add_job(world, performance_id, RENDER, JobStatus.QUEUED)
     publish = await add_job(world, performance_id, PUBLISH, JobStatus.QUEUED)
-    first = await request_republish(world.backend, world.engine, performance_id=performance_id)
-    again = await request_republish(world.backend, world.engine, performance_id=performance_id)
+    first = await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
+    again = await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
     assert first is not None and again is not None and first.id == again.id
     assert (first.kind, first.depends_on_id) == (REPUBLISH, publish)
 
@@ -808,7 +819,9 @@ async def test_a_republish_behind_a_running_chain_waits_for_it_and_folds(world: 
 async def test_a_republish_retries_a_failed_plan(world: World):
     performance_id = await seeded(world)
     plan = await add_job(world, performance_id, PLAN, JobStatus.FAILED, dedupe_key=f"{PLAN}:x")
-    job = await request_republish(world.backend, world.engine, performance_id=performance_id)
+    job = await request_republish(
+        world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+    )
     assert job is not None and (job.id, job.status) == (plan, JobStatus.QUEUED)
 
 
@@ -824,7 +837,10 @@ async def test_an_operator_s_cancel_holds_against_a_republish(world: World, canc
         )
         await add_job(world, performance_id, kind, status)
     assert (
-        await request_republish(world.backend, world.engine, performance_id=performance_id) is None
+        await request_republish(
+            world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+        )
+        is None
     )
 
 
@@ -838,5 +854,8 @@ async def test_a_deleted_performance_is_not_republished(world: World):
         performance.state = PerformanceState.DELETED
         await db.commit()
     assert (
-        await request_republish(world.backend, world.engine, performance_id=performance_id) is None
+        await request_republish(
+            world.backend, world.engine, performance_id=performance_id, work_dir=world.work_dir
+        )
+        is None
     )

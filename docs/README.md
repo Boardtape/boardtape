@@ -13,6 +13,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 - **[How Boardtape plans work](process.md):** the stages from an idea to shipped work, who writes and approves each document, and what belongs in a PRD or an ADR. Templates for a [brief](templates/brief.md), a [PRD](templates/prd.md) and an [ADR](templates/adr.md).
 - **[PRD-0001](prd/0001-phase1-v0.1.md):** the product requirements for Phase 1 (v0.1). Accepted (2026-12-16), revision 19.
 - **[Phase 1 implementation plan](plans/phase1-implementation-plan.md):** engineering's milestones for delivering PRD-0001, with the checks for each. Draft.
+- **Design notes** (`design/`): [Downloading a missing working copy again by itself](design/download-again-by-itself.md), after a restore that leaves out the work directory ([#399](https://github.com/Boardtape/boardtape/issues/399)). Proposed.
 - **[Requirements and their checks](requirement-checks.md):** every requirement of PRD-0001 with the test, CI job or manual release check that proves it, or the work package that brings one. CI fails when it falls out of step.
 - **Versioning and stability** are covered in the [project README](../README.md#versioning-and-stability).
 - **[Architecture decision records](adr/):**

@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
+- In WebKit on Linux, *Leave* in "Leave without saving?" left the focus on the page's body: the new screen's heading did not take it.
 
 ### Internal
 

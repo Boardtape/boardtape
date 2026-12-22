@@ -22,6 +22,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 import { expect, test, ADMINISTRATOR } from "../harness/fixtures";
 import { serverPython, type Instance } from "../harness/instance";
+import { expectSignedIn } from "../harness/shell";
 
 // The own port this test's server was given. Each worker runs its tests one at
 // a time, and `prepare` sets it before the test starts.
@@ -108,7 +109,7 @@ test("on the own port the UI signs in under /boardtape/, and its cookie stays th
   await page.getByLabel("Username").fill(ADMINISTRATOR.username);
   await page.getByLabel("Password").fill(ADMINISTRATOR.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(`Signed in as ${ADMINISTRATOR.username}`)).toBeVisible();
+  await expectSignedIn(page, ADMINISTRATOR.username);
   expect(new URL(page.url()).pathname).toMatch(/^\/boardtape\//);
 
   // The session cookie is scoped to the prefix: never sent to the host's root.

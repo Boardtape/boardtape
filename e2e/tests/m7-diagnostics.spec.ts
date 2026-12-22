@@ -6,8 +6,23 @@
 
 import { expect, test } from "../harness/fixtures";
 
-test("the report shows the server's checks and copies as text", async ({ page, signedIn }) => {
+// What the page last gave the clipboard, for the engines whose clipboard a
+// test cannot read: Playwright grants clipboard-read in Chromium only.
+declare global {
+  interface Window {
+    copied?: string;
+  }
+}
+
+test("the report shows the server's checks and copies as text", async ({ page, signedIn, browserName }) => {
   void signedIn;
+  await page.addInitScript(() => {
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async (text: string) => {
+      await write(text);
+      window.copied = text;
+    };
+  });
   await page.goto("/settings/diagnostics");
   // Asking yt-dlp for its version can take a while on its first start.
   const jobs = page.getByRole("table", { name: "Worker and scheduler" });
@@ -22,8 +37,10 @@ test("the report shows the server's checks and copies as text", async ({ page, s
   const text = page.getByLabel("The report as text");
   await expect(text).toHaveValue(/^Boardtape diagnostics, \d{4}-\d\d-\d\dT/);
   await expect(text).toHaveValue(/\nWorker and scheduler\n {2}ok {7}Worker +running\n/);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  if (browserName === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy as text" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Copied." })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await text.inputValue());
+  const report = await text.inputValue();
+  expect(await page.evaluate(() => window.copied)).toBe(report);
+  if (browserName === "chromium") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(report);
 });

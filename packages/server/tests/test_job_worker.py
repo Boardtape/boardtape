@@ -661,6 +661,9 @@ async def test_a_job_that_fails_for_good_writes_one_error_line_to_the_server_log
     job_id = await enqueue(backend)
     await make_worker({"synthetic": gone})
     await eventually(status_is(backend, job_id, JobStatus.FAILED))
+    # The worker writes the line once the failure is stored, so the status can
+    # be seen first.
+    await eventually(server_log.failures)
     (line,) = server_log.failures()
     assert line.endswith(
         f" ERROR boardtape.jobs.failure job={job_id}: job {job_id} (synthetic) failed: "

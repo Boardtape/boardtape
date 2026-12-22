@@ -36,7 +36,6 @@ import datetime as dt
 import logging
 import os
 import re
-import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +45,7 @@ from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm, MP4Tags
 from boardtape_sdk import clean_text
 
 from ..media.probe import printable
-from ..storage.atomic import make_tmp_sibling
+from ..storage.atomic import copy_fd, make_tmp_sibling
 from . import DEFAULT_GENRE
 from ._replace import replace_durably
 
@@ -137,7 +136,6 @@ def apply_tags(
 
 
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-_COPY_CHUNK = 1024 * 1024
 
 
 def _save_copy(audio: MP4, path: Path) -> None:
@@ -151,7 +149,7 @@ def _save_copy(audio: MP4, path: Path) -> None:
         tmp = make_tmp_sibling(path)
         fd = os.open(tmp, os.O_RDWR | os.O_NOFOLLOW | _CLOEXEC)
         with os.fdopen(fd, "r+b") as dst, open(path, "rb") as src:  # dst owns fd first
-            shutil.copyfileobj(src, dst, _COPY_CHUNK)
+            copy_fd(src.fileno(), dst.fileno())
             dst.flush()
             dst.seek(0)
             audio.save(dst)

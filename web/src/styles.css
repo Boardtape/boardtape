@@ -587,6 +587,19 @@ main { display: block; }
 ul.link-list { gap: 0; }
 .link-list li,
 .link-list + p { padding-block: calc((var(--bt-target) - 1lh) / 2); }
+/* And each link fills its line exactly, as a box of its own padded out from the
+   same line height, so links one under another meet and do not overlap. Padded
+   from --bt-text-box instead, a link would be a fraction of a pixel taller than
+   its line, as browsers round the face's ascent and descent to whole pixels, and
+   WebKit, which rounds where a point falls, would give that point to the link
+   below. Its block margins take the padding back, so the line is as high as
+   before. */
+.link-list li a,
+.link-list + p a {
+  display: inline-block;
+  padding-block: calc((var(--bt-target) - 1lh) / 2);
+  margin-block: calc((var(--bt-target) - 1lh) / -2);
+}
 
 /* A link that is alone on its line is a box of its own. */
 .skip-link,

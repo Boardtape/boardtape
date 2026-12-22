@@ -14,28 +14,30 @@ All notable changes to this project are documented here. The format follows [Kee
 - In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
 - In Safari, a short link in a table, such as a job's number on the Activity screen or *Edit* in Settings, could be pressed only on its words and a little around them, not across the whole 44 by 44 pixel target that every other browser gives it (UI-3).
 - Inside Home Assistant, the bookmarklet could open the Archive instead of Ingest, and the tracklist it carried was not read. On a busy machine, Home Assistant's answer to which screen to show could arrive while Boardtape was still moving from its own front page to the Archive, and the Archive then won.
+- In Safari, a link in a list of links one under another, such as the jobs Ingest lists after adding a recording, could not be pressed at the bottom edge of its target: that edge went to the link below. Each link now fills its line exactly (PRD-0001 UI-3).
+- On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
+- In WebKit on Linux, *Leave* in "Leave without saving?" left the focus on the page's body: the new screen's heading did not take it.
+- On the Activity screen, a job that waits because its source is limiting requests says so ("Rate limited by its source: next attempt at ..."), in the list and on the job's own page. It gave only the time.
+- At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
+- Copying a recording larger than the memory Boardtape is given, onto a disk slower than the copy, could get Boardtape stopped by the kernel for running out of memory: hundreds of MiB of the copy waited in memory to be written. Each copy now waits for the disk every 16 MiB (PRD-0001 PERF-5).
 
 ### Security
 
 - `SECURITY.md` says what it means to trust Boardtape inside Home Assistant: it is served on Home Assistant's own origin, so Home Assistant and every other installed app can act in it, and signing out of Home Assistant ends access within 15 minutes. It also gives the plugin trust model, and what to do about the plugin install directory's warning on Unraid and on Docker Desktop for Windows.
 
-### Fixed
-
-- On the Activity screen, a job's target links to its performance on the Archive screen, or to its subscription in Settings, in the list and on the job's own page. It was named, not linked.
-- In WebKit on Linux, *Leave* in "Leave without saving?" left the focus on the page's body: the new screen's heading did not take it.
-- On the Activity screen, a job that waits because its source is limiting requests says so ("Rate limited by its source: next attempt at ..."), in the list and on the job's own page. It gave only the time.
-- At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
-
 ### Internal
 
+- The browser test of a session that ends under an open screen lets the Archive finish loading before it ends the session, so that in WebKit the Archive's own requests do not find it ended first.
 - CI's Compose smoke test starts `compose.yaml`'s `youtube` profile, and checks that Boardtape finds the PO-token sidecar with the version it is made for (PRD-0001 OPS-6). New server tests: every route that queues work is listed with a test that sends it twice (API-5), real API responses are held to the OpenAPI schema (API-1), no published file holds a cookie value or token (SRC-4), and a running server reaches out only when asked to (SEC-6).
 - Browser tests for the design system (palette, square corners, no shadows, where the accent goes, fonts Boardtape serves), reduced motion, live job updates leaving the focus alone, the library folder Boardtape cannot write to, and the main way each screen fails (PRD-0001 UI-1, UI-3, LIB-3).
 - A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.
+- The browser tests run in Firefox and WebKit as well as Chromium, each at a desktop width and at 360 pixels wide (PRD-0001 UI-2, UI-4): CI's `e2e-engine` jobs run one engine each, and the required `e2e` check passes when all three do. `pnpm --dir e2e install-browser` downloads all three engines.
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.
 - CI's `openapi-diff` job now fails on a change to `/api/v1` that can break an existing client, unless the pull request accepts it in `.github/api-breaking-changes.txt` and lists it in this changelog (PRD-0001 API-2).
 - CI's `test (py3.15, sqlite)` leg measures the line coverage of `boardtape` and `boardtape_sdk`, reports it in the job summary, and fails below 95%, the figure measured at `0.1.0b1`. `coverage` joins the dev dependency group.
 - CI installs ffmpeg through one composite action, `.github/actions/ffmpeg`, that keeps Ubuntu's package files in the Actions cache. A cached file is used only when its SHA256 matches the signed package index. While the runners' Ubuntu mirror is slow, the ffmpeg step no longer times out once the cache holds the files. The step also fetches less of the package index. The release workflow installs without the cache.
 - Every `boardtape` command is now run as installed, natively beside a `boardtape serve` of its own (`test_cli_every_command.py`) and in the container through `docker exec` (`.github/scripts/smoke-test.sh`), with the same outcomes; the container check also covers path errors described as mounts (PRD-0001 CLI-1, CLI-8).
+- The job worker's test of a job that fails for good waits for its server log line, which the worker writes just after the failure is stored, rather than reading the log as soon as the status shows `failed` (PRD-0001 OPS-2).
 - CI's `docker` job checks that a download larger than memory succeeds: the image, capped at 384 MiB of memory with no swap, downloads, processes and publishes a 551 MiB recording, four hours at 320 kb/s, from a stand-in source whose download keeps pace with the disk (`.github/scripts/larger-than-memory.sh`, PRD-0001 PERF-5). The recording is made beforehand in a container without the cap, with `scripts/measure_performance.py`'s new `--make-recording`, and read with `--recording`.
 
 ## [0.1.0b1] - 2026-12-22

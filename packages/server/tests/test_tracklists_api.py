@@ -191,7 +191,11 @@ async def store_candidate(
 
 
 async def finished_chain(world: World, performance_id: int) -> None:
-    """Plan, render and publish succeeded, as after a first publish: no worker runs here."""
+    """Plan, render and publish succeeded, as after a first publish: no worker runs here.
+
+    The working copy that publish was made from is in place, too.
+    """
+    await world.keep_working_copy(performance_id)
     async with world.engine.begin() as conn:
         for kind in (PLAN, RENDER, PUBLISH):
             await conn.execute(

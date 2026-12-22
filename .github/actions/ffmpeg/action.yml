@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Ubuntu's ffmpeg, for the jobs that run the test suite (ci.yml's test and e2e,
+# deps.yml, release.yml's check).
+#
+# The runners' Ubuntu mirror sometimes slows to under 100 kB/s for an hour or
+# more without ever stopping, so apt's idle timeout never fires. ffmpeg needs
+# 62.8 MB of package files, which then take over ten minutes. This action keeps
+# those files in the Actions cache and gives them back to apt, so only the
+# package index, about half its usual size here, still comes from the mirror.
+#
+# apt itself checks only the size of a file it finds in its archive directory.
+# So a cached file is given to apt only when its SHA256 is the one the signed
+# package index gives for a package version apt plans to install, under that
+# version's own file name. Any other file is ignored, and apt downloads it.
+#
+# The cache key is the hash of that list of package versions, so a new runner
+# image or an Ubuntu update makes a new key. The newest earlier entry is
+# restored then, and apt downloads only the packages that changed.
+#
+# The caller sets the step's timeout-minutes: a composite action cannot.
+
+name: ffmpeg
+description: Install Ubuntu's ffmpeg, reusing the package files an earlier run downloaded.
+
+inputs:
+  cache:
+    description: >-
+      "true" to restore and save the package files. release.yml passes "false",
+      so a release reads nothing another run wrote.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: apt sources and timeouts
+      shell: bash
+      # apt drops a connection that sends nothing for 30 s and tries again.
+      # apt reads Ubuntu's own sources only: the runner image adds Microsoft's,
+      # which ffmpeg does not need, and apt-get update fails when any one source
+      # does. Of Ubuntu's, it reads main and universe, where ffmpeg and all it
+      # depends on are, without backports or translations.
+      run: |
+        printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Languages "none";\nAPT::Keep-Downloaded-Packages "true";\n' \
+          | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+        sed -E -e 's/^Components:.*/Components: main universe/' -e 's/[[:space:]]+[a-z]+-backports\b//' \
+          /etc/apt/sources.list.d/ubuntu.sources | sudo tee /etc/apt/boardtape-ffmpeg.sources > /dev/null
+        printf 'Dir::Etc::SourceList "/etc/apt/boardtape-ffmpeg.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
+          | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
+        cat /etc/apt/boardtape-ffmpeg.sources
+
+    # The SHA256 and archive file name of each package version apt plans to
+    # install, from the signed index. apt names a file <package>_<version>_<arch>.deb,
+    # with the ":" of an epoch written %3a.
+    - name: Package index
+      id: plan
+      shell: bash
+      run: |
+        sudo apt-get update
+        list="$RUNNER_TEMP/boardtape-ffmpeg-debs.sha256"
+        apt-get --simulate --no-install-recommends install ffmpeg \
+          | sed -n 's/^Inst \([^ ]*\) .*(\([^ ]*\) .*/\1=\2/p' > "$RUNNER_TEMP/boardtape-ffmpeg-plan"
+        xargs --no-run-if-empty apt-cache show < "$RUNNER_TEMP/boardtape-ffmpeg-plan" \
+          | awk -F': ' '
+              /^Package: /      { p = $2 }
+              /^Version: /      { v = $2; gsub(":", "%3a", v) }
+              /^Architecture: / { a = $2 }
+              /^SHA256: /       { s = $2 }
+              /^$/              { if (p != "") print s "  " p "_" v "_" a ".deb"; p = "" }
+              END               { if (p != "") print s "  " p "_" v "_" a ".deb" }' \
+          | sort -u > "$list"
+        planned="$(wc -l < "$RUNNER_TEMP/boardtape-ffmpeg-plan")"
+        echo "$planned packages to install, $(wc -l < "$list") hashes"
+        if [[ "$(wc -l < "$list")" -ne "$planned" ]]; then
+          echo "::warning::the package index gave $(wc -l < "$list") hashes for $planned packages"
+        fi
+        prefix="ffmpeg-debs-${ImageOS:-unknown}-${RUNNER_ARCH}-"
+        {
+          echo "list=$list"
+          echo "prefix=$prefix"
+          echo "key=$prefix$(sha256sum < "$list" | cut -c1-16)"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the package files
+      if: inputs.cache == 'true'
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/boardtape-ffmpeg-debs
+        key: ${{ steps.plan.outputs.key }}
+        restore-keys: ${{ steps.plan.outputs.prefix }}
+
+    - name: Install
+      id: install
+      shell: bash
+      env:
+        LIST: ${{ steps.plan.outputs.list }}
+      run: |
+        debs="$HOME/.cache/boardtape-ffmpeg-debs"
+        mkdir -p "$debs"
+        reused=0
+        while read -r sum name; do
+          if [[ -f "$debs/$name" && "$(sha256sum < "$debs/$name" | cut -d' ' -f1)" == "$sum" ]]; then
+            sudo cp "$debs/$name" /var/cache/apt/archives/
+            reused=$((reused + 1))
+          fi
+        done < "$LIST"
+        echo "$reused of $(wc -l < "$LIST") package files from the cache"
+        sudo apt-get install --yes --no-install-recommends ffmpeg
+        ffmpeg -hide_banner -version | sed -n 1p
+        # For the next run: the files of the versions just installed, and no others.
+        find "$debs" -mindepth 1 -delete
+        while read -r sum name; do
+          if [[ -f "/var/cache/apt/archives/$name" ]]; then
+            cp "/var/cache/apt/archives/$name" "$debs/"
+          fi
+        done < "$LIST"
+        if [[ -n "$(ls -A "$debs")" ]]; then
+          echo "files=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save the package files
+      if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true' && steps.install.outputs.files == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/boardtape-ffmpeg-debs
+        key: ${{ steps.plan.outputs.key }}

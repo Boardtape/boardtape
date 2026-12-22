@@ -167,16 +167,23 @@ def tools() -> ToolsSettings:
 
 
 @pytest.fixture
+def genre() -> str:
+    return "DJ Set"
+
+
+@pytest.fixture
 async def world(
     engine: AsyncEngine,
     instances: PluginInstances,
     tmp_path: Path,
     layout: str,
     tools: ToolsSettings,
+    genre: str,
 ) -> World:
     return await make_world(
-        engine, instances, tmp_path / "library", tmp_path / "work", layout=layout, tools=tools
-    )
+        engine, instances, tmp_path / "library", tmp_path / "work",
+        layout=layout, tools=tools, genre=genre,
+    )  # fmt: skip
 
 
 @pytest.fixture
@@ -383,7 +390,8 @@ def candidate(source_url: str = "https://setlists.example.invalid/synthetic") ->
     ).model_dump(mode="json")
 
 
-async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, worker):
+async def publish_with_a_tracklist(world: World) -> tuple[int, str, str]:
+    """CLOSING published, then again with an active timed tracklist: its id, audio and CUE."""
     performance_id = await world.add(CLOSING)
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
     assert not [k for k in library_files(world.root) if k.endswith(".cue")]
@@ -402,10 +410,14 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
         kinds=(PLAN, RENDER, PUBLISH), after=None, created_by=None,
     )  # fmt: skip
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
-
     files = library_files(world.root)
     (audio,) = [k for k in files if k.endswith(".m4a")]
     (cue,) = [k for k in files if k.endswith(".cue")]
+    return performance_id, audio, cue
+
+
+async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, worker):
+    performance_id, audio, cue = await publish_with_a_tracklist(world)
     assert cue == audio.removesuffix(".m4a") + ".cue"
     chapters = probe(world.root / audio).chapters
     assert [(round(c.start), c.title) for c in chapters] == [
@@ -420,6 +432,19 @@ async def test_an_active_tracklist_gives_chapters_and_a_cue_sheet(world: World, 
     assert tags is not None
     assert freeform(tags, tagging.TRACKLIST_URL) == "https://setlists.example.invalid/synthetic"
     assert set(await published_files(world.engine, performance_id)) == {"audio", "cue", "cover"}
+    assert 'REM GENRE "DJ Set"' in sheet  # the default (LIB-2)
+
+
+@pytest.mark.parametrize("genre", ["Synthetic Concert"])
+async def test_the_library_s_genre_goes_into_the_tags_and_the_cue_sheet(world: World, worker):
+    """LIB-2: a library's own genre, not the default, in both published files."""
+    _, audio, cue = await publish_with_a_tracklist(world)
+    sheet = (world.root / cue).read_text("utf-8")
+    assert 'REM GENRE "Synthetic Concert"' in sheet
+    assert "DJ Set" not in sheet
+    tags = MP4(world.root / audio).tags
+    assert tags is not None
+    assert tags[tagging.GENRE_KEY] == ["Synthetic Concert"]
 
 
 # ---------------------------------------------------------------- source tracklists (SET-3)

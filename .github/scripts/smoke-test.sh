@@ -217,7 +217,8 @@ volumes="$(docker image inspect --format '{{json .Config.Volumes}}' "$image")"
 [[ "$volumes" == '{"/data":{}}' ]] || fail "image volumes are $volumes, expected only /data"
 # Licence texts that ship outside the venv, readable by the runtime user.
 for f in LICENSE NOTICE THIRD_PARTY_LICENSES.md ffmpeg/LICENSE.md deno/LICENSE.md \
-         deno/THIRD_PARTY_NOTICES.txt bgutil-ytdlp-pot-provider/LICENSE; do
+         deno/THIRD_PARTY_NOTICES.txt bgutil-ytdlp-pot-provider/LICENSE \
+         python-wheels/THIRD_PARTY_NOTICES.txt; do
   docker exec "$name" test -r "/opt/boardtape/licenses/$f" || fail "licence text $f missing or unreadable"
 done
 ffprobe_version="$(docker exec "$name" ffprobe -version)" || fail "ffprobe failed"

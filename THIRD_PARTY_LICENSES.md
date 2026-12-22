@@ -4,14 +4,16 @@ Boardtape depends on, and the container image bundles, third-party software unde
 
 - Python packages: their `*.dist-info/` directories in `/opt/boardtape/venv/`;
 - Python itself: `/usr/local/lib/python3.12/LICENSE.txt`;
-- Debian packages (tini, libpq5 and the libraries it uses, and the base system): `/usr/share/doc/<package>/copyright`;
-- FFmpeg, Deno and the bgutil plugin (whose wheel carries no licence file): `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/` and `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. Boardtape is AGPL-3.0-or-later except its plugin SDK, `boardtape-sdk`, which is Apache-2.0; its `LICENSE` and `NOTICE` are in its own `*.dist-info/`. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
+- Debian packages (tini, ca-certificates, libpq5 and the libraries it uses, and the base system): `/usr/share/doc/<package>/copyright`;
+- FFmpeg, Deno, the bgutil plugin (whose wheel carries no licence file) and the code some wheels compile in: `/opt/boardtape/licenses/ffmpeg/`, `/opt/boardtape/licenses/deno/`, `/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/` and `/opt/boardtape/licenses/python-wheels/`, next to Boardtape's own `LICENSE`, `NOTICE` and this file. Boardtape is AGPL-3.0-or-later except its plugin SDK, `boardtape-sdk`, which is Apache-2.0; its `LICENSE` and `NOTICE` are in its own `*.dist-info/`. The Deno and bgutil texts are fetched from the pinned version's tag and checksum-pinned.
 
 ## Bundled in the container image
 
 | Component | Licence | Notes |
 |---|---|---|
 | Python | PSF-2.0 | runtime |
+| tini (Debian package) | MIT | init process, the container's PID 1 |
+| ca-certificates (Debian package) | MPL-2.0 (Mozilla's certificates) AND GPL-2.0-or-later (Debian's scripts) | the system's CA certificates |
 | FFmpeg / ffprobe (built from source, see below) | LGPL-2.1-or-later | chapter remux, probing, yt-dlp audio extraction |
 | Deno | MIT (plus the components it links, see below) | JavaScript runtime that yt-dlp uses to solve YouTube challenges |
 | yt-dlp | Unlicense | downloader, run as a subprocess |
@@ -29,7 +31,7 @@ The image does not use a distribution's FFmpeg. `deploy/docker/Dockerfile` build
 
 - **Source:** the FFmpeg release tag on `https://github.com/FFmpeg/FFmpeg.git` (the official mirror of `git.ffmpeg.org`) that the Dockerfile's `ADD` line names. BuildKit verifies that the tag resolves to the commit given in `--checksum` and fails the build otherwise. Renovate bumps the tag and commit together. The image's `/opt/boardtape/bundled-versions.json` records the version (`"ffmpeg"`).
 - **Configuration:** the `./configure` line in the same Dockerfile. It uses FFmpeg's native codecs, formats and filters only. There is no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`, and no external codec library, so configure selects "LGPL version 2.1 or later" (`ffmpeg -L` prints it).
-- **Linked system libraries:** zlib (Zlib licence) and OpenSSL 3 (Apache-2.0), which `ffmpeg` links dynamically from the Debian base image. `--disable-autodetect` keeps anything else out.
+- **Linked system libraries:** zlib (Zlib licence) and OpenSSL 3 (Apache-2.0), which `ffmpeg` links dynamically from the Debian base image, beside the C library (glibc, LGPL-2.1-or-later), which also provides `iconv`. `--disable-autodetect` keeps anything else out.
 - **Licence texts:** FFmpeg's `LICENSE.md` and `COPYING.LGPLv2.1` ship in `/opt/boardtape/licenses/ffmpeg/`.
 
 The corresponding source is the pinned upstream commit plus that Dockerfile. Each GitHub Release attaches it as `ffmpeg-<tag>-source.tar.xz` (a `git archive` of that commit, with its sha256); the Dockerfile is in the release's own source. A weekly rebuild of a release builds the same FFmpeg commit, so that release's archive is its source too. FFmpeg's shared libraries (`libav*`, `libsw*`) are installed in `/usr/local/lib` and can be replaced.
@@ -47,24 +49,84 @@ The image copies the `deno` binary unchanged from the official `denoland/deno:bi
 
 The image installs psycopg **without** `psycopg-binary`: psycopg's pure-Python implementation loads Debian's `libpq5` package, whose copyright file, and those of the libraries it uses (OpenSSL, MIT Kerberos, OpenLDAP, Cyrus SASL), ship in `/usr/share/doc/`. `pip install "boardtape[postgres]"` outside the image installs `psycopg[binary]` from PyPI instead; that wheel vendors its own copies of libpq, OpenSSL, MIT Kerberos, OpenLDAP, Cyrus SASL, libxcrypt and keyutils.
 
-## Python dependencies
+## Python packages in the image
 
-The main runtime dependencies. The list is not exhaustive: their own dependencies are not all listed.
+Every Python distribution in the image's environment besides Boardtape's own two, as `uv.lock` resolves `boardtape[postgres]` for Linux, without `psycopg-binary` (see above). The licences are those the packages declare; the notes say what other code a wheel compiles in. `packages/server/tests/test_third_party_licences.py` fails when this table and `uv.lock` disagree on the packages, so a dependency change comes with its row. `uv.lock` pins the exact versions.
 
 | Package | Licence |
 |---|---|
-| FastAPI, Starlette, Uvicorn, Typer, HTTPX | BSD-3-Clause / MIT |
-| Pydantic, pydantic-settings | MIT |
-| SQLAlchemy, Alembic, aiosqlite | MIT |
-| psycopg (optional `postgres` extra) | LGPL-3.0-only |
-| certifi (through yt-dlp and HTTPX) | MPL-2.0 |
+| aiosqlite | MIT |
+| alembic | MIT |
+| annotated-doc | MIT |
+| annotated-types | MIT |
+| anyio | MIT |
+| argon2-cffi | MIT |
+| argon2-cffi-bindings | MIT; compiles in the Argon2 reference implementation, CC0-1.0 OR Apache-2.0 |
+| bgutil-ytdlp-pot-provider | GPL-3.0 (PyPI classifier "GPLv3") |
+| brotli | MIT |
+| certifi | MPL-2.0 |
+| cffi | MIT-0; compiles in libffi, MIT |
+| charset-normalizer | MIT |
+| click | BSD-3-Clause |
 | cronsim | BSD-3-Clause |
-| cryptography | Apache-2.0 OR BSD-3-Clause |
-| pwdlib, argon2-cffi | MIT |
-| websockets | BSD-3-Clause |
+| cryptography | Apache-2.0 OR BSD-3-Clause; compiles in OpenSSL 4, Apache-2.0, and Rust crates |
+| fastapi | MIT |
+| greenlet | MIT AND PSF-2.0 |
+| h11 | MIT |
+| httpcore | BSD-3-Clause |
+| httptools | MIT; compiles in llhttp and http-parser, MIT |
+| httpx | BSD-3-Clause |
+| idna | BSD-3-Clause |
+| mako | MIT |
+| markdown-it-py | MIT |
+| markupsafe | BSD-3-Clause |
+| mdurl | MIT |
+| mutagen | GPL-2.0-or-later |
+| opentelemetry-api | Apache-2.0 |
+| packaging | Apache-2.0 OR BSD-2-Clause |
+| pillow | MIT-CMU; bundles image libraries, whose licences are in Pillow's own `LICENSE` |
+| psycopg | LGPL-3.0-only |
+| pwdlib | MIT |
+| pycparser | BSD-3-Clause |
+| pycryptodomex | BSD-2-Clause AND Unlicense |
+| pydantic | MIT |
+| pydantic-core | MIT; compiles in Rust crates |
+| pydantic-settings | MIT |
+| pygments | BSD-2-Clause |
+| python-dotenv | BSD-3-Clause |
 | python-multipart | Apache-2.0 |
+| pyyaml | MIT; compiles in libyaml, MIT |
+| requests | Apache-2.0 |
+| rich | MIT |
+| shellingham | ISC |
+| sqlalchemy | MIT |
+| starlette | BSD-3-Clause |
+| typer | MIT |
+| typing-extensions | PSF-2.0 |
+| typing-inspection | MIT |
+| urllib3 | MIT |
+| uvicorn | BSD-3-Clause |
+| uvloop | Apache-2.0 OR MIT; compiles in libuv, MIT |
+| watchfiles | MIT; compiles in Rust crates |
+| websockets | BSD-3-Clause |
+| yt-dlp | Unlicense |
+| yt-dlp-ejs | Unlicense AND MIT AND ISC |
 
-`uv.lock` pins the exact versions.
+### Code compiled into the wheels
+
+Some of these wheels are built with other projects' code compiled in: the "compiles in" notes above. Pillow's `LICENSE` carries the licences of the libraries it bundles in `pillow.libs/`. The others ship only their own licence files, so the image carries the notices of that code in `/opt/boardtape/licenses/python-wheels/THIRD_PARTY_NOTICES.txt`, written by `scripts/wheel_notices.py` (`deploy/docker/licenses/python-wheel-notices.txt` in this repository). For each wheel's version, the file records what the wheel compiles in and how that was found: from its binaries on amd64 and arm64, and from the project's sources at its release tag. It then gives the licence texts of:
+
+- libffi 3.4.6 (cffi), OpenSSL 4.1.1 (cryptography), llhttp 9.4.3 and http-parser 2.9.4 (httptools), libuv 1.52.1 (uvloop), libyaml 0.2.6 (PyYAML) and the Argon2 reference implementation (argon2-cffi-bindings), each from its source at the commit the wheel is built from;
+- every crates.io crate in the `Cargo.lock` of cryptography, pydantic-core and watchfiles at their release tags;
+- the Rust standard library of the rustc that built each of those three, with the crates in its `library/Cargo.lock`.
+
+`scripts/check_pins.py` fails when `uv.lock` has a different version of one of these wheels than the file was written for, so a new version comes with a new finding.
+
+What could not be established is listed as such in the file:
+
+- which of the crates in each `Cargo.lock` are linked into the wheel. A binary names only some of them, so all are included;
+- the licence of the utility code that Cython copies into the C files it generates, from which httptools, uvloop and PyYAML are built, among others;
+- the version of libffi in cffi, which is taken from cffi's release workflow, because the binary carries none.
 
 ## Run alongside Boardtape (not bundled)
 
@@ -74,7 +136,7 @@ The main runtime dependencies. The list is not exhaustive: their own dependencie
 
 ## Web UI
 
-The UI's npm dependencies (React, Vite and others) are permissively licensed (MIT and similar). `web/pnpm-lock.yaml` pins their versions.
+The built UI bundles four npm packages, all MIT: React, React DOM, scheduler and openapi-fetch. The build writes their licences to `licenses.md`, which is served beside the bundle at `/licenses.md`. The UI's other npm dependencies (Vite, TypeScript, the test tools and others) only build and test it and are not in the image. `web/pnpm-lock.yaml` pins their versions.
 
 ### Fonts bundled in the web UI
 

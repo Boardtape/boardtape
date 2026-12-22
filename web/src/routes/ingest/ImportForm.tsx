@@ -15,6 +15,7 @@ import { useState, type FormEvent } from "react";
 import type { ErrorResponse } from "../../api/schema";
 import { ErrorSummary, FormField } from "../../components/FormField";
 import { LibraryPicker } from "../../lib/LibraryPicker";
+import { insideHomeAssistant } from "../../lib/home-assistant";
 import { soleLibrary, type LibraryOut } from "../../lib/libraries";
 import { Link } from "../../router/router";
 import { activityJobPath } from "../../router/routes";
@@ -105,11 +106,22 @@ export function ImportForm({ libraries }: { libraries: readonly LibraryOut[] }) 
   return (
     <section className="ingest-import" aria-labelledby="ingest-import-heading">
       <h2 id="ingest-import-heading">Import files from a folder</h2>
-      <p className="ingest-lead">
-        Import the <code>.m4a</code> files in a folder on the server, named as yt-dlp names them:{" "}
-        <code>Title [id].m4a</code>, in the folder or one level below it. The folder must be in an import root, and its
-        files are only copied, never changed. <code>boardtape import-dir</code> does the same from the command line.
-      </p>
+      {/* Inside Home Assistant there is no command line (HA-2), and the
+          app's import root is Home Assistant's share folder. */}
+      {insideHomeAssistant() ? (
+        <p className="ingest-lead">
+          Import the <code>.m4a</code> files in Home Assistant&apos;s <code>share</code> folder, or a folder in it, named
+          as yt-dlp names them: <code>Title [id].m4a</code>, in the folder or one level below it. Put them there with the
+          Samba share app, for example. The files are only copied, never changed.
+        </p>
+      ) : (
+        <p className="ingest-lead">
+          Import the <code>.m4a</code> files in a folder on the server, named as yt-dlp names them:{" "}
+          <code>Title [id].m4a</code>, in the folder or one level below it. The folder must be in an import root, and
+          its files are only copied, never changed. <code>boardtape import-dir</code> does the same from the command
+          line.
+        </p>
+      )}
 
       {roots.kind === "unasked" && (
         <p>

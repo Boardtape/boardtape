@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DiagnosticCheck, DiagnosticsReport, ErrorResponse } from "../../../api/schema";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary, Field } from "../../../components/FormField";
+import { insideHomeAssistant } from "../../../lib/home-assistant";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
 import { clientFor, useFetch } from "../../../session/http";
 import { Time } from "../../../components/Time";
@@ -78,8 +79,15 @@ export function Report() {
     <>
       <h3>Report</h3>
       <p className="settings-muted">
-        How this installation is doing, as <code>boardtape doctor</code> also prints it. It changes nothing, and runs no
-        plugin&apos;s health check: each plugin instance shows its last one.
+        {/* Inside Home Assistant there is no command line to run doctor in (HA-2). */}
+        {insideHomeAssistant() ? (
+          "How this installation is doing."
+        ) : (
+          <>
+            How this installation is doing, as <code>boardtape doctor</code> also prints it.
+          </>
+        )}{" "}
+        It changes nothing, and runs no plugin&apos;s health check: each plugin instance shows its last one.
       </p>
       {state.kind === "loading" && <p className="empty">Making the report. Asking each tool for its version takes a moment.</p>}
       {state.kind === "failed" && (

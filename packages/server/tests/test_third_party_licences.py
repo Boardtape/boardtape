@@ -7,10 +7,16 @@ The image's environment is what ``uv sync --package boardtape --extra postgres
 --no-install-package psycopg-binary`` installs from ``uv.lock`` on the image's
 Python, on Linux (deploy/docker/Dockerfile). This walks the lock file the same
 way, offline, and compares the result with the page's table.
+
+The lock is the committed one. deps.yml re-locks the working tree's uv.lock to
+test the newest and the lowest direct versions, which the image is not built
+from, so it keeps a copy of the committed lock and names it in IMAGE_UV_LOCK
+(not a BOARDTAPE_* name: those are Boardtape's settings).
 """
 
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -25,6 +31,21 @@ SECTION = "## Python packages in the image"
 EXTRA = "postgres"
 LEFT_OUT = "psycopg-binary"
 MACHINES = ("x86_64", "aarch64")  # the image is built for amd64 and arm64
+IMAGE_LOCK = "IMAGE_UV_LOCK"
+
+
+def image_lock() -> dict:
+    """The lock the image is built from: the committed uv.lock."""
+    named = os.environ.get(IMAGE_LOCK)
+    path = Path(named) if named else ROOT / "uv.lock"
+    assert path.is_file(), f"{IMAGE_LOCK}={named}: no such file"
+    lock = tomllib.loads(path.read_text(encoding="utf-8"))
+    mode = lock.get("options", {}).get("resolution-mode")
+    assert named or mode is None, (
+        f"uv.lock was re-locked with resolution-mode {mode!r}; the image is built from the"
+        f" committed lock, so name a copy of it in {IMAGE_LOCK}"
+    )
+    return lock
 
 
 def image_python() -> str:
@@ -56,7 +77,7 @@ def environments(python: str) -> list[dict[str, str]]:
 
 def image_packages() -> set[str]:
     """Every package uv installs into the image from uv.lock, but Boardtape's own."""
-    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    lock = image_lock()
     packages = {package["name"]: package for package in lock["package"]}
     workspace = {name for name, package in packages.items() if "editable" in package["source"]}
     envs = environments(image_python())

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,10 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
+from boardtape.api.v1.libraries import APP_MODE_PERMISSION_HINT
 from boardtape.auth.authorize import Actor, Via
 from boardtape.builtin.storage_local import MARKER_NAME, LocalStorage
 from boardtape.config import Settings
-from boardtape.config.settings import DatabaseSettings
+from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
 from boardtape.db.models import (
@@ -122,18 +123,26 @@ async def actor(engine: AsyncEngine, role: str) -> Actor:
 
 
 @pytest.fixture
+def app_mode() -> bool:
+    """Whether the server runs as the Home Assistant app; a test parametrizes it."""
+    return False
+
+
+@pytest.fixture
 def app(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     engine: AsyncEngine,
     actor: Actor,
     instances: PluginInstances,
+    app_mode: bool,
 ) -> FastAPI:
     monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
     app = create_app(
         Settings(
             data_dir=tmp_path / "data",
             database=DatabaseSettings(url=f"sqlite+aiosqlite:///{tmp_path / 'unused.db'}"),
+            home_assistant=HomeAssistantSettings(enabled=app_mode),
         )
     )
     app.state.engine = engine
@@ -316,6 +325,70 @@ async def test_a_folder_the_driver_refuses_saves_nothing(
 
     assert await rows(engine, Library) == []
     assert [e.action for e in await rows(engine, AuditEntry)] == ["plugin_instances.create"] * 2
+
+
+@pytest.fixture
+def unwritable(tmp_path: Path) -> Iterator[Path]:
+    """A folder Boardtape can read but not write, like ``/media/other`` in the app."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root writes regardless of mode")
+    path = folder(tmp_path, "other")
+    path.chmod(0o555)
+    try:
+        yield path
+    finally:
+        path.chmod(0o755)
+
+
+async def refused_for_permission(
+    client: httpx.AsyncClient, engine: AsyncEngine, unwritable: Path
+) -> dict[str, Any]:
+    held = await storage(client, unwritable, name="Other folder")
+    r = await client.post(LIBRARIES, json={"name": "Other", "storage_instance_id": held["id"]})
+    assert r.status_code == 409, r.text
+    body = r.json()
+    # The code stays: the web form and API clients rely on it.
+    assert body["code"] == "local.io_error"
+    # The message names the folder that could not be written (ADR-0030 decision 4).
+    assert body["message"] == (
+        "The storage instance 'Other folder' cannot hold the library: cannot write "
+        f"{MARKER_NAME} in the library folder {unwritable}: permission denied"
+    )
+    assert list(unwritable.iterdir()) == []
+    assert await rows(engine, Library) == []
+    return body
+
+
+async def test_a_folder_boardtape_cannot_write_is_named_with_the_users_permissions(
+    client: httpx.AsyncClient, engine: AsyncEngine, unwritable: Path
+):
+    body = await refused_for_permission(client, engine, unwritable)
+    assert body["hint"] == "Check that the Boardtape user can write to the library."
+
+
+@pytest.mark.parametrize("app_mode", [True])
+async def test_inside_home_assistant_the_hint_names_the_apps_folder(
+    client: httpx.AsyncClient, engine: AsyncEngine, unwritable: Path
+):
+    body = await refused_for_permission(client, engine, unwritable)
+    assert body["hint"] == APP_MODE_PERMISSION_HINT
+    assert body["hint"] == (
+        "Inside Home Assistant, Boardtape can write only to /media/boardtape in the media "
+        "folder. Choose that folder, or a folder inside it."
+    )
+
+
+@pytest.mark.parametrize("app_mode", [True])
+async def test_inside_home_assistant_other_refusals_keep_their_hint(
+    client: httpx.AsyncClient, tmp_path: Path
+):
+    missing = await storage(client, tmp_path / "not-mounted", name="Missing")
+    r = await client.post(LIBRARIES, json={"name": "Lost", "storage_instance_id": missing["id"]})
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "storage.not_a_library"
+    assert r.json()["hint"] == (
+        "Create the folder, or mount the volume, first. Boardtape never creates it."
+    )
 
 
 async def test_a_disabled_storage_instance_cannot_hold_a_new_library(

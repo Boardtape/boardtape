@@ -14,7 +14,9 @@
   does not exist (``storage.not_a_library``) or already holds another
   library's marker (``storage.other_library``), and whatever else stops it
   writing there; the error carries the driver's code and hint. Nothing is
-  saved then.
+  saved then. The local driver's refusal names the folder; inside Home
+  Assistant (app mode), one for want of permission says which folder the app
+  lets Boardtape write (ADR-0030 decision 4).
 - ``GET /api/v1/libraries/{library_id}``: one library.
 - ``PATCH /api/v1/libraries/{library_id}``: rename it (LIB-5), or change its
   layout, genre or player targets. Its storage instance cannot change
@@ -42,7 +44,7 @@ and changing a library are actions on that library (ADR-0003).
 import datetime as dt
 from typing import Annotated, NoReturn, cast
 
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -60,6 +62,7 @@ from ...auth.authorize import (
     LIBRARIES_UPDATE,
     Actor,
 )
+from ...config import Settings
 from ...db.models import Library, PlayerTarget, PluginInstance, PluginKind, utcnow
 from ...errors import BoardtapeError
 from ...jobs.redact import redact
@@ -357,12 +360,32 @@ async def _library(db: AsyncSession, library_id: int) -> Library:
     return row
 
 
-def _plugin_refusal(exc: BaseException, instance: PluginInstance) -> Conflict:
-    """The storage driver could not take the library: its own code, message and hint."""
+#: The one folder of Home Assistant's media folder that the app lets Boardtape
+#: write (ADR-0030 decision 4); the web UI's ``HOME_ASSISTANT_LIBRARY_FOLDER``.
+HOME_ASSISTANT_LIBRARY_FOLDER = "/media/boardtape"
+#: In place of the local driver's "Check that the Boardtape user can write ..."
+#: inside Home Assistant, where there is no user to change (issue 382).
+APP_MODE_PERMISSION_HINT = (
+    f"Inside Home Assistant, Boardtape can write only to {HOME_ASSISTANT_LIBRARY_FOLDER} "
+    "in the media folder. Choose that folder, or a folder inside it."
+)
+
+
+def _plugin_refusal(
+    exc: BaseException, instance: PluginInstance, *, app_mode: bool = False
+) -> Conflict:
+    """The storage driver could not take the library: its own code, message and hint.
+
+    In app mode, the local driver's refusal for want of permission gets
+    :data:`APP_MODE_PERMISSION_HINT` in place of its own hint, which is about a
+    user the person cannot change there. Its code and message stay as they are.
+    """
     if isinstance(exc, PluginError | BoardtapeError):
         code, message, hint = exc.code, redact(exc.message), redact(exc.hint) if exc.hint else None
     else:
         code, message, hint = "library.storage_refused", type(exc).__name__, None
+    if app_mode and code == "local.io_error" and isinstance(exc.__cause__, PermissionError):
+        hint = APP_MODE_PERMISSION_HINT
     return Conflict(
         f"The storage instance {instance.name!r} cannot hold the library: {message}",
         code=code,
@@ -401,6 +424,7 @@ async def create_library(
     actor: Annotated[Actor, require(LIBRARIES_CREATE)],
     db: DbSession,
     instances: PluginInstancesDep,
+    request: Request,
 ) -> LibraryOut:
     """Create a library on a storage instance, which first writes its marker (LIB-1, LIB-3)."""
     _check_layout(body.path_layout)
@@ -431,7 +455,8 @@ async def create_library(
     try:
         await driver.create_marker()
     except Exception as exc:
-        raise _plugin_refusal(exc, storage) from None
+        settings: Settings = request.app.state.settings
+        raise _plugin_refusal(exc, storage, app_mode=settings.home_assistant.enabled) from None
     row = Library(
         name=body.name,
         storage_instance_id=storage.id,

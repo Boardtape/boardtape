@@ -350,6 +350,44 @@ test("a performance's page shows its metadata, source, tracklists, chapter plan,
   expect(rows()[0][0]).toBe("Synthetic Set 5");
 });
 
+test("each tracklist is shown with its provider, when it was imported, its row count and whether it is timed (SET-1)", async () => {
+  const base = detail(5);
+  const [imported] = base.tracklists;
+  const pasted = {
+    ...imported,
+    id: 99,
+    provider: "synthetic-paste",
+    origin: "import" as const,
+    is_active: false,
+    row_count: 12,
+    timed: false,
+    created_at: new Date(Date.parse(imported.created_at) + 3_600_000).toISOString(),
+  };
+  await open("/archive/5", { performances: [performance(5)], details: [detail(5, { tracklists: [imported, pasted] })] });
+  const table = document.querySelector('[aria-labelledby="archive-tracklists"] table')!;
+  const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+  const cellsOf = (tr: Element) =>
+    Object.fromEntries([...tr.querySelectorAll("td")].map((td, i) => [headers[i], td.querySelector(".data-table-value")?.textContent?.trim()]));
+  const [first, second] = [...table.querySelectorAll("tbody tr")].map(cellsOf);
+  expect(first).toMatchObject({ Provider: "synthetic-import", Rows: "3", Timed: "Yes" });
+  expect(second).toMatchObject({ Provider: "synthetic-paste", Rows: "12", Timed: "No" });
+  const imports = [...table.querySelectorAll("tbody tr")].map((tr) => Date.parse(tr.querySelector("time")?.dateTime ?? ""));
+  expect(imports).toEqual([Date.parse(imported.created_at), Date.parse(pasted.created_at)]);
+  expect(timesWithoutZone(2)).toEqual([]);
+});
+
+test("a long path in the library is shown in full, in the style that wraps it anywhere (ARC-6)", async () => {
+  const long = `Synthetic Artist A/${"Very Long Folder Name/".repeat(12)}${"Synthetic".repeat(20)}.m4a`;
+  const base = detail(5);
+  const files = base.publication!.files.map((f) => ({ ...f, key: long }));
+  await open("/archive/5", {
+    performances: [performance(5)],
+    details: [detail(5, { publication: { ...base.publication!, files } })],
+  });
+  const shown = [...document.querySelectorAll(".archive-path")].find((el) => el.textContent?.startsWith("Synthetic Artist A/Very"));
+  expect(shown?.textContent).toBe(long);
+});
+
 test("the five problems of ARC-5 are each named, with what they concern and their own next step", async () => {
   await open("/archive/5", {
     details: [

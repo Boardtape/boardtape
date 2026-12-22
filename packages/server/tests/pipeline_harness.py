@@ -44,10 +44,12 @@ from boardtape.db.models import (
     PlayerTarget,
     PluginInstance,
     PluginKind,
+    Recording,
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
 from boardtape.jobs.backend import JobRecord
 from boardtape.pipeline.core import after_cancel, after_lease_expired, after_retry, retry_target
+from boardtape.pipeline.files import recording_dir, relative, sha256_file
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
 from boardtape.plugins.instances import PluginInstances
@@ -200,6 +202,23 @@ class World:
             ref=self.ref(item_id),
         )
         return added.performance_id
+
+    async def keep_working_copy(self, performance_id: int) -> None:
+        """Record a synthetic working copy for the performance, as its first download leaves one.
+
+        For a test that fakes a first publish with job rows and runs no worker:
+        without it, a republish downloads the recording again first (#399).
+        """
+        async with AsyncSession(self.engine) as db:
+            recording = await db.scalar(
+                select(Recording).where(Recording.performance_id == performance_id)
+            )
+            assert recording is not None
+            path = recording_dir(self.work_dir, recording.id) / "audio.m4a"
+            path.write_bytes(b"synthetic working copy")
+            recording.working_copy = relative(self.work_dir, path)
+            recording.working_copy_hash = sha256_file(path)
+            await db.commit()
 
     async def add_player(self, name: str = "Synthetic Player", *, log: Path | None = None) -> int:
         """A fake player instance, as one of the library's player targets. Returns its id."""

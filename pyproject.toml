@@ -23,6 +23,7 @@ dev = [
   "reuse[charset-normalizer]>=5",  # the extra provides the file-encoding detector reuse needs
   "pre-commit>=4",
   "zizmor>=1.33",  # GitHub Actions security linter; CI runs it
+  "coverage>=7.10",  # [run] patch = subprocess, for the pytest-xdist workers; CI's coverage floor
 ]
 
 [tool.ruff]
@@ -54,6 +55,21 @@ filterwarnings = [
   # once httpx2 (which the warning suggests, not yet vetted here) is a dev dependency.
   "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
 ]
+
+# The line coverage of the two Python packages, measured by CI's
+# test (py3.15, sqlite) leg (work package 8.5, docs/releasing.md). The pytest-xdist
+# workers are subprocesses: patch = subprocess starts coverage in each, and in any
+# other Python process the tests start, and makes the run parallel, so the data
+# files are combined before the report.
+[tool.coverage.run]
+source_pkgs = ["boardtape", "boardtape_sdk"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+# The figure measured at 0.1.0b1: 95.45%, shown as 95% (the plan's 8.5 row).
+fail_under = 95
+precision = 2
+skip_covered = true
 
 [tool.pyright]
 include = ["packages/sdk/src", "packages/sdk/tests", "packages/server/src", "packages/server/tests"]

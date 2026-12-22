@@ -19,8 +19,14 @@
 //   127.0.0.1 (harness/webhook-receiver.ts), which the test's server can send
 //   to; it keeps the deliveries it accepted and why it rejected any other.
 //
+// - `elsewhere`: what the browser tried to reach beyond the instance, so far.
+//
 // Every test's browser reaches only its instance: any other request is
-// aborted, so a test never uses the network.
+// aborted, so a test never uses the network. And the UI makes no request to a
+// third party (PRD-0001 SEC-2): a test fails if its browser asked for another
+// origin than the instance's that the test itself does not serve or let
+// through (a route of its own takes precedence), or if a page broke its
+// Content Security Policy, which stops most such requests before they are made.
 
 import { test as base, expect, type APIRequestContext } from "@playwright/test";
 
@@ -66,13 +72,47 @@ export interface FakeJobs {
   get(id: number): Promise<QueuedJob & Record<string, unknown>>;
 }
 
+// What a test's browser tried to reach beyond its instance, in words a failing
+// test can show. Each must be empty when the test ends.
+export interface Elsewhere {
+  // Requests to another origin, aborted: "GET <url> (<type>) from <page>".
+  requests: string[];
+  // What a page's Content Security Policy refused: "<directive> refused <url>
+  // on <page> by <file>:<line>".
+  violations: string[];
+}
+
 interface Fixtures {
   instanceOptions: InstanceOptions;
+  elsewhere: Elsewhere;
   instance: Instance;
   administrator: Administrator;
   signedIn: Administrator;
   fakeJobs: FakeJobs;
   webhookReceiver: WebhookReceiver;
+}
+
+// The page's function that tells the test of a Content Security Policy
+// violation, and what it tells.
+const REPORT_VIOLATION = "__boardtapeReportViolation";
+
+interface Violation {
+  directive: string;
+  // A URL, or "inline" for an inline script or style.
+  blocked: string;
+  page: string;
+  // The page's file whose code was refused; empty for code from no file.
+  sourceFile: string;
+  lineNumber: number;
+}
+
+// To take a screenshot, Playwright puts a <style> element of its own in the
+// page, which in WebKit the page's policy refuses and reports, whatever the
+// screenshot's options. It comes from no file of the page. A style the UI
+// added would come from one of its scripts, and a <style> in its HTML from the
+// page itself, so both are still noted.
+function isPlaywrightsScreenshotStyle(violation: Violation): boolean {
+  return violation.directive === "style-src-elem" && violation.blocked === "inline" && violation.sourceFile === "";
 }
 
 // POST /api/v1/setup with the token from the log (work package 2.3). It also
@@ -102,13 +142,48 @@ export const test = base.extend<Fixtures>({
     await use(instance.url);
   },
 
-  context: async ({ context, instance }, use) => {
+  elsewhere: async ({}, use) => {
+    await use({ requests: [], violations: [] });
+  },
+
+  context: async ({ context, instance, elsewhere }, use) => {
     const origin = new URL(instance.url).origin;
     await context.route(
       (url) => url.origin !== origin,
-      (route) => route.abort("blockedbyclient"),
+      (route) => {
+        const request = route.request();
+        let from = "a worker";
+        try {
+          from = request.frame().url();
+        } catch {
+          // A service worker's request has no frame.
+        }
+        elsewhere.requests.push(`${request.method()} ${request.url()} (${request.resourceType()}) from ${from}`);
+        return route.abort("blockedbyclient");
+      },
     );
+    await context.exposeBinding(REPORT_VIOLATION, (_source, violation: Violation) => {
+      if (isPlaywrightsScreenshotStyle(violation)) return;
+      const source = violation.sourceFile ? ` by ${violation.sourceFile}:${violation.lineNumber}` : "";
+      elsewhere.violations.push(`${violation.directive} refused ${violation.blocked} on ${violation.page}${source}`);
+    });
+    await context.addInitScript((report) => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        const send = (window as unknown as Record<string, (violation: Violation) => void>)[report];
+        void send({
+          directive: event.effectiveDirective,
+          blocked: event.blockedURI,
+          page: event.documentURI,
+          sourceFile: event.sourceFile,
+          lineNumber: event.lineNumber,
+        });
+      });
+    }, REPORT_VIOLATION);
     await use(context);
+    expect(elsewhere, "what the browser tried to reach beyond the instance (SEC-2)").toEqual({
+      requests: [],
+      violations: [],
+    });
   },
 
   administrator: async ({ instance, playwright }, use) => {

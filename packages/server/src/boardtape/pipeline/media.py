@@ -108,9 +108,13 @@ def _audio_name(path: Path) -> str:
 
 
 def _missing() -> WorkingCopyMissing:
+    # Not "retry the download job": it succeeded, and a succeeded job cannot be
+    # retried (#394). *Download again* queues a new chain (REC-6).
     return WorkingCopyMissing(
         "The recording's downloaded audio is gone, or is no longer the file that was downloaded.",
-        hint="Retry the performance's download job to download it again.",
+        hint="Choose Download again on the performance's page: it downloads the recording "
+        "from its source, then publishes it. If its source is not known, add the recording "
+        "again, or import the file.",
     )
 
 

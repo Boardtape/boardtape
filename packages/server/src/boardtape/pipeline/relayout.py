@@ -555,6 +555,7 @@ async def run_relayout(services: Services, job: JobRecord, ctx: JobContext) -> d
                     services.backend,
                     services.engine,
                     performance_id=snapshot.performance_id,
+                    work_dir=services.work_dir,
                     created_by=job.created_by,
                 )
                 if queued is None:

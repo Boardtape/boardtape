@@ -191,7 +191,11 @@ async def store_candidate(
 
 
 async def finished_chain(world: World, performance_id: int) -> None:
-    """Plan, render and publish succeeded, as after a first publish: no worker runs here."""
+    """Plan, render and publish succeeded, as after a first publish: no worker runs here.
+
+    The working copy that publish was made from is in place, too.
+    """
+    await world.keep_working_copy(performance_id)
     async with world.engine.begin() as conn:
         for kind in (PLAN, RENDER, PUBLISH):
             await conn.execute(
@@ -336,6 +340,27 @@ async def test_switching_makes_the_operator_s_choice_active_and_republishes(
     listed = (await client.get(tracklists_url(performance_id))).json()["tracklists"]
     assert (listed[0]["id"], listed[0]["is_active"]) == (chapters, True)
     assert later in [t["id"] for t in listed]
+
+
+async def test_switching_to_another_tracklist_twice_queues_one_republish(
+    world: World, client: httpx.AsyncClient
+):
+    """API-5: the second switch finds the choice made, and queues nothing more."""
+    performance_id = await world.add(CLOSING)
+    await finished_chain(world, performance_id)
+    chapters = await store(world, performance_id, "Chapters", TracklistOrigin.SOURCE_CHAPTERS)
+    await store(world, performance_id, "Imported", TracklistOrigin.IMPORT)
+
+    first = await client.post(activate_url(performance_id, chapters))
+    assert first.status_code == 200, first.text
+    assert first.json()["republish"]["kind"] == PLAN
+    waiting = await queued(world, performance_id)
+
+    again = await client.post(activate_url(performance_id, chapters))
+    assert again.status_code == 200, again.text
+    assert again.json()["republish"] is None
+    assert again.json()["tracklists"] == first.json()["tracklists"]
+    assert await queued(world, performance_id) == waiting
 
 
 async def test_switching_to_the_active_tracklist_records_the_choice_and_queues_nothing(

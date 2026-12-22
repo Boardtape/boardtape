@@ -50,10 +50,12 @@ confirmation (``confirm_overwrite``) takes the file as it is now for one that
 Boardtape may replace: its recorded hash becomes the one found, so the publish
 replaces it; a file changed again since is refused again. A repair that has
 nothing left to do writes nothing, records no change and notifies no player
-(REC-5): the publish skips each file that is already there. A republish whose
+(REC-5): the publish skips each file that is already there. A repair whose
 working copy is gone cannot render (REC-6): ``source_audio`` says so, and
 whether the source item is known, so it can be downloaded again
-(``download_again``).
+(``download_again``). A republish that a change to the performance asks for
+downloads it again by itself in that case (``republish.steps_for``, #399);
+the repair route still refuses and offers the download, as REC-6 says.
 
 **The trash** (6.6). A performance in the trash, or one with files still in
 the library's trash, because it is being deleted or restored, or its restore
@@ -68,7 +70,6 @@ import datetime as dt
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Final, Literal
 
 from sqlalchemy import select
@@ -91,21 +92,20 @@ from ..db.models import (
     Performance,
     PerformanceState,
     PluginInstance,
-    PluginKind,
     Publication,
     PublicationFile,
-    Recording,
     Schedule,
     utcnow,
 )
 from ..errors import BoardtapeError
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
 from ..jobs.scheduler import next_run_after
-from .core import CHAIN, DOWNLOAD, REPUBLISH, Services, enqueue_chain, write_session
+from .core import CHAIN, REPUBLISH, Services, enqueue_chain, write_session
 from .layout import fold_key
-from .media import working_copy_in_place
+from .republish import DOWNLOAD_AGAIN
 from .storage import LibraryStorage, library_storage
 from .trash import RESTORE, TRASH
+from .working_copy import SourceAudio, source_audio
 
 __all__ = [
     "CHECK",
@@ -145,9 +145,6 @@ MAX_ITEMS: Final = 500
 
 #: The statuses of a job that may still run.
 _ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING)
-
-#: The steps ``download_again`` queues, in order.
-DOWNLOAD_AGAIN: Final = CHAIN[CHAIN.index(DOWNLOAD) :]
 
 
 class StorageUnreachable(BoardtapeError):
@@ -226,35 +223,6 @@ async def set_check_schedule(
 
 
 # ---------------------------------------------------------------- repair
-
-
-@dataclass(frozen=True)
-class SourceAudio:
-    """Whether a performance can be rendered again, and if not, downloaded again (REC-6)."""
-
-    #: The working copy is in place, so a republish can render.
-    kept: bool
-    #: The source item is known and its source instance exists, so it can be downloaded again.
-    downloadable: bool
-
-
-async def source_audio(db: AsyncSession, work_dir: Path, performance_id: int) -> SourceAudio:
-    """``SourceAudio`` for the performance's first recording; both false when it has none."""
-    recording = await db.scalar(
-        select(Recording).where(Recording.performance_id == performance_id).order_by(Recording.id)
-    )
-    if recording is None:
-        return SourceAudio(kept=False, downloadable=False)
-    kept = await working_copy_in_place(work_dir, recording)
-    source = (
-        await db.get(PluginInstance, recording.source_instance_id)
-        if recording.source_instance_id is not None
-        else None
-    )
-    downloadable = (
-        recording.origin == "download" and source is not None and source.kind == PluginKind.SOURCE
-    )
-    return SourceAudio(kept=kept, downloadable=downloadable)
 
 
 async def in_trash(db: AsyncSession, performance_id: int) -> bool:

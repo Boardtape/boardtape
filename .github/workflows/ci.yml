@@ -218,19 +218,11 @@ jobs:
           persist-credentials: false
       - if: needs.changes.outputs.code == 'true'
         name: ffmpeg
-        # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
-        # connection that sends nothing for 30 s and tries again; the step's own
-        # limit stops a download that trickles, so a re-run can start sooner.
-        # apt reads Ubuntu's own sources only: the runner image adds Microsoft's, which
-        # ffmpeg does not need, and apt-get update fails when any one source does.
+        # Ubuntu's ffmpeg (.github/actions/ffmpeg), with apt's timeouts
+        # and its Ubuntu-only sources, from package files kept in the
+        # Actions cache: the runners' mirror sometimes trickles for an hour.
         timeout-minutes: 5
-        run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
-          printf 'Dir::Etc::SourceList "/etc/apt/sources.list.d/ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+        uses: ./.github/actions/ffmpeg
       - if: needs.changes.outputs.code == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -517,15 +509,9 @@ jobs:
           path: web/dist
       - name: ffmpeg
         # S2 runs the pipeline, which probes and renders with ffmpeg. The same
-        # step as the test job's, with its timeouts and its Ubuntu-only sources.
+        # step as the test job's (.github/actions/ffmpeg).
         timeout-minutes: 5
-        run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
-          printf 'Dir::Etc::SourceList "/etc/apt/sources.list.d/ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+        uses: ./.github/actions/ffmpeg
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -642,11 +628,13 @@ jobs:
         run: .github/scripts/smoke-test.sh boardtape:ci
 
   # The Compose smoke test (.github/scripts/compose-smoke-test.sh): the real
-  # deploy/compose/compose.yaml, on the image this commit builds, with the
+  # deploy/compose/compose.yaml, on the image this commit builds, with its
+  # youtube profile's PO-token sidecar (on a network with no way out), the
   # stand-in source in the plugin install directory and a test webhook
   # receiver (compose-smoke/) run from the same image. It adds one item and
   # checks the published files and the receiver's one correctly signed
-  # delivery (PRD-0001 S2, PLY-1, PLY-3). amd64 only: the docker job checks the
+  # delivery (PRD-0001 S2, PLY-1, PLY-3), and that Boardtape finds the sidecar
+  # at compose.yaml's address with the version it is made for (OPS-6). amd64 only: the docker job checks the
   # arm64 image itself. It reads the docker job's amd64 build cache, and writes
   # none, so the two never race over it.
   compose:

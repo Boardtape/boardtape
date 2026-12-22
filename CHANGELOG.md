@@ -14,7 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- In WebKit, closing a confirmation (*Leave* in "Leave without saving?", or *Cancel*) left the focus on the page's body: the new screen's heading, or the control the dialog opened from, did not take it.
+- In WebKit on Linux, *Leave* in "Leave without saving?" left the focus on the page's body: the new screen's heading did not take it.
 
 ### Internal
 

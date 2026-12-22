@@ -195,7 +195,8 @@ function StatusCell({ job }: { job: JobSummary }) {
       )}
       {waiting?.kind === "time" && (
         <span className="activity-status-note">
-          Next attempt at <Time value={waiting.at} timeOnly />
+          {waiting.rateLimited ? "Rate limited by its source: next attempt at " : "Next attempt at "}
+          <Time value={waiting.at} timeOnly />
         </span>
       )}
     </span>

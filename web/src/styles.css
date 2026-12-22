@@ -574,6 +574,15 @@ main { display: block; }
 }
 :where(main) a:focus-visible { outline-offset: -0.5rem; }
 
+/* In a table's cell, where a link often starts or ends its line, it is a box of
+   its own: WebKit does not reach the part of an inline box's padding that lies
+   beyond its line, so a short link there would be a narrower target in Safari.
+   Its block margins take the padding back, so the line is as high as before. */
+.data-table td a {
+  display: inline-block;
+  margin-block: calc((var(--bt-target) - var(--bt-text-box)) / -2);
+}
+
 /* Links in a list, one under the other: each line is a target high. */
 ul.link-list { gap: 0; }
 .link-list li,

@@ -112,6 +112,32 @@ test("each job's target links to its performance or subscription, and its queued
   expect(window.location.pathname).toBe(url("/archive/7"));
 });
 
+test("a queued job held by its source's rate limit says so, with the time of its next attempt (ACT-8)", async () => {
+  const limited = { code: "plugin.rate_limited", message: "Too many requests.", hint: null, retryable: true };
+  const backoff = { code: "plugin.network", message: "The connection failed.", hint: null, retryable: true };
+  await open("/activity", [
+    job(1, { attempts: 1, run_after: at(900), updated_at: at(60), error: limited }),
+    job(2, { attempts: 1, run_after: at(960), updated_at: at(70), error: backoff }),
+  ]);
+  await ready();
+  const note = (id: number) => {
+    const tr = [...document.querySelectorAll(".activity-list tbody tr")].find((r) => r.textContent?.includes(`Job ${id}`));
+    const el = tr?.querySelector(".activity-status-note");
+    return { text: el?.textContent ?? "", at: Date.parse(el?.querySelector("time")?.dateTime ?? "") };
+  };
+  expect(note(1).text).toMatch(/^Rate limited by its source: next attempt at /);
+  expect(note(1).at).toBe(Date.parse(at(900)));
+  expect(note(2).text).toMatch(/^Next attempt at /);
+  expect(note(2).at).toBe(Date.parse(at(960)));
+
+  await click(byText("a", "Job 1"));
+  await settle();
+  const waits = document.querySelector(".activity-waits");
+  expect(waits?.textContent).toMatch(/^Rate limited by its source: next attempt at /);
+  expect(Date.parse(waits?.querySelector("time")?.dateTime ?? "")).toBe(Date.parse(at(900)));
+  expect(await violations()).toEqual([]);
+});
+
 test("a job event updates its row live, and a new job appears at the top, each once", async () => {
   await open("/activity", [job(1, { status: "queued" })]);
   await ready();

@@ -37,6 +37,7 @@ from ..db.models import Role, User
 __all__ = [
     "ACCOUNT_CHANGE_PASSWORD",
     "ACCOUNT_END_OTHER_SESSIONS",
+    "ACCOUNT_FIRST_PASSWORD",
     "ACCOUNT_READ",
     "ACCOUNT_SIGN_OUT",
     "API_KEYS_CREATE",
@@ -192,6 +193,9 @@ ACCOUNT_SIGN_OUT = Action("account.sign_out", Instance)
 ACCOUNT_CHANGE_PASSWORD = Action("account.change_password", Instance)
 #: End every session of yours but the current one (AUTH-5).
 ACCOUNT_END_OTHER_SESSIONS = Action("account.end_other_sessions", Instance)
+#: Set a first username and password, for a user Home Assistant's sign-in made,
+#: to sign in on HA-10's own port (ADR-0023 decision 26).
+ACCOUNT_FIRST_PASSWORD = Action("account.first_password", Instance)
 #: List your API keys (AUTH-7).
 API_KEYS_READ = Action("api_keys.read", Instance)
 #: Create an API key (AUTH-7).

@@ -7,13 +7,15 @@
 // that address. Inside Home Assistant the address is Home Assistant's, with the
 // path of its panel for Boardtape, which Home Assistant's page reports (work
 // package 7.10; HA-11, ADR-0023 decision 23): never this frame's own, which ends
-// with the session (HA-12).
+// with the session (HA-12). On the Home Assistant app's own port (HA-10, ADR-0023
+// decision 26) the address has the path the UI is served under, /boardtape.
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 
 import type { BookmarkletOut, ErrorResponse } from "../../../api/schema";
 import { ErrorSummary, Field, FormField } from "../../../components/FormField";
 import { insideHomeAssistant } from "../../../lib/home-assistant";
+import { prefix } from "../../../lib/prefix";
 import { useRouter } from "../../../router/context";
 import { clientFor, fieldError, useFetch } from "../../../session/http";
 import { attempt } from "../../archive/calls";
@@ -48,7 +50,7 @@ function HomeAssistantGenerator() {
         <p className="empty">Asking Home Assistant for the address of Boardtape&rsquo;s panel.</p>
       ) : (
         // Another panel path is another bookmarklet.
-        <AddressForm key={panel} start={window.location.origin} panel={panel} />
+        <AddressForm key={panel} start={window.location.origin} path={panel} host="Home Assistant" />
       )}
     </>
   );
@@ -74,11 +76,13 @@ function Generator() {
   }, [fetchFn, onDenied]);
 
   if (address === null) return <p className="empty">Reading this server&rsquo;s address.</p>;
-  return <AddressForm start={address} />;
+  // Outside Home Assistant the UI has a prefix only on the app's own port.
+  return <AddressForm start={address} path={prefix()} host="Boardtape" />;
 }
 
-// `panel` is the path of Home Assistant's panel, or empty outside it.
-function AddressForm({ start, panel = "" }: { start: string; panel?: string }) {
+// `path` is the path of Home Assistant's panel, or the own port's /boardtape,
+// or empty; `host` names what the address reaches.
+function AddressForm({ start, path, host }: { start: string; path: string; host: "Home Assistant" | "Boardtape" }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const [address, setAddress] = useState(start);
@@ -94,9 +98,8 @@ function AddressForm({ start, panel = "" }: { start: string; panel?: string }) {
     focus.current = null;
   });
 
-  const destination = opens(address, panel);
+  const destination = opens(address, path);
   const wrong = fieldError(error, "origin");
-  const host = panel ? "Home Assistant" : "Boardtape";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -105,7 +108,7 @@ function AddressForm({ start, panel = "" }: { start: string; panel?: string }) {
     setError(null);
     const answer = await attempt(() =>
       clientFor(fetchFn).GET("/api/v1/bookmarklet", {
-        params: { query: { origin: address.trim(), ...(panel && { path: panel }) } },
+        params: { query: { origin: address.trim(), ...(path && { path }) } },
       }),
     );
     setBusy(false);

@@ -29,6 +29,9 @@ let keys: ApiKeyInfo[];
 let audit: AuditEntryInfo[];
 let requests: { key: string; body: unknown }[];
 let otherSessions: number;
+// Inside Home Assistant: whether the user has a Boardtape password, and the own port.
+let hasPassword: boolean;
+let portSetting: number | null;
 // What a call answers in place of its own answer.
 let refusals: Record<string, () => Response>;
 
@@ -75,6 +78,8 @@ beforeEach(() => {
   audit = [entry(2, "account.sign_in"), entry(1, "users.create_admin", { actor_kind: "setup", actor_user_id: null, actor_username: null })];
   requests = [];
   otherSessions = 2;
+  hasPassword = false;
+  portSetting = null;
   refusals = {};
 });
 afterEach(() => {
@@ -90,7 +95,29 @@ const fetchFn: Fetch = async (input, init) => {
   if (refusals[name]) return refusals[name]();
   const via = homeAssistant.inside ? "home_assistant" : "session";
   if (name === "GET /api/v1/auth/session") {
-    return json(200, { user_id: 1, username: homeAssistant.inside ? null : "synthetic-admin", display_name: null, via });
+    const username = homeAssistant.inside && !hasPassword ? null : "synthetic-admin";
+    return json(200, { user_id: 1, username, display_name: null, via, has_password: !homeAssistant.inside || hasPassword });
+  }
+  if (name === "GET /api/v1/settings") {
+    const setting = {
+      name: "home_assistant.port",
+      environment_variable: "BOARDTAPE__HOME_ASSISTANT__PORT",
+      value: portSetting,
+      secret: false,
+      is_set: portSetting !== null,
+      origin: portSetting === null ? "default" : "environment",
+      origin_name: portSetting === null ? null : "BOARDTAPE__HOME_ASSISTANT__PORT",
+    };
+    return json(200, { items: [setting] });
+  }
+  if (name === "POST /api/v1/auth/first-password") {
+    if (body?.username === "taken-name") {
+      return refusal(422, "auth.username_taken", "Another user has this username.", [
+        ["username", "Another user has this username."],
+      ]);
+    }
+    hasPassword = true;
+    return json(204, null);
   }
   if (name === "GET /api/v1/auth/keys") return json(200, { items: keys, next_cursor: null });
   if (name === "POST /api/v1/auth/keys") {
@@ -165,12 +192,13 @@ test("outside Home Assistant it shows the password, the sessions, the API keys a
   expect(await violations()).toEqual([]);
 });
 
-test("inside Home Assistant it shows the API keys and the audit log, and nothing of a session or a password", async () => {
+test("inside Home Assistant it shows the own port, the API keys and the audit log, and no sessions", async () => {
   homeAssistant.inside = true;
   await open();
-  expect(headings()).toEqual(["API keys", "Audit log"]);
+  expect(headings()).toEqual(["Boardtape\u2019s own port", "API keys", "Audit log"]);
   expect(page()).toContain("Home Assistant signs you in here");
-  expect(document.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  expect(page()).toContain("It is off.");
+  expect(page()).toContain("/boardtape/");
   expect(queryText("button", "Change password")).toBeUndefined();
   expect(queryText("button", "Sign out every other browser")).toBeUndefined();
   expect(queryText("button", "Sign out of this browser")).toBeUndefined();
@@ -179,6 +207,68 @@ test("inside Home Assistant it shows the API keys and the audit log, and nothing
   // Nothing was asked of the routes that answer 409 through Home Assistant.
   expect(asked("POST /api/v1/auth")).toEqual([]);
   expect(await violations()).toEqual([]);
+});
+
+test("inside Home Assistant it says which port is on, and how to reach it", async () => {
+  homeAssistant.inside = true;
+  portSetting = 8124;
+  await open();
+  expect(page()).toContain("It is on, at the app\u2019s port 8124.");
+  expect(page()).toContain("server.allowed_hosts");
+});
+
+test("inside Home Assistant a first username and password need no current password", async () => {
+  homeAssistant.inside = true;
+  await open();
+  expect(page()).toContain("You have no Boardtape password yet.");
+  expect(queryText("label", "Current password")).toBeUndefined();
+  await click(button("Set username and password"));
+  expect(field("Username").getAttribute("aria-invalid")).toBe("true");
+  expect(asked("POST /api/v1/auth/first-password")).toEqual([]);
+
+  await type(field("Username"), "  synthetic-port  ");
+  await type(field("Password"), "synthetic-new-password");
+  await type(field("Confirm the password"), "synthetic-new-password");
+  await click(button("Set username and password"));
+  expect(asked("POST /api/v1/auth/first-password").map((r) => r.body)).toEqual([
+    { username: "synthetic-port", new_password: "synthetic-new-password" },
+  ]);
+  expect(said()).toContain("Your username and password are set. Sign in with them on Boardtape's own port.");
+  // Set: the change form, which needs the current one, takes its place.
+  expect(page()).toContain("You sign in there as synthetic-admin.");
+  expect(field("Current password").type).toBe("password");
+  expect(queryText("button", "Set username and password")).toBeUndefined();
+  expect(await violations()).toEqual([]);
+});
+
+test("inside Home Assistant a username another user has is refused on its field", async () => {
+  homeAssistant.inside = true;
+  await open();
+  await type(field("Username"), "taken-name");
+  await type(field("Password"), "synthetic-new-password");
+  await type(field("Confirm the password"), "synthetic-new-password");
+  await click(button("Set username and password"));
+  expect(field("Username").getAttribute("aria-invalid")).toBe("true");
+  expect(page()).toContain("Another user has this username.");
+  expect(document.activeElement).toBe(field("Username"));
+});
+
+test("inside Home Assistant a password is changed with the current one, signing out the own port", async () => {
+  homeAssistant.inside = true;
+  hasPassword = true;
+  await open();
+  expect(headings()).toEqual(["Boardtape\u2019s own port", "API keys", "Audit log"]);
+  expect(page()).toContain("signs out every browser signed in as you on Boardtape's own port");
+  await type(field("Current password"), CURRENT);
+  await type(field("New password"), "synthetic-new-password");
+  await type(field("Confirm the new password"), "synthetic-new-password");
+  await click(button("Change password"));
+  expect(asked("POST /api/v1/auth/password").map((r) => r.body)).toEqual([
+    { current_password: CURRENT, new_password: "synthetic-new-password" },
+  ]);
+  expect(said()).toContain(
+    "Your password is changed. Every browser signed in as you on Boardtape's own port is signed out.",
+  );
 });
 
 test("a new key is shown once, and once put away it is nowhere on the page", async () => {

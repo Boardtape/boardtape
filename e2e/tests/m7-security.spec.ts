@@ -5,7 +5,8 @@
 // AUTH-7, AUTH-9): the password is changed, which signs other browsers out;
 // other browsers are signed out on request; an API key is made, shown once,
 // used and revoked; and the audit log, newest first, records each of these.
-// Inside Home Assistant the section shows the keys and the audit log only.
+// Inside Home Assistant the section shows Boardtape's own port, with the
+// password that signs in there, then the keys and the audit log.
 // Home Assistant is a stand-in (harness/home-assistant.ts).
 
 import type { APIRequestContext } from "@playwright/test";
@@ -157,7 +158,7 @@ test("the audit log pages, newest first", async ({ page, signedIn }) => {
   await expect(page.getByRole("button", { name: "Show older entries" })).toHaveCount(0);
 });
 
-test("inside Home Assistant the section shows the API keys and the audit log, and no password or session", async ({
+test("inside Home Assistant the section shows the own port, the API keys and the audit log, and no session", async ({
   page,
   signedIn,
 }) => {
@@ -165,8 +166,12 @@ test("inside Home Assistant the section shows the API keys and the audit log, an
   const frame = await openInHomeAssistant(page, "/settings/security", LIGHT);
   await expect(frame.getByRole("heading", { level: 2, name: "Security" })).toBeVisible();
   await expect(frame.getByText("Home Assistant signs you in here")).toBeVisible();
-  await expect(frame.getByRole("heading", { level: 3 })).toHaveText(["API keys", "Audit log"]);
-  await expect(frame.getByLabel("Current password")).toHaveCount(0);
+  await expect(frame.getByRole("heading", { level: 3 })).toHaveText(["Boardtape\u2019s own port", "API keys", "Audit log"]);
+  // The stand-in's server is not in app mode: the own port is off.
+  await expect(frame.getByText("It is off.")).toBeVisible();
+  // This administrator has a password, so the own port's form is the change one.
+  await expect(frame.getByText(`You sign in there as ${signedIn.username}.`)).toBeVisible();
+  await expect(frame.getByLabel("Current password")).toHaveCount(1);
   await expect(frame.getByRole("button", { name: /Sign out/ })).toHaveCount(0);
 
   await frame.getByLabel("Name of a new key").fill("Synthetic automation");

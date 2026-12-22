@@ -132,7 +132,9 @@ class Target:
 # recorded under its ``Action`` name: work package 2.4 records signing out
 # (``account.sign_out``), changing the password (``account.change_password``),
 # ending other sessions (``account.end_other_sessions``), and creating and
-# revoking API keys (``api_keys.create``, ``api_keys.revoke``) that way.
+# revoking API keys (``api_keys.create``, ``api_keys.revoke``) that way, and
+# work package 7.18 a first password set inside Home Assistant
+# (``account.first_password``).
 
 #: A sign-in with a username and password (and setup's own, which signs the new administrator in).
 SIGN_IN: Final = "account.sign_in"

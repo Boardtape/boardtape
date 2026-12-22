@@ -321,6 +321,12 @@ class HomeAssistantSettings(_Section):
     #: peer address. Off by default; the app's packaging turns it on. Off, no
     #: request is ever treated as coming from Home Assistant.
     enabled: bool = False
+    #: HA-10's own port (ADR-0023 decision 26): a second listener, beside
+    #: ``server.port``, that serves everything under ``/boardtape/`` with
+    #: Boardtape's own sign-in, for the bookmarklet and API clients outside
+    #: Home Assistant. Home Assistant's sign-in never counts on it. Off (unset)
+    #: by default; app mode only, and never ``server.port``.
+    port: int | None = Field(default=None, ge=1, le=65535)
 
 
 class ToolsSettings(_Section):
@@ -711,6 +717,19 @@ class Settings(BaseSettings):
                 "server.forwarded_allow_ips must be unset when home_assistant.enabled is on: "
                 "inside Home Assistant the peer address must be the socket's"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _own_port_in_app_mode_only(self) -> Settings:
+        # ADR-0023 decision 26: HA-10's port is the Home Assistant app's, and a
+        # listener of its own.
+        port = self.home_assistant.port
+        if port is None:
+            return self
+        if not self.home_assistant.enabled:
+            raise ValueError("home_assistant.port needs home_assistant.enabled on")
+        if port == self.server.port:
+            raise ValueError("home_assistant.port must differ from server.port")
         return self
 
     @property

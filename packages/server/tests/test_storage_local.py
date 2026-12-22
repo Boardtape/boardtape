@@ -1,17 +1,22 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The local storage driver: the SDK contract, the library marker, case-folded conflicts."""
+"""The local storage driver: the SDK contract, the marker, case-folded conflicts, empty folders."""
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import json
 import os
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from boardtape.builtin import storage_local
 from boardtape.builtin.storage_local import (
     MARKER_NAME,
     TRASH_NAME,
@@ -386,3 +391,255 @@ async def test_put_takes_only_a_regular_file(driver: LocalStorage, library: Path
     os.mkfifo(fifo)
     await refused(driver.put("Set.m4a", fifo, ObjectMeta()), "local.io_error")
     assert library_files(library) == [MARKER_NAME]
+
+
+# ---- empty folders (PUB-12, REC-4, issue 258) ------------------------------------------
+
+
+def folders(root: Path) -> list[str]:
+    """Every folder below the root, the trash's excepted."""
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_dir() and not p.is_symlink() and TRASH_NAME not in p.parts
+    )
+
+
+SET = "Synthetic Act/2026-01-02 Warm-up/set.m4a"
+
+
+async def test_a_delete_removes_the_folders_it_leaves_empty_up_to_the_root(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put(SET, payload, ObjectMeta())
+    await driver.delete(SET)
+    assert folders(library) == []
+    assert library.is_dir() and (library / MARKER_NAME).is_file()  # the root stays
+
+
+async def test_a_move_removes_the_folders_it_leaves_empty(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Act/Old Title/set.m4a", payload, ObjectMeta())
+    await driver.move("Act/Old Title/set.m4a", "Act/New Title/set.m4a")
+    assert folders(library) == ["Act", "Act/New Title"]
+    await driver.move("Act/New Title/set.m4a", "Other Act/set.m4a")
+    assert folders(library) == ["Other Act"]
+
+
+async def test_a_move_whose_file_is_gone_still_removes_its_folders(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    """A move that died between the rename and the removal is tidied on its retry."""
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    (library / "Act" / "Set" / "a.m4a").unlink()
+    await refused(driver.move("Act/Set/a.m4a", "New/a.m4a"), "storage.not_found")
+    assert folders(library) == []
+
+
+async def test_a_trash_removes_the_folders_it_leaves_empty_and_a_restore_makes_them_again(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    """ADR-0027: a trashed file comes back to its key, whatever was removed meanwhile."""
+    await driver.put(SET, payload, ObjectMeta())
+    await driver.trash(SET, TRASH_ID)
+    assert folders(library) == []
+    assert (await driver.restore(TRASH_ID, SET)).key == SET
+    assert library_files(library) == [MARKER_NAME, SET]
+
+
+async def test_a_folder_that_holds_another_file_stays_and_so_do_those_above_it(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Act/One/Set/a.m4a", payload, ObjectMeta())
+    await driver.put("Act/One/b.m4a", payload, ObjectMeta())
+    await driver.delete("Act/One/Set/a.m4a")
+    assert folders(library) == ["Act", "Act/One"]
+    assert library_files(library) == [MARKER_NAME, "Act/One/b.m4a"]
+
+
+async def test_a_move_within_its_folder_keeps_the_folder(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    await driver.move("Act/Set/a.m4a", "Act/Set/b.m4a")
+    await driver.move("Act/Set/b.m4a", "Act/Set/b.m4a")  # onto itself: nothing leaves
+    assert folders(library) == ["Act", "Act/Set"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [".DS_Store", ".hidden-notes", "notes.txt", ".a.0123456789ab.boardtape-tmp", "sub/x"],
+    ids=["finder", "hidden", "plain", "staged", "subfolder"],
+)
+async def test_anything_in_a_folder_keeps_it(
+    driver: LocalStorage, library: Path, payload: Path, name: str
+):
+    """REC-4: a file Boardtape did not publish, hidden or not, and a write in progress."""
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    other = library / "Act" / "Set" / name
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_bytes(b"someone else's")
+    await driver.delete("Act/Set/a.m4a")
+    assert other.read_bytes() == b"someone else's"
+    assert "Act/Set" in folders(library)
+
+
+async def test_an_empty_subfolder_someone_made_keeps_its_folder(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    (library / "Act" / "Set" / "Extras").mkdir()
+    await driver.delete("Act/Set/a.m4a")
+    assert folders(library) == ["Act", "Act/Set", "Act/Set/Extras"]
+
+
+async def test_a_stray_file_of_boardtape_s_own_does_not_keep_a_folder(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    (library / "Act" / "Set" / ".boardtape-write-test-x1").write_bytes(b"")
+    await driver.delete("Act/Set/a.m4a")
+    assert folders(library) == []
+
+
+async def test_a_symlink_keeps_its_folder_and_is_not_followed(
+    driver: LocalStorage, library: Path, payload: Path, tmp_path: Path
+):
+    outside = tmp_path / "outside"
+    (outside / "Set").mkdir(parents=True)
+    (library / "Act").mkdir()
+    (library / "Act" / "Link").symlink_to(outside, target_is_directory=True)
+    await driver.delete("Act/Link/Set/a.m4a")
+    assert (outside / "Set").is_dir()  # never reached through the link
+    assert (library / "Act" / "Link").is_symlink()
+    (library / "Gone").symlink_to(outside / "Set", target_is_directory=True)
+    await driver.delete("Gone/a.m4a")
+    assert (library / "Gone").is_symlink() and (outside / "Set").is_dir()
+
+
+async def test_a_folder_already_gone_is_passed_over(driver: LocalStorage, library: Path):
+    """A delete that died after removing the deepest folder finishes on its retry."""
+    (library / "Act").mkdir()
+    await driver.delete("Act/Set/a.m4a")
+    assert folders(library) == []
+
+
+async def test_a_file_at_the_root_removes_nothing(
+    driver: LocalStorage, library: Path, payload: Path
+):
+    await driver.put("Loose.m4a", payload, ObjectMeta())
+    (library / "Kept").mkdir()  # empty, but not on the key's way
+    await driver.delete("Loose.m4a")
+    assert folders(library) == ["Kept"]
+    assert (library / MARKER_NAME).is_file()
+
+
+async def test_a_folder_that_cannot_be_removed_stays_and_the_delete_succeeds(
+    driver: LocalStorage,
+    library: Path,
+    payload: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+
+    def failing(*_args: object, **_kwargs: object) -> list[Path]:
+        raise OSError(errno.EIO, "synthetic I/O error")
+
+    monkeypatch.setattr(storage_local, "remove_empty_dirs", failing)
+    await driver.delete("Act/Set/a.m4a")
+    assert library_files(library) == [MARKER_NAME]
+    assert folders(library) == ["Act", "Act/Set"]
+    (record,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "could not remove the empty folders of 'Act/Set/a.m4a'" in record.getMessage()
+
+
+async def test_no_folder_is_removed_once_the_marker_is_gone(
+    driver: LocalStorage, library: Path, payload: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """PUB-8: the marker is checked again before the folders go."""
+    await driver.put("Act/Set/a.m4a", payload, ObjectMeta())
+    real = LocalStorage._delete
+
+    def unmounted(self: LocalStorage, key: str) -> None:
+        real(self, key)
+        (library / MARKER_NAME).unlink()
+
+    monkeypatch.setattr(LocalStorage, "_delete", unmounted)
+    await driver.delete("Act/Set/a.m4a")
+    assert folders(library) == ["Act", "Act/Set"]
+
+
+async def test_a_write_into_a_folder_being_emptied_waits_for_the_removal(
+    driver: LocalStorage, library: Path, payload: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A removal never takes away a folder a put has made and not yet written into."""
+    await driver.put("Act/Old/a.m4a", payload, ObjectMeta())
+    real = LocalStorage._remove_empty_folders
+    removing, release = threading.Event(), threading.Event()
+
+    def slow(self: LocalStorage, key: str) -> None:
+        removing.set()
+        assert release.wait(5)
+        real(self, key)
+
+    monkeypatch.setattr(LocalStorage, "_remove_empty_folders", slow)
+    delete = asyncio.create_task(driver.delete("Act/Old/a.m4a"))
+    assert await asyncio.to_thread(removing.wait, 5)
+    put = asyncio.create_task(driver.put("Act/New/b.m4a", payload, ObjectMeta()))
+    await asyncio.sleep(0.05)
+    assert not put.done()  # it waits for the removal
+    release.set()
+    await delete
+    assert (await put).key == "Act/New/b.m4a"
+    assert folders(library) == ["Act", "Act/New"]
+
+
+async def test_a_removal_waits_for_a_write_in_progress(
+    driver: LocalStorage, library: Path, payload: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real = LocalStorage._put
+    writing, release = threading.Event(), threading.Event()
+
+    def slow(self: LocalStorage, key: str, src: Path, meta: ObjectMeta) -> Any:
+        writing.set()
+        assert release.wait(5)
+        return real(self, key, src, meta)
+
+    (library / "Act" / "New").mkdir(parents=True)
+    monkeypatch.setattr(LocalStorage, "_put", slow)
+    put = asyncio.create_task(driver.put("Act/New/b.m4a", payload, ObjectMeta()))
+    assert await asyncio.to_thread(writing.wait, 5)
+    delete = asyncio.create_task(driver.delete("Act/New/gone.m4a"))
+    await asyncio.sleep(0.05)
+    assert not delete.done()  # "Act/New" is empty now, but the put is under way
+    release.set()
+    await put
+    await delete
+    assert library_files(library) == [MARKER_NAME, "Act/New/b.m4a"]
+
+
+async def test_a_removal_cancelled_while_it_waits_lets_writes_go_on(
+    driver: LocalStorage, library: Path, payload: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real = LocalStorage._put
+    writing, release = threading.Event(), threading.Event()
+
+    def slow(self: LocalStorage, key: str, src: Path, meta: ObjectMeta) -> Any:
+        writing.set()
+        assert release.wait(5)
+        return real(self, key, src, meta)
+
+    monkeypatch.setattr(LocalStorage, "_put", slow)
+    put = asyncio.create_task(driver.put("Act/a.m4a", payload, ObjectMeta()))
+    assert await asyncio.to_thread(writing.wait, 5)
+    delete = asyncio.create_task(driver.delete("Old/gone.m4a"))
+    await asyncio.sleep(0.05)
+    delete.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    monkeypatch.setattr(LocalStorage, "_put", real)
+    assert (await driver.put("Act/b.m4a", payload, ObjectMeta())).key == "Act/b.m4a"
+    release.set()
+    await put

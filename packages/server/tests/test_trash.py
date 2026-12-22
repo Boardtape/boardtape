@@ -36,6 +36,7 @@ from pipeline_harness import (
     LogPlayer,
     World,
     clear,
+    empty_folders,
     hidden_files,
     holding_the_write_lock,
     library_files,
@@ -326,6 +327,7 @@ async def test_delete_moves_the_files_to_the_trash_and_tells_the_players(
     await run_until(world, NOTIFY, JobStatus.SUCCEEDED, count=2)
     assert library_files(world.root) == {}
     assert hidden_files(world.root) == []
+    assert empty_folders(world.root) == []  # nor the folders they were in (issue 258)
     assert len(in_trash(world.root)) == 2
     for row in await files_of(engine, performance_id):
         assert row.status == FileStatus.TRASHED
@@ -411,6 +413,7 @@ async def test_restore_puts_the_files_back_and_tells_the_players(
 
     assert library_files(world.root) == before  # the same files, at the same paths
     assert in_trash(world.root) == []
+    assert empty_folders(world.root) == []
     assert await state_of(engine, performance_id) == PerformanceState.PUBLISHED
     for row in await files_of(engine, performance_id):
         assert (row.status, row.trash_key) == (FileStatus.UNCHECKED, None)

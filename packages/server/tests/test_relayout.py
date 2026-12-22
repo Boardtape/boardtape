@@ -34,6 +34,7 @@ from pipeline_harness import (
     LogPlayer,
     World,
     clear,
+    empty_folders,
     library_files,
     make_instances,
     make_worker,
@@ -356,6 +357,7 @@ async def test_the_move_tells_players_the_old_and_the_new_paths(
             assert files[key] == hashes[before[pid][rendition]]  # the same file, moved
             assert before[pid][rendition] not in files
     assert len(files) == len(hashes)
+    assert empty_folders(world.root) == []  # the old folders are gone (issue 258)
 
     changes = await moved_changes(await world.player(player_id))
     assert len(changes) == 2
@@ -417,6 +419,29 @@ async def test_a_file_changed_outside_boardtape_is_left_alone(
     await run_all(world, NOTIFY, JobStatus.SUCCEEDED, count=notified + 1)
     changes = await moved_changes(await world.player(player_id))
     assert [c.paths for c in changes] == [await keys_of(engine, moved_id)]
+
+
+@pytest.mark.ffmpeg
+async def test_a_folder_that_holds_someone_else_s_file_stays_after_the_move(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """REC-4, issue 258: the move removes the folders it leaves empty, and only those."""
+    kept_id, emptied_id = await publish(world, WARM_UP, OPENING)
+    kept_folder = (world.root / (await keys_of(engine, kept_id))["audio"]).parent
+    emptied_folder = (world.root / (await keys_of(engine, emptied_id))["audio"]).parent
+    notes = kept_folder / ".synthetic-notes"
+    notes.write_bytes(b"someone else's")
+    await set_layout(client, world, BY_PERFORMER)
+
+    await relayout(client, world)
+    (done,) = await run_all(world, RELAYOUT, JobStatus.SUCCEEDED)
+
+    assert result_of(done)["counts"] == {"moved": 2}
+    assert notes.read_bytes() == b"someone else's"
+    assert sorted(p.name for p in kept_folder.iterdir()) == [".synthetic-notes"]
+    assert not emptied_folder.exists()
+    assert empty_folders(world.root) == []
+    assert (world.root / ".boardtape-library").is_file()  # the root stays
 
 
 @pytest.mark.ffmpeg

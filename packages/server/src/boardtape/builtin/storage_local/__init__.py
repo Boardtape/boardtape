@@ -24,6 +24,18 @@ symlinked folder. On top of the helpers, the driver keeps three rules:
   volume, to ``.boardtape-trash/<trash id>/`` at the root, under the id the core
   gives it; ``restore`` renames it back and ``purge`` removes it. Boardtape's own
   names are never listed.
+- **Empty folders** (PUB-12, REC-4, issue 258). Once a file has left its key, by
+  a ``move``, a ``delete`` or a ``trash``, the folder it was in is removed if it
+  is now empty, then that folder's parent likewise, up to the root, which is
+  never removed (``storage.atomic.remove_empty_dirs``). A folder that holds
+  anything stays: a file or a folder, hidden or not, Boardtape's temp files
+  too; only a stray ``.boardtape-`` file does not count. It is tidying: a folder
+  that cannot be removed stays, with a warning in the log, and the call still
+  succeeds. A ``put``, ``move`` or ``restore`` makes the
+  folders its key needs, so it waits while a removal is under way, and a
+  removal waits for those in progress: a folder is never taken away between
+  its making and the file's arrival in it (``_FolderGuard``). A restore makes
+  again the folders its key needs.
 
 For the staging sweep (PUB-10), :meth:`LocalStorage.staged_files` lists the
 hidden temp files in the library and :meth:`LocalStorage.remove_staged` removes
@@ -43,6 +55,7 @@ import os
 import re
 import stat
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
@@ -85,6 +98,7 @@ from ...storage.atomic import (
     make_tmp_sibling,
     move_noreplace,
     open_library_file,
+    remove_empty_dirs,
     remove_library_tree,
     remove_staged,
     sha256_fd,
@@ -146,6 +160,7 @@ class LocalStorage(BuiltinPlugin):
             config = LocalStorageConfig.model_validate(config.model_dump())
         self.root: Path = config.root
         self._hashes: dict[_HashKey, str] = {}
+        self._folders = _FolderGuard()
 
     # ---- the marker -----------------------------------------------------------------
 
@@ -420,6 +435,28 @@ class LocalStorage(BuiltinPlugin):
                 self.context.log.debug("not listing %r: not a valid storage key", key)
         return keys
 
+    def _remove_empty_folders(self, key: str) -> None:
+        """Remove the folders ``key`` was in while each is empty; never raises.
+
+        Called once the file has left ``key``. The marker is checked again: the
+        library may have gone away since the file left.
+        """
+        folder = key.rpartition("/")[0]
+        if not folder:
+            return
+        try:
+            self._require_marker()
+            for removed in remove_empty_dirs(self.root / folder, root=self.root):
+                self.context.log.debug("removed the empty folder %s", removed)
+        except (PluginError, OSError) as exc:
+            reason = exc.message if isinstance(exc, PluginError) else str(exc)
+            self.context.log.warning("could not remove the empty folders of %r: %s", key, reason)
+
+    async def _left(self, key: str) -> None:
+        """The file has left ``key``: remove the folders it leaves empty."""
+        async with self._folders.removing():
+            await asyncio.to_thread(self._remove_empty_folders, key)
+
     # ---- the staging sweep ----------------------------------------------------------
 
     def _staged_files(self) -> list[StagedFile]:
@@ -457,7 +494,9 @@ class LocalStorage(BuiltinPlugin):
         return PluginHealth(status=HealthStatus.OK)
 
     async def put(self, key: str, src: Path, meta: ObjectMeta) -> StoredObject:
-        return await _run(self._put, check_key(key), src, meta)
+        check_key(key)
+        async with self._folders.writing():
+            return await _run(self._put, key, src, meta)
 
     async def get(self, key: str, dest: Path) -> None:
         await _run(self._get, check_key(key), dest)
@@ -468,16 +507,29 @@ class LocalStorage(BuiltinPlugin):
     async def move(self, src_key: str, dst_key: str) -> StoredObject:
         check_key(src_key)
         check_key(dst_key)
-        return await _run(self._move, src_key, dst_key)
+        try:
+            async with self._folders.writing():
+                moved = await _run(self._move, src_key, dst_key)
+        except ObjectNotFoundError:
+            # Gone already, maybe moved by an attempt that died before this.
+            await self._left(src_key)
+            raise
+        if dst_key != src_key:
+            await self._left(src_key)
+        return moved
 
     async def delete(self, key: str) -> None:
         await _run(self._delete, check_key(key))
+        await self._left(key)
 
     async def trash(self, key: str, trash_id: str) -> None:
         await _run(self._trash, check_key(key), trash_id)
+        await self._left(key)
 
     async def restore(self, trash_id: str, key: str) -> StoredObject:
-        return await _run(self._restore, trash_id, check_key(key))
+        check_key(key)
+        async with self._folders.writing():
+            return await _run(self._restore, trash_id, key)
 
     async def purge(self, trash_id: str) -> None:
         await _run(self._purge, trash_id)
@@ -494,6 +546,68 @@ class LocalStorage(BuiltinPlugin):
 
     async def presign_get(self, key: str, ttl: timedelta) -> str | None:
         return None
+
+
+class _FolderGuard:
+    """Writes that make folders share it; a removal of empty folders has it alone.
+
+    A ``put``, ``move`` or ``restore`` creates the folders on its key's way and
+    then the file in the last of them. A removal between the two would take that
+    folder away and fail the write, so a removal waits for the writes in
+    progress, and a write waits while a removal waits or runs. Removals are
+    short, so a write waits little. It guards one driver, in one process: the
+    server reaches each library through its one live driver.
+
+    Releasing never awaits, so a task cancelled again and again, as
+    ``pipeline.moves.whole`` lets the worker do, still releases it. A call
+    cancelled while its thread runs releases it at once, and its thread goes on
+    for the moment it still takes: the guard narrows the race to that, and the
+    worst it leaves is a write that fails with an error, never a file lost.
+    """
+
+    def __init__(self) -> None:
+        self._writers = 0
+        self._removing = False
+        self._waiting = 0
+        self._waiters: list[asyncio.Future[None]] = []
+
+    def _wake(self) -> None:
+        for waiter in self._waiters:
+            if not waiter.done():
+                waiter.set_result(None)
+        self._waiters.clear()
+
+    async def _wait(self) -> None:
+        waiter = asyncio.get_running_loop().create_future()
+        self._waiters.append(waiter)
+        await waiter
+
+    @asynccontextmanager
+    async def writing(self) -> AsyncIterator[None]:
+        while self._removing or self._waiting:
+            await self._wait()
+        self._writers += 1
+        try:
+            yield
+        finally:
+            self._writers -= 1
+            self._wake()
+
+    @asynccontextmanager
+    async def removing(self) -> AsyncIterator[None]:
+        self._waiting += 1
+        try:
+            while self._removing or self._writers:
+                await self._wait()
+        finally:
+            self._waiting -= 1
+            self._wake()
+        self._removing = True
+        try:
+            yield
+        finally:
+            self._removing = False
+            self._wake()
 
 
 async def _run[**P, T](func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:

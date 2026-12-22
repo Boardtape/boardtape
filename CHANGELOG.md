@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The browser test of a session that ends under an open screen lets the Archive finish loading before it ends the session, so that in WebKit the Archive's own requests do not find it ended first.
 - CI's Compose smoke test starts `compose.yaml`'s `youtube` profile, and checks that Boardtape finds the PO-token sidecar with the version it is made for (PRD-0001 OPS-6). New server tests: every route that queues work is listed with a test that sends it twice (API-5), real API responses are held to the OpenAPI schema (API-1), no published file holds a cookie value or token (SRC-4), and a running server reaches out only when asked to (SEC-6).
 - Browser tests for the design system (palette, square corners, no shadows, where the accent goes, fonts Boardtape serves), reduced motion, live job updates leaving the focus alone, the library folder Boardtape cannot write to, and the main way each screen fails (PRD-0001 UI-1, UI-3, LIB-3).
 - A browser test fails if the UI asks for anything from another origin, or if a page's Content Security Policy refuses something (PRD-0001 SEC-2). Until now such a request was only blocked.

@@ -158,3 +158,131 @@ export async function selectCaret(select: Locator): Promise<{ gap: number; width
     return { gap: (inner - right) / scale, width: (right - left) / scale };
   }, picture);
 }
+
+// What a page draws against Boardtape's design system (UI-1, DESIGN.md), each
+// a line a failing test can show, with where it is:
+// - "corner": a rounded corner, and "shadow": a box or text shadow; the
+//   system is square, with no shadows.
+// - "font": a text whose first font is not Overused Grotesk or Commit Mono.
+// - "palette": an opaque colour that is none of `palette`, DESIGN.md's colours.
+// - "accent": Broadcast Cobalt (OKLCH hue 250 to 270) on an element that
+//   `accent` does not match; DESIGN.md names the places it may be.
+// - "status": any other saturated colour (OKLCH chroma over 0.04) on an element
+//   that `status` does not match.
+// A colour is read as the browser paints it, through a canvas, so that every
+// engine's way of writing it compares alike.
+export interface DesignRules {
+  palette: string[];
+  accent: string;
+  status: string;
+}
+
+export async function designFindings(where: Page | Frame, rules: DesignRules): Promise<string[]> {
+  return where.evaluate(({ palette, accent, status }) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const paint = canvas.getContext("2d", { willReadFrequently: true })!;
+    type Lab = { L: number; A: number; B: number; alpha: number };
+    const lab = (css: string): Lab => {
+      paint.clearRect(0, 0, 1, 1);
+      paint.fillStyle = "#000";
+      paint.fillStyle = css;
+      paint.fillRect(0, 0, 1, 1);
+      const [r8, g8, b8, a8] = paint.getImageData(0, 0, 1, 1).data;
+      const lin = (v: number) => {
+        const x = v / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      };
+      const [r, g, b] = [lin(r8), lin(g8), lin(b8)];
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      return {
+        L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        A: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        B: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+        alpha: a8 / 255,
+      };
+    };
+    const known = palette.map(lab);
+    // Within what eight-bit channels can tell apart.
+    const onPalette = (c: Lab) => known.some((k) => Math.hypot(k.L - c.L, k.A - c.A, k.B - c.B) < 0.012);
+    const name = (el: Element) => {
+      const id = el.id ? `#${el.id}` : "";
+      const cls =
+        typeof el.className === "string" && el.className.trim() ? `.${el.className.trim().split(/\s+/).join(".")}` : "";
+      const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30);
+      return `${el.tagName.toLowerCase()}${id}${cls}${text ? ` "${text}"` : ""}`;
+    };
+    const found = new Set<string>();
+    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+      if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const style = getComputedStyle(el);
+      for (const corner of [
+        "borderTopLeftRadius",
+        "borderTopRightRadius",
+        "borderBottomLeftRadius",
+        "borderBottomRightRadius",
+      ] as const) {
+        if (style[corner] !== "0px") found.add(`corner: ${name(el)} has ${style[corner]}`);
+      }
+      if (style.boxShadow !== "none") found.add(`shadow: ${name(el)} has ${style.boxShadow}`);
+      if (style.textShadow !== "none") found.add(`shadow: ${name(el)} has ${style.textShadow}`);
+      const ownText = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "");
+      const field =
+        el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement;
+      if (ownText || field) {
+        const first = style.fontFamily
+          .split(",")[0]
+          .trim()
+          .replace(/^["']|["']$/g, "");
+        if (first !== "Overused Grotesk" && first !== "Commit Mono")
+          found.add(`font: ${name(el)} is in ${style.fontFamily}`);
+      }
+      const colours: [string, string][] = [];
+      if (ownText || field) colours.push(["color", style.color]);
+      colours.push(["background-color", style.backgroundColor]);
+      for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
+        if (style[`border${side}Style`] !== "none" && parseFloat(style[`border${side}Width`]) > 0) {
+          colours.push([`border-${side.toLowerCase()}-color`, style[`border${side}Color`]]);
+        }
+      }
+      if (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0)
+        colours.push(["outline-color", style.outlineColor]);
+      for (const [property, value] of colours) {
+        const c = lab(value);
+        if (c.alpha < 0.1) continue;
+        if (c.alpha > 0.99 && !onPalette(c)) found.add(`palette: ${name(el)} has ${property} ${value}`);
+        const chroma = Math.hypot(c.A, c.B);
+        if (chroma <= 0.04) continue;
+        const hue = ((Math.atan2(c.B, c.A) * 180) / Math.PI + 360) % 360;
+        if (hue >= 250 && hue <= 270) {
+          if (!el.matches(accent)) found.add(`accent: ${name(el)} has ${property} ${value}`);
+        } else if (!el.matches(status)) {
+          found.add(`status: ${name(el)} has ${property} ${value}`);
+        }
+      }
+    }
+    return [...found];
+  }, rules);
+}
+
+// Whether two CSS colours paint the same, to within two levels of each
+// eight-bit channel, however each engine writes them.
+export async function sameColour(where: Page | Frame, a: string, b: string): Promise<boolean> {
+  return where.evaluate(
+    ([first, second]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 2;
+      canvas.height = 1;
+      const paint = canvas.getContext("2d")!;
+      paint.fillStyle = first;
+      paint.fillRect(0, 0, 1, 1);
+      paint.fillStyle = second;
+      paint.fillRect(1, 0, 1, 1);
+      const d = paint.getImageData(0, 0, 2, 1).data;
+      return [0, 1, 2].every((i) => Math.abs(d[i] - d[i + 4]) <= 2);
+    },
+    [a, b],
+  );
+}

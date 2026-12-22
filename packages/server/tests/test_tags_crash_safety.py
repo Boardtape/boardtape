@@ -69,7 +69,7 @@ def test_running_out_of_space_while_copying_is_a_tag_error(work, monkeypatch):
     def full(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr(shutil, "copyfileobj", full)
+    monkeypatch.setattr(tagging, "copy_fd", full)
     with pytest.raises(TagError, match="No space left on device"):
         apply_tags(work, {tagging.ALBUM: "Synthetic Album"})
     assert work.read_bytes() == before

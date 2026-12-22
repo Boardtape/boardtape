@@ -584,8 +584,9 @@ class Performance(_Library, _Timestamps, _CreatedBy, Base):
     ``artwork`` is the image the operator uploaded to replace the source's
     thumbnail as the cover (PUB-3), as a path inside the data directory, and
     ``artwork_hash`` that file's content hash, recorded when it was put there.
-    Both are NULL while the cover comes from the source's thumbnail. The image outlasts every publish, as the working copy does, and
-    goes when the performance is purged (REC-8).
+    Both are NULL while the cover comes from the source's thumbnail. The image
+    outlasts every publish, as the working copy does, and goes when the
+    performance is purged (REC-8).
     """
 
     __tablename__ = "performances"

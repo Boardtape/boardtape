@@ -15,8 +15,12 @@
 # run with `docker compose exec`, the Ingest routes' scan of the same mount,
 # the imported file published, the original untouched, and a second run that
 # queues nothing.
+# The stack runs with compose.yaml's youtube profile, so the PO-token sidecar
+# starts too, and the YouTube source's downloader report must find it at the
+# address compose.yaml gives, with the version Boardtape is made for (OPS-6).
 # Nothing reaches beyond the machine: the stand-in's addresses are
-# https://fake.invalid/..., and the YouTube profile's sidecar is not started.
+# https://fake.invalid/..., nothing asks the sidecar for a token, and the
+# override keeps the sidecar on a network with no way out.
 #
 # Each check is a function, run in order at the bottom; a later check (an
 # import root mounted into the container, say) is one more function there.
@@ -46,7 +50,7 @@ export BT_IMPORT="$work/import"
 PUID="$(id -u)"
 PGID="$(id -g)"
 export PUID PGID TZ=UTC
-compose=(docker compose --project-name "boardtape-smoke-$$"
+compose=(docker compose --project-name "boardtape-smoke-$$" --profile youtube
          -f "$root/deploy/compose/compose.yaml" -f "$here/compose.smoke.yaml")
 
 # The stand-in recording (boardtape_sdk.testing.FakeSourceConfig's defaults).
@@ -231,6 +235,25 @@ check_plugin_directory() {
   fi
 }
 
+check_sidecar() {
+  step "the youtube profile's PO-token sidecar, as the YouTube source's downloader report sees it"
+  local youtube_id downloader want
+  # The default YouTube instance (SRC-9), which reads compose.yaml's address.
+  youtube_id="$(expect 200 GET "/api/v1/plugins/instances?kind=source" \
+    | jq -er '[.items[] | select(.plugin == "youtube")] | if length == 1 then .[0].id else error("not one YouTube instance") end')" \
+    || fail "there is not one YouTube source instance"
+  # Asks the sidecar's /ping at http://pot:4416; runs yt-dlp and Deno for their versions.
+  downloader="$(expect 200 GET "/api/v1/plugins/instances/$youtube_id/downloader")"
+  echo "$downloader" | jq -c '.items[] | {id, status, version}'
+  # The version compose.yaml's default tag names: X.Y.Z of X.Y.Z-deno@sha256:...
+  want="$(sed -n 's/^BGUTIL_IMAGE_TAG="\([0-9][0-9.]*\)-.*/\1/p' "$root/deploy/versions.env")"
+  [[ -n "$want" ]] || fail "no BGUTIL_IMAGE_TAG in deploy/versions.env"
+  jq -e --arg want "$want" '
+    [.items[] | select(.id == "pot-sidecar")]
+    | length == 1 and .[0].status == "ok" and .[0].version == $want
+  ' <<<"$downloader" >/dev/null || fail "the PO-token sidecar is not found, or not version $want"
+}
+
 import_dir() {
   step "the Ingest routes see /import, and its dry run"
   expect 200 GET /api/v1/ingest/import-roots | jq -e '.roots == [{"path": "/import"}]' >/dev/null \
@@ -283,6 +306,7 @@ add_item
 check_published_files
 check_delivery
 check_plugin_directory
+check_sidecar
 import_dir
 
 echo "compose smoke test passed"

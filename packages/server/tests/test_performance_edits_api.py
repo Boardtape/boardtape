@@ -573,6 +573,27 @@ async def test_a_new_upload_replaces_the_old_file_and_the_same_one_changes_nothi
     assert r.json() == {"performance_id": performance_id, "changed": False, "republish": None}
 
 
+async def test_removing_the_upload_twice_queues_one_republish(
+    world: World, client: httpx.AsyncClient
+):
+    """API-5: the second removal finds nothing to remove, and queues nothing."""
+    performance_id = await world.add(CLOSING)
+    await finished_chain(world, performance_id)
+    assert (await client.put(artwork_url(performance_id), files=upload(BLUE))).status_code == 200
+    await finished_chain(world, performance_id)
+
+    r = await client.delete(artwork_url(performance_id))
+    assert r.status_code == 200, r.text
+    assert r.json()["changed"] is True and r.json()["republish"] is not None
+    waiting = await queued(world, performance_id)
+
+    again = await client.delete(artwork_url(performance_id))
+    assert again.status_code == 200, again.text
+    assert again.json() == {"performance_id": performance_id, "changed": False, "republish": None}
+    assert await queued(world, performance_id) == waiting
+    assert (await performance(world, performance_id)).artwork is None
+
+
 async def test_the_page_shows_the_source_s_thumbnail_until_an_upload(
     world: World, client: httpx.AsyncClient
 ):

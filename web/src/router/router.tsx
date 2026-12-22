@@ -82,8 +82,10 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
   // The same, for the pages that show it (the bookmarklet section).
   const [panelPrefix, setPanelPrefix] = useState<string | null>(null);
 
-  // The number of the history entry the screen on show belongs to.
+  // The number of the history entry the screen on show belongs to, and its
+  // address.
   const entry = useRef(numberOf(win.history.state) ?? 0);
+  const shown = useRef(win.location.href);
 
   // How many forms on the page hold unsaved edits.
   const holds = useRef(0);
@@ -113,6 +115,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       const kept = { ...note, entry: entry.current };
       if (replace) win.history.replaceState(kept, "", target);
       else win.history.pushState(kept, "", target);
+      shown.current = win.location.href;
       setState((s) => ({ path: to, note: noteOf(note), changes: s.changes + (quiet || s.path === to ? 0 : 1) }));
     },
     [base, win],
@@ -129,6 +132,7 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
     if (currentPath(win.location.pathname, base) !== path) {
       win.history.replaceState({ ...note, entry: entry.current }, "", href(path, base));
     }
+    shown.current = win.location.href;
     // A new state, though equal: the effect below then tells Home Assistant.
     setState((s) => ({ ...s }));
   }, [base, win]);
@@ -138,8 +142,12 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       win.history.replaceState({ ...(win.history.state as object | null), entry: entry.current }, "");
     }
     const onPop = () => {
+      // A link to the place already on show makes no entry of its own: Firefox
+      // replaces the entry it is on, which loses that entry's number.
+      const again = win.location.href === shown.current;
       const show = () => {
         entry.current = numberOf(win.history.state) ?? 0;
+        shown.current = win.location.href;
         setState((s) => {
           const path = currentPath(win.location.pathname, base);
           return s.path === path ? s : { path, note: noteOf(win.history.state), changes: s.changes + 1 };
@@ -147,10 +155,11 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
       };
       if (currentPath(win.location.pathname, base) === current.current.path) {
         // A place on the same screen, or back on it before the question was
-        // answered. A link to a place has just made its entry: number it.
+        // answered. A link to a place has just made its entry: number it, or
+        // give it back the number it had if the link was to the same place.
         setAsking(null);
         if (numberOf(win.history.state) === undefined) {
-          win.history.replaceState({ ...current.current.note, entry: entry.current + 1 }, "");
+          win.history.replaceState({ ...current.current.note, entry: entry.current + (again ? 0 : 1) }, "");
         }
         show();
       } else if (holds.current > 0) {

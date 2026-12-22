@@ -33,6 +33,7 @@ import { promisify } from "node:util";
 import type { APIRequestContext } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
+import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 import { serveStandInYtDlp, STAND_IN_YTDLP } from "../harness/stand-in-ytdlp";
 import { WEBHOOK_SECRET } from "../harness/webhook-receiver";
@@ -200,7 +201,7 @@ test("a pasted URL becomes a published .m4a with tags and artwork, and the playe
   await expect(page.getByText("Published", { exact: true }).first()).toBeVisible();
 
   // Confirming the same address again adds nothing (ING-12, PIPE-3).
-  await page.goto("/ingest");
+  await openIngest(page);
   await page.getByLabel("Address", { exact: true }).fill(STAND_IN.closingSet.url);
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByRole("region", { name: "Preview" }).getByText(`Already, as ${STAND_IN.closingSet.title}`)).toBeVisible();
@@ -232,7 +233,7 @@ test("an address no source recognises says which sources there are, and nothing 
     name: "Synthetic Source",
   });
 
-  await page.goto("/ingest");
+  await openIngest(page);
   await page.getByLabel("Address", { exact: true }).fill("https://elsewhere.invalid/watch/1");
   await expect(page.getByText("No source recognises this address.")).toBeVisible();
   await expect(page.getByText("fake (item, playlist, channel); youtube (item, playlist, channel)")).toBeVisible();
@@ -264,7 +265,7 @@ test("a fresh install has the YouTube source, which recognises a YouTube address
   await created(page.request, "/api/v1/libraries", { name: "Synthetic Sets", storage_instance_id: storage.id });
 
   // ING-2: recognised at once, offline. Preview is not asked for: it would reach YouTube.
-  await page.goto("/ingest");
+  await openIngest(page);
   await page.getByLabel("Address", { exact: true }).fill(YOUTUBE_ADDRESS);
   await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
   const jobs = await page.request.get("/api/v1/jobs");
@@ -304,7 +305,7 @@ test.describe("the default YouTube source, with yt-dlp updated now", () => {
     await expect(row).toContainText(STAND_IN_YTDLP.version);
 
     // ING-2, ING-3: the default source recognises the address and previews it.
-    await page.goto("/ingest");
+    await openIngest(page);
     await page.getByLabel("Address", { exact: true }).fill(STAND_IN_YTDLP.url);
     await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
     await page.getByRole("button", { name: "Preview" }).click();

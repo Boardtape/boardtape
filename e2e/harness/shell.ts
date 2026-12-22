@@ -21,3 +21,13 @@ export async function expectSignedIn(page: Page, username: string): Promise<void
     await expect(name).toBeVisible();
   }
 }
+
+// Opens Ingest once it has read the libraries, as a person sees it before
+// typing an address: the field, and the one library it adds to. Typed sooner,
+// within a millisecond of the page loading, the address was lost once in 16
+// runs in WebKit under load, for a reason not found (pull request #417).
+export async function openIngest(page: Page, library = "Synthetic Sets"): Promise<void> {
+  await page.goto("/ingest");
+  await expect(page.getByLabel("Address", { exact: true })).toBeEditable();
+  await expect(page.getByText(`Library: ${library}`)).toBeVisible();
+}

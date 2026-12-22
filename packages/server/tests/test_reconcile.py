@@ -11,7 +11,9 @@ changed or conflicting and writes nothing to the library (REC-1, REC-2, REC-4);
 a republish restores missing files (REC-3), replaces a changed file only once
 the operator confirms it, never replaces a file Boardtape did not publish, and
 with nothing left to do changes nothing and notifies no player (REC-5). A
-republish whose working copy is gone says so and offers a download (REC-6).
+republish whose working copy is gone says so and offers a download (REC-6),
+and one that a change asks for downloads it again by itself when it can (#399,
+HA-4, OPS-4).
 The scheduled check is off until it is turned on (REC-9).
 
 Tests run on SQLite, and on PostgreSQL when ``BOARDTAPE_TEST_DATABASE_URL``
@@ -23,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import os
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
@@ -74,6 +77,7 @@ from boardtape.db.models import (
 from boardtape.jobs.scheduler import Scheduler
 from boardtape.pipeline.core import CHAIN, DOWNLOAD, PUBLISH, RENDER, REPUBLISH
 from boardtape.pipeline.errors import ChangedOutside
+from boardtape.pipeline.media import AGAIN_MESSAGE
 from boardtape.pipeline.notify import NOTIFY
 from boardtape.pipeline.reconcile import CHECK, DOWNLOAD_AGAIN, check_key
 from boardtape.pipeline.trash import RESTORE, TRASH
@@ -609,7 +613,9 @@ async def test_download_again_stands_in_for_the_steps_stalled_behind_a_failed_re
             select(Recording).where(Recording.performance_id == performance_id)
         )
         assert recording is not None and recording.working_copy is not None
-    (world.work_dir / recording.working_copy).unlink()  # as a restore without work/ leaves it
+    # Changed on disk: the render refuses it (PUB-11), and a republish does not download
+    # it again by itself, as it would one that is gone (#399).
+    (world.work_dir / recording.working_copy).write_bytes(b"not the downloaded audio")
 
     r = await client.patch(f"{PERFORMANCES}/{performance_id}", json={"performer": "Synthetic B"})
     assert r.status_code == 200, r.text
@@ -665,6 +671,95 @@ async def test_a_recording_whose_source_is_gone_cannot_be_downloaded_again(
     }
     r = await client.post(f"{PERFORMANCES}/{performance_id}/download")
     assert r.status_code == 409 and r.json()["code"] == "performance.not_downloadable"
+
+    # A change republishes it, and nothing can download it again (#399): the render
+    # says so, as before.
+    r = await client.patch(f"{PERFORMANCES}/{performance_id}", json={"performer": "Synthetic B"})
+    assert r.status_code == 200, r.text
+    await settle(world, performance_id, PerformanceState.NEEDS_ATTENTION)
+    jobs = await chain_jobs(engine, performance_id)
+    render = [j for j in jobs if j.kind == RENDER][-1]
+    assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"
+    assert [j.kind for j in jobs].count(DOWNLOAD) == 1  # the first download only
+
+
+def empty_work_dir(world: World) -> None:
+    """Remove all the work directory holds, as restoring a backup that leaves out ``work/`` does."""
+    for entry in world.work_dir.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+@pytest.mark.ffmpeg
+async def test_a_set_restored_without_its_working_copy_is_downloaded_again_when_it_is_republished(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """HA-4, OPS-4, #399: after a restore that leaves out the work directory, a change to a
+    set downloads its recording again by itself and publishes the change, with no action
+    from the user. A set that nobody changes is not downloaded."""
+    changed, untouched = await publish(world, WARM_UP, OPENING)
+    renditions = set(await files_of(engine, changed))
+    source = await world.source()
+    downloaded = len(source.downloads)
+    empty_work_dir(world)
+    before = max(j.id for j in await chain_jobs(engine, changed))
+    assert (await page(client, changed))["source_audio"] == {"kept": False, "downloadable": True}
+
+    r = await client.patch(f"{PERFORMANCES}/{changed}", json={"performer": "Synthetic B"})
+    assert r.status_code == 200, r.text
+    await settle(world, changed, PerformanceState.PUBLISHED)
+
+    new = [j for j in await chain_jobs(engine, changed) if j.id > before]
+    assert [(j.kind, j.status) for j in new] == [
+        (kind, JobStatus.SUCCEEDED) for kind in DOWNLOAD_AGAIN
+    ]
+    assert source.downloads[downloaded:] == [WARM_UP]
+    async with AsyncSession(engine) as db:
+        said = (await db.scalars(select(JobLog.message).where(JobLog.job_id == new[0].id))).all()
+    assert any("downloading it again from its source" in line for line in said), said
+    body = await page(client, changed)
+    assert body["attention"] is None
+    assert body["source_audio"]["kept"] is True
+    # The cover too: the download brought the source's thumbnail back before the plan.
+    assert set(await files_of(engine, changed)) == renditions
+    assert any(key.startswith("Synthetic B/") for key in library_files(world.root))
+    assert (await page(client, untouched))["source_audio"]["kept"] is False
+
+
+@pytest.mark.ffmpeg
+async def test_a_restored_set_whose_source_has_gone_needs_attention_until_it_is_downloaded_again(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """#399: a restored set whose source item has gone is not downloaded: the download
+    fails, and the set needs attention, naming it. Download again recovers it once the
+    item is back."""
+    (performance_id,) = await publish(world, WARM_UP)
+    source = await world.source()
+    recording = source._recordings[WARM_UP]
+    source._recordings[WARM_UP] = recording.model_copy(update={"unavailable": True})
+    empty_work_dir(world)
+
+    r = await client.patch(f"{PERFORMANCES}/{performance_id}", json={"performer": "Synthetic B"})
+    assert r.status_code == 200, r.text
+    await settle(world, performance_id, PerformanceState.NEEDS_ATTENTION)
+    body = await page(client, performance_id)
+    assert body["attention"]["kind"] == DOWNLOAD
+    assert body["attention"]["status"] == "failed"
+    assert body["source_audio"] == {"kept": False, "downloadable": True}
+    download = [j for j in await chain_jobs(engine, performance_id) if j.kind == DOWNLOAD][-1]
+    assert download.error is not None and download.error["code"] == "source.unavailable"
+    assert download.progress is not None and download.progress["message"] == AGAIN_MESSAGE
+
+    source._recordings[WARM_UP] = recording
+    r = await client.post(f"{PERFORMANCES}/{performance_id}/download")
+    assert r.status_code == 202, r.text
+    await settle(world, performance_id, PerformanceState.PUBLISHED)
+    body = await page(client, performance_id)
+    assert body["attention"] is None
+    assert body["source_audio"]["kept"] is True
+    assert any(key.startswith("Synthetic B/") for key in library_files(world.root))
 
 
 # ---------------------------------------------------------------- REC-9

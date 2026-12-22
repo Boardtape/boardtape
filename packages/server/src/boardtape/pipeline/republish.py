@@ -57,6 +57,20 @@ Retrying a cancelled plan, or an earlier step, reads the change itself, so
 the republish is not queued again and the change is published once. A
 republish the operator cancelled itself stays cancelled until they retry it.
 
+**A working copy that is gone** (#399, PRD-0001 HA-4, REC-6). Plan, render
+and publish need the recording's working copy, which a backup that leaves out
+the work directory does not bring back. So where the table above says plan,
+render and publish are queued (by the helper once the chain has ended, or by
+the ``pipeline.republish`` job when it runs), ``steps_for`` first looks at the
+working copy. When it is not in place and the recording can be downloaded
+again (``working_copy.source_audio``), download and probe are queued before
+them: the steps **Download again** queues (``DOWNLOAD_AGAIN``). Nothing else
+looks at working copies, so only a performance that is republished is
+downloaded, one at a time and within its source's rate limit. A recording that
+cannot be downloaded again, and a working copy that is there but changed, run
+plan, render and publish as before, and the render says what is wrong.
+See ``docs/design/download-again-by-itself.md``.
+
 **A deleted performance** is never republished: the helper queues nothing,
 and a republish job that runs for one does nothing.
 """
@@ -64,6 +78,7 @@ and a republish job that runs for one does nothing.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Final
 
 from sqlalchemy import func, select
@@ -74,6 +89,8 @@ from boardtape_sdk import JobContext
 from ..db.models import Job, JobStatus, Performance, PerformanceState
 from ..jobs.backend import JobBackend, JobRecord, JobSpec
 from .core import (
+    CHAIN,
+    DOWNLOAD,
     PLAN,
     PUBLISH,
     RENDER,
@@ -83,11 +100,21 @@ from .core import (
     dedupe_key,
     enqueue_chain,
 )
+from .working_copy import source_audio
 
-__all__ = ["REPUBLISH", "STEPS", "request_republish", "run_republish"]
+__all__ = [
+    "DOWNLOAD_AGAIN",
+    "REPUBLISH",
+    "STEPS",
+    "request_republish",
+    "run_republish",
+    "steps_for",
+]
 
 #: The steps a republish runs, in order.
 STEPS: Final = (PLAN, RENDER, PUBLISH)
+#: The steps of **Download again**, and of a republish whose working copy is gone (REC-6, #399).
+DOWNLOAD_AGAIN: Final = CHAIN[CHAIN.index(DOWNLOAD) :]
 
 #: Statuses of a job that will still run, or is running.
 _PENDING: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
@@ -108,11 +135,23 @@ async def _latest(db: AsyncSession, performance_id: int) -> dict[str, tuple[int,
     return {kind: (job_id, status) for kind, job_id, status in rows}
 
 
+async def steps_for(engine: AsyncEngine, work_dir: Path, performance_id: int) -> tuple[str, ...]:
+    """The steps that republish ``performance_id`` now: ``STEPS``, or ``DOWNLOAD_AGAIN``.
+
+    ``DOWNLOAD_AGAIN`` when its working copy is not in place and its recording
+    can be downloaded again (#399). See the module docstring.
+    """
+    async with AsyncSession(engine) as db:
+        audio = await source_audio(db, work_dir, performance_id)
+    return DOWNLOAD_AGAIN if audio.download_first else STEPS
+
+
 async def request_republish(
     backend: JobBackend,
     engine: AsyncEngine,
     *,
     performance_id: int,
+    work_dir: Path,
     created_by: int | None = None,
 ) -> JobRecord | None:
     """Make sure a committed change to ``performance_id`` gets published (PIPE-4).
@@ -120,7 +159,10 @@ async def request_republish(
     See the module docstring. Returns the plan or ``pipeline.republish`` job
     that will carry the change, or ``None`` when no job had to be queued for
     it: the chain is not queued yet, an operator's cancel holds it, or the
-    performance is deleted or gone.
+    performance is deleted or gone. When the chain has ended, the job
+    returned is the download's if the working copy has to be downloaded
+    again first (``steps_for``). ``work_dir`` is the server's work directory,
+    where the working copies are.
     """
     async with AsyncSession(engine) as db:
         row = (
@@ -164,15 +206,16 @@ async def request_republish(
         if job[1] in _PENDING:
             tail = job[0]
     if tail is None:  # the chain has ended: plan, render and publish again now
+        kinds = await steps_for(engine, work_dir, performance_id)
         jobs = await enqueue_chain(
             backend,
             performance_id=performance_id,
             library_id=library_id,
-            kinds=STEPS,
+            kinds=kinds,
             after=None,
             created_by=created_by,
         )
-        return await backend.get(jobs[PLAN])
+        return await backend.get(jobs[kinds[0]])
     enqueued = await backend.enqueue(
         JobSpec(
             kind=REPUBLISH,
@@ -198,13 +241,22 @@ async def run_republish(
         )
     if state is None or state == PerformanceState.DELETED:
         return {"skipped": "deleted"}
+    kinds = await steps_for(services.engine, services.work_dir, job.performance_id)
     jobs = await enqueue_chain(
         services.backend,
         performance_id=job.performance_id,
         library_id=job.library_id,
-        kinds=STEPS,
+        kinds=kinds,
         after=job.id,
         created_by=job.created_by,
     )
-    ctx.progress(1.0, stage="republish", message="Plan, render and publish are queued.")
+    if kinds == DOWNLOAD_AGAIN:
+        ctx.log.info("The recording's downloaded audio is gone: it is downloaded again first.")
+        message = (
+            "The recording's downloaded audio is gone: download, probe, plan, render "
+            "and publish are queued."
+        )
+    else:
+        message = "Plan, render and publish are queued."
+    ctx.progress(1.0, stage="republish", message=message)
     return {"jobs": jobs}

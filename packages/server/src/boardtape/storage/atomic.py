@@ -407,6 +407,66 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view) :]
 
 
+# ---- copies that wait for the disk (PERF-5) -----------------------------------------
+
+#: How much a copy writes before it waits for the disk to take it. While a page is
+#: being written out it cannot be freed, and the kernel's limit on unwritten data
+#: does not count it: a copy at memory speed onto a slower disk can fill a
+#: container's memory with such pages, and the kernel then kills a process instead
+#: of waiting. Waiting every 16 MiB keeps at most about that much in flight.
+COPY_FLUSH_BYTES = 16 * 1024 * 1024
+
+if sys.platform == "darwin":
+    _datasync = os.fsync  # macOS has no fdatasync
+else:
+    _datasync = os.fdatasync
+
+
+def copy_fd(src_fd: int, dst_fd: int, *, on_chunk: Callable[[bytes], object] | None = None) -> int:
+    """Copy ``src_fd`` from its offset to ``dst_fd`` at its offset; return the bytes copied.
+
+    Every :data:`COPY_FLUSH_BYTES` it waits until the disk has what it wrote so
+    far, and lets the kernel drop that part from its cache (PERF-5). The caller
+    still fsyncs at the end. ``on_chunk`` sees each chunk, for a digest.
+    """
+    start = os.lseek(dst_fd, 0, os.SEEK_CUR)
+    copied = flushed = 0
+    while chunk := os.read(src_fd, _COPY_CHUNK):
+        if on_chunk is not None:
+            on_chunk(chunk)
+        _write_all(dst_fd, chunk)
+        copied += len(chunk)
+        if copied - flushed >= COPY_FLUSH_BYTES:
+            _wait_for_disk(dst_fd, start + flushed, copied - flushed)
+            flushed = copied
+    return copied
+
+
+def copy_file(src: Path, dst: Path) -> None:
+    """``shutil.copyfile(src, dst, follow_symlinks=False)``, copied by :func:`copy_fd`."""
+    if os.path.islink(src):
+        shutil.copyfile(src, dst, follow_symlinks=False)
+        return
+    with open(src, "rb") as fin:
+        if os.path.exists(dst) and os.path.samefile(src, dst):
+            raise shutil.SameFileError(f"{src!r} and {dst!r} are the same file")
+        with open(dst, "wb") as fout:
+            copy_fd(fin.fileno(), fout.fileno())
+
+
+def _wait_for_disk(fd: int, offset: int, length: int) -> None:
+    """fdatasync ``fd``, then drop ``length`` bytes from ``offset`` out of the cache."""
+    try:
+        _datasync(fd)
+    except OSError as exc:
+        if exc.errno not in _FSYNC_UNSUPPORTED:
+            raise
+        return
+    if sys.platform == "linux":
+        with contextlib.suppress(OSError):  # only advice
+            os.posix_fadvise(fd, offset, length, os.POSIX_FADV_DONTNEED)
+
+
 # ---- library writes -----------------------------------------------------------------
 
 
@@ -534,9 +594,7 @@ def stage_copy_fd(
         _library_parent(root, dest, create=True) as (dir_fd, name),
         _staged(dir_fd, name, mode) as fd,
     ):
-        while chunk := os.read(src_fd, _COPY_CHUNK):
-            digest.update(chunk)
-            _write_all(fd, chunk)
+        copy_fd(src_fd, fd, on_chunk=digest.update)
         if expect_sha256 is not None and digest.hexdigest() != expect_sha256:
             raise DigestMismatchError(
                 f"the copy of {_show(_relative(root, dest))} does not have the expected SHA-256"

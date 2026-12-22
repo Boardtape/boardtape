@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Inside Home Assistant, the bookmarklet could open the Archive instead of Ingest, and the tracklist it carried was not read. On a busy machine, Home Assistant's answer to which screen to show could arrive while Boardtape was still moving from its own front page to the Archive, and the Archive then won.
+
 ### Internal
 
 - `main` carries the development version `0.1.0b2.dev0` after the `0.1.0b1` release. `BT_VERSION` in `.env.example` stays `0.1.0b1`.

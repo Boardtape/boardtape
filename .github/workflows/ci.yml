@@ -8,11 +8,12 @@
 # and arm64. The suite against the newest and the lowest allowed dependency
 # versions runs in deps.yml.
 # Phase 1 adds the generated API client's freshness check (api-client), the
-# OpenAPI diff against the base branch (openapi-diff, which warns and does not
-# fail until work package 8.5) and the browser end-to-end tests (e2e, Playwright,
-# from work package 2.8), and the Compose smoke test (compose, from work
-# package 6.10): deploy/compose/compose.yaml with the stand-in source, from an
-# added item to the published files and a received, correctly signed webhook.
+# OpenAPI diff against the base branch (openapi-diff, which fails on a change
+# that can break a client from work package 8.5) and the browser end-to-end tests
+# (e2e, Playwright, from work package 2.8), and the Compose smoke test (compose,
+# from work package 6.10): deploy/compose/compose.yaml with the stand-in source,
+# from an added item to the published files and a received, correctly signed
+# webhook. Work package 8.5 adds the coverage floor to test (py3.15, sqlite).
 # CI never contacts YouTube or 1001tracklists.
 #
 # It also runs for the merge queue (merge_group): the queue tests each pull
@@ -236,9 +237,32 @@ jobs:
           python-version: ${{ matrix.python }}
       - if: needs.changes.outputs.code == 'true'
         run: uv sync --all-extras
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.code == 'true' && !(matrix.python == '3.15' && matrix.db == 'sqlite')
         # A worker per core. Each makes its own PostgreSQL database (conftest.py).
         run: uv run pytest -n auto --dist worksteal
+      # The coverage floor (work package 8.5): the line coverage of boardtape and
+      # boardtape_sdk on this one leg, the one the figure at 0.1.0b1 was measured
+      # as (docs/releasing.md). pyproject.toml's [tool.coverage] holds the packages,
+      # the floor and patch = subprocess, which measures the pytest-xdist workers.
+      # The report fails the step when the total falls below the floor.
+      - if: needs.changes.outputs.code == 'true' && matrix.python == '3.15' && matrix.db == 'sqlite'
+        name: pytest, with coverage
+        run: |
+          uv run coverage run -m pytest -n auto --dist worksteal
+          uv run coverage combine --quiet
+          total="$(uv run coverage report --format=total --fail-under=0)"
+          {
+            echo "## Line coverage of boardtape and boardtape_sdk: ${total}%"
+            echo
+            uv run coverage report --format=markdown --fail-under=0
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          uv run coverage report --format=total > /dev/null || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "::error title=Coverage below the floor::The line coverage of boardtape and boardtape_sdk is ${total}%, below the floor in pyproject.toml ([tool.coverage.report] fail_under). Add tests for the code this pull request adds."
+          fi
+          echo "Line coverage: ${total}%"
+          exit "$status"
 
   migrations:
     needs: changes
@@ -371,10 +395,13 @@ jobs:
           fi
 
   # API-2: what this pull request changes in the API, against its base branch,
-  # in the job summary. A breaking change is a warning, and must be listed in
-  # CHANGELOG.md until v0.1.0; work package 8.5 makes it fail the job. Both
-  # schemas come from this branch's scripts/openapi_schema.py, run once in
-  # each checkout.
+  # in the job summary. A change that can break an existing client (oasdiff's
+  # ERR level) fails the job (work package 8.5), unless this pull request
+  # accepts it: it adds the line oasdiff prints for the change to
+  # .github/api-breaking-changes.txt, and lists the change in CHANGELOG.md, as
+  # API-2 asks until v0.1.0. Only the lines this pull request adds to that file
+  # count, so an accepted change never hides a later one. Both schemas come from
+  # this branch's scripts/openapi_schema.py, run once in each checkout.
   openapi-diff:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
@@ -401,6 +428,22 @@ jobs:
       - name: The base branch's schema
         working-directory: base
         run: uv run python ../head/scripts/openapi_schema.py "$RUNNER_TEMP/openapi/base.json"
+      - name: The breaking changes this pull request accepts
+        id: accepted
+        run: |
+          entries() {
+            if [ -f "$1" ]; then grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$1" | sort -u; fi
+          }
+          comm -13 <(entries base/.github/api-breaking-changes.txt) \
+            <(entries head/.github/api-breaking-changes.txt) > "$RUNNER_TEMP/openapi/accepted.txt"
+          if [ -s "$RUNNER_TEMP/openapi/accepted.txt" ]; then
+            echo "Accepted by this pull request:"
+            cat "$RUNNER_TEMP/openapi/accepted.txt"
+            if cmp --silent base/CHANGELOG.md head/CHANGELOG.md; then
+              echo "::error file=CHANGELOG.md,title=Breaking API change not in the changelog::This pull request accepts a breaking API change in .github/api-breaking-changes.txt. List it in CHANGELOG.md under Unreleased (PRD-0001 API-2)."
+              exit 1
+            fi
+          fi
       - name: Compare
         run: |
           oasdiff() {
@@ -411,13 +454,16 @@ jobs:
             echo
             oasdiff changelog /specs/base.json /specs/head.json --format markdown
           } >> "$GITHUB_STEP_SUMMARY"
-          status=0
-          oasdiff breaking /specs/base.json /specs/head.json --fail-on ERR || status=$?
-          if [ "$status" -eq 1 ]; then
-            echo "::warning title=Breaking API change::This pull request changes /api/v1 in a way that can break an existing client (see the job summary). List it in CHANGELOG.md (PRD-0001 API-2)."
-          elif [ "$status" -ne 0 ]; then
-            exit "$status"
+          ignore=()
+          if [ -s "$RUNNER_TEMP/openapi/accepted.txt" ]; then
+            ignore=(--err-ignore /specs/accepted.txt)
           fi
+          status=0
+          oasdiff breaking /specs/base.json /specs/head.json --fail-on ERR "${ignore[@]}" || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::error title=Breaking API change::This pull request changes /api/v1 in a way that can break an existing client: the lines marked error above, and the job summary. If the change is deliberate, add a line for each to .github/api-breaking-changes.txt (its method and path, then its description, as that file shows) and list the change in CHANGELOG.md (PRD-0001 API-2)."
+          fi
+          exit "$status"
 
   # The server tests that need the web side's build: the built UI (the CSP check
   # of web/dist's index.html, and serving it under a path prefix), and Node, for

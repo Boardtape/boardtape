@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Breaking changes to /api/v1 that a pull request makes on purpose (PRD-0001
+# API-2). CI's openapi-diff job fails on a change that can break an existing
+# client, unless the pull request that makes it adds a line for it here and
+# lists it in CHANGELOG.md. Only the lines a pull request adds count, so the
+# lines below are a record of what was accepted, and never hide a later change.
+#
+# One line per change, in oasdiff's --err-ignore form: the method and path from
+# the change's "in API" line in the job's log (or the word components), then the
+# description printed under it. For this change in the log:
+#
+#   error  [api-path-removed-without-deprecation] at /specs/base.json
+#          in API GET /api/v1/example
+#                 API path removed without deprecation
+#
+# the line is:
+#
+#   GET /api/v1/example API path removed without deprecation
+#
+# Add new lines at the end.

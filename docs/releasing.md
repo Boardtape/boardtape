@@ -129,7 +129,7 @@ Boardtape's own `0.1.0b1` notes in `CHANGELOG.md` say the same for every install
 
 ## The coverage figure at `0.1.0b1`
 
-Work package 8.5 of the [plan](plans/phase1-implementation-plan.md#m8-hardening-and-release) adds a coverage report to CI, and sets its floor at the figure measured at `0.1.0b1`. CI measures no coverage today, and no coverage tool is in `uv.lock`, so that figure is measured once, by hand, on the tagged commit, after the tag is pushed:
+Work package 8.5 of the [plan](plans/phase1-implementation-plan.md#m8-hardening-and-release) adds a coverage report to CI, and sets its floor at the figure measured at `0.1.0b1`. CI measured no coverage then, and no coverage tool was in `uv.lock`, so that figure was measured once, by hand, on the tagged commit, after the tag was pushed:
 
 ```bash
 git switch --detach v0.1.0b1
@@ -140,6 +140,8 @@ uvx --from 'uv==0.13.12' uv run --with coverage coverage report
 It is the line coverage of the two Python packages, `boardtape` and `boardtape_sdk`, from the whole suite. Run it as CI's `test (py3.15, sqlite)` leg runs: on Python 3.15, with `ffmpeg` and `ffprobe` installed, and with `BOARDTAPE_TEST_DATABASE_URL` unset, so the PostgreSQL tests are skipped. Leave out `-n`: `coverage run` does not follow pytest-xdist's workers, so the run is slower than CI's. Code that runs in a process the tests start is not counted. The web UI's coverage is not measured, and is not part of v0.1's floor: 8.5 may add a report for it, but nothing fails on that report until a figure has been measured (the product owner's [answer on #386](https://github.com/Boardtape/boardtape/pull/386#issuecomment-7935646506), 2026-12-22).
 
 Write down `coverage report`'s `TOTAL` percentage, with the commit, coverage's version and the date, in the 8.5 row of the plan, in a pull request of its own, and quote it on the 8.5 issue. 8.5 takes its floor from there. Anyone may measure and record it; it publishes nothing.
+
+It was 95% (95.45%), recorded in the plan's 8.5 row. Since 8.5, CI's `test (py3.15, sqlite)` leg measures the same packages on every pull request, with `-n`, and fails below that floor (`fail_under = 95` in `pyproject.toml`'s `[tool.coverage.report]`). Its figure is not quite the one above: `[tool.coverage.run]`'s `patch = ["subprocess"]`, which measures the pytest-xdist workers, also counts the Python processes the tests start. On `main` at `0.1.0b2.dev0` it gave 95.50% on macOS. Raising the floor is an ordinary pull request; lowering it weakens a check, so it is raised with the product owner first.
 
 ## Checklist
 

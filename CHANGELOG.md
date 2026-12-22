@@ -2,7 +2,30 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0rc1] - 2026-12-23
+
+This release candidate is what `0.1.0` will be unless testing finds a problem. Since `0.1.0b1`, a set restored from a backup is downloaded again by itself when it next changes, the UI works alike in Chrome, Firefox and Safari on phones and desktops, and a recording larger than Boardtape's memory is processed safely on a slow disk. It is for testing on a network you trust: please try it, and report what you find.
+
+### Highlights
+
+- After you restore a backup, Boardtape downloads a set's audio again by itself the first time a change needs it, instead of asking you to choose *Download again*.
+- The UI works alike in Chrome, Firefox and Safari, at desktop width and on a phone: links and buttons can be pressed across their whole target, and long titles no longer widen the page.
+- A recording larger than the memory Boardtape is given is processed without running out of memory, even on a slow disk.
+- The README covers every way to install Boardtape and what to do after, and a new troubleshooting page explains every error a job can end with.
+- The image and the Home Assistant app now carry the licence notices of the libraries compiled into what they ship, and say what could not be established.
+
+### Upgrading from `0.1.0b1`
+
+- Nothing to do: replace the image, or upgrade the packages, and start Boardtape. The database is the same as `0.1.0b1`'s.
+
+### Known limitations
+
+- **The Home Assistant app is released separately, and is experimental.** It lives in [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), and Home Assistant offers its update once that repository moves to this release. It stays `stage: experimental` until its `0.1.0`.
+- **On arm64, the Home Assistant app's PO-token sidecar runs without its `canvas` library**, which cannot load there, in upstream's image too. It still starts and answers; whether YouTube accepts the tokens it makes without it is being checked in [#433](https://github.com/Boardtape/boardtape/issues/433).
+- **Imports are limited to what yt-dlp names.** Local import takes `.m4a` files named `Title [id].m4a`, and tracklists in CSV are not read yet.
+- **The cover is a separate file.** The square JPEG cover is written beside the `.m4a`, not embedded in it.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Added
 

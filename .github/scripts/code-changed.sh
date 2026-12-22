@@ -11,7 +11,8 @@
 # The prose-only list is deliberately short. Files that a test, a build or a
 # lint step reads are not on it, even though they are Markdown: README.md (a
 # test runs its webhook receiver), DESIGN.md (scripts/sync_brand.py), the
-# package READMEs (the wheels), THIRD_PARTY_LICENSES.md (the release checks).
+# package READMEs (the wheels), THIRD_PARTY_LICENSES.md (the image and a
+# server test).
 set -euo pipefail
 
 answer() {

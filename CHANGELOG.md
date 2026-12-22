@@ -63,6 +63,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The arrow of a selector, such as the theme's, no longer touches its right border: it stands as far from the edge as the text does.
 - Inside Home Assistant, the Settings link to Bookmarklet opens the section. It went back to the section that was open, and the bookmarklet could be made only from the section's own address ([#362](https://github.com/Boardtape/boardtape/issues/362)).
 - `boardtape serve` starts with uvicorn 0.35, the oldest version it accepts. It stopped with an `ImportError` there. The container image was not affected.
+- **Download again** on a performance's page works when a step waits behind a step that failed, as a publish does behind a render that failed because the recording's downloaded audio is gone, after a restore from a backup that left out the work directory ([#395](https://github.com/Boardtape/boardtape/issues/395)). It was refused with `performance.busy`, though the waiting step could never run, until you cancelled that step in Activity. Now the steps that wait behind a failed or cancelled step are cancelled, and the new download's chain publishes every change they carried. The failed step stays as it was. A step that is running, or waits on one that can still run, still makes the performance busy.
 
 ### Security
 

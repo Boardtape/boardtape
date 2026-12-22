@@ -6,11 +6,11 @@
 
 Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
 
-> **Status: Phase 1, in progress. The third pre-release, `0.1.0a3`, is an alpha for trying out, not for real use.**
+> **Status: Phase 1, in progress. The first beta, `0.1.0b1`, is feature-complete for 0.1: for testing, not yet for real use.**
 > - One path works end to end: paste a YouTube address on the Ingest screen, and Boardtape downloads it, tags it and publishes an `.m4a` with its cover to a library folder. First-run setup, sign-in, API keys, and the Ingest, Activity and Archive screens work.
 > - Subscriptions to YouTube playlists and channels are offered on the Ingest screen and listed on the Settings screen. The Settings screen also creates and changes libraries, moves their files to a new layout, and checks them. `.m4a` files you already have can be imported. A YouTube recording's own chapters, or the timestamps in its description, become its chapters. A publish tells the library's players what changed: the webhook player and the Music Assistant player work, and are set up on the Settings screen; see [Players](#players). A tracklist from the bookmarklet, or a CUE file, attached on the Ingest screen, gives a set its chapters and a CUE sheet, and the chapter editor on a performance's page corrects them. That page also edits a set's details, checks and repairs its files, and deletes it to a trash that keeps it for 30 days.
-> - Not there yet: the rest of the Settings screen and the Home Assistant app.
-> - Alpha databases aren't kept: a later alpha may need a fresh data directory. To keep your library folder then, remove its `.boardtape-library` file once ([how](docs/database.md#starting-again-with-a-library-folder-you-already-have)).
+> - The Settings screen sets up everything else without the API: libraries, players, the YouTube source, plugins, the bookmarklet, passwords and API keys, with a diagnostics report. Boardtape works inside Home Assistant, through the [Home Assistant app](https://github.com/Boardtape/home-assistant-app), which is experimental and released separately.
+> - A database from `0.1.0a2` or `0.1.0a3` isn't kept: start with a fresh data directory ([what to do](docs/database.md#a-database-from-an-alpha)). To keep your library folder, remove its `.boardtape-library` file once ([how](docs/database.md#starting-again-with-a-library-folder-you-already-have)).
 > - Keep an instance on a trusted network.
 > - The plugin SDK is 0.x and unstable. Don't build plugins against it yet.
 > - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
@@ -136,7 +136,7 @@ docker compose exec boardtape boardtape migrate   # create the database
 
 Then open `http://127.0.0.1:8000/` on the same machine.
 
-- **Version.** `.env.example` pins `BT_VERSION=0.1.0a3`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
+- **Version.** `.env.example` pins `BT_VERSION=0.1.0b1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails. See [Versioning and stability](#versioning-and-stability).
 - **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. If you run the image without Compose, mount both yourself (`-v`). The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete.
 - **Import root.** `./import` (`BT_IMPORT` in `.env`) is mounted read-only at `/import`, the import root Compose sets. To import what is in it: `docker compose exec boardtape boardtape import-dir /import --library "My Library"`, or the Ingest screen. It only needs to be readable by `PUID:PGID`.
 - **Port.** Compose publishes the port on `127.0.0.1` only (`BT_BIND` in `.env`), so other machines can't reach it.
@@ -148,7 +148,7 @@ Then open `http://127.0.0.1:8000/` on the same machine.
 - by IP address (`http://192.168.1.20:8000`): nothing else to do, IP addresses are always accepted;
 - by name (`http://nas.local:8000`): set `BT_BASE_URL=http://nas.local:8000` in `.env`, or list the names in `BT_ALLOWED_HOSTS=["nas.local"]`.
 
-First-run setup is accepted only at a loopback name or address, or at `server.base_url`'s host, and makes the account you sign in with. This is an alpha: keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
+First-run setup is accepted only at a loopback name or address, or at `server.base_url`'s host, and makes the account you sign in with. This is a beta: keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
 
 The `youtube` profile starts the bgutil PO-token sidecar too (`--profile` goes before `up`):
 

@@ -8,7 +8,9 @@
 # the scheduler working, check that the image's health check fails on a
 # degraded body and that the container becomes healthy, check that a fresh
 # instance sends everything to setup
-# and that the setup token in the log creates the administrator, check that the bundled UI and its third-party licence
+# and that the setup token in the log creates the administrator, check that
+# every command runs in the container as on a native install and that path
+# errors are described as mounts, check that the bundled UI and its third-party licence
 # notices (/licenses.md, Vite's build.license) are served, that the database
 # files are private and old environment names refused, that the image has
 # no setuid/setgid files, nothing outside /data writable by the runtime user
@@ -89,9 +91,80 @@ after="$(curl -fsS "$base/api/v1/system/health")" || fail "health failed after s
 
 # The bookmarklet is built into the image, and made for an address (CFG-7).
 made="$(curl -sS -b "$cookies" -w ' %{http_code}' "$base/api/v1/bookmarklet?origin=https://bt.example")"
-rm -f "$cookies"
 [[ "$made" == *'"opens":"https://bt.example/ingest"'*'javascript:'*'%22https%3A%2F%2Fbt.example%22'*' 200' ]] \
   || fail "GET /api/v1/bookmarklet answered ${made:0:300}"
+
+# Every command in the container (PRD-0001 CLI-1, CLI-8), run through docker
+# exec beside the running server, with the outcomes that
+# packages/server/tests/test_cli_every_command.py checks on a native install.
+# import-dir imports a file in compose-smoke-test.sh. `cli STATUS TEXT ARGS...`
+# runs `boardtape ARGS...` with standard input from $input, and checks its exit
+# status and that its output holds TEXT.
+exec_options=(-i)
+cli() {
+  local want="$1" text="$2" status=0 out
+  shift 2
+  out="$(printf '%s' "${input:-}" | docker exec "${exec_options[@]}" "$name" boardtape "$@" 2>&1)" \
+    || status=$?
+  [[ "$status" == "$want" ]] || fail "boardtape $* exited $status, not $want: $out"
+  [[ "$out" == *"$text"* ]] || fail "boardtape $*: no '$text' in: $out"
+  printf 'boardtape %s: exit %s, %s\n' "$*" "$status" "$(awk 'NF { $1 = $1; print; exit }' <<<"$out")"
+  cli_output="$out"
+}
+commands=(serve migrate version create-admin reset-password import-dir doctor)
+cli 0 "Usage: boardtape" --help
+for command in "${commands[@]}"; do
+  [[ "$cli_output" == *" $command "* ]] || fail "boardtape --help does not list $command"
+done
+[[ "$cli_output" != *completion* ]] || fail "boardtape --help offers shell completion"
+# Help reads no settings: it works when they cannot be read, and the command
+# itself then fails in one line.
+exec_options=(-i -e BOARDTAPE__SERVER__PORT=not-a-port)
+for command in "${commands[@]}"; do
+  cli 0 "Usage: boardtape $command" "$command" --help
+  [[ "$cli_output" != *completion* ]] || fail "boardtape $command --help offers shell completion"
+done
+cli 1 "error: invalid configuration: server.port:" migrate
+[[ "$cli_output" != *$'\n'* ]] || fail "an invalid configuration took more than one line"
+exec_options=(-i)
+cli 2 "No such command 'not-a-command'" not-a-command
+cli 2 "No such option: --not-an-option" migrate --not-an-option
+cli 2 "Invalid value for '--port'" serve --port 70000
+cli 0 "boardtape " version
+cli 0 "to revision" migrate
+cli 0 "Database models match the migrations" migrate --check
+cli 0 "Worker            running" doctor
+input=$'second-admin-password\n' cli 1 "error: an administrator already exists" \
+  create-admin second-admin --password-stdin
+input=$'nobody-password-0123\n' cli 1 "error: no user named 'nobody'" \
+  reset-password nobody --password-stdin
+# The setup session ends with the new password, in the running server.
+input=$'smoke-new-password\n' cli 0 "Set a new password for 'smoke-admin' and ended 1 session." \
+  reset-password smoke-admin --password-stdin
+ended="$(curl -s -o /dev/null -b "$cookies" -w '%{http_code}' "$base/api/v1/libraries")"
+[[ "$ended" == 401 ]] || fail "after reset-password, the old session answered $ended, not 401"
+signed_in="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d '{"username": "smoke-admin", "password": "smoke-new-password"}' "$base/api/v1/auth/sign-in")"
+[[ "$signed_in" == 204 ]] || fail "sign-in with the new password answered $signed_in, not 204"
+cli 1 "error: No import root is set up" import-dir /data --library "Synthetic Sets"
+rm -f "$cookies"
+
+# Paths as the container sees them, described as mounts (CLI-8): a /data the
+# user cannot write names PUID:PGID, and a bind-mounted config.yaml whose host
+# file is missing (Docker makes a directory, as a tmpfs mount does here) says so.
+mount_check() {
+  local text="$1" status=0 out
+  shift
+  out="$(docker run --rm --network none "${hardening[@]}" "$@" "$image" boardtape migrate 2>&1)" \
+    || status=$?
+  [[ "$status" == 1 && "$out" == "error: $text" ]] \
+    || fail "migrate with $* exited $status, and did not say 'error: $text': $out"
+  echo "migrate with $*: $out"
+}
+mount_check "database directory /data is not writable by uid:gid 4242:4242 (owner 1000:1000); chown it to 4242:4242 (PUID:PGID in Docker)" \
+  --user 4242:4242
+mount_check "invalid configuration: /data/config.yaml is a directory; it must be a regular file (Docker creates a directory when a bind-mounted file is missing on the host)" \
+  --mount type=tmpfs,destination=/data/config.yaml
 
 # Set up: the UI itself, at /.
 home="$(curl -fsS "http://127.0.0.1:$port/")" || fail "GET / failed"
@@ -135,7 +208,6 @@ done
 settings_check -e BT_PORT=9000 -e BT_DATA=/elsewhere >/dev/null \
   || fail "BT_* variables in the container stopped the server"
 
-docker exec "$name" boardtape version || fail "boardtape version failed"
 bundled="$(docker exec "$name" cat /opt/boardtape/bundled-versions.json)" || fail "no bundled-versions.json"
 echo "$bundled"
 for key in boardtape boardtape-sdk revision python yt-dlp yt-dlp-ejs bgutil-ytdlp-pot-provider deno ffmpeg; do

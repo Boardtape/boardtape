@@ -137,19 +137,13 @@ jobs:
       - name: Tool pins
         run: python3 scripts/check_pins.py
       - name: ffmpeg
-        # The runners' Ubuntu mirror sometimes stalls for many minutes. apt drops a
-        # connection that sends nothing for 30 s and tries again; the step's own
-        # limit stops a download that trickles, so a re-run can start sooner.
-        # apt reads Ubuntu's own sources only: the runner image adds Microsoft's, which
-        # ffmpeg does not need, and apt-get update fails when any one source does.
+        # Ubuntu's ffmpeg (.github/actions/ffmpeg), with apt's timeouts
+        # and its Ubuntu-only sources. Without the cache: a release reads
+        # nothing another run wrote.
         timeout-minutes: 5
-        run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
-          printf 'Dir::Etc::SourceList "/etc/apt/sources.list.d/ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+        uses: ./.github/actions/ffmpeg
+        with:
+          cache: "false"
       # The same install as CI's test job: some tests need an optional
       # extra, such as the PostgreSQL driver, even without a database.
       - name: Tests

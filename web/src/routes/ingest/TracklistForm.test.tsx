@@ -193,6 +193,42 @@ test.each([
   expect(server.posted).toEqual([]);
 });
 
+test("the tracklist has its own area apart from the address, and a file dropped there is read; nothing is sent until the operator confirms (ING-1)", async () => {
+  await open();
+  const address = document.querySelector<HTMLElement>("section.ingest-url")!;
+  const tracklist = section();
+  // Two sections, each with its own heading, neither inside the other.
+  expect(address.querySelector("h2")?.textContent).toBe("Add from an address");
+  expect(tracklist.querySelector("h2")?.textContent).toBe("Attach a tracklist");
+  expect(address.contains(tracklist) || tracklist.contains(address)).toBe(false);
+  expect(address.contains(field("Address"))).toBe(true);
+  expect(tracklist.contains(field("Address"))).toBe(false);
+  expect(tracklist.contains(field("Tracklist file"))).toBe(true);
+  expect(tracklist.contains(document.getElementById("ingest-tracklist-paste"))).toBe(true);
+
+  // Dragged over, the drop area says so; dropped, the file is read as a picked one is.
+  const area = tracklist.querySelector<HTMLElement>(".ingest-drop")!;
+  const file = new File([CUE_SHEET], "dropped-sheet.cue", { type: "" });
+  const dragged = (type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { files: [file], types: ["Files"] } });
+    return event;
+  };
+  await act(async () => {
+    area.dispatchEvent(dragged("dragover"));
+  });
+  expect(area.hasAttribute("data-dragging")).toBe(true);
+  await act(async () => {
+    area.dispatchEvent(dragged("drop"));
+  });
+  await settle();
+  await until(() => text().includes("dropped-sheet.cue, from a file."));
+  expect(area.hasAttribute("data-dragging")).toBe(false);
+  expect(server.posted.map((p) => p.route)).toEqual(["preview"]);
+  expect(server.posted[0].body).toMatchObject({ filename: "dropped-sheet.cue" });
+  expect(await violations()).toEqual([]);
+});
+
 test("a hand-off over the parser's limits is refused before anything is shown or sent (ING-6, ING-10)", async () => {
   const tracks = Array.from({ length: 1001 }, (_, i) => ({ number: String(i + 1), title: `Synthetic Tune ${i}` }));
   const payload = await payloadOf(exportOf({ tracks }));

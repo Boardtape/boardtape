@@ -330,6 +330,32 @@ class CurrentPasswordIncorrect(ValidationFailed):
     default_hint = "Enter the password you sign in with now."
 
 
+class PasswordAlreadySet(ApiError):
+    """A first password for a user who has one: change it instead (ADR-0023 decision 26)."""
+
+    status_code = 409
+    code = "auth.password_already_set"
+    default_message = "You already have a Boardtape password."
+    default_hint = "Change it instead, giving the current one."
+
+
+class NoPassword(ApiError):
+    """Changing the password of a user who has none: set a first one (ADR-0023 decision 26)."""
+
+    status_code = 409
+    code = "auth.no_password"
+    default_message = "You have no Boardtape password to change."
+    default_hint = "Set a first username and password instead."
+
+
+class UsernameTaken(ValidationFailed):
+    """A username another user signs in with."""
+
+    code = "auth.username_taken"
+    default_message = "Another user has this username."
+    default_hint = "Choose another username."
+
+
 class HostNotAllowed(ApiError):
     status_code = 400
     code = "request.host_not_allowed"

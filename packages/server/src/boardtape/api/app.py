@@ -54,6 +54,7 @@ from .guards import (
     HeadFallback,
     HomeAssistantAdminGuard,
     HostGuard,
+    OwnPortPrefixGuard,
     allowed_host_names,
 )
 from .ingress import IngressGate
@@ -86,6 +87,7 @@ class _App(FastAPI):
         return IngressGate(
             SecurityHeadersMiddleware(super().build_middleware_stack()),
             enabled=settings.home_assistant.enabled,
+            own_port=settings.home_assistant.port,
         )
 
 
@@ -158,11 +160,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # the previous ones, so they are added innermost first below):
     #
     #   IngressGate                Ingress or not (ADR-0023), forged headers removed,
-    #                              the prefix applied (see _App)
+    #                              the prefix applied; HA-10's own port under
+    #                              /boardtape/, never Ingress (see _App)
     #   SecurityHeadersMiddleware  every response, 500s included (see _App)
     #   ServerErrorMiddleware      Starlette's; answers via errors.internal_error
     #   HostGuard                  unknown Host -> 400, before anything else runs;
     #                              through Ingress, any single well-formed Host
+    #   OwnPortPrefixGuard         on HA-10's own port, /boardtape -> 307 to
+    #                              /boardtape/, any other path outside it -> 404
     #   HomeAssistantAdminGuard    Ingress from a non-administrator -> 403
     #                              (app mode only; ADR-0023 decision 14)
     #   CORSMiddleware             outside the guards below, so the configured
@@ -196,6 +201,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     if settings.home_assistant.enabled:
         app.add_middleware(HomeAssistantAdminGuard)
+    if settings.home_assistant.enabled and settings.home_assistant.port is not None:
+        app.add_middleware(OwnPortPrefixGuard)
     # Raises SettingsError for a base_url or allowed_hosts name IDNA refuses.
     app.add_middleware(HostGuard, names=allowed_host_names(server.base_url, server.allowed_hosts))
 

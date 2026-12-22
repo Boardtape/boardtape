@@ -166,10 +166,39 @@ export interface paths {
          * Change Password
          * @description Change your password, giving the current one. Ends every other session (AUTH-5).
          *
+         *     Through Home Assistant, which needs no Boardtape session, every session
+         *     ends: they are all on HA-10's own port (ADR-0023 decision 26). A user with
+         *     no password sets a first one instead (``409 auth.no_password``).
+         *
          *     Wrong current passwords count towards the sign-in throttle (AUTH-3), as
          *     sign-in failures for the same username.
          */
         post: operations["auth_change_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/first-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * First Password
+         * @description Set a first username and password, to sign in on HA-10's own port (ADR-0023 decision 26).
+         *
+         *     For a user Home Assistant's sign-in made, who has no password: it needs no
+         *     current one, and AUTH-2's rule applies. ``409 auth.password_already_set``
+         *     for a user who has one, who changes it instead; ``422 auth.username_taken``
+         *     for another user's username.
+         */
+        post: operations["auth_first_password"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2095,6 +2124,22 @@ export interface components {
             code: string;
         };
         /**
+         * FirstPassword
+         * @description The first username and password of a user Home Assistant's sign-in made.
+         */
+        FirstPassword: {
+            /**
+             * Username
+             * @description What to sign in with. Leading and trailing spaces are removed.
+             */
+            username: string;
+            /**
+             * New Password
+             * @description Checked against the password rule; the form confirms it before sending.
+             */
+            new_password: string;
+        };
+        /**
          * FoundMusicAssistant
          * @description A Music Assistant app that Boardtape found inside Home Assistant (PLY-6).
          */
@@ -3662,6 +3707,11 @@ export interface components {
              * @description How the request is signed in: `session` (Boardtape's own sign-in) or `home_assistant`. New values may be added.
              */
             via: string;
+            /**
+             * Has Password
+             * @description Whether the user has a Boardtape password. A user Home Assistant's sign-in made has none until one is set (`POST /api/v1/auth/first-password`).
+             */
+            has_password: boolean;
         };
         /**
          * SettingProblem
@@ -4245,6 +4295,7 @@ export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
 export type FieldError = components['schemas']['FieldError'];
+export type FirstPassword = components['schemas']['FirstPassword'];
 export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];
 export type FoundMusicAssistantList = components['schemas']['FoundMusicAssistantList'];
 export type Health = components['schemas']['Health'];
@@ -4594,6 +4645,37 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChangePassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_first_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirstPassword"];
             };
         };
         responses: {

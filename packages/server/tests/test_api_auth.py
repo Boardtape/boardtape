@@ -303,6 +303,7 @@ def test_the_session_says_who_is_signed_in(app: FastAPI, signed_in: TestClient):
         "username": USERNAME,
         "display_name": None,
         "via": "session",
+        "has_password": True,
     }
 
 
@@ -684,13 +685,13 @@ def test_home_assistant_has_no_boardtape_session_to_change(through_home_assistan
     c = through_home_assistant
     r = c.get("/api/v1/auth/session")
     assert (r.status_code, r.json()["via"]) == (200, "home_assistant")
-    for path, body in [
-        ("/api/v1/auth/sign-out", None),
-        ("/api/v1/auth/password", {"current_password": PASSWORD, "new_password": NEW_PASSWORD}),
-        ("/api/v1/auth/end-other-sessions", None),
-    ]:
-        r = c.post(path, json=body)
+    for path in ["/api/v1/auth/sign-out", "/api/v1/auth/end-other-sessions"]:
+        r = c.post(path)
         assert (r.status_code, r.json()["code"]) == (409, "auth.through_home_assistant"), path
+    # The password changes through Home Assistant (ADR-0023 decision 26), giving
+    # the current one; test_home_assistant_own_port covers the rest.
+    body = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    assert c.post("/api/v1/auth/password", json=body).status_code == 204
 
 
 def test_home_assistant_can_manage_keys(through_home_assistant: TestClient):

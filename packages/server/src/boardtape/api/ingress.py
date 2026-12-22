@@ -26,6 +26,17 @@ from the path, so it is put back as the ASGI ``root_path`` (and in front of
 ``path``, which per the ASGI spec includes it).
 Routing still matches below ``root_path``, and every URL built from the request
 (redirects, the API docs, the UI's ``index.html``) carries the prefix.
+
+HA-10's own port (ADR-0023 decision 26, work package 7.18), when
+``home_assistant.port`` is set in app mode, is a second listener of the same
+server. A request that arrived on it (the ASGI ``server`` port, which is the
+socket's, never a header's) is never an Ingress request, whatever its peer and
+headers: it is treated as a standalone one, headers removed. It is served under
+``OWN_PORT_PREFIX``, which nothing strips in front of it, so the prefix is kept
+in ``path`` and set as ``root_path``. Any other path, ``/boardtape`` alone
+included, is marked for ``api.guards.OwnPortPrefixGuard``, which answers it
+after the host check: ``/boardtape`` with a redirect to ``/boardtape/``, the
+rest with ``404``.
 """
 
 from __future__ import annotations
@@ -52,6 +63,11 @@ STRIPPED_PREFIX: Final = b"x-remote-user-"
 
 #: Where the classification is kept in the ASGI scope.
 SCOPE_KEY: Final = "boardtape.ingress"
+
+#: What every path on HA-10's own port starts with (ADR-0023 decisions 5 and 26).
+OWN_PORT_PREFIX: Final = "/boardtape"
+#: Set in the scope of a request on the own port whose path is outside the prefix.
+OUTSIDE_PREFIX_KEY: Final = "boardtape.outside_prefix"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,16 +131,22 @@ class IngressGate:
     """Outermost layer: classify each request, strip forged headers, apply the prefix.
 
     ``enabled`` is ``home_assistant.enabled``. Off, no request is an Ingress
-    request, and the headers are removed from all of them.
+    request, and the headers are removed from all of them. ``own_port`` is
+    ``home_assistant.port``, HA-10's port, or None when it is off; it counts
+    only in app mode.
     """
 
-    def __init__(self, app: ASGIApp, enabled: bool) -> None:
+    def __init__(self, app: ASGIApp, enabled: bool, own_port: int | None = None) -> None:
         self.app = app
         self.enabled = enabled
+        self.own_port = own_port if enabled else None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
+            return
+        if self.on_own_port(scope):
+            await self._own_port(scope, receive, send)
             return
         ingress = classify(scope) if self.enabled else None
         if ingress is not None:
@@ -132,6 +154,22 @@ class IngressGate:
         else:
             scope = self._standalone(scope)
         scope[SCOPE_KEY] = ingress
+        await self.app(scope, receive, self._sender(scope, send))
+
+    def on_own_port(self, scope: Scope) -> bool:
+        """Whether the request arrived on HA-10's own port (the socket's port, ASGI ``server``)."""
+        server = scope.get("server")
+        return self.own_port is not None and bool(server) and server[1] == self.own_port
+
+    async def _own_port(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A standalone request, served under ``OWN_PORT_PREFIX`` (decision 26)."""
+        scope = self._standalone(scope)
+        scope[SCOPE_KEY] = None
+        path: str = scope["path"]
+        if path.startswith(f"{OWN_PORT_PREFIX}/"):
+            scope["root_path"] = OWN_PORT_PREFIX + scope.get("root_path", "")
+        else:  # OwnPortPrefixGuard answers it, after the host check
+            scope[OUTSIDE_PREFIX_KEY] = True
         await self.app(scope, receive, self._sender(scope, send))
 
     def _standalone(self, scope: Scope) -> Scope:

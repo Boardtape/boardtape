@@ -10,7 +10,12 @@
 - ``GET /api/v1/auth/session``: who the request is signed in as, and how.
 - ``POST /api/v1/auth/sign-out``: ends the current session. ``204``.
 - ``POST /api/v1/auth/password``: the current password and a new one. Ends
-  every other session (AUTH-5). ``204``.
+  every other session (AUTH-5): through Home Assistant, where there is no
+  current one, every session. ``204``.
+- ``POST /api/v1/auth/first-password``: a username and a password, for a user
+  Home Assistant's sign-in made, who has neither, to sign in with on HA-10's
+  own port (ADR-0023 decision 26). Needs no current password; AUTH-2's rule
+  applies. ``204``.
 - ``POST /api/v1/auth/end-other-sessions``: ends every session but the
   current one; ``200`` with how many ended (AUTH-5).
 - ``GET``, ``POST /api/v1/auth/keys`` and ``DELETE /api/v1/auth/keys/{key_id}``:
@@ -23,8 +28,8 @@ Which credential may do what (AUTH-7, ADR-0023 decisions 16 and 17):
   leaks can then neither sign its owner out, change the password, nor make
   itself a new key or revoke the owner's others.
 - Through Home Assistant's Ingress there is no Boardtape session: signing in
-  and out, the password and ending sessions answer ``409
-  auth.through_home_assistant``. Reading the session and managing keys work.
+  and out and ending sessions answer ``409 auth.through_home_assistant``.
+  Reading the session, the password (first or changed) and managing keys work.
 
 Everything here that changes something writes an audit entry (AUTH-8): a
 sign-in and a failed one, a sign-out, a password change, ending sessions, and
@@ -40,12 +45,14 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from ...auth import audit
 from ...auth.authorize import (
     ACCOUNT_CHANGE_PASSWORD,
     ACCOUNT_END_OTHER_SESSIONS,
+    ACCOUNT_FIRST_PASSWORD,
     ACCOUNT_READ,
     ACCOUNT_SIGN_OUT,
     API_KEYS_CREATE,
@@ -71,10 +78,13 @@ from ..deps import DbSession, require
 from ..errors import (
     CurrentPasswordIncorrect,
     FieldError,
+    NoPassword,
     NotFound,
+    PasswordAlreadySet,
     SessionRequired,
     SignInRefused,
     ThroughHomeAssistant,
+    UsernameTaken,
     ValidationFailed,
 )
 from ..ingress import ingress_of
@@ -107,12 +117,31 @@ class SessionInfo(BaseModel):
         description="How the request is signed in: `session` (Boardtape's own sign-in) or "
         "`home_assistant`. New values may be added."
     )
+    has_password: bool = Field(
+        description="Whether the user has a Boardtape password. A user Home Assistant's sign-in "
+        "made has none until one is set (`POST /api/v1/auth/first-password`)."
+    )
 
 
 class ChangePassword(BaseModel):
     """The change-password form."""
 
     current_password: str
+    new_password: str = Field(
+        description="Checked against the password rule; the form confirms it before sending."
+    )
+
+
+#: ``users.username`` holds at most this many characters.
+MAX_USERNAME_LENGTH = 255
+
+
+class FirstPassword(BaseModel):
+    """The first username and password of a user Home Assistant's sign-in made."""
+
+    username: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_USERNAME_LENGTH)
+    ] = Field(description="What to sign in with. Leading and trailing spaces are removed.")
     new_password: str = Field(
         description="Checked against the password rule; the form confirms it before sending."
     )
@@ -230,7 +259,11 @@ async def get_session(actor: Annotated[Actor, require(ACCOUNT_READ)], db: DbSess
     if user is None:  # deleted since the actor was found
         raise NotFound()
     return SessionInfo(
-        user_id=user.id, username=user.username, display_name=user.display_name, via=str(actor.via)
+        user_id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        via=str(actor.via),
+        has_password=user.password_hash is not None,
     )
 
 
@@ -261,13 +294,20 @@ async def change_password(
 ) -> None:
     """Change your password, giving the current one. Ends every other session (AUTH-5).
 
+    Through Home Assistant, which needs no Boardtape session, every session
+    ends: they are all on HA-10's own port (ADR-0023 decision 26). A user with
+    no password sets a first one instead (``409 auth.no_password``).
+
     Wrong current passwords count towards the sign-in throttle (AUTH-3), as
     sign-in failures for the same username.
     """
-    session_id = _current_session(actor)
+    _not_a_key(actor)
+    session_id = None if actor.via == Via.HOME_ASSISTANT else _current_session(actor)
     user = await db.get(User, actor.user_id)
     if user is None:
         raise NotFound()
+    if user.password_hash is None:
+        raise NoPassword()
     attempt = sign_in_throttle(request.app).begin(user.username or "", _client_address(request))
     verification = await run_in_threadpool(
         verify_password, form.current_password, user.password_hash
@@ -294,6 +334,54 @@ async def change_password(
         details={"sessions_ended": ended},
     )
     await db.commit()
+
+
+@router.post("/first-password", status_code=204, operation_id="auth_first_password")
+async def first_password(
+    form: FirstPassword,
+    actor: Annotated[Actor, require(ACCOUNT_FIRST_PASSWORD)],
+    db: DbSession,
+) -> None:
+    """Set a first username and password, to sign in on HA-10's own port (ADR-0023 decision 26).
+
+    For a user Home Assistant's sign-in made, who has no password: it needs no
+    current one, and AUTH-2's rule applies. ``409 auth.password_already_set``
+    for a user who has one, who changes it instead; ``422 auth.username_taken``
+    for another user's username.
+    """
+    _not_a_key(actor)
+    user = await db.get(User, actor.user_id)
+    if user is None:
+        raise NotFound()
+    if user.password_hash is not None:
+        raise PasswordAlreadySet()
+    taken = await db.scalar(
+        select(User.id).where(User.username == form.username, User.id != user.id)
+    )
+    if taken is not None:
+        raise _username_taken()
+    try:
+        password_hash = await run_in_threadpool(hash_password, form.new_password)
+    except PasswordRejected as err:
+        raise _password_refused(err, "new_password") from None
+    user.username = form.username
+    user.password_hash = password_hash
+    await audit.record(db, actor, ACCOUNT_FIRST_PASSWORD, audit.Target.user(user.id))
+    try:
+        await db.commit()
+    except IntegrityError:  # the same username, taken since the check above
+        await db.rollback()
+        raise _username_taken() from None
+
+
+def _username_taken() -> UsernameTaken:
+    field = FieldError(
+        location="body",
+        field="username",
+        message=UsernameTaken.default_message,
+        code=UsernameTaken.code,
+    )
+    return UsernameTaken(fields=[field])
 
 
 @router.post("/end-other-sessions", operation_id="auth_end_other_sessions")

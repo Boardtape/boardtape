@@ -548,6 +548,7 @@ def test_the_session_route_answers_through_home_assistant(app: FastAPI):
         "username": None,
         "display_name": "Synthetic Admin",
         "via": "home_assistant",
+        "has_password": False,
     }
     assert_error(signed_out, 409, "auth.through_home_assistant")
 

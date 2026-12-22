@@ -20,7 +20,8 @@ function parsed(address: string): URL | null {
 
 // The screen a bookmarklet for this address opens, or null while it is not an
 // address the server would accept. `panel` is the path of Home Assistant's panel
-// for Boardtape, or empty outside Home Assistant (ADR-0023 decision 22).
+// for Boardtape (ADR-0023 decision 22), or the /boardtape of the Home Assistant
+// app's own port (decision 26), or empty.
 export function opens(address: string, panel = ""): string | null {
   const url = parsed(address);
   return url && `${url.origin}${panel}/${panel ? INGEST_BOOKMARKLET : "ingest"}`;

@@ -59,7 +59,7 @@ import idna
 from pydantic_settings import SettingsError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..auth.home_assistant import identity_of
@@ -69,11 +69,12 @@ from .errors import (
     HomeAssistantAdminRequired,
     HostMalformed,
     HostNotAllowed,
+    NotFound,
     RequestTooLarge,
     UnsupportedContentType,
     error_response,
 )
-from .ingress import ingress_of
+from .ingress import OUTSIDE_PREFIX_KEY, OWN_PORT_PREFIX, ingress_of
 from .ui import route_path
 
 log = logging.getLogger(__name__)
@@ -221,6 +222,33 @@ async def refuse(scope: Scope, receive: Receive, send: Send, error: ApiError) ->
         await send({"type": "websocket.close", "code": 1008, "reason": ""})
         return
     await error_response(error)(scope, receive, send)
+
+
+# ---- HA-10's own port ----------------------------------------------------------------
+
+
+class OwnPortPrefixGuard:
+    """On HA-10's own port, a path outside ``/boardtape/`` (ADR-0023 decision 26).
+
+    ``IngressGate`` marks such a request; this layer, inside the host check,
+    answers it: ``/boardtape`` with a ``307`` to ``/boardtape/``, any other path
+    with ``404``. Every route is served under the prefix only, so the session
+    cookie, whose path is ``/boardtape/``, never reaches Home Assistant.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not scope.get(OUTSIDE_PREFIX_KEY):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http" and scope["path"] == OWN_PORT_PREFIX:
+            query = scope.get("query_string", b"").decode("latin-1")
+            location = f"{OWN_PORT_PREFIX}/" + (f"?{query}" if query else "")
+            await RedirectResponse(location, status_code=307)(scope, receive, send)
+            return
+        await refuse(scope, receive, send, NotFound())
 
 
 # ---- Home Assistant administrators only ------------------------------------------

@@ -285,13 +285,43 @@ def server_class() -> type[uvicorn.Server]:
 
 
 def run_server(application: Any, options: dict[str, Any]) -> None:
-    """``uvicorn.run(application, **options)`` with ``server_class()``."""
+    """``uvicorn.run(application, **options)`` with ``server_class()``.
+
+    With HA-10's own port on (``home_assistant.port`` in app mode, ADR-0023
+    decision 26), the same server also listens there, on the same host: one
+    application and one lifespan, two sockets. ``api.ingress.IngressGate`` tells
+    the two apart by the port a request arrived on.
+    """
     from contextlib import suppress
 
     import uvicorn
 
-    server = server_class()(uvicorn.Config(application, **options))
+    config = uvicorn.Config(application, **options)
+    server = server_class()(config)
+    sockets = None
+    own_port = _own_port(application)
+    if own_port is not None:
+        # Bound here, not by uvicorn, which binds one address. Each bind logs
+        # "Uvicorn running on" as it binds, before the application has started:
+        # the server answers on either port only once startup is complete. A
+        # port that is taken is logged, and uvicorn exits: with 1 in older
+        # releases (0.35), with its STARTUP_FAILURE in newer ones, so serve
+        # gives its own either way.
+        own = uvicorn.Config(application, **{**options, "port": own_port})
+        try:
+            sockets = [config.bind_socket(), own.bind_socket()]
+        except SystemExit:
+            sys.exit(STARTUP_FAILURE)
     with suppress(KeyboardInterrupt):  # as uvicorn.run: Ctrl-C is a normal exit
-        server.run()
+        server.run(sockets=sockets)
     if not server.started:  # e.g. the port is taken; uvicorn has logged why
         sys.exit(STARTUP_FAILURE)
+
+
+def _own_port(application: Any) -> int | None:
+    """HA-10's own port, when the application's settings turn it on, else None."""
+    settings = getattr(getattr(application, "state", None), "settings", None)
+    home_assistant = getattr(settings, "home_assistant", None)
+    if home_assistant is None or not home_assistant.enabled:
+        return None
+    return home_assistant.port

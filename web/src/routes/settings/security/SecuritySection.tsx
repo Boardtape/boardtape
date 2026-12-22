@@ -6,9 +6,9 @@
 // with paging (AUTH-9). The routes are work package 2.4's.
 //
 // Inside Home Assistant, Home Assistant signs the person in: Boardtape has no
-// session and no password of its own there (ADR-0023 decisions 16 and 17), so
-// the section shows the API keys and the audit log only. Setting a password
-// from inside Home Assistant is work package 7.18's.
+// session of its own there (ADR-0023 decisions 16 and 17). The section shows
+// Boardtape's own port, with the username and password that sign in there
+// (OwnPort.tsx, work package 7.18), then the API keys and the audit log.
 //
 // A new key is shown once, in the answer that made it, and is kept nowhere but
 // in this component's state until it is put away: never in the list, the
@@ -28,6 +28,9 @@ import { Time } from "../../../components/Time";
 import { useOnDenied } from "../../archive/performances";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_RULE } from "../../setup/SetupPage";
 import { actionText, actorText, detailsOf, targetText } from "./audit";
+import { Refusal, Said } from "./feedback";
+import { useSaid } from "./said";
+import { OwnPort } from "./OwnPort";
 import {
   changePassword,
   createKey,
@@ -49,10 +52,7 @@ export function SecuritySection() {
   return (
     <>
       {insideHomeAssistant() ? (
-        <p>
-          Home Assistant signs you in here, so Boardtape has no password or session of its own to change or end. API keys
-          and the audit log are below.
-        </p>
+        <OwnPort onChanged={changed} change={<Password onChanged={changed} insideHomeAssistant />} />
       ) : (
         <>
           <Password onChanged={changed} />
@@ -63,25 +63,6 @@ export function SecuritySection() {
       <AuditLog changes={changes} />
     </>
   );
-}
-
-// A screen reader skips a message that repeats the last one.
-function useSaid(): [string, (text: string) => void] {
-  const [said, setSaid] = useState("");
-  const say = useCallback((text: string) => setSaid((last) => (last === text ? `${text}\u00a0` : text)), []);
-  return [said, say];
-}
-
-function Said({ children }: { children: string }) {
-  return (
-    <p className="settings-said" role="status">
-      {children}
-    </p>
-  );
-}
-
-function Refusal({ error }: { error: ErrorResponse }) {
-  return <ErrorSummary title={error.message}>{error.hint && <p>{error.hint}</p>}</ErrorSummary>;
 }
 
 // ---- The password (AUTH-2, AUTH-5) --------------------------------------------------
@@ -103,7 +84,9 @@ function checkPasswords(values: Record<PasswordField, string>): PasswordErrors {
   return errors;
 }
 
-function Password({ onChanged }: { onChanged(): void }) {
+// Inside Home Assistant there is no current session: changing the password
+// signs out every browser signed in on Boardtape's own port.
+function Password({ onChanged, insideHomeAssistant = false }: { onChanged(): void; insideHomeAssistant?: boolean }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const [values, setValues] = useState(EMPTY_PASSWORDS);
@@ -141,7 +124,11 @@ function Password({ onChanged }: { onChanged(): void }) {
     setBusy(false);
     if (result.ok) {
       setValues(EMPTY_PASSWORDS);
-      say("Your password is changed. Every other browser signed in as you is signed out.");
+      say(
+        insideHomeAssistant
+          ? "Your password is changed. Every browser signed in as you on Boardtape's own port is signed out."
+          : "Your password is changed. Every other browser signed in as you is signed out.",
+      );
       onChanged();
       return;
     }
@@ -166,7 +153,7 @@ function Password({ onChanged }: { onChanged(): void }) {
 
   return (
     <>
-      <h3>Password</h3>
+      {!insideHomeAssistant && <h3>Password</h3>}
       <form className="form settings-form" onSubmit={(e) => void submit(e)} noValidate aria-label="Change the password">
         {refused && <Refusal error={refused} />}
         {!refused && count > 0 && (
@@ -206,7 +193,11 @@ function Password({ onChanged }: { onChanged(): void }) {
           readOnly={busy}
           error={errors.confirm}
         />
-        <p className="settings-muted">Changing it signs out every other browser signed in as you.</p>
+        <p className="settings-muted">
+          {insideHomeAssistant
+            ? "Changing it signs out every browser signed in as you on Boardtape's own port."
+            : "Changing it signs out every other browser signed in as you."}
+        </p>
         <div className="form-actions">
           <button type="submit" className="primary" disabled={busy} aria-busy={busy || undefined}>
             Change password

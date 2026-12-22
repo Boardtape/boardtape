@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -125,6 +125,7 @@ __all__ = [
     "run_check",
     "set_check_schedule",
     "source_audio",
+    "stalled",
     "undo_confirmation",
 ]
 
@@ -283,18 +284,66 @@ async def in_trash(db: AsyncSession, performance_id: int) -> bool:
     return job is not None
 
 
-async def chain_active(db: AsyncSession, performance_id: int) -> bool:
-    """Whether a step of the performance's chain, or its republish, may still run."""
-    found = await db.scalar(
-        select(Job.id)
-        .where(
-            Job.performance_id == performance_id,
-            Job.kind.in_((*CHAIN, REPUBLISH)),
-            Job.status.in_(_ACTIVE),
-        )
-        .limit(1)
+async def chain_active(
+    db: AsyncSession, performance_id: int, *, besides: Collection[int] = ()
+) -> bool:
+    """Whether a step of the performance's chain, or its republish, may still run.
+
+    ``besides`` names jobs not to count, such as the ``stalled`` ones.
+    """
+    statement = select(Job.id).where(
+        Job.performance_id == performance_id,
+        Job.kind.in_((*CHAIN, REPUBLISH)),
+        Job.status.in_(_ACTIVE),
     )
-    return found is not None
+    if besides:
+        statement = statement.where(Job.id.not_in(besides))
+    return await db.scalar(statement.limit(1)) is not None
+
+
+async def stalled(db: AsyncSession, performance_id: int) -> list[int]:
+    """The performance's queued steps, and republish, that wait for good, by id (#395).
+
+    A job runs only once the job it waits on (``depends_on``) has succeeded.
+    So a queued step that waits on a step that failed or was cancelled, or on
+    another queued step that does, runs only once an operator retries that
+    step: a publish queued behind a render that failed because the working
+    copy is gone (REC-6) never runs. A running job is never stalled.
+    """
+    rows = (
+        await db.execute(
+            select(Job.id, Job.status, Job.depends_on_id).where(
+                Job.performance_id == performance_id,
+                Job.kind.in_((*CHAIN, REPUBLISH)),
+                Job.status.in_(_ACTIVE),
+            )
+        )
+    ).all()
+    waits = {job_id: on for job_id, status, on in rows if status == JobStatus.QUEUED}
+    others = {on for on in waits.values() if on is not None and on not in waits}
+    ended = (
+        {
+            job_id
+            for job_id, status in (
+                await db.execute(select(Job.id, Job.status).where(Job.id.in_(others)))
+            ).all()
+            if status in (JobStatus.FAILED, JobStatus.CANCELLED)
+        }
+        if others
+        else set()
+    )
+    found: dict[int, bool] = {}
+
+    def waits_for_good(job_id: int) -> bool:
+        if job_id not in found:
+            found[job_id] = False  # ends a cycle, which enqueue cannot make
+            depends_on = waits[job_id]
+            found[job_id] = depends_on is not None and (
+                depends_on in ended or (depends_on in waits and waits_for_good(depends_on))
+            )
+        return found[job_id]
+
+    return sorted(job_id for job_id in waits if waits_for_good(job_id))
 
 
 async def download_again(
@@ -303,13 +352,21 @@ async def download_again(
     performance_id: int,
     library_id: int,
     created_by: int | None = None,
+    replacing: Sequence[int] = (),
 ) -> dict[str, int]:
     """Queue download, probe, plan, render and publish (REC-6); each step's id by kind.
 
     The caller checks first that the source is known and that no step of the
-    chain is active. A download whose working copy is in place downloads
-    nothing (``media.run_download``).
+    chain is active but the ``stalled`` ones, which it passes as
+    ``replacing``. Those are cancelled first, each with the steps behind it,
+    and the new chain stands in for them: its plan reads the performance
+    afresh, so it publishes every change they would have (PIPE-4). Without
+    that, the new publish would find the stalled one by its dedupe key and
+    wait behind it (#395). A download whose working copy is in place
+    downloads nothing (``media.run_download``).
     """
+    for job_id in sorted(replacing):
+        await backend.cancel(job_id)  # one cancelled with an earlier one is left as it is
     return await enqueue_chain(
         backend,
         performance_id=performance_id,

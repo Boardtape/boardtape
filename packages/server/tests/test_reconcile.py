@@ -72,10 +72,10 @@ from boardtape.db.models import (
     User,
 )
 from boardtape.jobs.scheduler import Scheduler
-from boardtape.pipeline.core import DOWNLOAD, PUBLISH
+from boardtape.pipeline.core import CHAIN, DOWNLOAD, PUBLISH, RENDER, REPUBLISH
 from boardtape.pipeline.errors import ChangedOutside
 from boardtape.pipeline.notify import NOTIFY
-from boardtape.pipeline.reconcile import CHECK, check_key
+from boardtape.pipeline.reconcile import CHECK, DOWNLOAD_AGAIN, check_key
 from boardtape.pipeline.trash import RESTORE, TRASH
 from boardtape.plugins.instances import PluginInstances
 from boardtape_sdk import PublishedEvent
@@ -580,6 +580,68 @@ async def test_a_republish_without_its_working_copy_says_so_and_offers_a_downloa
 
     assert library_files(world.root) == expected
     assert (await page(client, performance_id))["source_audio"]["kept"] is True
+
+
+async def chain_jobs(engine: AsyncEngine, performance_id: int) -> list[Job]:
+    async with AsyncSession(engine) as db:
+        return list(
+            (
+                await db.scalars(
+                    select(Job)
+                    .where(Job.performance_id == performance_id, Job.kind.in_((*CHAIN, REPUBLISH)))
+                    .order_by(Job.id)
+                )
+            ).all()
+        )
+
+
+@pytest.mark.ffmpeg
+async def test_download_again_stands_in_for_the_steps_stalled_behind_a_failed_render(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine
+):
+    """#395: a publish queued behind a render that failed for want of its working copy
+    never runs, so it does not make the performance busy; nor does a republish behind it.
+    Download again replaces them, and publishes every edit they carried, without the
+    operator cancelling anything."""
+    (performance_id,) = await publish(world, WARM_UP)
+    async with AsyncSession(engine) as db:
+        recording = await db.scalar(
+            select(Recording).where(Recording.performance_id == performance_id)
+        )
+        assert recording is not None and recording.working_copy is not None
+    (world.work_dir / recording.working_copy).unlink()  # as a restore without work/ leaves it
+
+    r = await client.patch(f"{PERFORMANCES}/{performance_id}", json={"performer": "Synthetic B"})
+    assert r.status_code == 200, r.text
+    await settle(world, performance_id, PerformanceState.NEEDS_ATTENTION)
+    r = await client.patch(f"{PERFORMANCES}/{performance_id}", json={"performer": "Synthetic C"})
+    assert r.status_code == 200, r.text
+    before = await chain_jobs(engine, performance_id)
+    render = [j for j in before if j.kind == RENDER][-1]
+    assert render.status == JobStatus.FAILED
+    assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"
+    waiting = [j for j in before if j.status == JobStatus.QUEUED]
+    assert [j.kind for j in waiting] == [PUBLISH, REPUBLISH]
+
+    r = await client.post(f"{PERFORMANCES}/{performance_id}/download")
+    assert r.status_code == 202, r.text
+    assert r.json()["kind"] == DOWNLOAD
+    again = await client.post(f"{PERFORMANCES}/{performance_id}/download")
+    assert again.status_code == 409 and again.json()["code"] == "performance.busy"
+    await settle(world, performance_id, PerformanceState.PUBLISHED)
+
+    after = {j.id: j for j in await chain_jobs(engine, performance_id)}
+    for job in waiting:
+        assert after[job.id].status == JobStatus.CANCELLED  # stood in for, not run
+    assert after[render.id].status == JobStatus.FAILED  # left as it was
+    new = [j for j in after.values() if j.id > max(j.id for j in before)]
+    assert [(j.kind, j.status) for j in new] == [
+        (kind, JobStatus.SUCCEEDED) for kind in DOWNLOAD_AGAIN
+    ]
+    body = await page(client, performance_id)
+    assert body["source_audio"]["kept"] is True
+    assert body["attention"] is None
+    assert any(key.startswith("Synthetic C/") for key in library_files(world.root))
 
 
 @pytest.mark.ffmpeg

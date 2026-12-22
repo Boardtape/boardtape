@@ -31,7 +31,8 @@ symlinked folder. On top of the helpers, the driver keeps three rules:
   anything stays: a file or a folder, hidden or not, Boardtape's temp files
   too; only a stray ``.boardtape-`` file does not count. It is tidying: a folder
   that cannot be removed stays, with a warning in the log, and the call still
-  succeeds. A ``put``, ``move`` or ``restore`` makes the
+  succeeds. The staging sweep's ``remove_staged`` does the same for the folders
+  of the temp files it removes. A ``put``, ``move`` or ``restore`` makes the
   folders its key needs, so it waits while a removal is under way, and a
   removal waits for those in progress: a folder is never taken away between
   its making and the file's arrival in it (``_FolderGuard``). A restore makes
@@ -39,7 +40,8 @@ symlinked folder. On top of the helpers, the driver keeps three rules:
 
 For the staging sweep (PUB-10), :meth:`LocalStorage.staged_files` lists the
 hidden temp files in the library and :meth:`LocalStorage.remove_staged` removes
-the ones the sweep chose; both check the marker first, like every other call.
+the ones the sweep chose, and then the folders they leave empty; both check the
+marker first, like every other call.
 
 Content hashes are SHA-256, read from the file. They are kept in memory per
 file (device, inode, size and change times), so a file is read once per process
@@ -465,7 +467,16 @@ class LocalStorage(BuiltinPlugin):
 
     def _remove_staged(self, files: list[StagedFile]) -> list[Path]:
         self._require_marker()
-        return remove_staged(self.root, files)
+        removed = remove_staged(self.root, files)
+        # The folders a killed write made for its file and left holding only the
+        # temp file (issue 258), deepest first so that a parent is looked at last.
+        for folder in sorted({path.parent for path in removed}, key=lambda p: -len(p.parts)):
+            try:
+                for gone in remove_empty_dirs(folder, root=self.root):
+                    self.context.log.debug("removed the empty folder %s", gone)
+            except OSError as exc:
+                self.context.log.warning("could not remove the empty folder %s: %s", folder, exc)
+        return removed
 
     async def staged_files(self) -> list[StagedFile]:
         """Every hidden temp file in the library, with the owner its name carries.
@@ -477,8 +488,13 @@ class LocalStorage(BuiltinPlugin):
         return await _run(self._staged_files)
 
     async def remove_staged(self, files: Iterable[StagedFile]) -> list[Path]:
-        """Remove those of ``files`` (from :meth:`staged_files`) still there; return them."""
-        return await _run(self._remove_staged, list(files))
+        """Remove those of ``files`` (from :meth:`staged_files`) still there; return them.
+
+        Then the folders they leave empty go, as after a ``delete``: the folder a
+        write that was killed made for its file holds nothing else.
+        """
+        async with self._folders.removing():
+            return await _run(self._remove_staged, list(files))
 
     # ---- the protocol ---------------------------------------------------------------
 

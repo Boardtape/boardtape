@@ -244,6 +244,27 @@ async def test_nothing_but_temp_files_and_dead_job_folders_goes(
     assert link.is_symlink()
 
 
+async def test_the_folders_a_swept_temp_file_leaves_empty_go_too(
+    world: World, instances: PluginInstances
+):
+    """Issue 258: a write killed in a folder it had just made leaves no folder behind."""
+    alone = stage(world.root / "Synthetic Act" / "2026-03-02 Synthetic Set" / "Set.m4a", None)
+    shared = stage(world.root / "Other Act" / "Set" / "Set.m4a", None)
+    kept = world.root / "Other Act" / "Set" / "Notes.txt"
+    kept.write_bytes(b"someone's own")
+    in_work = stage(world.work_dir / "media" / "recording-1" / "audio.m4a", None)
+    for path in (alone, shared, in_work):
+        age(path, 7200)
+
+    swept = await sweep_staging(world.engine, instances, world.work_dir, now=now())
+
+    assert sorted(swept.files) == sorted([alone, shared, in_work])
+    assert not (world.root / "Synthetic Act").exists()  # its set's folder, and the one above
+    assert kept.read_bytes() == b"someone's own"  # a folder that holds a file stays
+    assert in_work.parent.is_dir()  # work_dir's folders are not the library's
+    assert (world.root / ".boardtape-library").is_file()
+
+
 async def test_a_library_without_its_marker_is_not_swept(world: World, instances: PluginInstances):
     """PUB-8: the sweep writes to a library only where the driver finds the marker."""
     dead = stage(world.root / "a" / "Set.m4a", staging_tag(424_242, "synthetic-host:9:0"))

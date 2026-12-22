@@ -46,6 +46,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from fastapi import FastAPI
@@ -53,6 +54,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pipeline_harness import CLOSING, ThumbnailSource, clear
 
+from boardtape import bookmarklet
 from boardtape.api import app as app_module
 from boardtape.api import ui
 from boardtape.api.app import create_app
@@ -382,6 +384,11 @@ def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
     return PG_URL
 
 
+def bookmarklet_placeholder() -> str:
+    """build.mjs's placeholder, the quotes included, encoded as the link holds it."""
+    return quote('"__BOARDTAPE_BASE__"', safe="")
+
+
 @pytest.fixture
 def app(
     database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, not_set_up: None
@@ -390,6 +397,12 @@ def app(
     del not_set_up
     monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
     monkeypatch.setattr(app_module, "load_plugins", lambda data_dir: list(PLUGINS))
+    # The bookmarklet's template is built by build.mjs and ignored by Git, so a
+    # checkout, CI's test job among them, may have none: give it one that holds
+    # the placeholder and nothing else, as test_bookmarklet.py's stub does.
+    template = tmp_path / "bookmarklet.txt"
+    template.write_text(f"javascript:a({bookmarklet_placeholder()})\n", encoding="ascii")
+    monkeypatch.setattr(bookmarklet, "TEMPLATE", template)
     (tmp_path / "imports").mkdir()
     settings = Settings(
         data_dir=tmp_path / "data",

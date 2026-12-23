@@ -1481,6 +1481,11 @@ export interface components {
              * @description Changes whenever the image does, so a page can ask for it again; null when there is no image.
              */
             version: string | null;
+            /**
+             * Thumbnail Missing
+             * @description When there is no image but the source gave a thumbnail, why it is not on this server: not_downloaded (the recording is not downloaded yet), gone (the downloaded audio, kept with the thumbnail, is gone too) or not_kept (the audio is here, but no thumbnail was kept with it). Null otherwise.
+             */
+            thumbnail_missing?: ("not_downloaded" | "gone" | "not_kept") | null;
         };
         /**
          * AttentionStep

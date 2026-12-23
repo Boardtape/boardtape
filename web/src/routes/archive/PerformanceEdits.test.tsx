@@ -216,6 +216,37 @@ test("a performance with no image says it has no cover", async () => {
   expect(queryText("p", "No cover: the source gave no thumbnail, and no image has been uploaded.")).toBeTruthy();
 });
 
+// What the Artwork section says about the cover.
+function coverText(): string {
+  return document.querySelector(".archive-artwork p")?.textContent?.trim() ?? "";
+}
+
+test("after a restore, a missing thumbnail is not called one the source never gave (#451)", async () => {
+  await open(detail(3, { artwork: { origin: null, version: null, thumbnail_missing: "gone" } }));
+  expect(document.querySelector("img.archive-cover")).toBeNull();
+  const said = coverText();
+  expect(said).toMatch(/^No cover on this server: the source's thumbnail was kept with the downloaded audio, which is gone/);
+  expect(said).toContain("The cover already in the library is not changed.");
+  expect(said).toContain("Download the recording again to get the thumbnail back, or upload an image.");
+  expect(said).not.toContain("the source gave no thumbnail");
+});
+
+test("a thumbnail gone with audio that cannot be downloaded again asks for an upload (#451)", async () => {
+  const base = detail(3);
+  await open(
+    detail(3, {
+      artwork: { origin: null, version: null, thumbnail_missing: "gone" },
+      source_audio: { ...base.source_audio, kept: false, downloadable: false },
+    }),
+  );
+  expect(coverText()).toMatch(/^No cover on this server: .* Upload an image to give it a cover\.$/);
+});
+
+test("before the download, the thumbnail is said to come with it (#451)", async () => {
+  await open(detail(3, { artwork: { origin: null, version: null, thumbnail_missing: "not_downloaded" } }));
+  expect(queryText("p", "No cover yet: the source's thumbnail comes with the download.")).toBeTruthy();
+});
+
 test("a performance in the trash offers no edits", async () => {
   await open(detail(3, { state: "deleted", deleted_at: "2026-11-02T12:00:00Z" }));
   expect(queryText("button", "Edit the details")).toBeUndefined();

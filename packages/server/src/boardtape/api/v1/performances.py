@@ -135,6 +135,7 @@ from ...db.models import (
 )
 from ...media.probe import printable
 from ...pipeline.core import STEPS
+from ...pipeline.errors import UnsafeMediaPath
 from ...pipeline.files import remove_artwork, sha256_bytes, store_artwork
 from ...pipeline.ingest import source_fields
 from ...pipeline.layout import (
@@ -149,6 +150,7 @@ from ...pipeline.media import read_cover, thumbnail_of, uploaded_artwork
 from ...pipeline.performer import credited_performer
 from ...pipeline.reconcile import source_audio
 from ...pipeline.runner import Pipeline
+from ...pipeline.working_copy import kept_copy
 from ...renditions.artwork import ArtworkError, normalize_artwork
 from ..deps import DbSession, require
 from ..errors import Conflict, FieldError, NotFound, RequestTooLarge, ValidationFailed
@@ -432,6 +434,12 @@ class SourceAudioOut(BaseModel):
 #: Where the cover comes from: an image the operator uploaded, or the source's thumbnail.
 ArtworkOrigin = Literal["upload", "source"]
 
+#: Why the source's thumbnail is not on this server, when the source gave one (#451):
+#: the recording is not downloaded yet; it was, but its downloaded audio is gone, and
+#: the thumbnail kept beside it with it, as after restoring a backup that leaves out
+#: the work directory; or the audio is here, but no thumbnail was kept with it.
+ThumbnailMissing = Literal["not_downloaded", "gone", "not_kept"]
+
 
 class ArtworkOut(BaseModel):
     """What the performance's cover is made from (PUB-3)."""
@@ -443,6 +451,13 @@ class ArtworkOut(BaseModel):
     version: str | None = Field(
         description="Changes whenever the image does, so a page can ask for it again; "
         "null when there is no image."
+    )
+    thumbnail_missing: ThumbnailMissing | None = Field(
+        default=None,
+        description="When there is no image but the source gave a thumbnail, why it is not "
+        "on this server: not_downloaded (the recording is not downloaded yet), gone (the "
+        "downloaded audio, kept with the thumbnail, is gone too) or not_kept (the audio is "
+        "here, but no thumbnail was kept with it). Null otherwise.",
     )
 
 
@@ -780,8 +795,28 @@ def _artwork_out(
     except OSError:
         st = None
     if st is None:
-        return ArtworkOut(origin=None, version=None)
+        return ArtworkOut(
+            origin=None, version=None, thumbnail_missing=_thumbnail_missing(work_dir, recording)
+        )
     return ArtworkOut(origin="source", version=f"source-{st.st_mtime_ns:x}-{st.st_size:x}")
+
+
+def _thumbnail_missing(
+    work_dir: pathlib.Path, recording: Recording | None
+) -> ThumbnailMissing | None:
+    """Why the source's thumbnail is not here, when the source gave one (#451)."""
+    if recording is None:
+        return None
+    thumbnails = (recording.metadata_ or {}).get("thumbnails")
+    if not isinstance(thumbnails, list) or not thumbnails:
+        return None  # the source gave none
+    if recording.working_copy is None:
+        return "not_downloaded"
+    try:
+        kept = kept_copy(work_dir, recording, verify=False)
+    except UnsafeMediaPath:
+        kept = None
+    return "not_kept" if kept is not None else "gone"
 
 
 def _upload_version(performance: Performance) -> str:

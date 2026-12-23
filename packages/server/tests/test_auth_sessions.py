@@ -33,6 +33,7 @@ from boardtape.api.ingress import SCOPE_KEY, Ingress
 from boardtape.auth.authorize import Action, Actor, Instance, Via
 from boardtape.auth.sessions import (
     LAST_USE_RESOLUTION,
+    MAX_SESSION_COOKIES,
     SESSION_COOKIE,
     SESSION_IDLE_TIMEOUT,
     SESSION_LIFETIME,
@@ -45,7 +46,7 @@ from boardtape.auth.sessions import (
     purge_ended_sessions,
     resolve_session,
     session_actor,
-    session_token,
+    session_tokens,
     set_session_cookie,
 )
 from boardtape.config import Settings
@@ -339,11 +340,39 @@ def test_signing_out_clears_the_cookie_with_the_same_scope():
     assert attrs["samesite"] == "lax"
 
 
+#: A token of the right shape that no session of this instance has: another
+#: Boardtape's, under the same host name (#446).
+STRANGER = "synthetic-other-instance-token-0123456789ab"
+
+
 def test_the_token_is_read_from_the_cookie():
-    assert session_token(request_for(cookie=f"{SESSION_COOKIE}={TOKEN}; other=1")) == TOKEN
-    assert session_token(request_for(cookie=f"{SESSION_COOKIE}=")) is None
-    assert session_token(request_for(cookie="other=1")) is None
-    assert session_token(request_for()) is None
+    assert session_tokens(request_for(cookie=f"{SESSION_COOKIE}={TOKEN}; other=1")) == (TOKEN,)
+    assert session_tokens(request_for(cookie=f"{SESSION_COOKIE}=")) == ()
+    assert session_tokens(request_for(cookie="other=1")) == ()
+    assert session_tokens(request_for()) == ()
+
+
+def test_every_session_cookie_is_read_in_the_order_sent():
+    """#446: a browser sends each instance's cookie under one host name; keep them all."""
+    cookie = (
+        f"{SESSION_COOKIE}={TOKEN}; other=1; {SESSION_COOKIE} = {STRANGER} ;"
+        f" {SESSION_COOKIE}={TOKEN}; {SESSION_COOKIE}=not a token; {SESSION_COOKIE}"
+    )
+    assert session_tokens(request_for(cookie=cookie)) == (TOKEN, STRANGER)
+    reversed_cookie = f"{SESSION_COOKIE}={STRANGER}; {SESSION_COOKIE}={TOKEN}"
+    assert session_tokens(request_for(cookie=reversed_cookie)) == (STRANGER, TOKEN)
+
+
+def test_session_cookies_in_two_headers_are_both_read():
+    request = request_for(cookie=f"{SESSION_COOKIE}={STRANGER}")
+    request.scope["headers"].append((b"cookie", f"{SESSION_COOKIE}={TOKEN}".encode()))
+    assert session_tokens(request) == (STRANGER, TOKEN)
+
+
+def test_at_most_so_many_session_cookies_are_read():
+    many = [f"synthetic-session-token-{n:04d}-0123456789abcdefghij" for n in range(20)]
+    cookie = "; ".join(f"{SESSION_COOKIE}={each}" for each in many)
+    assert session_tokens(request_for(cookie=cookie)) == tuple(many[:MAX_SESSION_COOKIES])
 
 
 def ingress_request(cookie: str | None = None) -> StarletteRequest:
@@ -355,7 +384,7 @@ def ingress_request(cookie: str | None = None) -> StarletteRequest:
 def test_no_boardtape_session_through_ingress():
     """ADR-0023 decisions 13 and 16: no cookie is set, and one sent is ignored."""
     request = ingress_request(cookie=f"{SESSION_COOKIE}={TOKEN}")
-    assert session_token(request) is None
+    assert session_tokens(request) == ()
     response = StarletteResponse()
     with pytest.raises(RuntimeError, match="Ingress"):
         set_session_cookie(response, request, TOKEN, T0 + SESSION_LIFETIME, now=T0)
@@ -383,7 +412,8 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
 
     @app.get("/api/v1/test-token")
     async def token(request: Request) -> dict[str, str | None]:
-        return {"token": session_token(request)}
+        tokens = session_tokens(request)
+        return {"token": tokens[0] if tokens else None}
 
     return app
 
@@ -499,3 +529,51 @@ def test_no_session_no_actor(signed_app: FastAPI, cookie: str | None):
             client.cookies.set(SESSION_COOKIE, cookie)
         r = client.get("/api/v1/test-whoami")
     assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")
+
+
+@pytest.mark.parametrize("order", ["its own first", "the other first"])
+def test_another_instances_cookie_does_not_hide_this_ones(signed_app: FastAPI, order: str):
+    """#446: another Boardtape under the same host name sends its cookie too."""
+    token, session_id, user_id = start_session(signed_app, dt.datetime.now(dt.UTC))
+    pair = [token, STRANGER] if order == "its own first" else [STRANGER, token]
+    cookie = "; ".join(f"{SESSION_COOKIE}={each}" for each in pair)
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        r = client.get("/api/v1/test-whoami", headers={"cookie": cookie})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"user_id": user_id, "via": Via.SESSION, "credential_id": session_id}
+
+
+def test_the_first_session_that_has_not_ended_is_the_one(signed_app: FastAPI):
+    """An ended session sent first does not hide a live one; its row is deleted."""
+    now = dt.datetime.now(dt.UTC)
+
+    async def work(db: AsyncSession) -> tuple[str, int, str, int]:
+        user = await add_user(db, "admin-one")
+        old, ended = await create_session(db, user.id, now=now - SESSION_IDLE_TIMEOUT - DAY)
+        new, live = await create_session(db, user.id, now=now)
+        return old, ended.id, new, live.id
+
+    old, ended_id, new, live_id = in_db(signed_app, work)
+    cookie = f"{SESSION_COOKIE}={STRANGER}; {SESSION_COOKIE}={old}; {SESSION_COOKIE}={new}"
+    with TestClient(signed_app, base_url="http://localhost") as client:
+        r = client.get("/api/v1/test-whoami", headers={"cookie": cookie})
+    assert r.status_code == 200, r.text
+    assert r.json()["credential_id"] == live_id
+    assert last_used(signed_app, ended_id) is None, "the ended session's row was deleted"
+
+
+def test_resolving_several_tokens_finds_the_first_live_session(signed_app: FastAPI):
+    now = dt.datetime.now(dt.UTC)
+
+    async def work(db: AsyncSession) -> tuple[int | None, int, bool]:
+        user = await add_user(db, "admin-one")
+        old, ended = await create_session(db, user.id, now=now - SESSION_LIFETIME - DAY)
+        first, one = await create_session(db, user.id, now=now)
+        second, _ = await create_session(db, user.id, now=now)
+        found = await resolve_session(db, [STRANGER, old, first, second], now=now)
+        gone = await db.get(Session, ended.id) is None
+        return (found.session.id if found else None), one.id, gone
+
+    found, first_id, gone = in_db(signed_app, work)
+    assert found == first_id
+    assert gone, "the ended session was deleted"

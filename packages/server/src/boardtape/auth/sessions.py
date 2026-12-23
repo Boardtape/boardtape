@@ -33,6 +33,15 @@ The cookie (``SESSION_COOKIE``) is:
 - scoped to the path prefix the instance is served under (``Path=/`` at the
   root), with no ``Domain``, so it goes to this host only.
 
+A browser keeps cookies by host name, not by port, so another Boardtape
+reached under the same host name has its own ``boardtape_session`` cookie, and
+the browser sends both to each instance: the one with the longer path first,
+then the rest (RFC 6265, 5.4). The other instance's cookie is no session here.
+So ``session_tokens`` keeps every value, in the order sent, and a lookup finds
+the first that is a session of this instance, in one query. At most
+``MAX_SESSION_COOKIES`` values are looked up, so a request cannot make the
+lookup long.
+
 A request that came through Home Assistant's Ingress never gets or uses a
 Boardtape session (ADR-0023 decisions 13 and 16): ``session_token`` ignores
 the cookie on one, and ``set_session_cookie`` refuses to set it.
@@ -54,6 +63,7 @@ import datetime as dt
 import hashlib
 import re
 import secrets
+from collections.abc import Sequence
 from typing import Final, NamedTuple
 from urllib.parse import urlsplit
 
@@ -69,6 +79,7 @@ from .authorize import Actor, Via
 
 __all__ = [
     "LAST_USE_RESOLUTION",
+    "MAX_SESSION_COOKIES",
     "SESSION_COOKIE",
     "SESSION_IDLE_TIMEOUT",
     "SESSION_LIFETIME",
@@ -84,7 +95,7 @@ __all__ = [
     "purge_ended_sessions",
     "resolve_session",
     "session_actor",
-    "session_token",
+    "session_tokens",
     "set_session_cookie",
 ]
 
@@ -96,6 +107,9 @@ SESSION_LIFETIME: Final = dt.timedelta(days=30)
 SESSION_IDLE_TIMEOUT: Final = dt.timedelta(days=7)
 #: ``last_used_at`` is moved only when it is older than this.
 LAST_USE_RESOLUTION: Final = dt.timedelta(minutes=1)
+#: The most session cookie values a request may have looked up: a browser sends
+#: one for each instance under the request's host name whose path matches.
+MAX_SESSION_COOKIES: Final = 8
 
 #: 32 random bytes, URL-safe base64 without padding: 43 characters.
 _TOKEN_BYTES: Final = 32
@@ -154,40 +168,45 @@ async def create_session(
 
 
 async def resolve_session(
-    db: AsyncSession, token: str | None, *, now: dt.datetime | None = None
+    db: AsyncSession, token: str | Sequence[str] | None, *, now: dt.datetime | None = None
 ) -> ActiveSession | None:
     """The session ``token`` belongs to and its user, or None.
 
-    None when the token is missing, malformed or unknown, or its session has
-    ended; an ended session's row is deleted. Otherwise the use is recorded in
+    ``token`` may be several, as ``session_tokens`` gives them: the first that
+    is a session that has not ended is the one. None when there is none: the
+    tokens are missing, malformed or unknown, or their sessions have ended. An
+    ended session's row is deleted. Otherwise the use is recorded in
     ``last_used_at`` (see ``LAST_USE_RESOLUTION``). The caller commits.
     """
     now = _now(now)
     found = await _look_up(db, token)
-    if found is None:
-        return None
-    if _ended(found.session, now):
-        await db.delete(found.session)
-        await db.flush()
-        return None
-    if _use_to_record(found.session, now):
-        found.session.last_used_at = now
-        await db.flush()
-    return found
+    for ended in (each for each in found if _ended(each.session, now)):
+        await db.delete(ended.session)
+    live = next((each for each in found if not _ended(each.session, now)), None)
+    if live is not None and _use_to_record(live.session, now):
+        live.session.last_used_at = now
+    await db.flush()
+    return live
 
 
-async def _look_up(db: AsyncSession, token: str | None) -> ActiveSession | None:
-    """The session ``token`` belongs to and its user, ended or not; only reads."""
-    if not token or not _TOKEN_SHAPE.fullmatch(token):
-        return None
-    row = (
+async def _look_up(db: AsyncSession, token: str | Sequence[str] | None) -> list[ActiveSession]:
+    """The sessions the tokens belong to and their users, ended or not, in the
+    tokens' order; only reads, in one query."""
+    tokens = [token] if isinstance(token, str) else list(token or ())
+    hashes = list(
+        dict.fromkeys(hash_token(each) for each in tokens if _TOKEN_SHAPE.fullmatch(each))
+    )[:MAX_SESSION_COOKIES]
+    if not hashes:
+        return []
+    rows = (
         await db.execute(
             select(Session, User)
             .join(User, User.id == Session.user_id)
-            .where(Session.token_hash == hash_token(token))
+            .where(Session.token_hash.in_(hashes))
         )
-    ).one_or_none()
-    return None if row is None else ActiveSession(row[0], row[1])
+    ).all()
+    by_hash = {row[0].token_hash: ActiveSession(row[0], row[1]) for row in rows}
+    return [by_hash[each] for each in hashes if each in by_hash]
 
 
 def _use_to_record(session: Session, now: dt.datetime) -> bool:
@@ -228,23 +247,25 @@ async def purge_ended_sessions(db: AsyncSession, *, now: dt.datetime | None = No
 async def session_actor(request: Request, db: AsyncSession) -> Actor | None:
     """The actor source for the session cookie: its user, or None (``api.deps``).
 
-    None for a request with no cookie, through Ingress, or whose session is
-    unknown or has ended; another source may still find an actor. Commits the
-    lookup's change (the last use, or the deletion of an ended session).
+    None for a request with no cookie, through Ingress, or none of whose
+    session cookies is a session of this instance that has not ended; another
+    source may still find an actor. Commits the lookup's changes (the last use,
+    and the deletion of ended sessions).
     """
-    token = session_token(request)
-    if token is None:
+    tokens = session_tokens(request)
+    if not tokens:
         return None
     now = _now(None)
-    found = await _look_up(db, token)
+    candidates = await _look_up(db, tokens)
     await db.commit()  # end the read: each write below begins its own transaction
+    ended = [each.session.id for each in candidates if _ended(each.session, now)]
+    if ended:
+        await db.execute(delete(Session).where(Session.id.in_(ended)))
+        await db.commit()
+    found = next((each for each in candidates if not _ended(each.session, now)), None)
     if found is None:
         return None
     session_id = found.session.id
-    if _ended(found.session, now):
-        await db.execute(delete(Session).where(Session.id == session_id))
-        await db.commit()
-        return None
     if _use_to_record(found.session, now):
         # Guarded, as another request may have recorded a use since the read.
         await db.execute(
@@ -260,11 +281,28 @@ async def session_actor(request: Request, db: AsyncSession) -> Actor | None:
 # ---- The cookie ------------------------------------------------------------------
 
 
-def session_token(request: Request) -> str | None:
-    """The session token the request carries, or None; always None through Ingress."""
+def session_tokens(request: Request) -> tuple[str, ...]:
+    """Every session token the request carries, in the order sent; none through Ingress.
+
+    ``Request.cookies`` keeps only the last value of a name sent more than once,
+    which may be another instance's cookie (see the module docs), so this reads
+    the ``Cookie`` header itself, as Starlette does: pairs split on ``;``, and
+    the name and value on the first ``=``, each stripped. A value that is not a
+    token's shape is left out, and so is a repeat; at most
+    ``MAX_SESSION_COOKIES`` are kept.
+    """
     if ingress_of(request.scope) is not None:
-        return None
-    return request.cookies.get(SESSION_COOKIE) or None
+        return ()
+    tokens: dict[str, None] = {}
+    for header in request.headers.getlist("cookie"):
+        for pair in header.split(";"):
+            name, sep, value = pair.partition("=")
+            value = value.strip()
+            if sep and name.strip() == SESSION_COOKIE and _TOKEN_SHAPE.fullmatch(value):
+                tokens.setdefault(value)
+                if len(tokens) == MAX_SESSION_COOKIES:
+                    return tuple(tokens)
+    return tuple(tokens)
 
 
 def cookie_path(request: Request) -> str:

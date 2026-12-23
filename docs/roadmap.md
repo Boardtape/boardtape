@@ -21,7 +21,7 @@ Each phase is defined in detail by its PRD. This page says what each phase is fo
 | Phase | State | Defined by |
 |---|---|---|
 | **Phase 0** | Done. The bootstrap was released as `0.1.0a1`. All six spikes are done, the last, [Music Assistant](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync), on 2026-12-16, and the interface decisions in ADR-0007 to ADR-0022 were accepted on 2026-12-16. | [ADR-0001](adr/0001-architecture.md) |
-| **Phase 1** | In progress. `0.1.0a2`, the first alpha that works end to end, takes a YouTube address to a published file. Milestones and dates are in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project. | [PRD-0001](prd/0001-phase1-v0.1.md) (accepted) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
+| **Phase 1** | In progress. `0.1.0rc1`, the release candidate for v0.1, was released on 2026-12-23; `0.1.0` follows once the M8 release checks pass. Milestones and dates are in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project. | [PRD-0001](prd/0001-phase1-v0.1.md) (accepted) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
 | **Phase 2** | Not started. No brief yet. | — |
 | **Phase 3** | Not started. No brief yet. | — |
 

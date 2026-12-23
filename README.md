@@ -34,6 +34,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - A performance's page edits its details and artwork, checks and repairs its files, and deletes it to a trash that keeps it for 30 days. The Settings screen moves a library's files to a new layout, and checks them.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
   - The Music Assistant player rescans only the library folder Boardtape publishes to. The webhook player sends signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
+- **Follow and manage it.** The Activity screen shows each job as it runs, with its log, and retries or cancels it. The Archive lists every performance. Settings, *Security*, changes the password, makes API keys for scripts, and shows the audit log of what each account did.
 - **Run it your way.** As a Home Assistant app, in Docker, or from PyPI, on amd64 and arm64, with SQLite or PostgreSQL. Settings' *Diagnostics* section, and `boardtape doctor`, say what is wrong and what to do about it.
 
 ## How it's built
@@ -54,10 +55,12 @@ flowchart LR
     jobs --> work[("Work directory<br/>working copies")]
     set{{"Setlist plugins<br/>1001tracklists · YouTube · manual"}} --> core
     core --> sto{{"Storage plugin<br/>local"}} --> lib[("Your library")]
-    sto --> ply{{"Player plugins<br/>Music Assistant · webhook"}} --> srv["Your media<br/>server"]
+    jobs --> ply{{"Player plugins<br/>Music Assistant · webhook"}} --> srv["Your media<br/>server"]
+    api --- db[("Database<br/>SQLite or PostgreSQL")]
+    jobs --- db
 ```
 
-Hexagons are plugins, cylinders are folders on disk, and every shape in the diagram exists today. Subscriptions are the scheduler's: it checks each one on its schedule and queues what is new. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
+Hexagons are plugins, cylinders are storage (the database and folders on disk), and every shape in the diagram exists today. The database holds the performances, the settings and the jobs queue. Players are told by a job of their own, which a publish queues once its files are in place. Subscriptions are the scheduler's: it checks each one on its schedule and queues what is new. The full design is in [ADR-0001](docs/adr/0001-architecture.md).
 
 ## Install
 
@@ -118,7 +121,17 @@ docker run -d --name boardtape --restart unless-stopped \
 docker logs boardtape                   # the setup token, for the first run
 ```
 
-Settings go in as `BOARDTAPE__*` environment variables (`-e`), or in `data/config.yaml` ([Configuration](#configuration)). To import files, mount a folder read-only and name it in `BOARDTAPE__IMPORTS__ROOTS`, for example `-v "$PWD/import:/import:ro" -e BOARDTAPE__IMPORTS__ROOTS='["/import"]'`. For the PO-token sidecar, run [its image](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) at the tag `BGUTIL_IMAGE_TAG` in [`deploy/versions.env`](deploy/versions.env) names, on a network Boardtape shares, and set `BOARDTAPE__YOUTUBE__POT_BASE_URL` to its address; Compose does all of this for you.
+Settings go in as `BOARDTAPE__*` environment variables (`-e`), or in `data/config.yaml` ([Configuration](#configuration)). To import files, mount a folder read-only and name it in `BOARDTAPE__IMPORTS__ROOTS`, for example `-v "$PWD/import:/import:ro" -e BOARDTAPE__IMPORTS__ROOTS='["/import"]'`. For the PO-token sidecar, run [its image](https://github.com/Brainicism/bgutil-ytdlp-pot-provider), at the tag that `BGUTIL_IMAGE_TAG` in [`deploy/versions.env`](deploy/versions.env) names, on a network of its own that Boardtape joins; Compose does all of this for you:
+
+```bash
+docker network create boardtape
+docker run -d --name pot --network boardtape --restart unless-stopped --init \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs /tmp:rw,size=64m,noexec,nosuid,nodev \
+  brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>
+```
+
+Then add `--network boardtape -e BOARDTAPE__YOUTUBE__POT_BASE_URL=http://pot:4416` to Boardtape's `docker run`. On Docker's default network one container cannot reach another by name. Downloads work without the sidecar, without PO tokens.
 
 ### From PyPI
 
@@ -136,7 +149,7 @@ mkdir boardtape-home && cd boardtape-home
 boardtape serve
 ```
 
-`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc1"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`).
+`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc1"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`). It is optional: downloads work without it, without PO tokens. With Docker, `docker run -d --name pot --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>` runs it there, at the tag in [`deploy/versions.env`](deploy/versions.env); [its project](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) also says how to run it without Docker.
 
 ### Reaching it from another machine
 
@@ -152,9 +165,11 @@ This is a release candidate: keep it on a network you trust. To expose it beyond
 Inside Home Assistant there is no setup: Home Assistant signs you in, and the first library is made in Settings, *Libraries*, starting from `/media/boardtape` ([the app's page](https://github.com/Boardtape/home-assistant-app/blob/main/boardtape/DOCS.md#your-first-library)). Everywhere else:
 
 1. **Find the setup token.** Until an administrator exists, `boardtape serve` prints a line `Boardtape setup token: ...` to its log when it starts (`docker compose logs boardtape`). The token is kept only in the server's memory: it works once, stops working after too many wrong tries, and a restart prints a new one.
-2. **Open the setup page** on the computer Boardtape runs on, at the address the next log line gives: `http://localhost:8000/setup`, or under `server.base_url` if you set one. Setup is accepted only at a loopback name or address or at `server.base_url`'s host, never at another name.
+2. **Open the setup page** on the computer Boardtape runs on, at the address the next log line gives: `http://localhost:8000/setup`, or under `server.base_url` if you set one. Setup is accepted only at a loopback name or address or at `server.base_url`'s host, never at another name or IP address. On a server with no browser, such as a NAS, either set `BT_BASE_URL` to the address you will use (an IP address will do, `http://192.168.1.20:8000`) before the first start, or reach the server's own loopback address through an SSH tunnel, `ssh -L 8000:127.0.0.1:8000 <server>`, and open `http://localhost:8000/setup` on your computer.
 3. **Create the administrator:** the setup token, a username, and a password of at least 12 characters. You are signed in as that account from then on; Settings, *Security*, changes the password and makes API keys.
 4. **Create the first library,** or skip it and make it later in Settings, *Libraries*. A library is a folder Boardtape publishes to: give its full path as the server sees it, `/library` in the container. The folder must exist and be writable, and Boardtape keeps a `.boardtape-library` marker file in it. A library's name and layout can be changed later; its folder cannot ([Moving a library's folder](#moving-a-librarys-folder)).
+
+**Without the setup page,** `boardtape create-admin <username>` makes the first administrator from the command line and closes setup. **A lost password** is set again with `boardtape reset-password <username>`, which also ends that account's sessions. Both ask for the password twice, or read it from standard input with `--password-stdin`. With Compose, run them in the running container: `docker compose exec boardtape boardtape reset-password <username>`. Inside Home Assistant there is no password: Home Assistant signs you in.
 
 Then add a recording.
 
@@ -215,7 +230,7 @@ A player reaches only the address its instance is configured with, which is chec
 
 The `music_assistant` player tells [Music Assistant](https://www.music-assistant.io/) to rescan the one library source that reads Boardtape's library folder, and no other. Music Assistant answers at once and scans in the background, skipping the files that did not change, so a new set shows up a moment after it is published. Boardtape was checked with Music Assistant 2.10, and refuses an older version.
 
-1. **Add the folder to Music Assistant** as a library source: in Music Assistant's settings, add a *Filesystem* music provider whose path is the folder Boardtape publishes the library to, as Music Assistant sees it. Leave its content type at *Music*. There, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
+1. **Add the folder to Music Assistant** as a library source: in Music Assistant's settings, add a *Filesystem* music provider whose path is the folder Boardtape publishes the library to, as Music Assistant sees it. If Music Assistant runs on another machine, share the library folder over the network (SMB, for example), read-only is enough, and add the share in Music Assistant as a remote-share *Filesystem* provider instead: Boardtape lists those as library sources too. Leave its content type at *Music*. There, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
 2. **Create a token** in Music Assistant's own interface, signed in as an administrator: *Profile*, *Security*, *Long-lived access tokens*. A Home Assistant token is not a Music Assistant token, although Home Assistant's profile has a page with the same name, and Music Assistant refuses it. Music Assistant's tokens expire after a year, whatever its interface says: the player's health check warns 30 days before, and says when it has expired.
 3. **Create the player** in Settings, under *Players*, with Music Assistant's address as you open its interface, normally on port 8095, and the token. Through the API, that is:
 
@@ -231,7 +246,7 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
 
 `timeout_seconds` (10 by default, at most 60) is how long to wait for each of Music Assistant's answers. A failed connection, a timeout and a busy Music Assistant are retried; a refused token, a token without administrator rights and a source that is gone are not, and the job says what to change.
 
-**Correct titles and other details in Boardtape, not in Music Assistant.** Music Assistant keeps its own edits to a track or an album only until the file changes, and Boardtape changes the file whenever it republishes a set, for a new tracklist or new artwork, for example. Edit the performance in Boardtape, and the change reaches Music Assistant with the next rescan.
+**Correct titles and other details in Boardtape, not in Music Assistant.** Music Assistant keeps its own edits to a track or an album only until the file changes, and Boardtape changes the file whenever it republishes a set, for a new tracklist or new artwork, for example. Edit the performance's details in Boardtape, and a track's title in the chapter editor on its page, and the change reaches Music Assistant with the next rescan.
 
 ### The webhook player
 
@@ -335,12 +350,12 @@ A copy of the whole data directory includes `secrets.key`, so anyone who has it 
 
 ```bash
 docker compose stop boardtape
-cp -a data "data-backup-$(date +%F)"
-cp -a library "library-backup-$(date +%F)"
+sudo cp -a data "data-backup-$(date +%F)"
+sudo cp -a library "library-backup-$(date +%F)"
 docker compose start boardtape
 ```
 
-[Upgrades and backups](docs/database.md#backups) has an online backup of the SQLite database, which needs no stop, and the PostgreSQL commands.
+`sudo` because the folders belong to `PUID:PGID`, and the data directory and database are readable by that user only. [Upgrades and backups](docs/database.md#backups) has an online backup of the SQLite database, which needs no stop, and the PostgreSQL commands.
 
 **To restore,** stop Boardtape, put the data directory back whole at the same path, and the library folder if it was lost, then start the version that wrote the backup, or a newer one. With the work directory in the backup and the library in place, nothing needs repair: the performances, settings, secrets and library are as they were.
 
@@ -354,7 +369,7 @@ A backup that leaves out the work directory still restores everything else, and 
 2. Take a backup ([Backups](#backups)).
 3. Replace the image or the package, and start Boardtape:
    - **Home Assistant:** Home Assistant offers each new version of the app; update it there.
-   - **Docker Compose:** change `BT_VERSION` in `.env`, then `docker compose pull` and `docker compose --profile youtube up -d`.
+   - **Docker Compose:** take `compose.yaml` and `.env.example` from the new release, and copy into your `.env` every line of `.env.example` that changed, `BT_VERSION` and `BGUTIL_IMAGE_TAG` included (a `.env` value wins over the Compose file's own default, so an old `BGUTIL_IMAGE_TAG` keeps the old sidecar). Then `docker compose pull` and `docker compose --profile youtube up -d`.
    - **Docker without Compose:** `docker pull` the new tag, remove the container, and run it again with the new tag.
    - **From PyPI:** `uv tool install boardtape==<version>`, which replaces the installed version, or `pipx install --force boardtape==<version>`, then start `boardtape serve` again.
 
@@ -479,6 +494,8 @@ These limits protect a LAN instance from a stray client. They aren't meant to fa
 - **Versions** follow [PEP 440](https://peps.python.org/pep-0440/), with the same number for the `boardtape` and `boardtape-sdk` packages, the Git tag (`v0.1.0a1`) and the image.
 - **0.x promises nothing.** Until 1.0, any release may break the plugin SDK, the configuration, the HTTP API and the database. [CHANGELOG.md](CHANGELOG.md) lists what changed; back up before you upgrade ([Upgrades and backups](docs/database.md)).
 - **Pre-releases** carry a suffix: `a` (alpha: incomplete, for trying out), `b` (beta: feature-complete for its version, still being tested) and `rc` (release candidate). Installers skip them unless you ask for one by version (`boardtape==0.1.0a1`).
+- **Builds from `main`** carry the next version with a `.devN` suffix, such as `0.1.0rc2.dev0`, never a released number.
+- **The Home Assistant app** takes the version of the Boardtape release it is built on.
 - **Image tags** on `ghcr.io/boardtape/boardtape`:
 
   | Tag | Points at |

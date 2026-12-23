@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0rc2.dev0` after the `0.1.0rc1` release. `BT_VERSION` in `.env.example` stays `0.1.0rc1`.
+
 ## [0.1.0rc1] - 2026-12-23
 
 This release candidate is what `0.1.0` will be unless testing finds a problem. Since `0.1.0b1`, a set restored from a backup is downloaded again by itself when it next changes, the UI works alike in Chrome, Firefox and Safari on phones and desktops, and a recording larger than Boardtape's memory is processed safely on a slow disk. It is for testing on a network you trust: please try it, and report what you find.

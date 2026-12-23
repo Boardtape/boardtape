@@ -6,7 +6,7 @@ Boardtape is a pre-release. Only the latest pre-release (now `0.1.0rc1`), and `m
 
 ## Reporting a vulnerability
 
-Please **do not open a public issue.** Report it through GitHub's private vulnerability reporting instead: open [Report a vulnerability](https://github.com/Boardtape/boardtape/security/advisories/new) under the repository's Security tab.
+Please **do not open a public issue.** Report it through GitHub's private vulnerability reporting, the only channel for reports: open [Report a vulnerability](https://github.com/Boardtape/boardtape/security/advisories/new) under the repository's Security tab. If you cannot use that form, open an issue that asks for a private contact, and give no details of the problem in it.
 
 Include:
 

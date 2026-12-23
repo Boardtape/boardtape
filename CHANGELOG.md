@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - On the Activity screen, a job that waits because its source is limiting requests says so ("Rate limited by its source: next attempt at ..."), in the list and on the job's own page. It gave only the time.
 - At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
 - Copying a recording larger than the memory Boardtape is given, onto a disk slower than the copy, could get Boardtape stopped by the kernel for running out of memory: hundreds of MiB of the copy waited in memory to be written. Each copy now waits for the disk every 16 MiB (PRD-0001 PERF-5).
+- In Settings, the form that creates or changes a library shows from the start the paths its layout gives, and keeps them while a changed layout's are on their way. They used to come a moment after the form, above its buttons, and moved them: a press on *Create the library* or *Save* just then could be lost (PRD-0001 PUB-6).
 
 ### Security
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -18,7 +19,12 @@ from boardtape.builtin.setlist_youtube import (
     chapters_candidate,
     description_candidate,
 )
-from boardtape.builtin.setlist_youtube.description import MAX_ENTRIES, parse_description
+from boardtape.builtin.setlist_youtube.description import (
+    MAX_ENTRIES,
+    drop_track_numbers,
+    parse_description,
+)
+from boardtape.builtin.source_youtube.metadata import metadata_from_info
 from boardtape_sdk import (
     EntryKind,
     ImportPayload,
@@ -233,3 +239,70 @@ def test_common_timestamp_layouts_are_read(description: str, expected: list[tupl
 def test_a_description_without_a_tracklist_gives_none(description: str):
     assert parse_description(description) is None
     assert description_candidate(metadata(description=description)) is None
+
+
+# ---------------------------------------------------------------- track numbers (#449)
+
+NUMBERED = Path(__file__).parent / "fixtures" / "ytdlp" / "numbered_chapters.info.json"
+
+
+def recorded_numbered() -> SourceMetadata:
+    """The recorded yt-dlp document of a set whose chapters and description are numbered."""
+    return metadata_from_info(json.loads(NUMBERED.read_text("utf-8")))
+
+
+def test_a_numbered_set_s_chapters_lose_their_track_numbers():
+    """#449: ``1. Artist - Title`` gives the artist ``Artist``, not ``1. Artist``."""
+    candidate = chapters_candidate(recorded_numbered())
+    assert candidate is not None
+    assert [(e.kind, e.track.artist, e.track.title) for e in candidate.entries] == [
+        (EntryKind.TRACK, None, "Intro"),
+        (EntryKind.TRACK, "Synthetic One", "First Tune"),
+        (EntryKind.TRACK, "Synthetic Two", "Second Tune"),
+        (EntryKind.TRACK, "4 Example Strings", "Third Tune"),
+        (EntryKind.ID, None, None),
+    ]
+    assert [t.start_ms for t in candidate.times] == [0, 60_000, 300_000, 600_000, 900_000]
+
+
+def test_a_numbered_set_s_description_loses_its_track_numbers():
+    candidate = description_candidate(recorded_numbered())
+    assert candidate is not None
+    assert [(e.kind, e.track.artist, e.track.title) for e in candidate.entries] == [
+        (EntryKind.TRACK, "Synthetic One", "First Tune"),
+        (EntryKind.TRACK, "Synthetic Two", "Second Tune"),
+        (EntryKind.TRACK, "4 Example Strings", "Third Tune"),
+        (EntryKind.ID, None, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("texts", "expected"),
+    [
+        (["1. A - B", "2. C - D"], ["A - B", "C - D"]),
+        (["01. A - B", "02. C - D"], ["A - B", "C - D"]),
+        (["1) A - B", "2) C - D"], ["A - B", "C - D"]),
+        (["1 - A - B", "2 \u2013 C - D"], ["A - B", "C - D"]),
+        (["Intro", "11. A - B", "12. C - D"], ["Intro", "A - B", "C - D"]),
+        (["1. A - B", "Interlude", "2. C - D"], ["A - B", "Interlude", "C - D"]),
+    ],
+    ids=["dot", "zero-padded", "bracket", "dash", "an intro first", "an entry between"],
+)
+def test_a_list_s_track_numbers_are_dropped(texts: list[str], expected: list[str]):
+    assert drop_track_numbers(texts) == expected
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["4 Example Strings - A", "5 Example Strings - B"],
+        ["311 - First", "Other Artist - Second"],
+        ["1. A - B", "Other - C"],
+        ["1. A - B", "3. C - D"],
+        ["2. A - B", "1. C - D"],
+        ["1.5 Mix - A", "2.5 Mix - B"],
+    ],
+    ids=["no punctuation", "one number", "one numbered", "a gap", "counting down", "decimals"],
+)
+def test_names_that_start_with_a_number_are_kept(texts: list[str]):
+    assert drop_track_numbers(texts) == texts

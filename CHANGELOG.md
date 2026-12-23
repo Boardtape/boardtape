@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- The README's *Docker Compose* section said that every setting goes in `.env`. Only the variables the Compose file reads from it do: a `BOARDTAPE__*` variable in `.env` never reached the container, so, for example, a PostgreSQL `BOARDTAPE__DATABASE__URL` there was ignored. Other settings go in `config.yaml` in the data folder.
+- The README's webhook player section said that nothing sends `publication.deleted`. Moving a performance to the library's trash does, with its old paths in `previous_paths`. The section also says now how its examples map onto the *Add Webhook* form, and where Jellyfin keeps its API keys.
+- The troubleshooting page's fixes for `pipeline.working_copy_missing` and `pipeline.unreadable_audio` named **Download again** in cases where the performance's page does not offer it. They say now what to do then, and that a missing `ffprobe` also ends a job with `pipeline.unreadable_audio`.
+- `SECURITY.md` and the README's install table name `0.1.0rc1` as the current pre-release, in place of `0.1.0b1`.
+
 ### Internal
 
 - `main` carries the development version `0.1.0rc2.dev0` after the `0.1.0rc1` release. `BT_VERSION` in `.env.example` stays `0.1.0rc1`.

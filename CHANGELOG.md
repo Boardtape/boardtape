@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - **API:** a performance's `source_audio` has a new field, `refused`: the latest probe or render failed with `pipeline.working_copy_missing`.
 - The README's backup commands use `sudo`, since the folders belong to `PUID:PGID`, and its Compose upgrade takes the new release's `compose.yaml` and `.env.example`: a `BGUTIL_IMAGE_TAG` left in `.env` kept the old PO-token sidecar.
 - The troubleshooting page no longer says to do nothing about a retryable error once a job has failed for good, and no longer offers **Download again** for a damaged stored path. It has rows for `library.layout_invalid` and `storage.invalid_key`, and covers `ffmpeg` that cannot run.
+- The `0.1.0rc1` notes said the UI works alike in Safari and on a phone. CI checks it in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at a phone's width, and the notes now say so.
+- `SECURITY.md` says that GitHub's private vulnerability reporting is the only channel for reports, and what to do without it: open an issue that asks for a private contact, with no details of the problem.
 - Signing in works when another Boardtape is reached under the same host name, such as a Compose install and the Home Assistant app's own port on one machine. The browser sends both instances' session cookies to each, and the server read only one of them, often the other instance's, so every request after signing in was refused and the sign-in page came back with no message. The server now takes the first cookie that is a session of its own, and signing out still clears only its own cookie.
 
 ### Internal
@@ -30,12 +32,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [0.1.0rc1] - 2026-12-23
 
-This release candidate is what `0.1.0` will be unless testing finds a problem. Since `0.1.0b1`, a set restored from a backup is downloaded again by itself when it next changes, the UI works alike in Chrome, Firefox and Safari on phones and desktops, and a recording larger than Boardtape's memory is processed safely on a slow disk. It is for testing on a network you trust: please try it, and report what you find.
+This release candidate is what `0.1.0` will be unless testing finds a problem. Since `0.1.0b1`, a set restored from a backup is downloaded again by itself when it next changes, the UI works alike in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at desktop width and at a phone's width, and a recording larger than Boardtape's memory is processed safely on a slow disk. It is for testing on a network you trust: please try it, and report what you find.
 
 ### Highlights
 
 - After you restore a backup, Boardtape downloads a set's audio again by itself the first time a change needs it, instead of asking you to choose *Download again*.
-- The UI works alike in Chrome, Firefox and Safari, at desktop width and on a phone: links and buttons can be pressed across their whole target, and long titles no longer widen the page.
+- The UI works alike in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at desktop width and at a phone's width (360 pixels): links and buttons can be pressed across their whole target, and long titles no longer widen the page.
 - A recording larger than the memory Boardtape is given is processed without running out of memory, even on a slow disk.
 - The README covers every way to install Boardtape and what to do after, and a new troubleshooting page explains every error a job can end with.
 - The image and the Home Assistant app now carry the licence notices of the libraries compiled into what they ship, and say what could not be established.

@@ -95,6 +95,7 @@ from ...pipeline.tracklists import (
     find_importer,
     import_spec,
     resolve_target,
+    timed_rows,
 )
 from ...plugins.instances import PLUGIN_LOGGER, CallContext
 from ..deps import DbSession, library_in_path, require
@@ -263,6 +264,7 @@ class DraftTracklist(BaseModel):
     extracted_at: dt.datetime | None = Field(description="When it was exported.")
     recording: NamedRecording | None = Field(description="The recording it names; null if none.")
     row_count: int
+    timed_rows: int = Field(description="How many of its rows have a time.")
     timed: bool = Field(description="Whether any row has a timecode.")
     rows: list[DraftRow]
     plan: DraftPlan
@@ -653,7 +655,8 @@ def draft_tracklist(candidate: SetlistCandidate, duration_ms: int | None) -> Dra
         extracted_at=candidate.extracted_at,
         recording=_named(candidate.recording),
         row_count=len(candidate.entries),
-        timed=any(t.start_ms is not None for t in candidate.times),
+        timed_rows=timed_rows(candidate),
+        timed=timed_rows(candidate) > 0,
         rows=rows,
         plan=plan,
     )

@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The `0.1.0rc1` notes said the UI works alike in Safari and on a phone. CI checks it in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at a phone's width, and the notes now say so.
 - `SECURITY.md` says that GitHub's private vulnerability reporting is the only channel for reports, and what to do without it: open an issue that asks for a private contact, with no details of the problem.
 - Signing in works when another Boardtape is reached under the same host name, such as a Compose install and the Home Assistant app's own port on one machine. The browser sends both instances' session cookies to each, and the server read only one of them, often the other instance's, so every request after signing in was refused and the sign-in page came back with no message. The server now takes the first cookie that is a session of its own, and signing out still clears only its own cookie.
+- A performance's Tracklists table says how many rows have a time, as *1 of 16*, in place of *Yes* or *No*. A list with one timed row said *Yes*, as if it were as good as one with every row timed, and gave one chapter. The API gives the count too, as `timed_rows`, for a performance's tracklists and an Ingest preview; `timed` stays, and is true when any row has a time.
 
 ### Internal
 

@@ -208,18 +208,7 @@ class TracklistEdited(TracklistActivated):
 
 
 def _out(tracklist: Tracklist) -> TracklistOut:
-    return TracklistOut(
-        id=tracklist.id,
-        provider=tracklist.provider,
-        provider_ref=tracklist.provider_ref,
-        origin=tracklist.origin,
-        is_active=tracklist.is_active,
-        row_count=tracklist.row_count,
-        timed=tracklist.timed,
-        recording_id=tracklist.recording_id,
-        edited_from_id=tracklist.edited_from_id,
-        created_at=tracklist.created_at,
-    )
+    return TracklistOut.of(tracklist)
 
 
 async def _tracklists(db: AsyncSession, performance_id: int) -> Tracklists:

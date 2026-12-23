@@ -138,6 +138,7 @@ function fromExport(doc: Record<string, unknown>): DraftTracklist {
     extracted_at: (doc.extracted_at as string | null) ?? null,
     recording: first ? { source: first.source, kind: "item", id: first.id, url: first.url ?? null } : null,
     row_count: rows.length,
+    timed_rows: rows.filter((r) => r.start_ms !== null).length,
     timed: chapters.length > 0,
     rows,
     plan: { available: chapters.length > 0, reason: chapters.length > 0 ? null : "no usable timestamps", duration_ms: 9000, chapters },
@@ -159,6 +160,7 @@ function fromCue(text: string): DraftTracklist {
     extracted_at: null,
     recording: null,
     row_count: rows.length,
+    timed_rows: rows.length,
     timed: true,
     rows,
     plan: {

@@ -20,7 +20,7 @@ import {
   PALE_SECONDARY_LIGHT,
   type HomeAssistantTheme,
 } from "../harness/home-assistant";
-import { lowContrast, selectCaret, smallTargets, textContrast } from "../harness/measure";
+import { lowContrast, lowControlContrast, selectCaret, smallTargets, textContrast } from "../harness/measure";
 import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
@@ -125,7 +125,7 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
       const frame = await openInHomeAssistant(page, path, theme);
       await settled(frame, text);
       const where = `${path}, ${name}, at ${size.width}`;
-      const contrast = await lowContrast(frame);
+      const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
       if (contrast.length > 0) low[where] = contrast;
       expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
       if (theme !== LIGHT) continue; // The colours change no size.

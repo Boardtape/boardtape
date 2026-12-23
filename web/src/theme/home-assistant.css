@@ -105,9 +105,15 @@
   --bt-field-invalid-width: 0 0 2px;
   --bt-field-radius: var(--ha-border-radius-sm, 4px) var(--ha-border-radius-sm, 4px) 0 0;
 
-  /* Buttons: Home Assistant's neutral outlined button, and a quiet hover. */
+  /* Buttons: Home Assistant's neutral outlined button, and a quiet hover. Its
+     quiet border is 1.2:1 on a light page and 2.9:1 on a dark one, and a button
+     with no fill is told apart from the page only by it, which needs 3:1 (WCAG
+     2.2 1.4.11, UI-3, #452). So it keeps its hue and chroma and moves in
+     lightness, as the colours above do: OKLCH L <= 0.60 on a light page, which
+     is 3.8:1 on #fafafa, and L >= 0.56 on a dark one, 3.7:1 on a #1c1c1c card. */
   --bt-button-bg: transparent;
-  --bt-button-border: var(--ha-color-border-neutral-quiet, var(--bt-rule));
+  --bt-button-border-raw: var(--ha-color-border-neutral-quiet, var(--bt-rule));
+  --bt-button-border: light-dark(oklch(from var(--bt-button-border-raw) min(l, 0.6) c h), oklch(from var(--bt-button-border-raw) max(l, 0.56) c h));
   --bt-button-hover-bg: var(--ha-color-fill-neutral-quiet-hover, var(--bt-panel));
   --bt-button-hover-ink: var(--ha-color-on-neutral-quiet, var(--bt-ink));
 

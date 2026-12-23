@@ -133,9 +133,31 @@ __all__ = [
     "run_import",
     "settle_active",
     "store_tracklists",
+    "stored_timed_rows",
+    "timed_rows",
 ]
 
 log = logging.getLogger(__name__)
+
+
+def timed_rows(candidate: SetlistCandidate) -> int:
+    """How many of ``candidate``'s rows have a time (SET-1, #450)."""
+    return len({t.position for t in candidate.times if t.start_ms is not None})
+
+
+def stored_timed_rows(candidate: Mapping[str, Any]) -> int:
+    """:func:`timed_rows` of a stored tracklist's ``candidate``, read as it was stored."""
+    times = candidate.get("times")
+    if not isinstance(times, list):
+        return 0
+    return len(
+        {
+            t.get("position")
+            for t in times
+            if isinstance(t, Mapping) and t.get("start_ms") is not None
+        }
+    )
+
 
 #: The import job's kind.
 IMPORT: Final = "tracklist.import"
@@ -316,7 +338,7 @@ async def store_tracklists(
                 origin=origin,
                 is_active=False,
                 row_count=len(candidate.entries),
-                timed=any(t.start_ms is not None for t in candidate.times),
+                timed=timed_rows(candidate) > 0,
                 candidate=stored,
                 created_by=created_by,
             )

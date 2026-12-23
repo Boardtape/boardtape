@@ -74,11 +74,14 @@ from boardtape.pipeline.tracklists import (
     pick_active,
     run_import,
     store_tracklists,
+    stored_timed_rows,
+    timed_rows,
 )
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape_sdk import (
     DownloadedMedia,
+    EntryTime,
     ImportPayload,
     JobContext,
     PluginError,
@@ -87,6 +90,7 @@ from boardtape_sdk import (
     SourceItem,
     SourceKind,
     SourceRef,
+    TimingSource,
     TrackRef,
 )
 from boardtape_sdk.testing import FakeJobContext, FakeSetlists
@@ -859,3 +863,23 @@ async def test_a_deleted_performance_is_not_republished(world: World):
         )
         is None
     )
+
+
+# ---------------------------------------------------------------- timed rows (SET-1, #450)
+
+
+def test_timed_rows_counts_the_rows_with_a_time_as_stored_and_as_read():
+    entries = tuple(
+        SetlistEntry(position=i, track=TrackRef(title=f"Synthetic Track {i}")) for i in range(16)
+    )
+    times = (
+        EntryTime(position=0, start_ms=0, source=TimingSource.PARSED),
+        EntryTime(position=1, start_ms=None, raw="?", source=TimingSource.PARSED),
+    )
+    candidate = SetlistCandidate(provider="synthetic", entries=entries, times=times)
+    assert timed_rows(candidate) == 1
+    stored = candidate.model_dump(mode="json")
+    assert stored_timed_rows(stored) == 1
+    assert stored_timed_rows({}) == 0
+    assert stored_timed_rows({"times": "not a list"}) == 0
+    assert stored_timed_rows({"times": [None, {"position": 2, "start_ms": 5}]}) == 1

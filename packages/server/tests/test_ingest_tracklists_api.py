@@ -305,6 +305,8 @@ async def test_a_preview_shows_every_row_and_what_the_plan_does_with_it(
         "url": None,
     }
     assert (tracklist["row_count"], tracklist["timed"]) == (6, True)
+    timed = [r for r in tracklist["rows"] if r["start_ms"] is not None]
+    assert tracklist["timed_rows"] == len(timed) > 0
     rows = tracklist["rows"]
     assert [(r["position"], r["status"], r["chapter"]) for r in rows] == [
         (0, "chapter", 1),
@@ -376,6 +378,7 @@ async def test_a_tracklist_with_no_times_gives_no_chapters(client: httpx.AsyncCl
     assert r.status_code == 200, r.text
     tracklist = r.json()["tracklists"][0]
     assert tracklist["timed"] is False
+    assert tracklist["timed_rows"] == 0
     assert tracklist["plan"]["available"] is False
     assert "no usable timestamps" in tracklist["plan"]["reason"]
     assert [row["skip_reason"] for row in tracklist["rows"]] == ["no timestamp"] * 2

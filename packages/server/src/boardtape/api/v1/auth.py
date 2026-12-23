@@ -69,7 +69,7 @@ from ...auth.sessions import (
     end_session,
     end_sessions,
     resolve_session,
-    session_token,
+    session_tokens,
     set_session_cookie,
 )
 from ...auth.throttle import sign_in_throttle
@@ -241,7 +241,7 @@ async def sign_in(form: SignIn, request: Request, response: Response, db: DbSess
     attempt.succeeded()
     if verification.new_hash is not None:
         user.password_hash = verification.new_hash
-    previous = await resolve_session(db, session_token(request))
+    previous = await resolve_session(db, session_tokens(request))
     if previous is not None:  # this browser's old session, replaced by the new one
         await end_session(db, previous.session.id)
     token, session = await create_session(db, user.id)

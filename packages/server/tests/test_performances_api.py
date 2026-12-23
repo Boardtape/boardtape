@@ -820,12 +820,14 @@ async def test_a_performance_page_shows_what_arc_3_names(
     assert recording["source_url"] == f"https://media.example.test/watch/{pid}"
     assert recording["origin"] == "download"
 
-    # SET-1: each with its provider, import time, row count and whether it is timed.
+    # SET-1: each with its provider, import time, row count and how many rows are timed
+    # (#450: three of four, not just "timed").
     assert [
-        (t["provider"], t["is_active"], t["row_count"], t["timed"]) for t in body["tracklists"]
+        (t["provider"], t["is_active"], t["row_count"], t["timed_rows"], t["timed"])
+        for t in body["tracklists"]
     ] == [
-        ("synthetic-import", True, 4, True),
-        ("synthetic-chapters", False, 1, False),
+        ("synthetic-import", True, 4, 3, True),
+        ("synthetic-chapters", False, 1, 0, False),
     ]
 
     plan = body["chapter_plan"]

@@ -99,7 +99,7 @@ import datetime as dt
 import enum
 import pathlib
 from collections.abc import Iterable, Sequence
-from typing import Annotated, Any, Final, Literal, cast
+from typing import Annotated, Any, Final, Literal, Self, cast
 
 from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -149,6 +149,7 @@ from ...pipeline.media import read_cover, thumbnail_of, uploaded_artwork
 from ...pipeline.performer import credited_performer
 from ...pipeline.reconcile import source_audio
 from ...pipeline.runner import Pipeline
+from ...pipeline.tracklists import stored_timed_rows
 from ...renditions.artwork import ArtworkError, normalize_artwork
 from ..deps import DbSession, require
 from ..errors import Conflict, FieldError, NotFound, RequestTooLarge, ValidationFailed
@@ -322,10 +323,27 @@ class TracklistOut(BaseModel):
     origin: str = Field(description="import, edit, source_chapters or source_description.")
     is_active: bool
     row_count: int
-    timed: bool = Field(description="Whether its rows have times.")
+    timed_rows: int = Field(description="How many of its rows have a time.")
+    timed: bool = Field(description="Whether any of its rows has a time.")
     recording_id: int | None
     edited_from_id: int | None = Field(description="The tracklist this one is an edit of.")
     created_at: dt.datetime = Field(description="When it was imported.")
+
+    @classmethod
+    def of(cls, tracklist: Tracklist) -> Self:
+        return cls(
+            id=tracklist.id,
+            provider=tracklist.provider,
+            provider_ref=tracklist.provider_ref,
+            origin=tracklist.origin,
+            is_active=tracklist.is_active,
+            row_count=tracklist.row_count,
+            timed_rows=stored_timed_rows(tracklist.candidate),
+            timed=tracklist.timed,
+            recording_id=tracklist.recording_id,
+            edited_from_id=tracklist.edited_from_id,
+            created_at=tracklist.created_at,
+        )
 
 
 class PlannedChapter(BaseModel):
@@ -957,21 +975,7 @@ async def get_performance(
             )
             for r in recordings
         ],
-        tracklists=[
-            TracklistOut(
-                id=t.id,
-                provider=t.provider,
-                provider_ref=t.provider_ref,
-                origin=t.origin,
-                is_active=t.is_active,
-                row_count=t.row_count,
-                timed=t.timed,
-                recording_id=t.recording_id,
-                edited_from_id=t.edited_from_id,
-                created_at=t.created_at,
-            )
-            for t in tracklists
-        ],
+        tracklists=[TracklistOut.of(t) for t in tracklists],
         chapter_plan=_chapter_plan(active, recordings),
         publication=publication,
         jobs=list(latest_jobs.values()),

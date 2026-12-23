@@ -84,6 +84,7 @@ export function detail(id: number, fields: Partial<PerformanceDetail> = {}): Per
         origin: "import",
         is_active: true,
         row_count: 3,
+        timed_rows: 3,
         timed: true,
         recording_id: 10 + id,
         edited_from_id: null,
@@ -200,6 +201,7 @@ export function planOf(rows: readonly EditedRow[], durationMs: number | null): D
     extracted_at: null,
     recording: null,
     row_count: rows.length,
+    timed_rows: planned.filter((r) => r.start_ms !== null).length,
     timed: planned.some((r) => r.start_ms !== null),
     rows: planned,
     plan: {

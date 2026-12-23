@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The troubleshooting page no longer says to do nothing about a retryable error once a job has failed for good, and no longer offers **Download again** for a damaged stored path. It has rows for `library.layout_invalid` and `storage.invalid_key`, and covers `ffmpeg` that cannot run.
 - The `0.1.0rc1` notes said the UI works alike in Safari and on a phone. CI checks it in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at a phone's width, and the notes now say so.
 - `SECURITY.md` says that GitHub's private vulnerability reporting is the only channel for reports, and what to do without it: open an issue that asks for a private contact, with no details of the problem.
+- Music Assistant shows a set's cover. It uses a cover only when it is embedded in the file, or named `cover.jpg` or `folder.jpg`, and Boardtape wrote it only beside the file. The `.m4a` now carries the cover too, so a set's file is up to a few hundred KiB larger, and a new artwork rewrites it as well as the `.jpg`. A set published before this version gets the embedded cover when it is next published, for example after a change to its details or tracklist.
 
 ### Internal
 

@@ -18,6 +18,11 @@ these. The render writes them so, and a published file carries none of the
 tags its working copy came with, such as yt-dlp's ``description`` and
 ``synopsis`` (PUB-4, #188).
 
+**The cover** (``covr``) is embedded too, when there is one (PUB-1, PUB-3,
+#448): Music Assistant shows a cover only when it is embedded in the file, or
+in a file named ``cover`` or ``folder`` in the set's folder, which several sets
+may share. Written ``exclusive`` with no cover, the file keeps none.
+
 mutagen saves *in place*, shifting the audio data when the tags grow; killed half
 way, that leaves a file that probes at full length but no longer decodes. So the
 tags are saved into a hidden copy next to the file, which is then fsynced and
@@ -40,7 +45,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from mutagen.mp4 import MP4, AtomDataType, MP4FreeForm, MP4Tags
+from mutagen.mp4 import MP4, AtomDataType, MP4Cover, MP4FreeForm, MP4Tags
 
 from boardtape_sdk import clean_text
 
@@ -63,6 +68,8 @@ SOURCE = FREEFORM + "SOURCE"
 #: The item's id at that source, such as a video id (ADR-0010).
 SOURCE_ID = FREEFORM + "SOURCE_ID"
 TRACKLIST_URL = FREEFORM + "TRACKLIST_URL"
+#: The embedded cover image.
+COVER = "covr"
 
 _TOPIC_RE = re.compile(r"\s+-\s+Topic$", re.IGNORECASE)
 
@@ -101,20 +108,31 @@ def apply_tags(
     path: Path,
     updates: Mapping[str, str | None],
     *,
+    cover: bytes | None = None,
     exclusive: bool = False,
     dry_run: bool = False,
 ) -> bool:
     """Set text/freeform atoms; empty values are ignored. Returns True if changed.
 
-    With ``exclusive``, every other atom is removed, an empty value's included.
+    ``cover``, a JPEG, becomes the embedded cover (``covr``). With
+    ``exclusive``, every other atom is removed, an empty value's included, and
+    the cover too when ``cover`` is None.
     """
     audio, tags = _open(path)
     changed: list[str] = []
     if exclusive:
         for key in list(tags.keys()):
-            if not updates.get(key):
-                del tags[key]
-                changed.append(key)
+            if key == COVER and cover:
+                continue
+            if key != COVER and updates.get(key):
+                continue
+            del tags[key]
+            changed.append(key)
+    if cover:
+        current = [bytes(each) for each in tags.get(COVER) or []]
+        if current != [cover]:
+            tags[COVER] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
+            changed.append(COVER)
     for key, value in updates.items():
         if not value:
             continue
@@ -199,10 +217,16 @@ class PublicationTags:
 
 
 def write_publication_tags(
-    path: Path, tags: PublicationTags, *, exclusive: bool = False, dry_run: bool = False
+    path: Path,
+    tags: PublicationTags,
+    *,
+    cover: bytes | None = None,
+    exclusive: bool = False,
+    dry_run: bool = False,
 ) -> bool:
     """Give the working copy at ``path`` the tags of ``tags``. Returns True if any changed.
 
-    With ``exclusive``, the file keeps no other tag (see the module docstring).
+    ``cover`` is the JPEG to embed. With ``exclusive``, the file keeps no other
+    tag, and no cover when ``cover`` is None (see the module docstring).
     """
-    return apply_tags(path, tags.atoms(), exclusive=exclusive, dry_run=dry_run)
+    return apply_tags(path, tags.atoms(), cover=cover, exclusive=exclusive, dry_run=dry_run)

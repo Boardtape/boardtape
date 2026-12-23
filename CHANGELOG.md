@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- CI's e2e jobs for Firefox and WebKit install their system libraries from package files kept in the Actions cache, checked against the signed package index, as the ffmpeg step already did, so a slow Ubuntu mirror no longer runs them out of time. `.github/actions/apt-packages` does it for both, `.github/actions/ffmpeg` now calls it, and a `browser-libraries` job keeps main's entries current on every push.
 - `main` carries the development version `0.1.0rc2.dev0` after the `0.1.0rc1` release. `BT_VERSION` in `.env.example` stays `0.1.0rc1`.
 
 ## [0.1.0rc1] - 2026-12-23

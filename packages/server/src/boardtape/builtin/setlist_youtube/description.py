@@ -16,12 +16,22 @@ gives no tracklist: wrong chapters are worse than none.
 
 An entry's text is split into artist and title at the first `` - `` (or en or
 em dash between spaces). ``ID`` and ``ID - ID`` are an unknown track.
+
+**Track numbers** (#449). Some uploads number their tracks, as in ``1. Artist -
+Title``, ``01) Artist - Title`` or ``1 - Artist - Title``, in their chapters or
+their description. :func:`drop_track_numbers` takes such a number off before
+the text is split, so that it does not become part of the artist. It does so
+only when at least two entries are numbered and their numbers count up by one,
+entry after entry: a list's numbering, not a name. A name that only starts with
+a number, such as ``4 Example Strings`` or ``311 - Title`` in a list that is
+not numbered, is kept as it is.
 """
 
 from __future__ import annotations
 
 import itertools
 import re
+from collections.abc import Sequence
 from typing import Final
 
 from boardtape_sdk import (
@@ -37,7 +47,7 @@ from boardtape_sdk import (
 
 from ...chapters.timecode import TimecodeError, parse_timestamp
 
-__all__ = ["MAX_ENTRIES", "entry_for", "parse_description"]
+__all__ = ["MAX_ENTRIES", "drop_track_numbers", "entry_for", "parse_description"]
 
 #: The most entries one tracklist may have, as for an imported one.
 MAX_ENTRIES: Final = 1_000
@@ -51,6 +61,25 @@ _LEADING = re.compile(
 _TRAILING = re.compile(rf"^(?P<text>.+?)\s*[-\u2013\u2014|]?\s*[\[(]?(?P<time>{_TIME})[\])]?$")
 _ARTIST_TITLE = re.compile(r"\s+[-\u2013\u2014]\s+")
 _SEPARATORS = " -\u2013\u2014|:"
+#: A track number at the start of an entry's text: ``1.``, ``01)`` or ``1 -``.
+_TRACK_NUMBER = re.compile(r"^(?P<number>\d{1,4})(?:[.)]\s+|\s+[-\u2013\u2014]\s+)(?P<rest>\S.*)$")
+
+
+def drop_track_numbers(texts: Sequence[str]) -> list[str]:
+    """``texts`` without their track numbers, when they are numbered as a list (#449).
+
+    An entry that is not numbered, such as an intro before the first track,
+    stays as it is. See the module docstring.
+    """
+    numbered = [(i, _TRACK_NUMBER.match(text)) for i, text in enumerate(texts)]
+    found = [(i, match) for i, match in numbered if match is not None]
+    numbers = [int(match["number"]) for _i, match in found]
+    if len(found) < 2 or any(b != a + 1 for a, b in itertools.pairwise(numbers)):
+        return list(texts)
+    out = list(texts)
+    for i, match in found:
+        out[i] = match["rest"]
+    return out
 
 
 def entry_for(position: int, text: str) -> SetlistEntry:
@@ -105,7 +134,8 @@ def parse_description(
             f"The description has {len(found)} timestamped lines (limit {MAX_ENTRIES}).",
             hint="Import its tracklist from another provider.",
         )
-    entries = tuple(entry_for(i, text) for i, (_start, _raw, text) in enumerate(found))
+    texts = drop_track_numbers([text for _start, _raw, text in found])
+    entries = tuple(entry_for(i, text) for i, text in enumerate(texts))
     times = tuple(
         EntryTime(position=i, start_ms=start, raw=raw, source=TimingSource.PARSED)
         for i, (start, raw, _text) in enumerate(found)

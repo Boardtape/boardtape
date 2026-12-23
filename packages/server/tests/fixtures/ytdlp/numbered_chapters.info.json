@@ -1,0 +1,14 @@
+{
+  "id": "BTnumbered1",
+  "title": "Synthetic DJ - Numbered Set",
+  "uploader": "Synthetic Channel",
+  "duration": 1200,
+  "description": "A synthetic set.\n\nTracklist:\n0:00 01. Synthetic One - First Tune\n5:00 02. Synthetic Two - Second Tune\n10:00 03. 4 Example Strings - Third Tune\n15:00 04. ID - ID\n",
+  "chapters": [
+    {"start_time": 0.0, "end_time": 60.0, "title": "Intro"},
+    {"start_time": 60.0, "end_time": 300.0, "title": "1. Synthetic One - First Tune"},
+    {"start_time": 300.0, "end_time": 600.0, "title": "2) Synthetic Two - Second Tune"},
+    {"start_time": 600.0, "end_time": 900.0, "title": "3 - 4 Example Strings - Third Tune"},
+    {"start_time": 900.0, "end_time": 1200.0, "title": "4. ID - ID"}
+  ]
+}

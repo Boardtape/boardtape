@@ -24,7 +24,8 @@ import type { LoadedPlugin } from "../forms/calls";
 import { InstanceState } from "../plugins/PluginsSection";
 import { LIST, libraryPath, NEW_LIBRARY, placeOf } from "./addresses";
 import { readLibraries, type Libraries } from "./calls";
-import { FIRST_NAME } from "./defaults";
+import { DEFAULT_LAYOUT, FIRST_NAME } from "./defaults";
+import { useStartingExample } from "./example";
 import { LibraryFiles } from "./LibraryFiles";
 import { EditLibrary, NewLibrary } from "./LibraryForm";
 import { folderOf, LOCAL } from "./storage";
@@ -56,7 +57,19 @@ export function LibrariesSection() {
     };
   }, [fetchFn, onDenied]);
 
-  if (state.kind === "loading") return <p className="empty">Reading the libraries.</p>;
+  // A form shows with the example of the layout it starts with (LayoutField).
+  const place = placeOf(path);
+  const opened =
+    state.kind !== "loaded" || place === null
+      ? null
+      : place.at === "new"
+        ? { form: "new", layout: DEFAULT_LAYOUT }
+        : place.at === "library"
+          ? { form: `library:${place.id}`, layout: state.libraries.find((l) => l.id === place.id)?.path_layout ?? null }
+          : null;
+  const { waiting, example } = useStartingExample(opened?.form ?? null, opened?.layout ?? null);
+
+  if (state.kind === "loading" || waiting) return <p className="empty">Reading the libraries.</p>;
   if (state.kind === "failed") {
     return (
       <ErrorSummary title="The libraries could not be read.">
@@ -68,7 +81,6 @@ export function LibrariesSection() {
 
   const { libraries, instances } = state;
   const players = instances.filter((i) => i.kind === "player");
-  const place = placeOf(path);
   const leave = () => navigate(LIST);
 
   if (place?.at === "new") {
@@ -90,6 +102,7 @@ export function LibrariesSection() {
             unused={instances.filter((i) => i.kind === "storage" && !used.has(i.id))}
             instances={instances}
             players={players}
+            example={example}
             offered={
               isFirst
                 ? { name: FIRST_NAME, config: { root: firstLibraryFolder(insideHomeAssistant()) } }
@@ -131,6 +144,7 @@ export function LibrariesSection() {
               key={library.id}
               library={library}
               players={players}
+              example={example}
               onLayout={setLayout}
               onSaved={(saved) => {
                 setCreated(null);

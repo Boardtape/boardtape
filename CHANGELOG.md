@@ -45,6 +45,7 @@ This release candidate is what `0.1.0` will be unless testing finds a problem. S
 - On the Activity screen, a job that waits because its source is limiting requests says so ("Rate limited by its source: next attempt at ..."), in the list and on the job's own page. It gave only the time.
 - At 360 pixels, a performance whose title has a word longer than the window no longer widens its page past the window: the heading and the title in its details break the word.
 - Copying a recording larger than the memory Boardtape is given, onto a disk slower than the copy, could get Boardtape stopped by the kernel for running out of memory: hundreds of MiB of the copy waited in memory to be written. Each copy now waits for the disk every 16 MiB (PRD-0001 PERF-5).
+- In Settings, the form that creates or changes a library shows from the start the paths its layout gives, and keeps them while a changed layout's are on their way. They used to come a moment after the form, above its buttons, and moved them: a press on *Create the library* or *Save* just then could be lost (PRD-0001 PUB-6).
 
 ### Security
 
@@ -63,6 +64,8 @@ This release candidate is what `0.1.0` will be unless testing finds a problem. S
 - CI installs ffmpeg through one composite action, `.github/actions/ffmpeg`, that keeps Ubuntu's package files in the Actions cache. A cached file is used only when its SHA256 matches the signed package index. While the runners' Ubuntu mirror is slow, the ffmpeg step no longer times out once the cache holds the files. The step also fetches less of the package index. The release workflow installs without the cache.
 - Every `boardtape` command is now run as installed, natively beside a `boardtape serve` of its own (`test_cli_every_command.py`) and in the container through `docker exec` (`.github/scripts/smoke-test.sh`), with the same outcomes; the container check also covers path errors described as mounts (PRD-0001 CLI-1, CLI-8).
 - The job worker's test of a job that fails for good waits for its server log line, which the worker writes just after the failure is stored, rather than reading the log as soon as the status shows `failed` (PRD-0001 OPS-2).
+- Two browser tests of the form that creates a library wait for its layout's example before they press *Create the library*. The example comes a moment after the form, above the button, and a press while it came was let go below the button, so in WebKit the form was not sent.
+- CI's `docker` job checks that a download larger than memory succeeds: the image, capped at 384 MiB of memory with no swap, downloads, processes and publishes a 551 MiB recording, four hours at 320 kb/s, from a stand-in source whose download keeps pace with the disk (`.github/scripts/larger-than-memory.sh`, PRD-0001 PERF-5). The recording is made beforehand in a container without the cap, with `scripts/measure_performance.py`'s new `--make-recording`, and read with `--recording`.
 
 ## [0.1.0b1] - 2026-12-22
 

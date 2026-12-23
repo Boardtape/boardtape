@@ -57,7 +57,8 @@ MODULE = "boardtape_measure_source"
 RECORDING_ID = "MeasuredSet01"
 ITEM_URL = f"https://fake.invalid/item/{RECORDING_ID}"
 #: The audio a typical YouTube download gives: AAC, stereo, 44.1 kHz, 128 kb/s.
-BITRATE = "128k"
+#: --bitrate changes the bitrate, and so the file's size for the same length.
+BITRATE_KBPS = 128
 SAMPLE_RATE = 44100
 #: The generated audio is one chunk of this many seconds, repeated without re-encoding.
 CHUNK_S = 60
@@ -86,9 +87,10 @@ PLUGIN = '''\
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import io
-import shutil
+import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -118,6 +120,17 @@ class MeasureConfig(FakeSourceConfig):
     playlists: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
 
+def _download(src: Path, dst: Path) -> None:
+    # A real download arrives at the network's pace, which a disk keeps up
+    # with, and away from the event loop; a copy at memory speed would leave
+    # most of the recording waiting in memory to be written.
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        while chunk := fin.read(16 * 1024 * 1024):
+            fout.write(chunk)
+            fout.flush()
+            os.fsync(fout.fileno())
+
+
 class MeasureSource(FakeSource):
     id: ClassVar[str] = {source_id!r}
     config_model: ClassVar[type[BaseModel]] = MeasureConfig
@@ -131,7 +144,7 @@ class MeasureSource(FakeSource):
         ctx.progress(0.0, stage="download", done=0, total=size)
         path = ctx.workdir / f"{{recording.id}}.m4a"
         part = path.with_name(f".{{path.name}}.part")
-        shutil.copyfile(AUDIO, part)
+        await asyncio.to_thread(_download, AUDIO, part)
         part.replace(path)
         thumbnail = ctx.workdir / f"{{recording.id}}.png"
         out = io.BytesIO()
@@ -270,7 +283,9 @@ def _run(command: list[str], what: str) -> str:
     return out.stdout
 
 
-def make_recording(folder: Path, minutes: int, ffmpeg: str, ffprobe: str) -> tuple[Path, int]:
+def make_recording(
+    folder: Path, minutes: int, ffmpeg: str, ffprobe: str, bitrate_kbps: int = BITRATE_KBPS
+) -> tuple[Path, int]:
     """A ``minutes`` long stereo AAC ``.m4a`` of noise in ``folder``, and its duration in ms.
 
     One minute is encoded and then repeated without re-encoding, which is quick
@@ -281,7 +296,7 @@ def make_recording(folder: Path, minutes: int, ffmpeg: str, ffprobe: str) -> tup
     _run(
         [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
          f"anoisesrc=d={CHUNK_S}:c=pink:r={SAMPLE_RATE}:a=0.2",
-         "-ac", "2", "-c:a", "aac", "-b:a", BITRATE, str(chunk)],
+         "-ac", "2", "-c:a", "aac", "-b:a", f"{bitrate_kbps}k", str(chunk)],
         "encoding the audio",
     )  # fmt: skip
     listing = folder / "chunks.txt"
@@ -295,12 +310,16 @@ def make_recording(folder: Path, minutes: int, ffmpeg: str, ffprobe: str) -> tup
     )  # fmt: skip
     chunk.unlink()
     listing.unlink()
+    return audio, duration_of(audio, ffprobe)
+
+
+def duration_of(audio: Path, ffprobe: str) -> int:
+    """``audio``'s duration in ms."""
     probed = _run(
         [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", str(audio)],
         "probing the audio",
     )
-    duration_ms = int(float(json.loads(probed)["format"]["duration"]) * 1000)
-    return audio, duration_ms
+    return int(float(json.loads(probed)["format"]["duration"]) * 1000)
 
 
 def tracklist(duration_ms: int, rows: int) -> dict[str, Any]:
@@ -553,11 +572,15 @@ def measure(args: argparse.Namespace) -> dict[str, Any]:
     data_dir.mkdir(mode=0o700)
     server: Server | None = None
     try:
-        say(f"Making a {args.minutes} minute recording to process...")
-        began = time.monotonic()
-        audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe)
-        say(f"  {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB, "
-            f"in {time.monotonic() - began:.0f} s")  # fmt: skip
+        if args.recording is not None:
+            audio, duration_ms = args.recording, duration_of(args.recording, ffprobe)
+            say(f"Using {audio}: {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB")
+        else:
+            say(f"Making a {args.minutes} minute recording at {args.bitrate} kb/s to process...")
+            began = time.monotonic()
+            audio, duration_ms = make_recording(work, args.minutes, ffmpeg, ffprobe, args.bitrate)
+            say(f"  {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB, "
+                f"in {time.monotonic() - began:.0f} s")  # fmt: skip
         install_source(data_dir, audio, duration_ms)
 
         say("Starting a Boardtape instance of its own...")
@@ -736,7 +759,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--library",
         type=Path,
-        required=True,
         help="A folder on the disk to publish to, such as a USB disk. A new folder is made "
         "inside it and removed afterwards; nothing else there is touched.",
     )
@@ -749,6 +771,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--minutes", type=int, default=120, help="The recording's length (default: 120)."
+    )
+    parser.add_argument(
+        "--bitrate",
+        type=int,
+        default=BITRATE_KBPS,
+        help=f"The recording's AAC bitrate in kb/s, 32 to 320 (default: {BITRATE_KBPS}).",
     )
     parser.add_argument(
         "--chapters",
@@ -774,6 +802,19 @@ def main(argv: list[str] | None = None) -> int:
         default=10,
         help="Seconds over which memory is sampled, once a second; the most is kept (default: 10).",
     )
+    parser.add_argument(
+        "--recording",
+        type=Path,
+        default=None,
+        help="Process this .m4a, as --make-recording made it, instead of making one.",
+    )
+    parser.add_argument(
+        "--make-recording",
+        type=Path,
+        default=None,
+        metavar="FOLDER",
+        help="Only make the recording, as FOLDER/recording.m4a, and stop.",
+    )
     parser.add_argument("--json", action="store_true", help="Print the figures as JSON as well.")
     parser.add_argument(
         "--keep", action="store_true", help="Keep the data directory and the published files."
@@ -786,8 +827,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--minutes, --chapters and --samples must be at least 1, and --timeout positive"
         )
+    if not 32 <= args.bitrate <= 320:
+        parser.error("--bitrate must be from 32 to 320 kb/s")
     if args.work_dir is not None and not args.work_dir.is_dir():
         parser.error(f"--work-dir {args.work_dir} is not a folder")
+    if args.make_recording is not None:
+        return made(args)
+    if args.library is None:
+        parser.error("--library is required")
+    if args.recording is not None and not args.recording.is_file():
+        parser.error(f"--recording {args.recording} is not a file")
     try:
         result = measure(args)
     except MeasurementFailed as exc:
@@ -798,6 +847,23 @@ def main(argv: list[str] | None = None) -> int:
     print(report(result))
     if args.json:
         print(json.dumps(result, indent=2))
+    return 0
+
+
+def made(args: argparse.Namespace) -> int:
+    """``--make-recording``: make the recording in its folder, and say how large it is."""
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe or not args.make_recording.is_dir():
+        print("measure_performance: needs ffmpeg, ffprobe and an existing folder", file=sys.stderr)
+        return 1
+    try:
+        audio, duration_ms = make_recording(
+            args.make_recording, args.minutes, ffmpeg, ffprobe, args.bitrate
+        )
+    except MeasurementFailed as exc:
+        print(f"measure_performance: {exc}", file=sys.stderr)
+        return 1
+    say(f"Made {audio}: {_clock(duration_ms)}, {audio.stat().st_size / 1e6:.1f} MB")
     return 0
 
 

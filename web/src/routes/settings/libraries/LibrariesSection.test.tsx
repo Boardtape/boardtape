@@ -16,6 +16,7 @@ import { SettingsScreen } from "../SettingsScreen";
 import { placeOf } from "./addresses";
 import { freeName } from "./calls";
 import { DEFAULT_GENRE, DEFAULT_LAYOUT } from "./defaults";
+import { PREVIEW_DELAY_MS } from "./LayoutField";
 import { APP_FOLDER_MISSING } from "./LibraryForm";
 
 // The libraries' section (LIB-1 to LIB-5, PUB-6, PUB-12, REC-2), against a
@@ -38,6 +39,8 @@ let instances: PluginInstanceOut[];
 let libraries: LibraryOut[];
 let schedule: CheckScheduleOut;
 let requests: { key: string; body: unknown }[];
+// While set, the layout's example is not answered until it resolves.
+let held: Promise<void> | null;
 // What a call answers in place of its own answer.
 let refusals: Record<string, { status: number; code?: string; message: string; hint?: string; fields?: [string, string][] }>;
 
@@ -82,6 +85,7 @@ beforeEach(() => {
   schedule = { enabled: false, schedule: null, next_run_at: null, last_run_at: null };
   requests = [];
   refusals = {};
+  held = null;
 });
 afterEach(() => unmount());
 
@@ -117,6 +121,7 @@ const fetchFn: Fetch = async (input, init) => {
     return json(200, instances.find((i) => i.id === id));
   }
   if (key === "POST /api/v1/libraries/layout-preview") {
+    if (held) await held;
     const layout = String(body?.path_layout);
     if (!layout.endsWith(".m4a")) {
       const message = "The layout must end in .m4a.";
@@ -371,6 +376,71 @@ test("a layout is previewed as it is typed, and one the server refuses says why 
     "2026-05-01/Sample DJ - Sample Set.jpg",
   ]);
   expect(text()).not.toContain("must end in");
+});
+
+// A hold on the layout's example, and what lets it go.
+function hold(): () => void {
+  let release!: () => void;
+  held = new Promise((resolve) => (release = resolve));
+  return () => {
+    held = null;
+    release();
+  };
+}
+
+const examples = () => [...document.querySelectorAll(".library-preview li")].map((e) => e.textContent);
+const busy = () => document.querySelector(".library-layout [aria-live]")?.getAttribute("aria-busy");
+const waited = () => new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS + 50));
+
+test("a form shows with the example of its layout already in it, so the example does not move its buttons (PUB-6)", async () => {
+  const release = hold();
+  await open("/settings/libraries/new");
+  await settle();
+  expect(text()).toContain("Reading the libraries.");
+  expect(queryText("button", "Create the library")).toBeUndefined();
+  release();
+  await vi.waitFor(() => settle().then(() => expect(queryText("button", "Create the library")).toBeDefined()));
+  expect(examples()).toContain("Sample DJ/2026-05-01 Sample Set/Sample DJ - Sample Set.m4a");
+  // The field does not ask again about the layout it starts with.
+  await waited();
+  await settle();
+  expect(sent("POST /api/v1/libraries/layout-preview")).toEqual([{ path_layout: DEFAULT_LAYOUT }]);
+});
+
+test("while the next example is on its way the last one stays, and a save does not open the form again", async () => {
+  await open("/settings/libraries/1");
+  await previewed();
+  const before = examples();
+  const release = hold();
+  await type(field("Layout"), NEW_LAYOUT);
+  await waited();
+  await settle();
+  expect(examples()).toEqual(before);
+  expect(busy()).toBe("true");
+  release();
+  await vi.waitFor(() => settle().then(() => expect(examples()).toContain("2026-05-01/Sample DJ - Sample Set.m4a")));
+  expect(busy()).toBeNull();
+  await click(button("Save"));
+  expect(said()).toContain("Files that are already published have not moved");
+  expect(text()).not.toContain("Reading the libraries.");
+  expect(sent("POST /api/v1/libraries/layout-preview")).toEqual([{ path_layout: DEFAULT_LAYOUT }, { path_layout: NEW_LAYOUT }]);
+});
+
+test("a library opened again after a save shows the example of its saved layout from the start", async () => {
+  await open("/settings/libraries/1");
+  await previewed();
+  await type(field("Layout"), NEW_LAYOUT);
+  await vi.waitFor(() => settle().then(() => expect(examples()).toContain("2026-05-01/Sample DJ - Sample Set.m4a")));
+  await click(button("Save"));
+  await click(byText("a", "All libraries"));
+  const release = hold();
+  await click(byText("a", "Edit Synthetic Sets"));
+  await settle();
+  expect(queryText("button", "Save")).toBeUndefined();
+  release();
+  await vi.waitFor(() => settle().then(() => expect(queryText("button", "Save")).toBeDefined()));
+  expect(examples()).toContain("2026-05-01/Sample DJ - Sample Set.m4a");
+  expect(sent("POST /api/v1/libraries/layout-preview").at(-1)).toEqual({ path_layout: NEW_LAYOUT });
 });
 
 test("files move to a new layout only when that is pressed, once it is saved (PUB-12)", async () => {

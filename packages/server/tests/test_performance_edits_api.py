@@ -21,6 +21,7 @@ import datetime as dt
 import io
 import os
 import random
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, cast
@@ -50,7 +51,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.api.guards import MAX_BODY_BYTES
-from boardtape.api.v1.performances import ARTWORK_BODY_LIMIT_BYTES, ARTWORK_MAX_BYTES
+from boardtape.api.v1.performances import (
+    ARTWORK_BODY_LIMIT_BYTES,
+    ARTWORK_MAX_BYTES,
+    _thumbnail_missing,  # pyright: ignore[reportPrivateUsage]
+)
 from boardtape.auth.authorize import Actor, Via
 from boardtape.builtin.storage_local import LocalStorage
 from boardtape.config import Settings
@@ -624,9 +629,52 @@ async def wait_for_thumbnail(world: World, performance_id: int) -> None:
 async def test_a_performance_with_no_image_has_no_artwork(world: World, client: httpx.AsyncClient):
     performance_id = await world.add(CLOSING)
     page = (await client.get(performance_url(performance_id))).json()
-    assert page["artwork"] == {"origin": None, "version": None}
+    # The source gave no thumbnail: nothing is missing (#451).
+    assert page["artwork"] == {"origin": None, "version": None, "thumbnail_missing": None}
     r = await client.get(artwork_url(performance_id))
     assert r.status_code == 404
+
+
+async def test_a_thumbnail_lost_with_the_work_directory_is_said_to_be_gone(
+    world: World, client: httpx.AsyncClient
+):
+    """#451: after a restore that leaves out the work directory, not "the source gave none"."""
+    performance_id = await world.add(CLOSING)
+    await wait_for_thumbnail(world, performance_id)
+    # The stand-in source lists no thumbnail in its metadata; YouTube's does.
+    async with AsyncSession(world.engine) as db:
+        recording = await db.scalar(
+            select(Recording).where(Recording.performance_id == performance_id)
+        )
+        assert recording is not None and recording.working_copy is not None
+        listed = [{"url": "https://media.example.test/synthetic-thumbnail.jpg"}]
+        recording.metadata_ = {**(recording.metadata_ or {}), "thumbnails": listed}
+        await db.commit()
+    shutil.rmtree(world.work_dir / "media")  # as a backup without work/ restores it
+    page = (await client.get(performance_url(performance_id))).json()
+    assert page["artwork"] == {"origin": None, "version": None, "thumbnail_missing": "gone"}
+    assert page["source_audio"]["kept"] is False
+    assert page["source_audio"]["downloadable"] is True
+
+
+def test_why_a_thumbnail_is_missing(tmp_path: Path):
+    """#451: not downloaded yet, gone with the downloaded audio, or not kept with it."""
+    listed = {"id": "SyntheticT1", "thumbnails": [{"url": "https://media.example.test/t.jpg"}]}
+    recording = Recording(id=7, metadata_=listed, working_copy=None, working_copy_hash=None)
+    assert _thumbnail_missing(tmp_path, recording) == "not_downloaded"
+    recording.working_copy, recording.working_copy_hash = "media/recording-7/audio.m4a", "sha256:0"
+    assert _thumbnail_missing(tmp_path, recording) == "gone"
+    audio = tmp_path / "media" / "recording-7" / "audio.m4a"
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"synthetic")
+    assert _thumbnail_missing(tmp_path, recording) == "not_kept"
+    recording.metadata_ = {"id": "SyntheticT1", "thumbnails": []}
+    assert _thumbnail_missing(tmp_path, recording) is None
+    recording.metadata_ = None
+    assert _thumbnail_missing(tmp_path, recording) is None
+    assert _thumbnail_missing(tmp_path, None) is None
+    unsafe = Recording(id=8, metadata_=listed, working_copy="../x", working_copy_hash="sha256:0")
+    assert _thumbnail_missing(tmp_path, unsafe) == "gone"
 
 
 @pytest.mark.parametrize(

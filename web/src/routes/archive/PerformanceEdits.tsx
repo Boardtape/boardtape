@@ -173,6 +173,29 @@ const SIZE_REFUSED: ErrorResponse = {
   fields: [],
 };
 
+// Why there is no cover, as it is (#451): the source gave no thumbnail, or it did and the
+// thumbnail is not on this server, which is not the same thing.
+function noCover(p: PerformanceDetail, missing: PerformanceDetail["artwork"]["thumbnail_missing"]): string {
+  const published = p.publication !== null ? " The cover already in the library is not changed." : "";
+  switch (missing) {
+    case "not_downloaded":
+      return "No cover yet: the source's thumbnail comes with the download.";
+    case "gone":
+      return (
+        "No cover on this server: the source's thumbnail was kept with the downloaded audio, which is gone, as after " +
+        "restoring a backup that leaves out downloaded files." +
+        published +
+        (p.source_audio.downloadable
+          ? " Download the recording again to get the thumbnail back, or upload an image."
+          : " Upload an image to give it a cover.")
+      );
+    case "not_kept":
+      return "No cover: the source's thumbnail was not kept with the downloaded audio, and no image has been uploaded.";
+    default:
+      return "No cover: the source gave no thumbnail, and no image has been uploaded.";
+  }
+}
+
 export function ArtworkSection({ performance: p, onChanged }: { performance: PerformanceDetail; onChanged(): void }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
@@ -182,6 +205,7 @@ export function ArtworkSection({ performance: p, onChanged }: { performance: Per
   const [done, setDone] = useState<Done | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const { origin, version } = p.artwork;
+  const missing = p.artwork.thumbnail_missing ?? null;
   const uploaded = origin === "upload";
   const canEdit = editable(p);
 
@@ -239,7 +263,7 @@ export function ArtworkSection({ performance: p, onChanged }: { performance: Per
         <p className={origin ? undefined : "archive-none"}>
           {origin === "upload" && "The cover is made from an image you uploaded."}
           {origin === "source" && "The cover is made from the source's thumbnail."}
-          {origin === null && "No cover: the source gave no thumbnail, and no image has been uploaded."}
+          {origin === null && noCover(p, missing)}
         </p>
       </div>
       {done?.kind === "done" && <Republished what={done.what} republish={done.republish} />}

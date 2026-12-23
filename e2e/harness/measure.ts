@@ -130,6 +130,54 @@ export async function lowContrast(where: Page | Frame): Promise<string[]> {
     .map((t) => `${t.selector} "${t.text}": ${t.colour} on ${t.background} is ${t.ratio}:1`);
 }
 
+// The buttons whose edge is below 3:1 against what is behind them (WCAG 2.2
+// 1.4.11, UI-3, #452): a button is told apart from the page by its border or by
+// its fill, so the larger of the two contrasts counts. A disabled button is
+// left out, as the criterion leaves out an inactive control. Colours are
+// resolved by the browser, through a canvas, as textContrast's are.
+export async function lowControlContrast(where: Page | Frame): Promise<string[]> {
+  return where.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const paint = canvas.getContext("2d", { willReadFrequently: true })!;
+    const resolve = (layers: string[]): number[] => {
+      paint.fillStyle = "#fff";
+      paint.fillRect(0, 0, 1, 1);
+      for (const layer of layers) {
+        paint.fillStyle = layer;
+        paint.fillRect(0, 0, 1, 1);
+      }
+      return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: number[], b: number[]) => {
+      const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100;
+    };
+    const hex = (rgb: number[]) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const found: string[] = [];
+    for (const button of document.querySelectorAll("button")) {
+      if (button.disabled || !button.checkVisibility({ visibilityProperty: true })) continue;
+      if (button.closest(".visually-hidden, .skip-link")) continue;
+      const behind: string[] = [];
+      for (let e = button.parentElement; e; e = e.parentElement) behind.unshift(getComputedStyle(e).backgroundColor);
+      const style = getComputedStyle(button);
+      const page = resolve(behind);
+      const fill = resolve([...behind, style.backgroundColor]);
+      const bordered = parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
+      const edge = bordered ? resolve([...behind, style.borderTopColor]) : fill;
+      const best = Math.max(ratio(edge, page), ratio(fill, page));
+      if (best >= 3) continue;
+      const name = (button.getAttribute("aria-label") ?? button.textContent ?? "").trim().slice(0, 40);
+      found.push(`button "${name}": its border ${hex(edge)} and fill ${hex(fill)} on ${hex(page)} reach ${best}:1`);
+    }
+    return found;
+  });
+}
+
 // How far a select's caret is from its right border, and how wide it is, in CSS
 // pixels, read from a picture of the field: the browser may draw the caret
 // itself, where no style can be read. Only the columns past the text are

@@ -91,6 +91,8 @@ test("a library name that is taken is refused beside the name, which takes the f
   await page.goto("/settings/libraries/new");
   await page.getByLabel("Name", { exact: true }).fill("Synthetic Sets");
   await page.getByLabel("Folder", { exact: true }).fill(folder);
+  // Once the layout's example is there, which moves the button (m7-libraries.spec.ts).
+  await expect(page.getByText(/^For example, /)).toBeVisible();
   await page.getByRole("button", { name: "Create the library" }).click();
   const name = page.getByLabel("Name", { exact: true });
   await expect(name).toHaveAttribute("aria-invalid", "true");

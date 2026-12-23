@@ -24,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The `0.1.0rc1` notes said the UI works alike in Safari and on a phone. CI checks it in Chromium, Firefox and WebKit, the engines of Chrome, Firefox and Safari, at a phone's width, and the notes now say so.
 - `SECURITY.md` says that GitHub's private vulnerability reporting is the only channel for reports, and what to do without it: open an issue that asks for a private contact, with no details of the problem.
 - Signing in works when another Boardtape is reached under the same host name, such as a Compose install and the Home Assistant app's own port on one machine. The browser sends both instances' session cookies to each, and the server read only one of them, often the other instance's, so every request after signing in was refused and the sign-in page came back with no message. The server now takes the first cookie that is a session of its own, and signing out still clears only its own cookie.
+- A track number at the start of a YouTube chapter or description line, as in `1. Artist - Title`, `01) Artist - Title` or `1 - Artist - Title`, no longer becomes part of the performer, in the chapters, the CUE sheet or Music Assistant. It is taken off only when the entries are numbered as a list, counting up by one, so a name that starts with a number is kept. This applies to sets added from this version on; a set added before it keeps the tracklist it was given, which can be edited on its page.
 
 ### Internal
 

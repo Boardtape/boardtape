@@ -9,7 +9,8 @@ never makes a request. It accepts a payload that holds that metadata and
 nothing else (no file, document or address), and finds in it:
 
 - **the chapters**, when the source reports any (``SourceMetadata.chapters``),
-  one entry per chapter, in order;
+  one entry per chapter, in order, with the list's track numbers taken off
+  (see :func:`.description.drop_track_numbers`);
 - **the description's timestamps**, when it has a tracklist in it: see
   :mod:`.description`.
 
@@ -32,14 +33,13 @@ from boardtape_sdk import (
     JobContext,
     SetlistCandidate,
     SetlistCapability,
-    SetlistEntry,
     SourceMetadata,
     TimingSource,
     clean_text,
 )
 
 from .._skeleton import BuiltinPlugin
-from .description import MAX_ENTRIES, entry_for, parse_description
+from .description import MAX_ENTRIES, drop_track_numbers, entry_for, parse_description
 
 __all__ = ["PROVIDER", "YouTubeChapters", "chapters_candidate", "description_candidate"]
 
@@ -63,19 +63,19 @@ def chapters_candidate(metadata: SourceMetadata) -> SetlistCandidate | None:
             f"The recording has {len(metadata.chapters)} chapters (limit {MAX_ENTRIES}).",
             hint="Import its tracklist from another provider.",
         )
-    entries: list[SetlistEntry] = []
-    times: list[EntryTime] = []
+    kept: list[tuple[int, str]] = []
     for chapter in sorted(metadata.chapters, key=lambda c: c.start_ms):
         title = clean_text(chapter.title)
-        if not title or _UNTITLED.fullmatch(title):
-            continue
-        position = len(entries)
-        entries.append(entry_for(position, title))
-        times.append(
-            EntryTime(position=position, start_ms=chapter.start_ms, source=TimingSource.PROVIDER)
-        )
-    if len(entries) < 2:
+        if title and not _UNTITLED.fullmatch(title):
+            kept.append((chapter.start_ms, title))
+    if len(kept) < 2:
         return None
+    titles = drop_track_numbers([title for _start, title in kept])
+    entries = [entry_for(position, title) for position, title in enumerate(titles)]
+    times = [
+        EntryTime(position=position, start_ms=start, source=TimingSource.PROVIDER)
+        for position, (start, _title) in enumerate(kept)
+    ]
     return SetlistCandidate(
         provider=PROVIDER,
         provider_ref=f"{metadata.id}:chapters",

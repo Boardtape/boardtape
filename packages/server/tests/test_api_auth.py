@@ -317,6 +317,52 @@ def test_signing_out_ends_the_session(app: FastAPI, signed_in: TestClient):
     assert signed_in.get("/api/v1/auth/session").status_code == 401
 
 
+#: A token of the right shape that is no session here: another Boardtape's, under
+#: the same host name on another port or path (#446).
+OTHER_INSTANCE = "synthetic-other-instance-token-0123456789ab"
+
+
+def both_cookies(client: TestClient, *, own_first: bool) -> dict[str, str]:
+    """A ``Cookie`` header with this instance's session and another's, in that order or the
+    other, as a browser sends them; the client's own jar is emptied so it adds nothing."""
+    own = client.cookies[SESSION_COOKIE]
+    client.cookies.clear()
+    pair = [own, OTHER_INSTANCE] if own_first else [OTHER_INSTANCE, own]
+    return {"cookie": "; ".join(f"{SESSION_COOKIE}={each}" for each in pair)}
+
+
+@pytest.mark.parametrize("own_first", [True, False], ids=["own first", "other first"])
+def test_another_instances_cookie_does_not_sign_this_one_out(signed_in: TestClient, own_first):
+    """#446: the browser sends each instance's cookie under one host name to both."""
+    r = signed_in.get("/api/v1/auth/session", headers=both_cookies(signed_in, own_first=own_first))
+    assert r.status_code == 200, r.text
+    assert r.json()["username"] == USERNAME
+
+
+def test_signing_in_beside_another_instances_cookie_replaces_this_browsers_session(
+    app: FastAPI, signed_in: TestClient
+):
+    r = signed_in.post(
+        "/api/v1/auth/sign-in",
+        json={"username": USERNAME, "password": PASSWORD},
+        headers=both_cookies(signed_in, own_first=False),
+    )
+    assert r.status_code == 204
+    assert len(sessions(app)) == 1
+
+
+def test_signing_out_beside_another_instances_cookie_clears_this_ones_only(
+    app: FastAPI, signed_in: TestClient
+):
+    r = signed_in.post("/api/v1/auth/sign-out", headers=both_cookies(signed_in, own_first=False))
+    assert r.status_code == 204
+    assert sessions(app) == []
+    cleared = r.headers.get_list("set-cookie")
+    assert len(cleared) == 1
+    assert cleared[0].startswith('boardtape_session=""')
+    assert "Path=/" in cleared[0] and "Max-Age=0" in cleared[0]
+
+
 def test_signing_out_ends_only_this_session(app: FastAPI, signed_in: TestClient):
     other = other_browser(app)
     assert signed_in.post("/api/v1/auth/sign-out").status_code == 204

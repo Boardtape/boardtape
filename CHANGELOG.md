@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **API:** a performance's `source_audio` has a new field, `refused`: the latest probe or render failed with `pipeline.working_copy_missing`.
 - The README's backup commands use `sudo`, since the folders belong to `PUID:PGID`, and its Compose upgrade takes the new release's `compose.yaml` and `.env.example`: a `BGUTIL_IMAGE_TAG` left in `.env` kept the old PO-token sidecar.
 - The troubleshooting page no longer says to do nothing about a retryable error once a job has failed for good, and no longer offers **Download again** for a damaged stored path. It has rows for `library.layout_invalid` and `storage.invalid_key`, and covers `ffmpeg` that cannot run.
+- Signing in works when another Boardtape is reached under the same host name, such as a Compose install and the Home Assistant app's own port on one machine. The browser sends both instances' session cookies to each, and the server read only one of them, often the other instance's, so every request after signing in was refused and the sign-in page came back with no message. The server now takes the first cookie that is a session of its own, and signing out still clears only its own cookie.
 
 ### Internal
 

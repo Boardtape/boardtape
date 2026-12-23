@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - The README's webhook player section said that nothing sends `publication.deleted`. Moving a performance to the library's trash does, with its old paths in `previous_paths`. The section also says now how its examples map onto the *Add Webhook* form, and where Jellyfin keeps its API keys.
 - The troubleshooting page's fixes for `pipeline.working_copy_missing` and `pipeline.unreadable_audio` named **Download again** in cases where the performance's page does not offer it. They say now what to do then, and that a missing `ffprobe` also ends a job with `pipeline.unreadable_audio`.
 - `SECURITY.md` and the README's install table name `0.1.0rc1` as the current pre-release, in place of `0.1.0b1`.
+- A performance's page offers **Download again** when its latest probe or render refused the downloaded audio: when the file has changed since it was downloaded, and before the performance was ever published. It offered only **Republish**, which failed the same way, or nothing. A republish still downloads again by itself only a file that is not there.
+- The hint for `pipeline.unreadable_audio` no longer says to retry the download job, which had succeeded and cannot be retried. It says what to do when `ffprobe` could not run.
+- **API:** a performance's `source_audio` has a new field, `refused`: the latest probe or render failed with `pipeline.working_copy_missing`.
 
 ### Internal
 

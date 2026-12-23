@@ -65,7 +65,7 @@ There are four ways to install Boardtape, and each runs the same server. Inside 
 
 | Route | For | Pre-release to install |
 |---|---|---|
-| [Home Assistant](#home-assistant) | Home Assistant OS or a supervised installation, beside Music Assistant | the app's `0.1.0b1`, experimental |
+| [Home Assistant](#home-assistant) | Home Assistant OS or a supervised installation, beside Music Assistant | the app's `0.1.0rc1`, experimental |
 | [Docker Compose](#docker-compose) | a home server or NAS with Docker | image `0.1.0rc1` |
 | [Docker without Compose](#docker-without-compose) | Docker, with the container run your own way | image `0.1.0rc1` |
 | [From PyPI](#from-pypi) | a machine without containers | package `boardtape==0.1.0rc1` |
@@ -99,7 +99,7 @@ Then open `http://127.0.0.1:8000/` on the same machine, and go on with [First ru
 - **Import root.** `./import` (`BT_IMPORT` in `.env`) is mounted read-only at `/import`, the import root Compose sets. To import what is in it: `docker compose exec boardtape boardtape import-dir /import --library "My Library"`, or the Ingest screen. It only needs to be readable by `PUID:PGID`.
 - **Port.** Compose publishes the port on `127.0.0.1` only (`BT_BIND` in `.env`), so other machines can't reach it until you [let them](#reaching-it-from-another-machine).
 - **Health.** The image's health check reads `status` from `/api/v1/system/health`. `docker ps` shows the container `unhealthy` when that is not `ok`: the database does not answer, or the job worker or the scheduler is not running. The endpoint still answers `200` then, with `"status":"degraded"` and a word for each part, and `docker inspect` shows the status the check last read; the server log says why. Docker does not restart an unhealthy container, and a fresh instance waiting for setup counts as healthy.
-- **No edits to the Compose file.** It is meant to be used as it is, with every setting in `.env`. The image can talk to PostgreSQL out of the box: it uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
+- **No edits to the Compose file.** It is meant to be used as it is. `.env` sets only what the Compose file reads from it: the `BT_*` variables, `PUID`, `PGID`, `TZ` and `BGUTIL_IMAGE_TAG`. A `BOARDTAPE__*` variable put in `.env` does not reach the container. Put any other setting, such as PostgreSQL's `database.url`, in `config.yaml` in the data folder, which is `/data/config.yaml` in the container ([Configuration](#configuration)). The image can talk to PostgreSQL out of the box: it uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
 - **Building locally.** `docker compose -f compose.yaml -f compose.build.yaml up -d --build` builds the image from this checkout and tags it `boardtape:dev`.
 
 ### Docker without Compose
@@ -237,6 +237,8 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
 
 The `webhook` player sends one HTTP request per batch of changes, as signed JSON or as a request you design.
 
+In Settings, *Players*, **Add** beside *Webhook* opens a form with a field for each setting below: *Mode*, *Address* (`url`), *Method*, *Headers*, *Body*, *Secret* and *Time limit in seconds* (`timeout_seconds`). The examples are written as the body of `POST /api/v1/plugins/instances`. In the form, give each header a line of its own, as `name: value`; for Jellyfin, for example, `Authorization: MediaBrowser Token="${secret}"`. Put the token, key or password in *Secret*, never in another field.
+
 **Signed JSON** is the default. It needs a `secret` of at least 16 characters, which your receiver also holds (`openssl rand -hex 32` makes a good one):
 
 ```json
@@ -254,7 +256,7 @@ Boardtape sends a `POST` with a JSON body like this, where `type` is `test` and 
               "previous_paths": {}}]}
 ```
 
-`event` is `publication.created`, `publication.updated` or `publication.moved` (`publication.deleted` is defined too, but nothing sends it yet); `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
+`event` is `publication.created`, `publication.updated`, `publication.moved` or `publication.deleted`. A performance moved to the library's trash sends `publication.deleted`, with its old paths in `previous_paths` and an empty `paths`. `paths` and `previous_paths` are paths inside the library. Three headers come with it: `Boardtape-Delivery` (the `id`), `Boardtape-Timestamp` (the `timestamp`, in Unix seconds) and `Boardtape-Signature`, which is `v1=` followed by the hex HMAC-SHA256 of the timestamp, a `.`, and the raw body, keyed with the secret. To accept a delivery, a receiver:
 
 1. computes the HMAC over the body exactly as it received it, before parsing it, and compares it with the signature in constant time;
 2. rejects a timestamp more than five minutes from its own clock;
@@ -289,7 +291,7 @@ Answer with any `2xx` status. A timeout, a failed connection, `408`, `425`, `429
 
 **A templated request** (`"mode": "template"`) is for a media server with its own refresh endpoint. Set `method` (`GET`, `POST`, `PUT` or `PATCH`; `POST` by default), `url`, and optionally `headers` and `body`. In each, `${name}` is replaced by a variable: `${secret}`, `${count}` (the number of changes, 0 for a test), `${delivery_id}`, `${timestamp}` and `${payload}` (the signed mode's JSON body). Write `$$` for a literal `$`. Variables may appear in the URL's path and query, where their values are percent-encoded, but not in its host or port. Put a token or password in `secret`, which is stored encrypted, never in the URL or a header directly. A body is sent as `application/json` unless a `Content-Type` header says otherwise. Only the status of the answer is read.
 
-- **Jellyfin**, with an API key from *Dashboard*, *API Keys*:
+- **Jellyfin**, with an API key from *Dashboard*, *API Keys* (under *Advanced* in the dashboard's menu, which a narrow window hides behind its menu button):
 
   ```json
   {"mode": "template", "method": "POST", "url": "http://192.168.1.20:8096/Library/Refresh",

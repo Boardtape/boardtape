@@ -160,8 +160,11 @@ It was 95% (95.45%), recorded in the plan's 8.5 row. Since 8.5, CI's `test (py3.
    uvx --from 'uv==0.13.12' uv lock
    ```
 
-2. In `CHANGELOG.md`, turn the version's heading into `## [<version>] - <YYYY-MM-DD>` with the release date, and check that its first lines summarise the release and its known limitations. That section becomes the GitHub Release notes.
-3. Update the status notes in `README.md`, `packages/sdk/README.md` and `packages/server/README.md` if they changed. The package READMEs are the PyPI pages.
+2. In `CHANGELOG.md`, turn the version's heading into `## [<version>] - <YYYY-MM-DD>` with the release date, and check that its first lines summarise the release and its known limitations. That section becomes the GitHub Release notes. At the end of the file, add the version's link definition, comparing from the previous tag, and make `[Unreleased]` compare from the new tag. A release that ends a series of pre-releases, such as `0.1.0`, also gets an `### Upgrading` subsection after its Highlights that gathers every upgrade step since the series began, since boardtape.org shows only the intro and the Highlights.
+3. Update every line that names the current release or the release stage, not only the status notes: `git grep -n '<previous version>'` finds most of them.
+   - `README.md`: the status block, the install table, the install commands, and the notes on release candidates and pre-releases. For the first stable release, also the lines that say there is no `:latest` yet.
+   - `SECURITY.md`: the supported versions, the Home Assistant app's version, and, for the first stable release, the lines that call Boardtape a pre-release.
+   - `packages/sdk/README.md` and `packages/server/README.md`, the PyPI pages.
 4. Run the [local checks](../CONTRIBUTING.md#local-checks), then merge to `main` with green CI. Title the pull request `chore(release): <version>`, for example `chore(release): 0.1.0a2`: a squash merge makes it the title of the commit that is tagged.
 
 ### Before you push the tag

@@ -14,14 +14,17 @@ hash it was stored with (PUB-11), and works in its own work directory:
   chapters are the plan's only, and it has none when the plan has none, even
   if the working copy came with some, as one downloaded before Boardtape
   stopped embedding the source's chapters does, or a file imported from a
-  folder. Its tags are the plan's only, written ``exclusive``.
+  folder. Its tags are the plan's only, written ``exclusive``, with the cover
+  below embedded when there is one (#448): Music Assistant shows a cover only
+  when it is embedded, or in a file named ``cover`` or ``folder``.
 - **cue**: the plan's CUE sheet, as UTF-8.
 - **cover**: the image the operator uploaded as the performance's artwork, or
   else the source's thumbnail, normalised to a square JPEG the same way
   (PUB-3). An upload whose file is gone, or no longer has the hash it was
   stored with, is not used: the cover comes from the thumbnail, with a warning
   on the job. An image that cannot be read leaves the performance without a
-  cover, with a warning on the job, rather than stopping it.
+  cover, with a warning on the job, rather than stopping it. The cover is
+  made first, so that the audio can embed it.
 
 Each file is then renamed into ``work_dir/media/recording-<id>/render/`` as
 ``<rendition>-<first 16 hex digits of its hash>.<ext>``, and the job's result
@@ -80,7 +83,9 @@ def _tags(plan: Mapping[str, Any]) -> PublicationTags:
     )
 
 
-def _audio(source: Path, out: Path, plan: Mapping[str, Any], services: Services) -> None:
+def _audio(
+    source: Path, out: Path, plan: Mapping[str, Any], services: Services, cover: bytes | None
+) -> None:
     copy_file(source, out)
     chapters = [Chapter(c["start"], c["end"], c["title"]) for c in plan.get("chapters") or ()]
     duration = plan["duration_ms"] / 1000
@@ -92,7 +97,7 @@ def _audio(source: Path, out: Path, plan: Mapping[str, Any], services: Services)
             )
         else:
             remove_chapters(out, expected_duration=duration, ffmpeg=ffmpeg, ffprobe=ffprobe)
-        write_publication_tags(out, _tags(plan), exclusive=True)
+        write_publication_tags(out, _tags(plan), cover=cover, exclusive=True)
     except (ChapterError, TagError) as exc:
         raise RenderFailed(
             f"The file to publish could not be made: {printable(str(exc))}",
@@ -135,15 +140,8 @@ async def run_render(services: Services, job: JobRecord, ctx: JobContext) -> dic
     performance, recording = loaded.performance, loaded.recording
     ctx.progress(stage="render", message="Checking the downloaded audio.")
     source = await working_copy(services.work_dir, recording, verify=True)
-    made: dict[str, Path] = {}
-    out = ctx.workdir / f"audio{SUFFIXES['audio']}"
-    ctx.progress(stage="render", message="Writing tags and chapters.")
-    await asyncio.to_thread(_audio, source, out, plan, services)
-    made["audio"] = out
-    if "cue" in keys and plan.get("cue"):
-        cue = ctx.workdir / f"cue{SUFFIXES['cue']}"
-        await asyncio.to_thread(cue.write_text, plan["cue"], "utf-8")
-        made["cue"] = cue
+    cover: Path | None = None
+    embed: bytes | None = None  # the cover's JPEG, embedded in the audio too (#448)
     if "cover" in keys:
         what = "source's thumbnail"
         try:
@@ -168,7 +166,18 @@ async def run_render(services: Services, job: JobRecord, ctx: JobContext) -> dic
         else:
             cover = ctx.workdir / f"cover{SUFFIXES['cover']}"
             await asyncio.to_thread(cover.write_bytes, artwork.data)
-            made["cover"] = cover
+            embed = artwork.data
+    out = ctx.workdir / f"audio{SUFFIXES['audio']}"
+    ctx.progress(stage="render", message="Writing tags and chapters.")
+    await asyncio.to_thread(_audio, source, out, plan, services, embed)
+    # In this order in the result: audio, CUE sheet, cover.
+    made: dict[str, Path] = {"audio": out}
+    if "cue" in keys and plan.get("cue"):
+        cue = ctx.workdir / f"cue{SUFFIXES['cue']}"
+        await asyncio.to_thread(cue.write_text, plan["cue"], "utf-8")
+        made["cue"] = cue
+    if cover is not None:
+        made["cover"] = cover
     folder = recording_dir(services.work_dir, recording.id) / RENDER_DIR
     placed = await asyncio.to_thread(_place, made, folder, services.work_dir)
     ctx.progress(1.0, stage="render", message="Made the files to publish.")

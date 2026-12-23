@@ -572,6 +572,7 @@ CORE_TAGS = {
     tagging.DATE,
     tagging.SOURCE,
     tagging.SOURCE_ID,
+    tagging.COVER,  # the cover, embedded for Music Assistant (#448)
 }
 
 
@@ -591,6 +592,10 @@ async def test_a_working_copy_s_own_chapters_and_tags_are_never_published(world:
     assert tags is not None
     assert set(tags.keys()) == CORE_TAGS
     assert tags[tagging.ARTIST] == ["Synthetic Channel"]
+    # #448: the embedded cover is the published cover, byte for byte.
+    assert [bytes(each) for each in tags[tagging.COVER]] == [
+        (world.root / WARM_UP_COVER).read_bytes()
+    ]
 
     async with AsyncSession(world.engine) as db:
         db.add(

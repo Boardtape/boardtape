@@ -6,8 +6,8 @@
 // performance's page the operator edits its title, and the republish moves
 // its files to the path the new title gives; then uploads an image as its
 // artwork, through the browser's own multipart upload, and the republish
-// rewrites the cover, made from it in place of the source's thumbnail, while
-// the audio is not rewritten.
+// rewrites the cover, made from it in place of the source's thumbnail, and
+// the audio, which embeds the cover (#448), and nothing else.
 //
 // The performance comes from the stand-in source (harness/stand-in-source.ts),
 // added by a bookmarklet export with the recording's address, as in the
@@ -105,7 +105,8 @@ test("the operator edits the title and replaces the artwork, and each is publish
     .toContain("Synthetic Encore");
   await expect.poll(async () => only(await libraryFiles(folder), ".m4a").length).toBe(1);
 
-  // PUB-3: an uploaded image becomes the cover; the audio is not rewritten (PIPE-4).
+  // PUB-3: an uploaded image becomes the cover. The audio embeds the cover (#448),
+  // so it is rewritten too, and the CUE sheet is not (PIPE-4).
   const before = await libraryFiles(folder);
   const [audio] = only(before, ".m4a");
   const [cover] = only(before, ".jpg");
@@ -121,11 +122,21 @@ test("the operator edits the title and replaces the artwork, and each is publish
   await expect(artwork.getByText("The cover is made from an image you uploaded.")).toBeVisible();
   await expect(artwork.getByRole("img", { name: "Cover of Synthetic Encore" })).toBeVisible();
   await expect
-    .poll(async () => (await libraryFiles(folder))[cover], { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
-    .not.toBe(before[cover]);
+    .poll(
+      async () => {
+        const now = await libraryFiles(folder);
+        return now[cover] !== before[cover] && now[audio] !== before[audio];
+      },
+      { timeout: PUBLISHED_WITHIN_MS, intervals: [500] },
+    )
+    .toBe(true);
   const after = await libraryFiles(folder);
-  expect(after[audio]).toBe(before[audio]);
-  expect(only(after, ".jpg")).toEqual([cover]);
+  expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+  const [cue] = only(before, ".cue");
+  expect(after[cue]).toBe(before[cue]);
+  // The audio holds the published cover's bytes.
+  const coverBytes = await readFile(join(folder, cover));
+  expect((await readFile(join(folder, audio))).includes(coverBytes)).toBe(true);
   // The upload is the only copy, so it is kept as uploaded in the data directory.
   const kept = join(instance.dataDir, "artwork", `performance-${performanceId}`);
   const [upload, ...others] = await readdir(kept);

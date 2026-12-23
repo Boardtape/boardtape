@@ -3,10 +3,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import datetime as dt
+import io
 import shutil
 
 import pytest
-from mutagen.mp4 import MP4, MP4Tags
+from mutagen.mp4 import MP4, MP4Cover, MP4Tags
+from PIL import Image
 
 from boardtape.builtin.source_youtube.metadata import metadata_from_info
 from boardtape.renditions import tags as tagging
@@ -187,3 +189,54 @@ def test_empty_values_never_overwrite_tags(tiny_m4a, tmp_path):
     tags = mp4_tags(audio)
     assert tags[tagging.TITLE] == ["Synthetic Upload Title"]
     assert tagging.SOURCE_ID not in tags and tagging.ALBUM not in tags
+
+
+def jpeg(colour: tuple[int, int, int]) -> bytes:
+    """A small synthetic JPEG of one colour."""
+    out = io.BytesIO()
+    Image.new("RGB", (16, 16), colour).save(out, "JPEG")
+    return out.getvalue()
+
+
+def embedded_cover(path) -> list[bytes]:
+    return [bytes(each) for each in mp4_tags(path).get(tagging.COVER) or []]
+
+
+@pytest.mark.ffmpeg
+def test_the_cover_is_embedded_and_not_rewritten_when_it_did_not_change(tiny_m4a, tmp_path):
+    """#448: Music Assistant shows only an embedded cover, or a cover.jpg or folder.jpg."""
+    audio = _copy(tiny_m4a, tmp_path)
+    red = jpeg((200, 30, 30))
+    assert write_publication_tags(audio, tags_for(), cover=red, exclusive=True) is True
+    assert embedded_cover(audio) == [red]
+    assert mp4_tags(audio)[tagging.COVER][0].imageformat == MP4Cover.FORMAT_JPEG
+    before = audio.read_bytes()
+    assert write_publication_tags(audio, tags_for(), cover=red, exclusive=True) is False
+    assert audio.read_bytes() == before, "PUB-2: an unchanged cover is not written again"
+
+
+@pytest.mark.ffmpeg
+def test_a_new_cover_replaces_the_embedded_one(tiny_m4a, tmp_path):
+    audio = _copy(tiny_m4a, tmp_path)
+    write_publication_tags(audio, tags_for(), cover=jpeg((200, 30, 30)), exclusive=True)
+    blue = jpeg((20, 40, 220))
+    assert write_publication_tags(audio, tags_for(), cover=blue, exclusive=True) is True
+    assert embedded_cover(audio) == [blue]
+
+
+@pytest.mark.ffmpeg
+def test_without_a_cover_an_exclusive_write_keeps_none(tiny_m4a, tmp_path):
+    """A performance published without a cover keeps no image the file came with."""
+    audio = _copy(tiny_m4a, tmp_path)
+    write_publication_tags(audio, tags_for(), cover=jpeg((200, 30, 30)), exclusive=True)
+    assert write_publication_tags(audio, tags_for(), exclusive=True) is True
+    assert embedded_cover(audio) == []
+
+
+@pytest.mark.ffmpeg
+def test_a_write_that_is_not_exclusive_leaves_the_cover_alone(tiny_m4a, tmp_path):
+    audio = _copy(tiny_m4a, tmp_path)
+    red = jpeg((200, 30, 30))
+    write_publication_tags(audio, tags_for(), cover=red)
+    write_publication_tags(audio, tags_for(title="Synthetic Other Title"))
+    assert embedded_cover(audio) == [red]

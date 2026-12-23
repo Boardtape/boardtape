@@ -29,7 +29,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - A YouTube recording's own chapters, or the timestamps in its description, become a tracklist with no further request.
   - A 1001tracklists export, handed over by the bookmarklet, or a tracklist file in CUE format, dropped or pasted, is previewed row by row on the Ingest screen, and attached with one click. CSV files are not read yet.
   - The chapter editor on a performance's page corrects a tracklist. `w/` mashup rows are merged into one chapter, and rows whose timestamps can't be used are kept as `REM SKIPPED` lines in the CUE file, with the reason.
-- **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and a square JPEG cover beside it, written into a library layout you control.
+- **Publish.** Each recording gets embedded MP4 chapters, a CUE sidecar, normalized tags and a square JPEG cover, embedded in the file and beside it, written into a library layout you control.
   - Files only ever appear by atomic rename, and unchanged files are never rewritten.
   - A performance's page edits its details and artwork, checks and repairs its files, and deletes it to a trash that keeps it for 30 days. The Settings screen moves a library's files to a new layout, and checks them.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).

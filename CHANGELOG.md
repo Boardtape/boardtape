@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The README says how to run the PO-token sidecar with `docker run` and from PyPI, how to finish setup on a server without a browser, how to use `boardtape create-admin` and `boardtape reset-password`, and how Music Assistant on another machine reads the library. Its diagram shows the database.
+- `SECURITY.md` describes the session cookie and its lifetimes, secrets at rest, the absence of telemetry, `server.forwarded_allow_ips` behind a proxy, and what is out of scope.
+- The troubleshooting page has a section for the Home Assistant app, which gives no shell.
+
 ### Fixed
 
 - The README's *Docker Compose* section said that every setting goes in `.env`. Only the variables the Compose file reads from it do: a `BOARDTAPE__*` variable in `.env` never reached the container, so, for example, a PostgreSQL `BOARDTAPE__DATABASE__URL` there was ignored. Other settings go in `config.yaml` in the data folder.
@@ -13,6 +19,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - A performance's page offers **Download again** when its latest probe or render refused the downloaded audio: when the file has changed since it was downloaded, and before the performance was ever published. It offered only **Republish**, which failed the same way, or nothing. A republish still downloads again by itself only a file that is not there.
 - The hint for `pipeline.unreadable_audio` no longer says to retry the download job, which had succeeded and cannot be retried. It says what to do when `ffprobe` could not run.
 - **API:** a performance's `source_audio` has a new field, `refused`: the latest probe or render failed with `pipeline.working_copy_missing`.
+- The README's backup commands use `sudo`, since the folders belong to `PUID:PGID`, and its Compose upgrade takes the new release's `compose.yaml` and `.env.example`: a `BGUTIL_IMAGE_TAG` left in `.env` kept the old PO-token sidecar.
+- The troubleshooting page no longer says to do nothing about a retryable error once a job has failed for good, and no longer offers **Download again** for a damaged stored path. It has rows for `library.layout_invalid` and `storage.invalid_key`, and covers `ffmpeg` that cannot run.
 
 ### Internal
 

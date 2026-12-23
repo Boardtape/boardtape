@@ -7,8 +7,10 @@
 // written again by a republish (REC-3); a changed file is replaced only once
 // the operator chooses it and confirms (REC-3, UI-6); a path conflict and an
 // unreachable storage are checked again once the operator has seen to them.
-// When the downloaded audio a republish makes the files from is gone, the page
-// says so, and offers to download it again if its source is known (REC-6).
+// When the downloaded audio a republish makes the files from is gone, or the
+// latest probe or render refused it because it changed (`source_audio.refused`),
+// the page says so, and offers to download it again if its source is known
+// (REC-6, #461), whether or not the performance was ever published.
 // Each action reports the job it queued, with a link to it in Activity. None
 // is offered for a performance in the trash, or one whose files are on their
 // way to or from it: its Trash section says what to do then (`repairable`).
@@ -124,13 +126,20 @@ function Said({ outcome }: { outcome: Outcome | null }) {
   );
 }
 
-// REC-6: the downloaded audio is gone, so nothing can be made again from it.
+// Whether a republish can make the files from the downloaded audio: it is there,
+// and the latest probe or render did not refuse it (REC-6, PUB-11, #461).
+function audioUsable(p: PerformanceDetail): boolean {
+  return p.source_audio.kept && !p.source_audio.refused;
+}
+
+// REC-6: the downloaded audio is gone, or changed, so nothing can be made again from it.
 function SourceGone({ performance: p, repair }: { performance: PerformanceDetail; repair: Repair }) {
   return (
     <div className="archive-repair-gone">
       <p>
-        The downloaded audio the performance&apos;s files are made from is gone, so a republish cannot make them
-        again.{" "}
+        {p.source_audio.kept
+          ? "The downloaded audio the performance's files are made from is no longer the file that was downloaded, so a republish cannot make them from it."
+          : "The downloaded audio the performance's files are made from is gone, so a republish cannot make them again."}{" "}
         {p.source_audio.downloadable
           ? "Download it again from its source: the performance is published once it is done."
           : "Its source is not known, so it cannot be downloaded again: add the recording again, or import the file."}
@@ -255,7 +264,7 @@ export function ProblemAction({ performance: p, problem }: { performance: Perfor
   let actions: ReactNode;
   switch (problem.code) {
     case "files_missing":
-      actions = p.source_audio.kept ? (
+      actions = audioUsable(p) ? (
         <p className="archive-repair-actions">
           <RepublishButton repair={repair} label="Republish to restore them" />
         </p>
@@ -264,7 +273,7 @@ export function ProblemAction({ performance: p, problem }: { performance: Perfor
       );
       break;
     case "files_changed":
-      actions = p.source_audio.kept ? (
+      actions = audioUsable(p) ? (
         <ReplaceChanged performance={p} repair={repair} />
       ) : (
         <SourceGone performance={p} repair={repair} />
@@ -290,20 +299,30 @@ export function ProblemAction({ performance: p, problem }: { performance: Perfor
 }
 
 // ARC-4: check the performance's files, and publish it again, whatever the last check found.
+// Before its first publish, only Download again, once a probe or render refused the audio (#461).
 export function PublicationActions({ performance: p }: { performance: PerformanceDetail }) {
   const repair = useRepair(p);
   if (!repairable(p)) return null;
+  if (p.publication === null) {
+    if (!p.source_audio.refused) return null;
+    return (
+      <div className="archive-repair">
+        <SourceGone performance={p} repair={repair} />
+        <Said outcome={repair.outcome} />
+      </div>
+    );
+  }
   return (
     <div className="archive-repair">
       <p className="archive-repair-actions">
         <CheckButton repair={repair} label="Check the files" />
-        {p.source_audio.kept && <RepublishButton repair={repair} label="Republish" />}
+        {audioUsable(p) && <RepublishButton repair={repair} label="Republish" />}
       </p>
       <p className="archive-repair-hint">
         A check compares each file with what Boardtape published, and changes nothing in the library. A republish
         writes missing files again; it never overwrites a file changed outside Boardtape unless you choose it.
       </p>
-      {!p.source_audio.kept && p.publication !== null && <SourceGone performance={p} repair={repair} />}
+      {!audioUsable(p) && <SourceGone performance={p} repair={repair} />}
       <Said outcome={repair.outcome} />
     </div>
   );

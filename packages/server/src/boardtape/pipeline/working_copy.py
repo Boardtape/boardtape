@@ -7,6 +7,11 @@ The performance page (``source_audio``), **Download again** and a republish
 (``republish.steps_for``, #399) all ask the same two questions, here, so that
 they agree. Neither reads the working copy's bytes: a working copy whose file
 is there counts as in place, and the render checks its hash (PUB-11).
+
+So that the page can offer **Download again** for a working copy whose file is
+there but changed (#461), ``source_audio`` also says whether the latest probe
+or render refused it, from those jobs' errors. A republish does not go by it:
+it downloads again by itself only a working copy that is not in place (#399).
 """
 
 from __future__ import annotations
@@ -18,7 +23,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db.models import PluginInstance, PluginKind, Recording
+from ..db.models import Job, JobStatus, PluginInstance, PluginKind, Recording
+from .core import PROBE, RENDER
+from .errors import WorkingCopyMissing
 from .files import file_in_work_dir, sha256_file
 
 __all__ = ["SourceAudio", "kept_copy", "source_audio", "working_copy_in_place"]
@@ -52,6 +59,9 @@ class SourceAudio:
     kept: bool
     #: The source item is known and its source instance exists, so it can be downloaded again.
     downloadable: bool
+    #: The latest probe or render failed because the working copy was gone, or was no longer
+    #: the file that was downloaded (#461). Only a new download clears it.
+    refused: bool = False
 
     @property
     def download_first(self) -> bool:
@@ -66,6 +76,7 @@ async def source_audio(db: AsyncSession, work_dir: Path, performance_id: int) ->
     )
     if recording is None:
         return SourceAudio(kept=False, downloadable=False)
+    refused = await _refused(db, performance_id)
     kept = await working_copy_in_place(work_dir, recording)
     source = (
         await db.get(PluginInstance, recording.source_instance_id)
@@ -75,4 +86,22 @@ async def source_audio(db: AsyncSession, work_dir: Path, performance_id: int) ->
     downloadable = (
         recording.origin == "download" and source is not None and source.kind == PluginKind.SOURCE
     )
-    return SourceAudio(kept=kept, downloadable=downloadable)
+    return SourceAudio(kept=kept, downloadable=downloadable, refused=refused)
+
+
+async def _refused(db: AsyncSession, performance_id: int) -> bool:
+    """Whether the latest probe or render failed with ``pipeline.working_copy_missing``."""
+    for kind in (PROBE, RENDER):
+        job = await db.scalar(
+            select(Job)
+            .where(Job.performance_id == performance_id, Job.kind == kind)
+            .order_by(Job.created_at.desc(), Job.id.desc())
+            .limit(1)
+        )
+        if (
+            job is not None
+            and job.status == JobStatus.FAILED
+            and (job.error or {}).get("code") == WorkingCopyMissing.code
+        ):
+            return True
+    return False

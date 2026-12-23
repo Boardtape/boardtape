@@ -42,7 +42,10 @@ not know as it is.
 
 **The source audio** (``source_audio``, REC-6): whether the working copy is
 still there, which a republish renders from, and if not, whether the source
-item is known, so that the recording can be downloaded again.
+item is known, so that the recording can be downloaded again. ``refused`` says
+that the latest probe or render found it gone, or no longer the file that was
+downloaded (PUB-11), so that **Download again** is offered even while its file
+is there, and before the performance was ever published (#461).
 
 **The chapter plan** is what ``boardtape.chapters.planner`` makes of the active
 tracklist's rows and times against the recording's duration, with the
@@ -419,6 +422,10 @@ class SourceAudioOut(BaseModel):
     kept: bool = Field(description="The working copy is there, so a republish can render.")
     downloadable: bool = Field(
         description="The source item is known, so the recording can be downloaded again."
+    )
+    refused: bool = Field(
+        description="The latest probe or render failed because the working copy was gone, "
+        "or no longer the file that was downloaded: only a new download makes it usable."
     )
 
 
@@ -969,7 +976,9 @@ async def get_performance(
         publication=publication,
         jobs=list(latest_jobs.values()),
         problems=problems,
-        source_audio=SourceAudioOut(kept=audio.kept, downloadable=audio.downloadable),
+        source_audio=SourceAudioOut(
+            kept=audio.kept, downloadable=audio.downloadable, refused=audio.refused
+        ),
     )
 
 

@@ -1301,6 +1301,10 @@ async def test_the_tools_come_from_the_settings(world: World, worker):
     assert probe_job.error["code"] == "pipeline.unreadable_audio"
     assert "synthetic-missing-ffprobe" in probe_job.error["message"]
     assert "tools.ffprobe" in probe_job.error["message"]
+    # #461: the download succeeded, so the way back is to retry this job once ffprobe runs.
+    hint = probe_job.error["hint"] or ""
+    assert "install ffmpeg" in hint and "retry this job" in hint
+    assert "download job" not in hint
 
 
 # ---------------------------------------------------------------- SEC-8

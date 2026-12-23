@@ -477,7 +477,7 @@ function Publication({ performance: p }: { performance: PerformanceDetail }) {
   return (
     <section className="archive-section" aria-labelledby="archive-publication">
       <h2 id="archive-publication">Publication</h2>
-      {publication !== null && <PublicationActions performance={p} />}
+      <PublicationActions performance={p} />
       {publication === null ? (
         <p className="archive-none">Not published yet.</p>
       ) : (

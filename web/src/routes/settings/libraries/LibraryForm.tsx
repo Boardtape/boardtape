@@ -27,6 +27,7 @@ import { useConfigForm } from "../forms/config-form";
 import { Check, ConfigFields } from "../forms/ConfigFields";
 import { createLibrary, updateLibrary, type Details, type Storage } from "./calls";
 import { DEFAULT_GENRE, DEFAULT_LAYOUT } from "./defaults";
+import type { Answer } from "./example";
 import { LayoutField } from "./LayoutField";
 import { folderOf, LOCAL } from "./storage";
 
@@ -131,7 +132,7 @@ function NameField({ form }: { form: DetailsForm }) {
 }
 
 // Everything but the name, which stands before the storage.
-function OtherFields({ form, players }: { form: DetailsForm; players: PluginInstanceOut[] }) {
+function OtherFields({ form, players, example }: { form: DetailsForm; players: PluginInstanceOut[]; example?: Answer }) {
   const { details, errors, set } = form;
   const chosen = details.player_instance_ids;
   return (
@@ -139,6 +140,7 @@ function OtherFields({ form, players }: { form: DetailsForm; players: PluginInst
       <LayoutField
         ref={form.control("path_layout")}
         value={details.path_layout}
+        first={example}
         error={errors.path_layout}
         onChange={(path_layout) => set({ path_layout })}
       />
@@ -177,12 +179,15 @@ function OtherFields({ form, players }: { form: DetailsForm; players: PluginInst
 export function EditLibrary({
   library,
   players,
+  example,
   onLayout,
   onSaved,
   onCancel,
 }: {
   library: LibraryOut;
   players: PluginInstanceOut[];
+  // The server's answer about the library's layout, read before the form shows.
+  example?: Answer;
   // The layout in the form, whenever it changes: saved or not.
   onLayout: (layout: string) => void;
   onSaved: (saved: LibraryOut) => void;
@@ -235,7 +240,7 @@ export function EditLibrary({
     <form className="form settings-form" onSubmit={(e) => void submit(e)} noValidate>
       <Refusal refused={form.refused} />
       <NameField form={form} />
-      <OtherFields form={form} players={players} />
+      <OtherFields form={form} players={players} example={example} />
       <Buttons label="Save" busy={busy} onCancel={onCancel} />
       <p className="settings-said" role="status">
         {said}
@@ -250,6 +255,7 @@ export function NewLibrary({
   instances,
   players,
   offered,
+  example,
   onMade,
   onCreated,
   onCancel,
@@ -262,6 +268,8 @@ export function NewLibrary({
   players: PluginInstanceOut[];
   // What the form starts with: a name, and settings of the storage.
   offered: { name: string; config: Readonly<Record<string, string>> };
+  // The server's answer about the default layout, read before the form shows.
+  example?: Answer;
   // A storage instance was made, whatever came of the library.
   onMade: (storage: PluginInstanceOut) => void;
   onCreated: (library: LibraryOut, storage: PluginInstanceOut) => void;
@@ -386,7 +394,7 @@ export function NewLibrary({
           )}
         </>
       )}
-      <OtherFields form={form} players={players} />
+      <OtherFields form={form} players={players} example={example} />
       <Buttons label="Create the library" busy={busy} onCancel={onCancel} />
     </form>
   );

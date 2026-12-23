@@ -608,7 +608,7 @@ async def test_a_republish_without_its_working_copy_says_so_and_offers_a_downloa
     (world.root / audio.key).unlink()
 
     body = await page(client, performance_id)
-    assert body["source_audio"] == {"kept": False, "downloadable": True}
+    assert body["source_audio"] == {"kept": False, "downloadable": True, "refused": False}
     r = await republish(client, performance_id)
     assert r.status_code == 409, r.text
     assert r.json()["code"] == "performance.source_audio_gone"
@@ -666,6 +666,13 @@ async def test_download_again_stands_in_for_the_steps_stalled_behind_a_failed_re
     assert render.error is not None and render.error["code"] == "pipeline.working_copy_missing"
     waiting = [j for j in before if j.status == JobStatus.QUEUED]
     assert [j.kind for j in waiting] == [PUBLISH, REPUBLISH]
+    # #461: its file is there, but the page is told the render refused it, so that
+    # it offers Download again rather than a Republish that would fail the same way.
+    assert (await page(client, performance_id))["source_audio"] == {
+        "kept": True,
+        "downloadable": True,
+        "refused": True,
+    }
 
     r = await client.post(f"{PERFORMANCES}/{performance_id}/download")
     assert r.status_code == 202, r.text
@@ -684,6 +691,7 @@ async def test_download_again_stands_in_for_the_steps_stalled_behind_a_failed_re
     ]
     body = await page(client, performance_id)
     assert body["source_audio"]["kept"] is True
+    assert body["source_audio"]["refused"] is False  # the new render read the new download
     assert body["attention"] is None
     assert any(key.startswith("Synthetic C/") for key in library_files(world.root))
 
@@ -706,6 +714,7 @@ async def test_a_recording_whose_source_is_gone_cannot_be_downloaded_again(
     assert (await page(client, performance_id))["source_audio"] == {
         "kept": False,
         "downloadable": False,
+        "refused": False,
     }
     r = await client.post(f"{PERFORMANCES}/{performance_id}/download")
     assert r.status_code == 409 and r.json()["code"] == "performance.not_downloadable"
@@ -743,7 +752,11 @@ async def test_a_set_restored_without_its_working_copy_is_downloaded_again_when_
     downloaded = len(source.downloads)
     empty_work_dir(world)
     before = max(j.id for j in await chain_jobs(engine, changed))
-    assert (await page(client, changed))["source_audio"] == {"kept": False, "downloadable": True}
+    assert (await page(client, changed))["source_audio"] == {
+        "kept": False,
+        "downloadable": True,
+        "refused": False,
+    }
 
     r = await client.patch(f"{PERFORMANCES}/{changed}", json={"performer": "Synthetic B"})
     assert r.status_code == 200, r.text
@@ -785,7 +798,7 @@ async def test_a_restored_set_whose_source_has_gone_needs_attention_until_it_is_
     body = await page(client, performance_id)
     assert body["attention"]["kind"] == DOWNLOAD
     assert body["attention"]["status"] == "failed"
-    assert body["source_audio"] == {"kept": False, "downloadable": True}
+    assert body["source_audio"] == {"kept": False, "downloadable": True, "refused": False}
     download = [j for j in await chain_jobs(engine, performance_id) if j.kind == DOWNLOAD][-1]
     assert download.error is not None and download.error["code"] == "source.unavailable"
     assert download.progress is not None and download.progress["message"] == AGAIN_MESSAGE

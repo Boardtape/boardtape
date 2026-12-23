@@ -3781,6 +3781,11 @@ export interface components {
              * @description The source item is known, so the recording can be downloaded again.
              */
             downloadable: boolean;
+            /**
+             * Refused
+             * @description The latest probe or render failed because the working copy was gone, or no longer the file that was downloaded: only a new download makes it usable.
+             */
+            refused: boolean;
         };
         /**
          * SourceInstanceRef

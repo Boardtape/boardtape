@@ -354,7 +354,11 @@ async def run_probe(services: Services, job: JobRecord, ctx: JobContext) -> dict
     except ProbeError as exc:
         raise UnreadableAudio(
             f"The downloaded file could not be read as audio: {printable(str(exc))}",
-            hint="Retry the download job. If it fails again, the source may not offer audio.",
+            # Not "retry the download job": it succeeded, and a succeeded job
+            # cannot be retried (#394, #461). ffprobe that cannot run ends here too.
+            hint="If the message says that ffprobe was not found or timed out, install "
+            "ffmpeg, which includes ffprobe, then retry this job. Otherwise the source gave "
+            "a file that is not audio: report it, with this job's log.",
         ) from exc
     duration_ms = round(result.duration * 1000)
     async with write_session(services.engine) as db:

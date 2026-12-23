@@ -14,7 +14,8 @@ import { archiveServer, detail, performance } from "./test-support";
 // work package 6.5): *Check the files* and *Republish*, and each repair beside
 // the problem it repairs (ARC-5). A changed file is replaced only once it is
 // chosen and the replacement confirmed (REC-3, UI-6); a performance whose
-// downloaded audio is gone says so and offers a download (REC-6). Nothing is
+// downloaded audio is gone says so and offers a download (REC-6), as does one
+// whose audio a probe or render refused, published or not (#461). Nothing is
 // offered for a performance in the trash, or whose restore stopped (6.6).
 
 const PREFIX = "/boardtape";
@@ -208,7 +209,7 @@ test("an unreachable storage says when it was observed, and is checked again bes
 test("without its downloaded audio, the page says so and offers a download (REC-6)", async () => {
   await open(
     withFiles(7, [file(1, "a.m4a", "missing")], {
-      source_audio: { kept: false, downloadable: true },
+      source_audio: { kept: false, downloadable: true, refused: false },
       problems: [{ code: "files_missing", items: [`${FOLDER}/a.m4a`], message: null, observed_at: null }],
     }),
   );
@@ -222,10 +223,41 @@ test("without its downloaded audio, the page says so and offers a download (REC-
   expect(missing.textContent).toContain("The recording is being downloaded again, then published: job 710.");
 });
 
+test("downloaded audio that a render refused as changed is offered for download, not republished (#461)", async () => {
+  await open(
+    detail(11, { source_audio: { kept: true, downloadable: true, refused: true } }),
+  );
+  const repair = document.querySelector<HTMLElement>(".archive-repair-gone")!;
+  expect(repair.textContent).toContain("is no longer the file that was downloaded, so a republish cannot make them");
+  expect(queryText("button", "Republish")).toBeUndefined();
+  expect(queryText("button", "Check the files")).toBeDefined();
+
+  await click(button("Download again"));
+  expect(posted).toEqual([{ path: "download", body: null }]);
+  expect(status()).toContain("The recording is being downloaded again, then published: job 710.");
+  expect(await violations()).toEqual([]);
+});
+
+test("before its first publish, a performance whose audio was refused is offered a download (#461)", async () => {
+  await open(
+    detail(12, { publication: null, source_audio: { kept: false, downloadable: true, refused: true } }),
+  );
+  expect(document.querySelector(".archive-repair-gone")?.textContent).toContain("is gone");
+  expect(queryText("button", "Check the files")).toBeUndefined();
+  await click(button("Download again"));
+  expect(posted).toEqual([{ path: "download", body: null }]);
+});
+
+test("before its first publish, a performance still being downloaded is offered nothing", async () => {
+  await open(detail(13, { publication: null, source_audio: { kept: false, downloadable: true, refused: false } }));
+  expect(queryText("button", "Download again")).toBeUndefined();
+  expect(document.querySelector(".archive-repair")).toBeNull();
+});
+
 test("a source that is not known is not offered for download", async () => {
   await open(
     withFiles(8, [file(1, "a.m4a", "missing")], {
-      source_audio: { kept: false, downloadable: false },
+      source_audio: { kept: false, downloadable: false, refused: false },
       problems: [{ code: "files_missing", items: [`${FOLDER}/a.m4a`], message: null, observed_at: null }],
     }),
   );

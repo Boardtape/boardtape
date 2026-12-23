@@ -913,7 +913,7 @@ async def test_a_performance_page_shows_what_arc_3_names(
         },
     ]
     # REC-6: no working copy was ever downloaded, and the source instance is gone.
-    assert body["source_audio"] == {"kept": False, "downloadable": False}
+    assert body["source_audio"] == {"kept": False, "downloadable": False, "refused": False}
 
 
 async def test_a_new_performance_has_no_publication_plan_or_problems(

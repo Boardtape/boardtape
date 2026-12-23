@@ -2016,6 +2016,11 @@ export interface components {
             /** Row Count */
             row_count: number;
             /**
+             * Timed Rows
+             * @description How many of its rows have a time.
+             */
+            timed_rows: number;
+            /**
              * Timed
              * @description Whether any row has a timecode.
              */
@@ -4133,8 +4138,13 @@ export interface components {
             /** Row Count */
             row_count: number;
             /**
+             * Timed Rows
+             * @description How many of its rows have a time.
+             */
+            timed_rows: number;
+            /**
              * Timed
-             * @description Whether its rows have times.
+             * @description Whether any of its rows has a time.
              */
             timed: boolean;
             /** Recording Id */

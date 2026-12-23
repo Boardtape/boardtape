@@ -330,7 +330,8 @@ function Tracklists({ performance: p, onChanged }: { performance: PerformanceDet
     { key: "origin", header: "Origin", cell: (t) => tracklistOrigin(t.origin) },
     { key: "imported", header: "Imported", cell: (t) => <Time value={t.created_at} /> },
     { key: "rows", header: "Rows", cell: (t) => t.row_count, numeric: true },
-    { key: "timed", header: "Timed", cell: (t) => (t.timed ? "Yes" : "No") },
+    // How many rows have a time, as "1 of 16": a list with one timed row gives one chapter (#450).
+    { key: "timed", header: "Timed", cell: (t) => `${t.timed_rows} of ${t.row_count}` },
     {
       key: "active",
       header: "In use",

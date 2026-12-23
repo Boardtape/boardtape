@@ -360,6 +360,7 @@ test("each tracklist is shown with its provider, when it was imported, its row c
     origin: "import" as const,
     is_active: false,
     row_count: 12,
+    timed_rows: 0,
     timed: false,
     created_at: new Date(Date.parse(imported.created_at) + 3_600_000).toISOString(),
   };
@@ -369,8 +370,8 @@ test("each tracklist is shown with its provider, when it was imported, its row c
   const cellsOf = (tr: Element) =>
     Object.fromEntries([...tr.querySelectorAll("td")].map((td, i) => [headers[i], td.querySelector(".data-table-value")?.textContent?.trim()]));
   const [first, second] = [...table.querySelectorAll("tbody tr")].map(cellsOf);
-  expect(first).toMatchObject({ Provider: "synthetic-import", Rows: "3", Timed: "Yes" });
-  expect(second).toMatchObject({ Provider: "synthetic-paste", Rows: "12", Timed: "No" });
+  expect(first).toMatchObject({ Provider: "synthetic-import", Rows: "3", Timed: "3 of 3" });
+  expect(second).toMatchObject({ Provider: "synthetic-paste", Rows: "12", Timed: "0 of 12" });
   const imports = [...table.querySelectorAll("tbody tr")].map((tr) => Date.parse(tr.querySelector("time")?.dateTime ?? ""));
   expect(imports).toEqual([Date.parse(imported.created_at), Date.parse(pasted.created_at)]);
   expect(timesWithoutZone(2)).toEqual([]);
@@ -482,4 +483,15 @@ test("a performance that fails to load can be tried again", async () => {
   server.refuse = null;
   await click(byText("button", "Try again"));
   expect(document.querySelector("h1")?.textContent).toBe("Synthetic Set 8");
+});
+
+test("a tracklist with one timed row of 16 says so, not that it is timed (#450)", async () => {
+  const base = detail(5);
+  const [imported] = base.tracklists;
+  const partly = { ...imported, row_count: 16, timed_rows: 1, timed: true };
+  await open("/archive/5", { performances: [performance(5)], details: [detail(5, { tracklists: [partly] })] });
+  const table = document.querySelector('[aria-labelledby="archive-tracklists"] table')!;
+  const headers = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+  const cells = [...table.querySelectorAll("tbody tr td")].map((td) => td.querySelector(".data-table-value")?.textContent?.trim());
+  expect(cells[headers.indexOf("Timed")]).toBe("1 of 16");
 });

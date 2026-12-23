@@ -2,7 +2,30 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0rc1] - 2026-12-23
+
+This release candidate is what `0.1.0` will be unless testing finds a problem. Since `0.1.0b1`, a set restored from a backup is downloaded again by itself when it next changes, the UI works alike in Chrome, Firefox and Safari on phones and desktops, and a recording larger than Boardtape's memory is processed safely on a slow disk. It is for testing on a network you trust: please try it, and report what you find.
+
+### Highlights
+
+- After you restore a backup, Boardtape downloads a set's audio again by itself the first time a change needs it, instead of asking you to choose *Download again*.
+- The UI works alike in Chrome, Firefox and Safari, at desktop width and on a phone: links and buttons can be pressed across their whole target, and long titles no longer widen the page.
+- A recording larger than the memory Boardtape is given is processed without running out of memory, even on a slow disk.
+- The README covers every way to install Boardtape and what to do after, and a new troubleshooting page explains every error a job can end with.
+- The image and the Home Assistant app now carry the licence notices of the libraries compiled into what they ship, and say what could not be established.
+
+### Upgrading from `0.1.0b1`
+
+- Nothing to do: replace the image, or upgrade the packages, and start Boardtape. The database is the same as `0.1.0b1`'s.
+
+### Known limitations
+
+- **The Home Assistant app is released separately, and is experimental.** It lives in [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), and Home Assistant offers its update once that repository moves to this release. It stays `stage: experimental` until its `0.1.0`.
+- **On arm64, the Home Assistant app's PO-token sidecar runs without its `canvas` library**, which cannot load there, in upstream's image too. It still starts and answers; whether YouTube accepts the tokens it makes without it is being checked in [#433](https://github.com/Boardtape/boardtape/issues/433).
+- **Imports are limited to what yt-dlp names.** Local import takes `.m4a` files named `Title [id].m4a`, and tracklists in CSV are not read yet.
+- **The cover is a separate file.** The square JPEG cover is written beside the `.m4a`, not embedded in it.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Added
 
@@ -11,7 +34,6 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - `THIRD_PARTY_LICENSES.md`, which the image carries in `/opt/boardtape/licenses/`, now lists every Python package the image installs, with its licence and any code compiled into it, and names the four npm packages the web UI bundles, whose licences the UI serves at `/licenses.md`. A server test fails when the list and `uv.lock` disagree. The image now also carries, in `/opt/boardtape/licenses/python-wheels/`, the notices of the code that some wheels compile in: libffi, OpenSSL, llhttp, http-parser, libuv, libyaml, the Argon2 reference implementation, and the Rust crates and Rust standard library in cryptography, pydantic-core and watchfiles. `scripts/check_pins.py` fails when one of those wheels changes version without a new record, and the page lists what could not be established.
-
 - **A set restored from a backup no longer needs *Download again* before it can be changed.** When a change republishes a performance whose downloaded audio is gone, as after restoring a Home Assistant backup, which leaves it out, or a data directory restored without its work directory, Boardtape downloads the recording again from its source first, then publishes the change (PRD-0001 HA-4, OPS-4, [#399](https://github.com/Boardtape/boardtape/issues/399)). Activity shows the download and the probe as ordinary jobs, and the download says that it replaces audio that is gone. Only a set that is republished is downloaded, one at a time within its source's rate limit: a restore downloads nothing by itself. A set whose source has gone, or that was imported from a folder, still needs attention, and **Download again** or an import recovers it. **Republish** on the performance's page, the repair after a library check, still asks first and offers **Download again** (REC-6). See [Downloading a missing working copy again by itself](docs/design/download-again-by-itself.md).
 - In Firefox, *Stay* in the question about unsaved changes went back to the right page only if no link to a place on the page, such as *Skip to content*, had been followed twice. Firefox replaces the history entry for the second one, and the UI lost count of the entries.
 - In Safari, a short link in a table, such as a job's number on the Activity screen or *Edit* in Settings, could be pressed only on its words and a little around them, not across the whole 44 by 44 pixel target that every other browser gives it (UI-3).

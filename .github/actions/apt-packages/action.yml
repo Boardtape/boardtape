@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 The Boardtape contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Ubuntu packages, installed with apt from package files an earlier run kept in
+# the Actions cache. .github/actions/ffmpeg installs ffmpeg with it, and ci.yml's
+# e2e jobs the system libraries that Firefox and WebKit need.
+#
+# The runners' Ubuntu mirror sometimes slows to under 100 kB/s for an hour or
+# more without ever stopping, so apt's idle timeout never fires. ffmpeg needs
+# 62.8 MB of package files, and WebKit's libraries 160 MB, which then take ten
+# minutes to an hour. This action keeps those files in the Actions cache and
+# gives them back to apt, so only the package index, about half its usual size
+# here, still comes from the mirror.
+#
+# apt itself checks only the size of a file it finds in its archive directory.
+# So a cached file is given to apt only when its SHA256 is the one the signed
+# package index gives for a package version apt plans to install, under that
+# version's own file name. Any other file is ignored, and apt downloads it.
+#
+# The cache key is the name, then the hash of that list of package versions, so
+# a new runner image or an Ubuntu update makes a new key. The newest earlier
+# entry with the same name is restored then, and apt downloads only the
+# packages that changed. A pull request reads the entries made on main, and its
+# own.
+#
+# The caller sets the step's timeout-minutes: a composite action cannot.
+name: apt-packages
+description: Install Ubuntu packages, reusing the package files an earlier run downloaded.
+inputs:
+  packages:
+    description: The packages to install, separated by spaces.
+    required: true
+  name:
+    description: >-
+      Names the cache: lower-case letters, digits and hyphens, one name for
+      each list of packages, such as "ffmpeg".
+    required: true
+  cache:
+    description: >-
+      "true" to restore and save the package files. release.yml passes "false",
+      so a release reads nothing another run wrote.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: apt sources and timeouts
+      shell: bash
+      # apt drops a connection that sends nothing for 30 s and tries again.
+      # apt reads Ubuntu's own sources only: the runner image adds Microsoft's,
+      # which none of the callers needs, and apt-get update fails when any one
+      # source does. Of Ubuntu's, it reads main and universe, where every
+      # package the callers install is, without backports or translations.
+      # A second call in the same job writes the same files again.
+      run: |
+        printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Languages "none";\nAPT::Keep-Downloaded-Packages "true";\n' \
+          | sudo tee /etc/apt/apt.conf.d/99-timeouts > /dev/null
+        sed -E -e 's/^Components:.*/Components: main universe/' -e 's/[[:space:]]+[a-z]+-backports\b//' \
+          /etc/apt/sources.list.d/ubuntu.sources | sudo tee /etc/apt/boardtape-ubuntu.sources > /dev/null
+        printf 'Dir::Etc::SourceList "/etc/apt/boardtape-ubuntu.sources";\nDir::Etc::SourceParts "/dev/null";\n' \
+          | sudo tee /etc/apt/apt.conf.d/99-ubuntu-only > /dev/null
+        cat /etc/apt/boardtape-ubuntu.sources
+
+    # The SHA256 and archive file name of each package version apt plans to
+    # install, from the signed index. apt names a file <package>_<version>_<arch>.deb,
+    # with the ":" of an epoch written %3a.
+    # An "Inst" line is a package apt would install or upgrade.
+    - name: Package index
+      id: plan
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        [[ "$NAME" =~ ^[a-z0-9-]+$ ]] || { echo "::error::name must be lower-case letters, digits and hyphens"; exit 1; }
+        read -r -d '' -a packages <<< "$PACKAGES" || true
+        [[ ${#packages[@]} -gt 0 ]] || { echo "::error::no packages given"; exit 1; }
+        for package in "${packages[@]}"; do
+          [[ "$package" =~ ^[a-z0-9][a-z0-9+.-]*$ ]] || { echo "::error::not a package name: $package"; exit 1; }
+        done
+        sudo apt-get update
+        list="$RUNNER_TEMP/boardtape-$NAME-debs.sha256"
+        apt-get --simulate --no-install-recommends install "${packages[@]}" \
+          | sed -n 's/^Inst \([^ ]*\) .*(\([^ ]*\) .*/\1=\2/p' > "$RUNNER_TEMP/boardtape-$NAME-plan"
+        xargs --no-run-if-empty apt-cache show < "$RUNNER_TEMP/boardtape-$NAME-plan" \
+          | awk -F': ' '
+              /^Package: /      { p = $2 }
+              /^Version: /      { v = $2; gsub(":", "%3a", v) }
+              /^Architecture: / { a = $2 }
+              /^SHA256: /       { s = $2 }
+              /^$/              { if (p != "") print s "  " p "_" v "_" a ".deb"; p = "" }
+              END               { if (p != "") print s "  " p "_" v "_" a ".deb" }' \
+          | sort -u > "$list"
+        planned="$(wc -l < "$RUNNER_TEMP/boardtape-$NAME-plan")"
+        echo "$planned packages to install, $(wc -l < "$list") hashes"
+        if [[ "$(wc -l < "$list")" -ne "$planned" ]]; then
+          echo "::warning::the package index gave $(wc -l < "$list") hashes for $planned packages"
+        fi
+        prefix="$NAME-debs-${ImageOS:-unknown}-${RUNNER_ARCH}-"
+        {
+          echo "list=$list"
+          echo "prefix=$prefix"
+          echo "key=$prefix$(sha256sum < "$list" | cut -c1-16)"
+        } >> "$GITHUB_OUTPUT"
+
+    # The path is the same string in both steps: actions/cache hashes it into
+    # the entry's version, so ffmpeg's entries from before this action keep
+    # their path.
+    - name: Restore the package files
+      if: inputs.cache == 'true'
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/boardtape-${{ inputs.name }}-debs
+        key: ${{ steps.plan.outputs.key }}
+        restore-keys: ${{ steps.plan.outputs.prefix }}
+
+    - name: Install
+      id: install
+      shell: bash
+      env:
+        LIST: ${{ steps.plan.outputs.list }}
+        PACKAGES: ${{ inputs.packages }}
+        NAME: ${{ inputs.name }}
+      run: |
+        read -r -d '' -a packages <<< "$PACKAGES" || true
+        debs="$HOME/.cache/boardtape-$NAME-debs"
+        mkdir -p "$debs"
+        reused=0
+        while read -r sum name; do
+          if [[ -f "$debs/$name" && "$(sha256sum < "$debs/$name" | cut -d' ' -f1)" == "$sum" ]]; then
+            sudo cp "$debs/$name" /var/cache/apt/archives/
+            reused=$((reused + 1))
+          fi
+        done < "$LIST"
+        echo "$reused of $(wc -l < "$LIST") package files from the cache"
+        sudo apt-get install --yes --no-install-recommends "${packages[@]}"
+        # For the next run: the files of the versions just installed, and no others.
+        find "$debs" -mindepth 1 -delete
+        while read -r sum name; do
+          if [[ -f "/var/cache/apt/archives/$name" ]]; then
+            cp "/var/cache/apt/archives/$name" "$debs/"
+          fi
+        done < "$LIST"
+        if [[ -n "$(ls -A "$debs")" ]]; then
+          echo "files=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Save the package files
+      if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true' && steps.install.outputs.files == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/boardtape-${{ inputs.name }}-debs
+        key: ${{ steps.plan.outputs.key }}

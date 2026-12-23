@@ -31,10 +31,10 @@
 # ("test (py${{ matrix.python }}, ...)"), which never matches the required
 # check, and the merge queue would wait for it.
 #
-# A push to main runs only what refreshes main's caches (lint, clients and the
-# docker builds' cache), since the merge queue already tested that exact
-# commit. Pull requests read main's caches; without these runs every pull
-# request's image build would start cold.
+# A push to main runs only what refreshes main's caches (lint, clients, the
+# browsers' system libraries and the docker builds' cache), since the merge
+# queue already tested that exact commit. Pull requests read main's caches;
+# without these runs every pull request's image build would start cold.
 
 name: CI
 
@@ -495,7 +495,8 @@ jobs:
   # for each test. The browser can reach only that server. The browser build is
   # the one the locked @playwright/test names: downloaded by Playwright once per
   # version and cached under that version; Firefox and WebKit also need system
-  # libraries, installed each run. The required check is the e2e job below.
+  # libraries, installed each run from cached package files. The required
+  # check is the e2e job below.
   e2e-engine:
     needs: [changes, web]
     if: needs.changes.outputs.code == 'true'
@@ -545,10 +546,21 @@ jobs:
       - name: Download the browser
         if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --dir e2e exec playwright install --only-shell "$ENGINE"
-      - name: The browser's system libraries
+      # Playwright's own list of the libraries, installed from package files
+      # in the Actions cache (.github/actions/apt-packages): the runners'
+      # mirror sometimes trickles for an hour. The browser-libraries job keeps
+      # main's entries current.
+      - name: The browser's system libraries, listed
         if: matrix.engine != 'chromium'
+        id: libraries
+        run: .github/scripts/browser-libraries.sh "$ENGINE"
+      - name: The browser's system libraries
+        if: steps.libraries.outputs.packages != ''
         timeout-minutes: 5
-        run: pnpm --dir e2e exec playwright install-deps "$ENGINE"
+        uses: ./.github/actions/apt-packages
+        with:
+          packages: ${{ steps.libraries.outputs.packages }}
+          name: ${{ matrix.engine }}-libraries
       - run: pnpm --dir e2e test --project="$ENGINE" --project="$ENGINE-360"
       - name: Keep the report and traces of a failure
         if: failure()
@@ -561,8 +573,52 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # On a push to main, the package files of Firefox's and WebKit's system
+  # libraries, for main's Actions cache, which every pull request's e2e job
+  # reads: a cache entry a pull request makes is its own. The same steps as
+  # e2e-engine's up to the libraries, so that apt plans the same packages. The
+  # merge queue already ran the tests; this job only fills the cache, and has
+  # time for a slow mirror.
+  browser-libraries:
+    if: github.event_name == 'push'
+    name: browser libraries (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ffmpeg
+        timeout-minutes: 20
+        uses: ./.github/actions/ffmpeg
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: e2e/package.json  # version from "packageManager"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: e2e/pnpm-lock.yaml
+      - run: pnpm --dir e2e install --frozen-lockfile
+      - name: The browser's system libraries, listed
+        id: libraries
+        run: .github/scripts/browser-libraries.sh "$ENGINE"
+      - name: The browser's system libraries
+        if: steps.libraries.outputs.packages != ''
+        timeout-minutes: 30
+        uses: ./.github/actions/apt-packages
+        with:
+          packages: ${{ steps.libraries.outputs.packages }}
+          name: ${{ matrix.engine }}-libraries
+
   # The required check for the browser tests: it passes only when every
-  # engine's job above passed. A ruleset names a job, and a matrix's jobs are
+  # e2e-engine job passed. A ruleset names a job, and a matrix's jobs are
   # named one per engine. Skipped, as they are, for a change to prose only.
   e2e:
     needs: [changes, e2e-engine]

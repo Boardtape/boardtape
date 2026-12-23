@@ -765,7 +765,10 @@ def stat_of(world: World, key: str) -> tuple[int, int]:
 
 
 @pytest.mark.ffmpeg
-async def test_a_new_artwork_rewrites_only_the_cover(world: World, client: httpx.AsyncClient):
+async def test_a_new_artwork_rewrites_the_cover_and_the_audio_that_embeds_it(
+    world: World, client: httpx.AsyncClient
+):
+    """PUB-3, #448: the audio embeds the cover, so a new artwork changes both, and nothing else."""
     worker = make_worker(world)
     await worker.start()
     try:
@@ -774,7 +777,6 @@ async def test_a_new_artwork_rewrites_only_the_cover(world: World, client: httpx
         before = library_files(world.root)
         (audio,) = [k for k in before if k.endswith(".m4a")]
         (cover,) = [k for k in before if k.endswith(".jpg")]
-        audio_stat = stat_of(world, audio)
 
         r = await client.put(artwork_url(performance_id), files=upload(BLUE))
         assert r.status_code == 200, r.text
@@ -784,9 +786,14 @@ async def test_a_new_artwork_rewrites_only_the_cover(world: World, client: httpx
 
     after = library_files(world.root)
     assert set(after) == set(before)
-    assert after[audio] == before[audio] and stat_of(world, audio) == audio_stat
     assert after[cover] != before[cover]
     assert near(colour_of((world.root / cover).read_bytes()), (20, 40, 220))
+    assert after[audio] != before[audio]
+    embedded = MP4(world.root / audio).tags
+    assert embedded is not None
+    assert [bytes(each) for each in embedded["covr"]] == [(world.root / cover).read_bytes()]
+    unchanged = {key for key in before if key not in (audio, cover)}
+    assert {key: after[key] for key in unchanged} == {key: before[key] for key in unchanged}
     # The upload outlasts the publish (REC-6): it is still there for the next one.
     stored = await performance(world, performance_id)
     assert stored.artwork is not None and (data_dir(world) / stored.artwork).is_file()

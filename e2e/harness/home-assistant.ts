@@ -23,7 +23,9 @@ const INGRESS = "/api/hassio_ingress/Synthetic_Token-0123";
 export const PANEL = "/stand-in-home-assistant";
 
 export interface HomeAssistantTheme {
-  dark: boolean;
+  // Home Assistant's dark mode, on hass.themes.darkMode; null leaves it out, as
+  // a Home Assistant that has moved it would, so the UI cannot read it.
+  dark: boolean | null;
   variables: Record<string, string>;
 }
 
@@ -131,7 +133,7 @@ function standInPage(theme: HomeAssistantTheme, path: string, address: boolean):
   <style>body { margin: 0 } iframe { display: block; width: 100vw; height: 100vh; border: 0 }</style></head>
   <body>
     <home-assistant></home-assistant>
-    <script>document.querySelector("home-assistant").hass = { themes: { darkMode: ${theme.dark} } };</script>
+    <script>document.querySelector("home-assistant").hass = { themes: ${theme.dark === null ? "{}" : `{ darkMode: ${theme.dark} }`} };</script>
     <iframe title="Boardtape" src="${INGRESS}${address ? "/" : path}"></iframe>
     <script>${addressScript(address)}</script>
   </body>

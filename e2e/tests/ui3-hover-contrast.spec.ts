@@ -3,9 +3,11 @@
 
 // UI-3 with the pointer over a button (#480): a hovered button's text still
 // meets WCAG AA against its hover fill, standalone in light and dark, and
-// inside Home Assistant in its default light and dark themes and in themes
-// whose secondary text does not. The other contrast checks measure each screen
-// as it loads, with no button hovered. Home Assistant is a stand-in
+// inside Home Assistant: in its default light and dark themes, in themes whose
+// secondary text does not, in themes whose hover fill is further from the
+// default one, and when Home Assistant's dark mode cannot be read and the
+// system's scheme is the other one. The other contrast checks measure each
+// screen as it loads, with no button hovered. Home Assistant is a stand-in
 // (harness/home-assistant.ts), not the real one.
 
 import type { Frame, Page } from "@playwright/test";
@@ -15,6 +17,7 @@ import { expect, FAKE_JOBS_ENV, test } from "../harness/fixtures";
 import {
   DARK,
   DIM_SECONDARY_DARK,
+  type HomeAssistantTheme,
   LIGHT,
   openInHomeAssistant,
   PALE_SECONDARY_LIGHT,
@@ -37,6 +40,18 @@ function screens({ performanceId, playerId }: FilledArchive): [path: `/${string}
   ];
 }
 
+// Hover fills darker in a light theme, and lighter in a dark one, than Home
+// Assistant's defaults (#e6e6e6 and #202020), near the ends of the range that
+// home-assistant.css is sized for (#b6b6b6 and #363636).
+const DARKER_FILL_LIGHT: HomeAssistantTheme = {
+  dark: false,
+  variables: { ...LIGHT.variables, "--ha-color-fill-neutral-quiet-hover": "#bdbdbd" },
+};
+const LIGHTER_FILL_DARK: HomeAssistantTheme = {
+  dark: true,
+  variables: { ...DARK.variables, "--ha-color-fill-neutral-quiet-hover": "#333333" },
+};
+
 async function settled(where: Page | Frame, text: string): Promise<void> {
   await where.getByText(text).first().waitFor();
   await where.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -54,12 +69,17 @@ test("a hovered button's text meets WCAG AA, standalone and inside Home Assistan
       if (found.length > 0) low[`standalone ${scheme} ${path}`] = found;
     }
   }
-  for (const [name, theme] of [
-    ["default light", LIGHT],
-    ["default dark", DARK],
-    ["pale secondary text", PALE_SECONDARY_LIGHT],
-    ["dim secondary text", DIM_SECONDARY_DARK],
+  for (const [name, theme, system] of [
+    ["default light", LIGHT, "light"],
+    ["default dark", DARK, "dark"],
+    ["pale secondary text", PALE_SECONDARY_LIGHT, "light"],
+    ["dim secondary text", DIM_SECONDARY_DARK, "dark"],
+    ["a darker hover fill", DARKER_FILL_LIGHT, "light"],
+    ["a lighter dark hover fill", LIGHTER_FILL_DARK, "dark"],
+    ["light, its dark mode unread, a dark system", { ...LIGHT, dark: null }, "dark"],
+    ["dark, its dark mode unread, a light system", { ...DARK, dark: null }, "light"],
   ] as const) {
+    await page.emulateMedia({ colorScheme: system });
     for (const [path, text] of screens(filled)) {
       const frame = await openInHomeAssistant(page, path, theme);
       await settled(frame, text);

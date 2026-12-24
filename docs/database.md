@@ -22,8 +22,10 @@ Your published files are not in the database, so you can start with a fresh data
 2. Remove the file `.boardtape-library` at the root of the library folder. With the Compose file, that is:
 
    ```bash
-   rm library/.boardtape-library
+   sudo rm library/.boardtape-library
    ```
+
+   `sudo` because the library folder belongs to `PUID:PGID`.
 
 3. Start Boardtape with the fresh data directory, and create the library on that folder.
 

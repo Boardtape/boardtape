@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - The comments in `compose.yaml` and `.env.example` said that `server.allowed_hosts` could go in `config.yaml` instead of `.env`. The Compose file always sets it, and `imports.roots` and `youtube.pot_base_url`, so those keys in `config.yaml` have no effect with Compose. The comments and the README now say so, and what to use instead, such as `BT_ALLOWED_HOSTS`.
-- The SQLite backup commands in [Upgrades and backups](docs/database.md#sqlite) could not read a Compose install's database, which only `PUID` can. They now use `sudo`, and the online backup is readable by root only, where it would have been readable by everyone on the host. The restore steps say which owner the file needs.
+- The SQLite backup commands in [Upgrades and backups](docs/database.md#sqlite) could not read a Compose install's database, which only `PUID` can. They now use `sudo`, and the online backup is readable by root only, where it would have been readable by everyone on the host. The restore steps say which owner the file needs. The command there that removes a library's marker file uses `sudo` too.
 - The README's webhook player section named an **Add** button that the Settings screen does not have: it is the *Webhook* link under *Add a player*.
 - **Development:** the Vite dev server (`pnpm --dir web dev`) keeps the browser's `Host` header when it proxies `/api`. It replaced the header, so the server refused every write from the dev server as cross-site, setup and sign-in included.
 

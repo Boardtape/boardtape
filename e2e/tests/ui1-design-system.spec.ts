@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 
 import { fillArchive, PUBLISHED_WITHIN_MS, type FilledArchive } from "../harness/archive";
 import { expect, FAKE_JOBS_ENV, test } from "../harness/fixtures";
-import { designFindings, lowControlContrast, sameColour, type DesignRules } from "../harness/measure";
+import { designFindings, lowControlContrast, narrowCaptions, sameColour, type DesignRules } from "../harness/measure";
 import { installStandInSource } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
@@ -98,6 +98,8 @@ test("standalone, every screen draws from DESIGN.md's palette, square and flat, 
       for (const finding of await designFindings(page, RULES)) findings.push(`${scheme} ${path}: ${finding}`);
       // A button's edge is 3:1 against the page (UI-3, #452).
       for (const finding of await lowControlContrast(page)) findings.push(`${scheme} ${path}: ${finding}`);
+      // A table's caption spans its table, also where its rows stack (#453).
+      for (const finding of await narrowCaptions(page)) findings.push(`${scheme} ${path}: ${finding}`);
     }
     // The page's own surface and text are the scheme's canvas and ink.
     const drawn = await page.evaluate(() => {

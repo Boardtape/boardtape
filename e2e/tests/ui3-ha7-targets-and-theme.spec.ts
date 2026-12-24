@@ -20,7 +20,7 @@ import {
   PALE_SECONDARY_LIGHT,
   type HomeAssistantTheme,
 } from "../harness/home-assistant";
-import { lowContrast, lowControlContrast, selectCaret, smallTargets, textContrast } from "../harness/measure";
+import { lowContrast, lowControlContrast, narrowCaptions, selectCaret, smallTargets, textContrast } from "../harness/measure";
 import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
@@ -119,6 +119,7 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
   const filled = await fillArchive(page.request, instance, fakeJobs);
   const small: Record<string, string[]> = {};
   const low: Record<string, string[]> = {};
+  const narrow: Record<string, string[]> = {};
   const visit = async (name: string, theme: HomeAssistantTheme, size: typeof PHONE) => {
     await page.setViewportSize(size);
     for (const [path, text] of screens(filled)) {
@@ -131,6 +132,8 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
       if (theme !== LIGHT) continue; // The colours change no size.
       const targets = await smallTargets(frame);
       if (targets.length > 0) small[where] = targets;
+      const captions = await narrowCaptions(frame);
+      if (captions.length > 0) narrow[where] = captions;
     }
   };
   await visit("default light", LIGHT, DESKTOP);
@@ -150,6 +153,7 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
   }
   expect.soft(small).toEqual({});
   expect.soft(low).toEqual({});
+  expect.soft(narrow, "a table's caption spans its table (#453)").toEqual({});
 
   // A secondary colour that passes is Home Assistant's own; one that does not
   // keeps its hue and chroma and moves only in lightness.

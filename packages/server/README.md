@@ -5,7 +5,7 @@
 This is the [Boardtape](https://github.com/Boardtape/boardtape) server. It holds the API, the job runner, renditions, storage, the CLI and the first-party plugins. The [project README](https://github.com/Boardtape/boardtape/blob/main/README.md) covers installation and usage.
 
 > **Pre-release: a release candidate for testing, not for real use.**
-> - `0.1.0rc1` takes a YouTube address, or a subscription to a playlist or a channel, to a tagged `.m4a` with chapters and a `.cue` file in a library folder, imports files you already have, and tells Music Assistant or a webhook what changed. The Settings screen sets all of it up, and Boardtape works inside Home Assistant through its app, which is released separately.
+> - `0.1.0rc2` takes a YouTube address, or a subscription to a playlist or a channel, to a tagged `.m4a` with chapters and a `.cue` file in a library folder, imports files you already have, and tells Music Assistant or a webhook what changed. The Settings screen sets all of it up, and Boardtape works inside Home Assistant through its app, which is released separately.
 > - Keep it on a trusted network.
 > - 0.x releases may change the API, the configuration and the database without notice, and a database from `0.1.0a2` or `0.1.0a3` isn't kept. The plugin SDK (`boardtape-sdk`) is 0.x and unstable too: don't build plugins against it yet.
 > - See [Versioning and stability](https://github.com/Boardtape/boardtape/blob/main/README.md#versioning-and-stability).

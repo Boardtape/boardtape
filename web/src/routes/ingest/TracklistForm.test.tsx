@@ -419,3 +419,94 @@ test.each<[string, string, Record<string, unknown>]>([
   expect(text()).not.toContain(MISMATCH);
   expect(byText<HTMLButtonElement>("button", /^Attach to /).disabled).toBe(false);
 });
+
+// SET-2: an export whose first row alone has a time gives one chapter.
+function oneTimedRow(): Record<string, unknown> {
+  return exportOf({
+    tracks: [
+      { row: 0, number: "01", artist: "Synthetic One", title: "First Tune", label: null, timestamp: "0:00" },
+      ...[1, 2, 3].map((i) => ({ row: i, number: `0${i + 1}`, artist: `Synthetic ${i}`, title: `Untimed ${i}`, label: null, timestamp: null })),
+    ],
+  });
+}
+
+const YOUTUBE_CHAPTERS = { active_chapters: 14, active_tracklist_id: 31, active_origin: "source_chapters", active_provider: "youtube" };
+const ASKED = "This tracklist gives 1 chapter; the set's YouTube chapters give 14.";
+
+function submits() {
+  return server.posted.filter((p) => p.route === "submit").map((p) => p.body);
+}
+
+test("a tracklist with fewer chapters than the set's YouTube chapters says so with both counts, and keeping them sends that answer (SET-2)", async () => {
+  await open();
+  server.active = YOUTUBE_CHAPTERS;
+  await pasteText(JSON.stringify(oneTimedRow()));
+  await until(() => text().includes(ASKED));
+  const group = document.querySelector<HTMLElement>(".ingest-fewer")!;
+  expect(group.getAttribute("role")).toBe("group");
+  expect(group.querySelector('[role="status"]')?.textContent).toBe(ASKED);
+  expect(text()).toContain("Keep the YouTube chapters, or use this tracklist?");
+  // The confirm is the answer: no plain Attach, and no promise of a republish yet.
+  expect(queryText("button", "Attach to Synthetic Artist - Closing Set")).toBeUndefined();
+  expect(text()).not.toContain("Its chapters are published again with this tracklist.");
+  expect(await violations()).toEqual([]);
+  // ING-11: nothing sent until the operator answers.
+  expect(submits()).toEqual([]);
+
+  await click(button("Keep the YouTube chapters"));
+  await until(() => text().includes("Tracklist sent"));
+  expect(submits().map((b) => b.fewer_chapters)).toEqual([{ choice: "keep_active", active_tracklist_id: 31 }]);
+  await until(() => text().includes("The set's YouTube chapters stay active, and nothing is published again."));
+  await until(() => text().includes("Succeeded"));
+  expect(text()).not.toContain("Its chapters are being published again.");
+  // Announced where the result is.
+  expect(document.querySelector('.ingest-added [role="status"]')?.textContent).toContain("stay active");
+});
+
+test("using the tracklist instead sends that answer, and its chapters are published again (SET-2)", async () => {
+  await open();
+  server.active = YOUTUBE_CHAPTERS;
+  await pasteText(JSON.stringify(oneTimedRow()));
+  await until(() => text().includes(ASKED));
+  await click(button("Use this tracklist"));
+  await until(() => text().includes("Its chapters are being published again."));
+  expect(submits().map((b) => b.fewer_chapters)).toEqual([{ choice: "use_import", active_tracklist_id: 31 }]);
+  expect(text()).not.toContain("stay active");
+});
+
+test("a tracklist imported before is named as such in the question (SET-2)", async () => {
+  await open();
+  server.active = { active_chapters: 2, active_tracklist_id: 12, active_origin: "import", active_provider: "1001tracklists" };
+  await pasteText(JSON.stringify(oneTimedRow()));
+  await until(() => text().includes("This tracklist gives 1 chapter; the tracklist imported before gives 2 chapters."));
+  await click(button("Keep the tracklist imported before"));
+  await until(() => text().includes("The tracklist imported before stays active"));
+  expect(text()).toContain("stored beside it");
+});
+
+test("a tracklist with as many chapters is confirmed as before, with no question (SET-2)", async () => {
+  await open();
+  server.active = { ...YOUTUBE_CHAPTERS, active_chapters: 2 };
+  await pasteText(JSON.stringify(exportOf()));
+  await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
+  expect(document.querySelector(".ingest-fewer")).toBeNull();
+  await click(button("Attach to Synthetic Artist - Closing Set"));
+  await until(() => text().includes("Tracklist sent"));
+  expect(submits().map((b) => b.fewer_chapters)).toEqual([null]);
+});
+
+test("when the active tracklist changed before the confirm, the screen previews again and asks anew (SET-2, ING-11)", async () => {
+  await open();
+  server.active = YOUTUBE_CHAPTERS;
+  await pasteText(JSON.stringify(oneTimedRow()));
+  await until(() => text().includes(ASKED));
+  // Meanwhile, the set's chapters were read again.
+  server.active = { ...YOUTUBE_CHAPTERS, active_chapters: 9, active_tracklist_id: 32 };
+  await click(button("Keep the YouTube chapters"));
+  await until(() => text().includes("The performance's active tracklist changed since the tracklist was previewed."));
+  await until(() => text().includes("This tracklist gives 1 chapter; the set's YouTube chapters give 9."));
+  expect(text()).not.toContain("Tracklist sent");
+  await click(button("Keep the YouTube chapters"));
+  await until(() => text().includes("Tracklist sent"));
+  expect(submits().map((b) => b.fewer_chapters?.active_tracklist_id)).toEqual([31, 32]);
+});

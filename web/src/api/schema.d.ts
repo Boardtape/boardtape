@@ -1176,7 +1176,9 @@ export interface paths {
          * @description Check a draft again and queue its import (ING-11, ING-12).
          *
          *     Idempotent: the same draft sent again returns the same job and queues
-         *     nothing while that job is queued, running or has succeeded (API-5).
+         *     nothing while that job is queued, running or has succeeded (API-5). A
+         *     draft that gives fewer chapters than the active tracklist needs the
+         *     operator's answer first (SET-2): see the module docstring.
          */
         post: operations["ingest_tracklists_submit"];
         delete?: never;
@@ -2107,6 +2109,57 @@ export interface components {
             fields: components["schemas"]["FieldError"][];
         };
         EventData: components["schemas"]["StreamReady"] | components["schemas"]["JobSummary"] | components["schemas"]["StreamReconnect"];
+        /**
+         * FewerChapters
+         * @description A draft that would replace the active tracklist but give fewer chapters (SET-2).
+         *
+         *     The operator answers before confirming: keep the active tracklist, or use
+         *     the import. Both counts are chapter plans against the same recording length.
+         */
+        FewerChapters: {
+            /**
+             * Import Chapters
+             * @description The chapters the draft's tracklist gives.
+             */
+            import_chapters: number;
+            /**
+             * Active Chapters
+             * @description The chapters the active tracklist gives.
+             */
+            active_chapters: number;
+            /**
+             * Active Tracklist Id
+             * @description The active tracklist.
+             */
+            active_tracklist_id: number;
+            /**
+             * Active Origin
+             * @description Where the active tracklist came from: import, edit, source_chapters or source_description. More may be added.
+             */
+            active_origin: string;
+            /**
+             * Active Provider
+             * @description The setlist provider that read it.
+             */
+            active_provider: string;
+        };
+        /**
+         * FewerChaptersAnswer
+         * @description The operator's answer when a draft gives fewer chapters than the active tracklist.
+         */
+        FewerChaptersAnswer: {
+            /**
+             * Choice
+             * @description keep_active: the active tracklist stays, and the import is stored beside it; use_import: the import becomes active.
+             * @enum {string}
+             */
+            choice: "keep_active" | "use_import";
+            /**
+             * Active Tracklist Id
+             * @description The active tracklist the question was about, as the preview named it.
+             */
+            active_tracklist_id: number;
+        };
         /**
          * FieldError
          * @description One field a validation error is about.
@@ -4078,6 +4131,8 @@ export interface components {
              * @description The address the operator entered for its recording (ING-9).
              */
             url?: string | null;
+            /** @description The operator's answer to the preview's fewer_chapters question (SET-2). Null when there was none. */
+            fewer_chapters?: components["schemas"]["FewerChaptersAnswer"] | null;
         };
         /**
          * TracklistEdit
@@ -4181,6 +4236,8 @@ export interface components {
              * @description In the importer's order. The first is the one the import makes active, unless the operator chose another; most documents hold one.
              */
             tracklists: components["schemas"]["DraftTracklist"][];
+            /** @description Set when the import would replace the active tracklist but give fewer chapters (SET-2): the operator answers in the draft's fewer_chapters before confirming. Null otherwise. */
+            fewer_chapters?: components["schemas"]["FewerChapters"] | null;
         };
         /**
          * TracklistSubmitted
@@ -4314,6 +4371,8 @@ export type EditedRow = components['schemas']['EditedRow'];
 export type EndedSessions = components['schemas']['EndedSessions'];
 export type ErrorResponse = components['schemas']['ErrorResponse'];
 export type EventData = components['schemas']['EventData'];
+export type FewerChapters = components['schemas']['FewerChapters'];
+export type FewerChaptersAnswer = components['schemas']['FewerChaptersAnswer'];
 export type FieldError = components['schemas']['FieldError'];
 export type FirstPassword = components['schemas']['FirstPassword'];
 export type FoundMusicAssistant = components['schemas']['FoundMusicAssistant'];

@@ -10,6 +10,7 @@
 import type {
   DraftRow,
   DraftTracklist,
+  FewerChapters,
   PerformanceSummary,
   TracklistDraft,
   TracklistPreview,
@@ -63,6 +64,10 @@ export interface TracklistServer {
   posted: { route: "preview" | "submit"; body: TracklistDraft }[];
   // Set, and the submission answers this status; 0 throws, as an unreachable server does.
   refuseSubmit: number | null;
+  // The performance's active tracklist, when a tracklist with fewer chapters than
+  // it is asked about (SET-2): changed between preview and confirm, the confirm
+  // is refused as the server refuses it.
+  active: Omit<FewerChapters, "import_chapters"> | null;
 }
 
 function json(status: number, body: unknown): Response {
@@ -180,6 +185,7 @@ export function tracklistServer({ fallback, prefix = "" }: { fallback: Fetch; pr
     ],
     posted: [],
     refuseSubmit: null,
+    active: null,
     fetch: async (input, init) => {
       const address = new URL(input, "http://mock.test");
       const path = address.pathname.slice(prefix.length).replace(/^\/+/, "");
@@ -242,12 +248,42 @@ function read(server: TracklistServer, libraryId: number, body: TracklistDraft, 
     tracklist = fromExport(d);
   }
   const target = targetOf(server, body, tracklist);
+  const count = tracklist.plan.chapters.length;
+  const fewer: FewerChapters | null =
+    target.performance !== null && server.active !== null && count < server.active.active_chapters
+      ? { import_chapters: count, ...server.active }
+      : null;
   if (route === "preview") {
-    const preview: TracklistPreview = { library_id: libraryId, importer: tracklist.provider, target, tracklists: [tracklist] };
+    const preview: TracklistPreview = {
+      library_id: libraryId,
+      importer: tracklist.provider,
+      target,
+      tracklists: [tracklist],
+      fewer_chapters: fewer,
+    };
     return json(200, preview);
   }
   if (target.performance === null && target.adds_recording === null) {
     return refusal("tracklist.no_performance", target.reason ?? "Choose a performance.", null, "performance_id");
+  }
+  const answer = body.fewer_chapters ?? null;
+  if (answer !== null && answer.active_tracklist_id !== server.active?.active_tracklist_id) {
+    return json(409, {
+      code: "tracklist.active_changed",
+      message: "The performance's active tracklist changed since the tracklist was previewed.",
+      hint: "Look at the preview again, then choose which tracklist to keep active.",
+      retryable: false,
+      fields: [],
+    });
+  }
+  if (answer === null && fewer !== null) {
+    return json(409, {
+      code: "tracklist.fewer_chapters",
+      message: `This tracklist gives ${count} chapters, and the performance's active tracklist gives ${fewer.active_chapters} chapters.`,
+      hint: "Choose whether to keep the active tracklist or to use this one, then confirm again.",
+      retryable: false,
+      fields: [],
+    });
   }
   const submitted: TracklistSubmitted = {
     library_id: libraryId,

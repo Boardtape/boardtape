@@ -214,12 +214,12 @@ test("inside Home Assistant, a theme's secondary text that falls short of WCAG A
   }
 });
 
-test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and the dropped export reads well", async ({
+test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and Ingest's dropped export and fewer-chapters question read well", async ({
   page,
   instance,
   fakeJobs,
 }) => {
-  await fillArchive(page.request, instance, fakeJobs);
+  const filled = await fillArchive(page.request, instance, fakeJobs);
   // What Ingest says when Home Assistant's sign-in dropped the bookmarklet's export.
   const found = nothing();
   await page.setViewportSize(DESKTOP);
@@ -232,7 +232,30 @@ test("inside Home Assistant, surfaces, tables, tabs and fields have its measurem
     const targets = await smallTargets(frame);
     if (targets.length > 0) found.small[where] = targets;
   }
+  // SET-2's question, for a tracklist that gives the set fewer chapters than
+  // the one it has, at both widths, in light and dark. Asking stores nothing.
+  const oneChapter = ['TITLE "Synthetic Hand Sheet"', 'FILE "set.wav" WAVE', "  TRACK 01 AUDIO", '    TITLE "Cue Tune"', "    INDEX 01 00:00:00", ""];
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    for (const theme of [LIGHT, DARK]) {
+      const frame = await openInHomeAssistant(page, `/ingest/attach/${filled.performanceId}`, theme);
+      await settled(frame, "Or paste the tracklist");
+      await frame.getByLabel("Or paste the tracklist").fill(oneChapter.join("\n"));
+      // By keyboard: a pointer left over the page would hover what the measuring scrolls under it.
+      await frame.getByRole("button", { name: "Read the pasted tracklist" }).focus();
+      await page.keyboard.press("Enter");
+      await settled(frame, "This tracklist gives 1 chapter; the tracklist imported before gives 2 chapters.");
+      const where = `the fewer-chapters question, ${theme.dark ? "dark" : "light"}, at ${size.width}`;
+      const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
+      if (contrast.length > 0) found.low[where] = contrast;
+      const targets = await smallTargets(frame);
+      if (targets.length > 0) found.small[where] = targets;
+      expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
+    }
+  }
   expectNothing(found);
+
+  await page.setViewportSize(DESKTOP);
 
   // Home Assistant's own measurements: its divider around tables and cards,
   // its data table, its tabs and its fields.

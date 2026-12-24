@@ -75,17 +75,27 @@ Do one of these:
 
   ```bash
   docker compose stop boardtape
-  cp -a data "data-backup-$(date +%F)"
+  sudo cp -a data "data-backup-$(date +%F)"
   docker compose start boardtape
   ```
+
+  `sudo` because the data directory belongs to `PUID:PGID` and only that user can read it. `cp -a` keeps the owner and the modes.
 
 - **Online backup.** With the `sqlite3` command-line tool on the host, `.backup` writes a consistent single-file copy while Boardtape keeps running:
 
   ```bash
-  sqlite3 data/boardtape.db ".backup 'boardtape-$(date +%F).db'"
+  sudo sh -c "umask 077 && sqlite3 data/boardtape.db \".backup 'boardtape-$(date +%F).db'\""
   ```
 
-To restore, stop Boardtape, put the backup in place as `boardtape.db`, delete any `boardtape.db-wal` and `boardtape.db-shm` files left beside it, and start the version that wrote the backup.
+  It needs `sudo` for the same reason. Without the `umask`, `sqlite3` would make a copy that everyone on the host can read. The copy belongs to root.
+
+To restore, stop Boardtape, put the backup in place as `boardtape.db`, delete any `boardtape.db-wal` and `boardtape.db-shm` files left beside it, and start the version that wrote the backup. The file must belong to `PUID:PGID`, or Boardtape cannot open it. `install` copies an online backup into place with the right owner and mode; with your own `PUID` and `PGID`, and the backup's date:
+
+```bash
+sudo install -o 1000 -g 1000 -m 600 boardtape-<date>.db data/boardtape.db
+```
+
+Outside a container, where the data directory is your own, leave `sudo` out of all of these, and `-o` and `-g` out of `install`.
 
 ### PostgreSQL
 

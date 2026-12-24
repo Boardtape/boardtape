@@ -83,10 +83,14 @@ The app's own page, [Boardtape for Home Assistant](https://github.com/Boardtape/
 
 ### Docker Compose
 
-The deployment is in [`deploy/compose`](deploy/compose/compose.yaml). In a copy of that folder:
+It needs Docker Compose v2, the `docker compose` command: `docker compose version` prints its version. Docker's own packages include it. On Ubuntu, the `docker.io` package does not, so install `docker-compose-v2` as well (`sudo apt install docker-compose-v2`).
+
+The deployment is two files in [`deploy/compose`](deploy/compose/compose.yaml), `compose.yaml` and `.env.example`. Take them from the release you install, into a folder of their own, and run the rest there:
 
 ```bash
-cd deploy/compose
+mkdir boardtape && cd boardtape
+curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc1/deploy/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc1/deploy/compose/.env.example
 cp .env.example .env                    # pins BT_VERSION; set PUID/PGID
 mkdir -p data library                   # create both bind mounts first ...
 sudo chown 1000:1000 data library       # ... owned by your PUID:PGID from .env
@@ -103,7 +107,7 @@ Then open `http://127.0.0.1:8000/` on the same machine, and go on with [First ru
 - **Port.** Compose publishes the port on `127.0.0.1` only (`BT_BIND` in `.env`), so other machines can't reach it until you [let them](#reaching-it-from-another-machine).
 - **Health.** The image's health check reads `status` from `/api/v1/system/health`. `docker ps` shows the container `unhealthy` when that is not `ok`: the database does not answer, or the job worker or the scheduler is not running. The endpoint still answers `200` then, with `"status":"degraded"` and a word for each part, and `docker inspect` shows the status the check last read; the server log says why. Docker does not restart an unhealthy container, and a fresh instance waiting for setup counts as healthy.
 - **No edits to the Compose file.** It is meant to be used as it is. `.env` sets only what the Compose file reads from it: the `BT_*` variables, `PUID`, `PGID`, `TZ` and `BGUTIL_IMAGE_TAG`. A `BOARDTAPE__*` variable put in `.env` does not reach the container. Put any other setting, such as PostgreSQL's `database.url`, in `config.yaml` in the data folder, which is `/data/config.yaml` in the container ([Configuration](#configuration)). The image can talk to PostgreSQL out of the box: it uses Debian's `libpq5` through psycopg's pure-Python implementation, and doesn't ship `psycopg-binary`.
-- **Building locally.** `docker compose -f compose.yaml -f compose.build.yaml up -d --build` builds the image from this checkout and tags it `boardtape:dev`.
+- **Building locally.** In a clone of this repository, `docker compose -f compose.yaml -f compose.build.yaml up -d --build`, run in `deploy/compose`, builds the image from the checkout and tags it `boardtape:dev`.
 
 ### Docker without Compose
 
@@ -375,7 +379,7 @@ A backup that leaves out the work directory still restores everything else, and 
 2. Take a backup ([Backups](#backups)).
 3. Replace the image or the package, and start Boardtape:
    - **Home Assistant:** Home Assistant offers each new version of the app; update it there.
-   - **Docker Compose:** take `compose.yaml` and `.env.example` from the new release, and copy into your `.env` every line of `.env.example` that changed, `BT_VERSION` and `BGUTIL_IMAGE_TAG` included (a `.env` value wins over the Compose file's own default, so an old `BGUTIL_IMAGE_TAG` keeps the old sidecar). Then `docker compose pull` and `docker compose --profile youtube up -d`.
+   - **Docker Compose:** take `compose.yaml` and `.env.example` from the new release, with the two `curl` commands of [Docker Compose](#docker-compose) and the new version's tag in their addresses, and copy into your `.env` every line of `.env.example` that changed, `BT_VERSION` and `BGUTIL_IMAGE_TAG` included (a `.env` value wins over the Compose file's own default, so an old `BGUTIL_IMAGE_TAG` keeps the old sidecar). Then `docker compose pull` and `docker compose --profile youtube up -d`.
    - **Docker without Compose:** `docker pull` the new tag, remove the container, and run it again with the new tag.
    - **From PyPI:** `uv tool install boardtape==<version>`, which replaces the installed version, or `pipx install --force boardtape==<version>`, then start `boardtape serve` again.
 

@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The README's *Docker Compose* section did not say how to get its folder, nor that it needs Docker Compose v2. It now downloads `compose.yaml` and `.env.example` from the release you install, into a folder of their own, and says to install `docker-compose-v2` with Ubuntu's `docker.io` package, which does not include it.
 - When the system stops `ffmpeg` or `ffprobe` because memory ran out, the probe or render job says so, and says to give Boardtape more memory and retry. The render job's message says about how much a recording that long needs. They used to say only `killed by signal 9`, and the probe job's hint said the source gave a file that is not audio.
 - The README's *Docker Compose* section said that every setting goes in `.env`. Only the variables the Compose file reads from it do: a `BOARDTAPE__*` variable in `.env` never reached the container, so, for example, a PostgreSQL `BOARDTAPE__DATABASE__URL` there was ignored. Other settings go in `config.yaml` in the data folder.
 - The README's webhook player section said that nothing sends `publication.deleted`. Moving a performance to the library's trash does, with its old paths in `previous_paths`. The section also says now how its examples map onto the *Add Webhook* form, and where Jellyfin keeps its API keys.

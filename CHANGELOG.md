@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- **Development:** the Vite dev server (`pnpm --dir web dev`) keeps the browser's `Host` header when it proxies `/api`. It replaced the header, so the server refused every write from the dev server as cross-site, setup and sign-in included.
+
 ### Internal
 
 - `main` carries the development version `0.1.0rc3.dev0` after the `0.1.0rc2` release. `BT_VERSION` in `.env.example` stays `0.1.0rc2`.

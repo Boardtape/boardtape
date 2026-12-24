@@ -11,8 +11,11 @@ export default defineConfig({
   // URL from that prefix (src/lib/prefix.ts). ADR-0023 decision 7.
   base: "./",
   server: {
-    // `uv run boardtape serve` in another terminal
-    proxy: { "/api": "http://127.0.0.1:8000" },
+    // `uv run boardtape serve` in another terminal. The string shorthand would
+    // set changeOrigin: true and rewrite Host to the target's; the server then
+    // sees a Host that does not match the browser's Origin, and refuses every
+    // write as cross-site (CSRFGuard).
+    proxy: { "/api": { target: "http://127.0.0.1:8000", changeOrigin: false } },
   },
   build: {
     // Never inline an asset as a data: URL: the Content Security Policy allows

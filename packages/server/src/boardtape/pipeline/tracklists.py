@@ -27,6 +27,16 @@ tracklist's performer when the operator has not set one
 (``boardtape.pipeline.performer``, PUB-5), and a performer that changes is a
 change to republish, as a new active tracklist is.
 
+**Fewer chapters** (SET-2, revision 21). An import that would replace the
+active tracklist, by that order, but would give fewer chapters is asked about
+in Ingest first (``boardtape.api.v1.ingest_tracklists``);
+``replaced_active`` says which active tracklist an import would replace. The
+operator's answer travels with the import (``ImportRequest.fewer_chapters``):
+``keep_active`` stores the import and leaves the active tracklist as it is,
+``use_import`` makes the import active. Either answer is the operator's
+choice, so it stays active until they change it (PD-6). Keeping the active
+tracklist changes nothing that is published, so it queues no republish.
+
 **The import job** (``tracklist.import``). It runs a setlist importer on what
 was handed in (``ImportRequest``), finds the performance its tracklist is for,
 stores what it found and, when that changes the active tracklist, requests a
@@ -78,7 +88,7 @@ import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -117,10 +127,13 @@ from .republish import request_republish
 
 __all__ = [
     "IMPORT",
+    "KEEP_ACTIVE",
     "ORIGIN_RANK",
     "SOURCE_PROVIDER",
     "SOURCE_TRACKLIST_SKIPPED",
     "SOURCE_TRACKLIST_SOURCES",
+    "USE_IMPORT",
+    "FewerChaptersChoice",
     "ImportRequest",
     "Stored",
     "Target",
@@ -129,6 +142,7 @@ __all__ = [
     "import_source_tracklists",
     "import_spec",
     "pick_active",
+    "replaced_active",
     "resolve_target",
     "run_import",
     "settle_active",
@@ -161,6 +175,12 @@ def stored_timed_rows(candidate: Mapping[str, Any]) -> int:
 
 #: The import job's kind.
 IMPORT: Final = "tracklist.import"
+
+#: The operator's answer when an import gives fewer chapters (SET-2): keep the active one...
+KEEP_ACTIVE: Final = "keep_active"
+#: ...or make the import active.
+USE_IMPORT: Final = "use_import"
+FewerChaptersChoice = Literal["keep_active", "use_import"]
 
 #: The setlist provider that reads a recording's own chapters and description (SET-3).
 SOURCE_PROVIDER: Final = "youtube"
@@ -267,6 +287,45 @@ def _comparable(candidate: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in candidate.items() if k != "extracted_at"}
 
 
+def _same(
+    existing: Iterable[Tracklist], candidate: SetlistCandidate, origin: str
+) -> Tracklist | None:
+    """The tracklist of ``existing`` that holds ``candidate`` already, if one does."""
+    stored = _comparable(candidate.model_dump(mode="json"))
+    return next(
+        (
+            t
+            for t in existing
+            if t.provider == candidate.provider
+            and t.origin == origin
+            and _comparable(t.candidate) == stored
+        ),
+        None,
+    )
+
+
+async def replaced_active(
+    db: AsyncSession, performance_id: int, candidate: SetlistCandidate
+) -> Tracklist | None:
+    """The active tracklist an import of ``candidate`` would replace by SET-2's order.
+
+    ``None`` when it would replace none: the performance has no active
+    tracklist, the operator has chosen one (PD-6), or it holds this tracklist
+    already, so storing it again changes nothing. Changes nothing itself.
+    """
+    performance = await db.get(Performance, performance_id)
+    if performance is None or performance.tracklist_chosen:
+        return None
+    tracklists = await _tracklists(db, performance_id)
+    current = next((t for t in tracklists if t.is_active), None)
+    if current is None or _same(tracklists, candidate, TracklistOrigin.IMPORT) is not None:
+        return None
+    rank = ORIGIN_RANK[TracklistOrigin.IMPORT]
+    if ORIGIN_RANK.get(current.origin, len(ORIGIN_RANK)) < rank:
+        return None  # it outranks an import; the newest of a rank wins, and the import is newer
+    return current
+
+
 @dataclass(frozen=True)
 class Stored:
     """What ``store_tracklists`` did.
@@ -298,13 +357,17 @@ async def store_tracklists(
     candidates: Sequence[SetlistCandidate],
     origin: str,
     created_by: int | None = None,
+    fewer_chapters: FewerChaptersChoice | None = None,
 ) -> Stored:
     """Add ``candidates`` to the performance's tracklists, then apply SET-2's rule.
 
     Runs in the caller's writing transaction (``write_session``). A candidate
     the performance already holds is found, not added (see the module
     docstring). When one import gives several, the first is preferred: it is
-    stored last, so it is the newest.
+    stored last, so it is the newest. ``fewer_chapters`` is the operator's
+    answer when it gives fewer chapters than the active tracklist (SET-2):
+    ``keep_active`` keeps the active tracklist, ``use_import`` makes the first
+    candidate active, and either is the operator's choice from then on (PD-6).
     """
     performance = await _locked(db, performance_id)
     if performance is None:
@@ -318,16 +381,7 @@ async def store_tracklists(
     for index in reversed(range(len(candidates))):
         candidate = candidates[index]
         stored = candidate.model_dump(mode="json")
-        same = next(
-            (
-                t
-                for t in existing
-                if t.provider == candidate.provider
-                and t.origin == origin
-                and _comparable(t.candidate) == _comparable(stored)
-            ),
-            None,
-        )
+        same = _same(existing, candidate, origin)
         if same is None:
             same = Tracklist(
                 library_id=performance.library_id,
@@ -347,7 +401,17 @@ async def store_tracklists(
             existing.append(same)
             added += 1
         ids[index] = same.id
+    current = next((t for t in existing if t.is_active), None)
+    if fewer_chapters == KEEP_ACTIVE and current is not None:
+        performance.tracklist_chosen = True  # the active one stays: settle_active keeps it
+    elif fewer_chapters == USE_IMPORT and candidates:
+        chosen = next(t for t in existing if t.id == ids[0])
+        performance.tracklist_chosen = True
+        if chosen is not current:
+            await _activate(db, existing, chosen)
     active, changed = await settle_active(db, performance)
+    if fewer_chapters == USE_IMPORT and candidates:
+        changed = current is None or current.id != ids[0]
     return Stored(
         tracklist_ids=tuple(ids[i] for i in range(len(candidates))),
         added=added,
@@ -378,6 +442,11 @@ class ImportRequest(BaseModel):
     url: str | None = Field(
         default=None, description="The address the operator entered for its recording (ING-9)."
     )
+    fewer_chapters: FewerChaptersChoice | None = Field(
+        default=None,
+        description="The operator's answer when the import gives fewer chapters than the "
+        "active tracklist (SET-2): keep_active or use_import. Null to apply SET-2's order.",
+    )
 
 
 def import_spec(
@@ -389,8 +458,12 @@ def import_spec(
     request queued again while its job is queued or running returns that job.
     """
     stored = request.model_dump(mode="json")
+    # A request with no answer keeps the key it had before there was one.
+    keyed = request.model_dump(
+        mode="json", exclude={"fewer_chapters"} if request.fewer_chapters is None else None
+    )
     digest = hashlib.sha256(
-        json.dumps(stored, sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(keyed, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return JobSpec(
         kind=IMPORT,
@@ -677,6 +750,7 @@ async def run_import(services: Services, job: JobRecord, ctx: JobContext) -> dic
             candidates=candidates,
             origin=TracklistOrigin.IMPORT,
             created_by=job.created_by,
+            fewer_chapters=request.fewer_chapters,
         )
     republish: JobRecord | None = None
     # An attempt after the first may be one whose predecessor stored the

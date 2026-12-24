@@ -16,13 +16,26 @@
 // draft is kept in the tab's session storage, so a submission that fails
 // because the session ended, or the server did not answer, keeps it, and
 // signing in again brings it back (ING-13). A performance's page opens the
-// screen at ingest/attach/<id>, with that performance chosen (ARC-4).
+// screen at ingest/attach/<id>, with that performance chosen (ARC-4). When the
+// tracklist would replace the performance's active one but give fewer
+// chapters, the preview says so with both counts, and the operator confirms by
+// choosing which stays active (SET-2); a confirm the server refuses because
+// the active tracklist changed meanwhile previews the draft again and asks anew.
 //
 // Every string of a tracklist is shown as text, never as markup.
 
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
-import type { DraftRow, DraftTracklist, ErrorResponse, JobDetail, PerformanceSummary, TracklistTarget } from "../../api/schema";
+import type {
+  DraftRow,
+  DraftTracklist,
+  ErrorResponse,
+  FewerChapters,
+  FewerChaptersAnswer,
+  JobDetail,
+  PerformanceSummary,
+  TracklistTarget,
+} from "../../api/schema";
 import { DataTable, type Column } from "../../components/DataTable";
 import { ErrorSummary, FormField } from "../../components/FormField";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -107,6 +120,14 @@ type Previewed = { key: string; preview: TracklistPreview; named: number | null 
 
 type Chosen = { id: number; title: string; libraryId: number } | null;
 
+type FewerChoice = FewerChaptersAnswer["choice"];
+
+// The answer the confirm sent, and the question it answered (SET-2).
+type Answered = { choice: FewerChoice; question: FewerChapters } | null;
+
+// The server refused the confirm because the question needs asking again.
+const ASK_AGAIN = new Set(["tracklist.fewer_chapters", "tracklist.active_changed"]);
+
 function attached(d: TracklistDraft, attach: number | null): TracklistDraft {
   return attach === null ? d : { ...EMPTY_TRACKLIST_DRAFT, libraryId: d.libraryId, performanceId: attach };
 }
@@ -115,7 +136,7 @@ function keyOf(d: TracklistDraft): string {
   return JSON.stringify([d.libraryId, d.document?.content ?? null, d.document?.filename ?? null, d.performanceId, d.url.trim()]);
 }
 
-function bodyOf(d: TracklistDraft): TracklistBody {
+function bodyOf(d: TracklistDraft, answer: FewerChaptersAnswer | null = null): TracklistBody {
   const url = d.url.trim();
   return {
     content: d.document?.content ?? null,
@@ -123,7 +144,35 @@ function bodyOf(d: TracklistDraft): TracklistBody {
     media_type: d.document?.mediaType ?? null,
     performance_id: d.performanceId,
     url: d.performanceId === null && url !== "" ? url : null,
+    fewer_chapters: answer,
   };
+}
+
+function chapters(n: number): string {
+  return n === 1 ? "1 chapter" : `${n} chapters`;
+}
+
+// The active tracklist a question is about, in the operator's words: its name,
+// whether that name is plural, and the answer that keeps it.
+function activeName(q: FewerChapters): { name: string; plural: boolean; keep: string } {
+  const provider = q.active_provider === "youtube" ? "YouTube" : q.active_provider;
+  switch (q.active_origin) {
+    case "source_chapters":
+      return { name: `the set's ${provider} chapters`, plural: true, keep: `Keep the ${provider} chapters` };
+    case "source_description":
+      return { name: `the timestamps in the set's ${provider} description`, plural: true, keep: "Keep the description's timestamps" };
+    case "import":
+      return { name: "the tracklist imported before", plural: false, keep: "Keep the tracklist imported before" };
+    default:
+      return { name: "the active tracklist", plural: false, keep: "Keep the active tracklist" };
+  }
+}
+
+// "This tracklist gives 1 chapter; the set's YouTube chapters give 14."
+function fewerChaptersText(q: FewerChapters): string {
+  const active = activeName(q);
+  const count = active.name.endsWith("chapters") ? String(q.active_chapters) : chapters(q.active_chapters);
+  return `This tracklist gives ${chapters(q.import_chapters)}; ${active.name} ${active.plural ? "give" : "gives"} ${count}.`;
 }
 
 // A refusal of the document itself, as against a failure to answer.
@@ -150,12 +199,16 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
   const [pasted, setPasted] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<ErrorResponse | null>(null);
-  const [submitted, setSubmitted] = useState<{ result: TracklistSubmitted; job: JobDetail | null } | null>(null);
+  const [submitted, setSubmitted] = useState<{ result: TracklistSubmitted; job: JobDetail | null; answered: Answered } | null>(null);
   const [chosen, setChosen] = useState<Chosen>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => writeTracklistDraft(draft), [draft]);
+
+  const key = keyOf(draft);
+  const shown = previewed && previewed.key === key ? previewed : null;
+  const preview = shown && "preview" in shown ? shown.preview : null;
 
   // The only library needs no choosing, and the address half names it already.
   const sole = soleLibrary(libraries);
@@ -243,7 +296,6 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
   }, []);
 
   // The server's preview of the draft, again whenever it changes (ING-8).
-  const key = keyOf(draft);
   useEffect(() => {
     if (draft.document === null || libraryId === null || submitted) return;
     let current = true;
@@ -350,14 +402,17 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     startOver({ ...EMPTY_TRACKLIST_DRAFT, libraryId: draft.libraryId });
   };
 
-  const submit = async () => {
+  const submit = async (choice: FewerChoice | null = null) => {
     if (libraryId === null || !draft.document) return;
+    const question = preview?.fewer_chapters ?? null;
+    const answered: Answered = choice !== null && question !== null ? { choice, question } : null;
     setFailure(null);
     setSubmitting(true);
-    const result = await submitTracklist(fetchFn, libraryId, bodyOf(draft));
+    const answer = answered ? { choice: answered.choice, active_tracklist_id: answered.question.active_tracklist_id } : null;
+    const result = await submitTracklist(fetchFn, libraryId, bodyOf(draft, answer));
     setSubmitting(false);
     if (result.ok) {
-      setSubmitted({ result: result.data, job: null });
+      setSubmitted({ result: result.data, job: null, answered });
       setPreviewed(null);
       setPasted("");
       setChosen(null);
@@ -369,11 +424,10 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
       onDenied();
     } else {
       setFailure(result.error);
+      // SET-2: what the operator answered no longer holds; preview again and ask anew.
+      if (ASK_AGAIN.has(result.error.code)) setRetry((n) => n + 1);
     }
   };
-
-  const shown = previewed && previewed.key === key ? previewed : null;
-  const preview = shown && "preview" in shown ? shown.preview : null;
 
   return (
     <section className="ingest-tracklist" aria-labelledby="ingest-tracklist-heading">
@@ -478,6 +532,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
               ))}
               <TargetView
                 target={preview.target}
+                asks={preview.fewer_chapters !== null}
                 named={shown && "preview" in shown ? shown.named : null}
                 draft={draft}
                 chosen={chosen}
@@ -504,23 +559,27 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
               <p>The tracklist is still here: try again when you are ready.</p>
             </ErrorSummary>
           )}
-          <p className="ingest-actions">
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void submit()}
-              disabled={!preview || !canSubmit(preview.target) || submitting}
-            >
-              {submitting ? "Attaching" : submitLabel(preview?.target ?? null)}
-            </button>
-            <button type="button" onClick={discard}>
-              Discard
-            </button>
-          </p>
+          {preview?.fewer_chapters ? (
+            <FewerChaptersView question={preview.fewer_chapters} submitting={submitting} onChoose={(c) => void submit(c)} onDiscard={discard} />
+          ) : (
+            <p className="ingest-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void submit()}
+                disabled={!preview || !canSubmit(preview.target) || submitting}
+              >
+                {submitting ? "Attaching" : submitLabel(preview?.target ?? null)}
+              </button>
+              <button type="button" onClick={discard}>
+                Discard
+              </button>
+            </p>
+          )}
         </div>
       )}
 
-      {submitted && <SubmittedView submitted={submitted.result} job={submitted.job} />}
+      {submitted && <SubmittedView submitted={submitted.result} job={submitted.job} answered={submitted.answered} />}
     </section>
   );
 }
@@ -533,6 +592,46 @@ function submitLabel(target: TracklistTarget | null): string {
   if (target?.performance) return `Attach to ${performanceTitle(target.performance)}`;
   if (target?.adds_recording) return "Add the recording and attach the tracklist";
   return "Attach the tracklist";
+}
+
+// SET-2: the tracklist would replace the active one but give fewer chapters.
+// Both counts, then the confirm is the operator's answer: keep the active
+// tracklist, or use this one. Either way this one is stored.
+function FewerChaptersView({
+  question,
+  submitting,
+  onChoose,
+  onDiscard,
+}: {
+  question: FewerChapters;
+  submitting: boolean;
+  onChoose(choice: FewerChoice): void;
+  onDiscard(): void;
+}) {
+  const active = activeName(question);
+  return (
+    <div className="ingest-fewer" role="group" aria-labelledby="ingest-fewer-heading" aria-describedby="ingest-fewer-counts">
+      <h4 id="ingest-fewer-heading">Fewer chapters than the set has now</h4>
+      <p id="ingest-fewer-counts" role="status">
+        {fewerChaptersText(question)}
+      </p>
+      <p>
+        {active.keep}, or use this tracklist? Either way this tracklist is stored, and <em>Make active</em> on the
+        set's page can switch later.
+      </p>
+      <p className="ingest-actions">
+        <button type="button" className="primary" onClick={() => onChoose("keep_active")} disabled={submitting}>
+          {submitting ? "Attaching" : active.keep}
+        </button>
+        <button type="button" onClick={() => onChoose("use_import")} disabled={submitting}>
+          Use this tracklist
+        </button>
+        <button type="button" onClick={onDiscard}>
+          Discard
+        </button>
+      </p>
+    </div>
+  );
 }
 
 // Why the bookmarklet fell back (ING-7): the downloaded file first, the paste
@@ -718,6 +817,8 @@ function TracklistView({ tracklist: t, index, count }: { tracklist: DraftTrackli
 
 interface TargetViewProps {
   target: TracklistTarget;
+  // Whether the screen asks which tracklist stays active (SET-2).
+  asks: boolean;
   named: number | null;
   draft: TracklistDraft;
   chosen: Chosen;
@@ -729,7 +830,7 @@ interface TargetViewProps {
 
 // The performance the tracklist is for (ING-9): the one it names or the
 // operator chose, the recording the import adds, or a choice to make.
-function TargetView({ target, named, draft, chosen, library, onChoose, onAddress, onClear }: TargetViewProps) {
+function TargetView({ target, asks, named, draft, chosen, library, onChoose, onAddress, onClear }: TargetViewProps) {
   const [choosing, setChoosing] = useState(false);
   const found = target.performance !== null || target.adds_recording !== null;
   const open = choosing || !found;
@@ -743,7 +844,7 @@ function TargetView({ target, named, draft, chosen, library, onChoose, onAddress
           <Link to={archivePerformancePath(target.performance.id)}>
             {chosen?.id === target.performance.id ? chosen.title : performanceTitle(target.performance)}
           </Link>
-          {library ? `, in ${library.name}` : ""}. Its chapters are published again with this tracklist.
+          {library ? `, in ${library.name}` : ""}.{asks ? "" : " Its chapters are published again with this tracklist."}
         </p>
       )}
       {target.performance && draft.performanceId !== null && named !== null && named !== target.performance.id && (
@@ -873,9 +974,11 @@ function Chooser({
   );
 }
 
-// What confirming did: the import job, and the performance (ING-12).
-function SubmittedView({ submitted, job }: { submitted: TracklistSubmitted; job: JobDetail | null }) {
+// What confirming did: the import job, and the performance (ING-12); and,
+// when the operator kept the active tracklist (SET-2), that it stays.
+function SubmittedView({ submitted, job, answered }: { submitted: TracklistSubmitted; job: JobDetail | null; answered: Answered }) {
   const current = job ?? submitted.job;
+  const kept = answered?.choice === "keep_active" ? activeName(answered.question) : null;
   const performance = submitted.target.performance;
   const performanceId = performance?.id ?? current.performance_id;
   return (
@@ -889,7 +992,14 @@ function SubmittedView({ submitted, job }: { submitted: TracklistSubmitted; job:
         {performanceId !== null && (
           <p>
             For <Link to={archivePerformancePath(performanceId)}>{performance ? performanceTitle(performance) : `performance ${performanceId}`}</Link>.
-            {current.status === "succeeded" && " Its chapters are being published again."}
+            {current.status === "succeeded" && !kept && " Its chapters are being published again."}
+          </p>
+        )}
+        {kept && (
+          <p>
+            {kept.name[0].toUpperCase() + kept.name.slice(1)} {kept.plural ? "stay" : "stays"} active, and nothing is
+            published again. This tracklist is stored beside {kept.plural ? "them" : "it"}: <em>Make active</em> on the
+            set's page switches to it.
           </p>
         )}
         {current.status === "failed" && current.error && (

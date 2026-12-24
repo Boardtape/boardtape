@@ -16,9 +16,9 @@
 #
 # The port is published on 127.0.0.1 only. To reach Boardtape from other
 # machines, set BT_BIND=0.0.0.0 (or one interface's address) in .env
-# and tell the server the name it is reached by: BT_BASE_URL, or
-# server.allowed_hosts in the config file. It refuses requests for any other
-# Host (DNS rebinding); loopback names and IP literals always work.
+# and tell the server the name it is reached by: BT_BASE_URL or
+# BT_ALLOWED_HOSTS in .env. It refuses requests for any other Host (DNS
+# rebinding); loopback names and IP literals always work.
 #
 # The container runs as PUID:PGID with a read-only root filesystem. If ./data or
 # ./library do not exist, Docker creates them owned by root and Boardtape
@@ -54,6 +54,10 @@ services:
     cap_drop: [ALL]
     ports:
       - "${BT_BIND:-127.0.0.1}:${BT_PORT:-8000}:8000"
+    # These override /data/config.yaml. ALLOWED_HOSTS, ROOTS and POT_BASE_URL
+    # always have a value, so server.allowed_hosts, imports.roots and
+    # youtube.pot_base_url have no effect there. An empty BASE_URL counts as
+    # unset, so server.base_url does work there.
     environment:
       TZ: ${TZ:-UTC}
       BOARDTAPE__SERVER__BASE_URL: ${BT_BASE_URL:-}

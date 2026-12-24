@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import type { ErrorResponse, PluginInfo, PluginInstanceOut } from "../../../api/schema";
-import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { DataTable, type Column } from "../../../components/DataTable";
 import { ErrorSummary } from "../../../components/FormField";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
@@ -21,7 +20,8 @@ import { Link } from "../../../router/router";
 import { useFetch } from "../../../session/http";
 import { Time } from "../../../components/Time";
 import { useOnDenied } from "../../archive/performances";
-import { deleteInstance, type LoadedPlugin } from "../forms/calls";
+import type { LoadedPlugin } from "../forms/calls";
+import { DeleteInstance } from "../forms/DeleteInstance";
 import { InstanceForm } from "../forms/InstanceForm";
 import { instancePath, LISTS, newInstancePath, placeOf } from "./addresses";
 import { checkHealth, readInstalled, type Installed } from "./calls";
@@ -70,8 +70,6 @@ export function PluginsSection() {
   const [checking, setChecking] = useState<ReadonlySet<number>>(new Set());
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
-  const [deleting, setDeleting] = useState<PluginInstanceOut | null>(null);
-  const [removing, setRemoving] = useState(false);
 
   const reload = useCallback(() => setReads((n) => n + 1), []);
 
@@ -109,25 +107,12 @@ export function PluginsSection() {
     }
   };
 
-  const remove = async () => {
-    if (!deleting) return;
-    const { id, name } = deleting;
+  const deleted = (name: string) => {
     setFailure(null);
-    setRemoving(true);
-    const result = await deleteInstance(fetchFn, id);
-    setRemoving(false);
-    setDeleting(null);
-    if (result.ok || result.status === 404) {
-      setSaid(`Deleted ${name}.`);
-      reload();
-      // Its form may hold edits, which are gone with it.
-      navigate(LISTS, { saved: true });
-    } else if (result.denied) {
-      onDenied();
-    } else {
-      setSaid("");
-      setFailure({ title: `${name} could not be deleted.`, error: result.error });
-    }
+    setSaid(`Deleted ${name}.`);
+    reload();
+    // Its form may hold edits, which are gone with it.
+    navigate(LISTS, { saved: true });
   };
 
   if (state.kind === "loading") return <p className="empty">Reading the plugins.</p>;
@@ -196,29 +181,12 @@ export function PluginsSection() {
             ) : (
               <InstanceState instance={instance} />
             )}
-            <section aria-labelledby="plugin-instance-delete">
-              <h4 id="plugin-instance-delete">Delete</h4>
-              <p className="settings-muted">
-                Boardtape refuses while a library or a subscription uses this instance, and says which.
-              </p>
-              <button type="button" disabled={removing} onClick={() => setDeleting(instance)}>
-                Delete<span className="visually-hidden"> {instance.name}</span>
-              </button>
-            </section>
-            <ConfirmDialog
-              open={deleting !== null}
-              title={`Delete ${deleting?.name ?? instance.name}?`}
-              confirmLabel="Delete instance"
-              busy={removing}
-              files="Untouched: Boardtape deletes no file. A storage folder, and everything in it, stays where it is."
-              onConfirm={() => void remove()}
-              onCancel={() => setDeleting(null)}
-            >
-              <p>Its settings and its saved secrets are deleted. This cannot be undone.</p>
-              {instance.kind === "player" && (
-                <p>What it was told about each performance stays in that performance's history, under its name.</p>
-              )}
-            </ConfirmDialog>
+            <DeleteInstance
+              key={`delete-${instance.id}`}
+              instance={instance}
+              refuses="Boardtape refuses while a library or a subscription uses this instance, and says which."
+              onDeleted={deleted}
+            />
           </>
         ) : (
           <p>There is no plugin instance {place.id}. It may have been deleted.</p>

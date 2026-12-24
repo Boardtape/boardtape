@@ -352,6 +352,14 @@ async def run_probe(services: Services, job: JobRecord, ctx: JobContext) -> dict
     try:
         result = await asyncio.to_thread(probe, path, ffprobe=services.tools.ffprobe)
     except ProbeError as exc:
+        if exc.killed:
+            raise UnreadableAudio(
+                f"The downloaded file could not be read: {printable(str(exc))}; the system "
+                "most likely stopped ffprobe because it ran out of memory",
+                hint="Give Boardtape more memory, then retry this job. ffprobe needs more "
+                "memory the longer the recording is: raise the container's or the app's "
+                "memory limit, or free memory on the machine.",
+            ) from exc
         raise UnreadableAudio(
             f"The downloaded file could not be read as audio: {printable(str(exc))}",
             # Not "retry the download job": it succeeded, and a succeeded job

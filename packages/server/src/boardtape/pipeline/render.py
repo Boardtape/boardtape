@@ -49,7 +49,12 @@ from ..jobs.backend import JobRecord
 from ..media.probe import Chapter, printable
 from ..private_files import make_private_dir
 from ..renditions.artwork import ArtworkError, normalize_artwork
-from ..renditions.mp4_chapters import ChapterError, remove_chapters, write_chapters
+from ..renditions.mp4_chapters import (
+    ChapterError,
+    ChapterOutOfMemory,
+    remove_chapters,
+    write_chapters,
+)
 from ..renditions.tags import PublicationTags, TagError, write_publication_tags
 from ..storage.atomic import copy_file
 from .core import PLAN, Services, load, upstream_result
@@ -98,6 +103,13 @@ def _audio(
         else:
             remove_chapters(out, expected_duration=duration, ffmpeg=ffmpeg, ffprobe=ffprobe)
         write_publication_tags(out, _tags(plan), cover=cover, exclusive=True)
+    except ChapterOutOfMemory as exc:
+        raise RenderFailed(
+            f"The file to publish could not be made: {printable(str(exc))}",
+            hint="Give Boardtape more memory, then retry the render job. This step needs about "
+            "what the message says on top of what the server itself uses: raise the "
+            "container's or the app's memory limit, or free memory on the machine.",
+        ) from exc
     except (ChapterError, TagError) as exc:
         raise RenderFailed(
             f"The file to publish could not be made: {printable(str(exc))}",

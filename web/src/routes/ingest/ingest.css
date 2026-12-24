@@ -153,9 +153,14 @@
   border-block-start: var(--bt-rule-width) solid var(--bt-rule);
 }
 /* A link's padding reaches past its line (styles.css), so the buttons under the
-   line that names the performance keep clear of it: each is a whole target (UI-3). */
+   line that names the performance keep clear of it: each is a whole target (UI-3).
+   The padding is added to the font's content box, which each engine sizes from
+   the font's own metrics and which can be taller than --bt-text-box (Roboto's is,
+   inside Home Assistant), so how far it reaches is not known here. The content
+   box is never taller than its line, so the whole padding is as far as it can
+   reach: the gap and this margin together are at least that. */
 .ingest-target p:has(a) + p:has(> button) {
-  margin-block-start: max(0px, calc((var(--bt-target) - 1lh) / 2 - var(--bt-space-2)));
+  margin-block-start: max(0px, calc((var(--bt-target) - var(--bt-text-box)) / 2 - var(--bt-space-2)));
 }
 .ingest-row-detail { overflow-wrap: anywhere; }
 .ingest-warnings { margin: 0; padding-inline-start: var(--bt-space-3); }

@@ -6,7 +6,7 @@
 
 Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
 
-> **Status: Phase 1, in progress. The release candidate `0.1.0rc1` is out: for testing, not yet for real use.**
+> **Status: Phase 1, in progress. The release candidate `0.1.0rc2` is out: for testing, not yet for real use.**
 > - Install it [inside Home Assistant](#home-assistant), with [Docker Compose](#docker-compose), with [Docker alone](#docker-without-compose) or [from PyPI](#from-pypi), then follow [First run](#first-run).
 > - Paste a YouTube address on the Ingest screen, or [subscribe](#subscriptions) to a playlist or a channel, and Boardtape downloads each recording, gives it chapters from its tracklist, and publishes a tagged `.m4a` with a `.cue` file and a cover to your library folder. It then tells [Music Assistant or a webhook](#players) what changed.
 > - Tracklists come from the recording itself, from a CUE file, or from 1001tracklists through [the bookmarklet](#tracklists-and-the-bookmarklet). The Settings screen sets up everything else without the API.
@@ -68,10 +68,10 @@ There are four ways to install Boardtape, and each runs the same server. Inside 
 
 | Route | For | Pre-release to install |
 |---|---|---|
-| [Home Assistant](#home-assistant) | Home Assistant OS or a supervised installation, beside Music Assistant | the app's `0.1.0rc1`, experimental |
-| [Docker Compose](#docker-compose) | a home server or NAS with Docker | image `0.1.0rc1` |
-| [Docker without Compose](#docker-without-compose) | Docker, with the container run your own way | image `0.1.0rc1` |
-| [From PyPI](#from-pypi) | a machine without containers | package `boardtape==0.1.0rc1` |
+| [Home Assistant](#home-assistant) | Home Assistant OS or a supervised installation, beside Music Assistant | the app's `0.1.0rc2`, experimental |
+| [Docker Compose](#docker-compose) | a home server or NAS with Docker | image `0.1.0rc2` |
+| [Docker without Compose](#docker-without-compose) | Docker, with the container run your own way | image `0.1.0rc2` |
+| [From PyPI](#from-pypi) | a machine without containers | package `boardtape==0.1.0rc2` |
 
 The image is `ghcr.io/boardtape/boardtape`, for amd64 and arm64. Pin a version: there is no `:latest` until `0.1.0` ([Versioning and stability](#versioning-and-stability)).
 
@@ -96,7 +96,7 @@ docker compose logs boardtape           # the setup token, for the first run
 
 Then open `http://127.0.0.1:8000/` on the same machine, and go on with [First run](#first-run). On SQLite, the default, the server creates and migrates its database when it starts; on PostgreSQL, run `docker compose run --rm boardtape boardtape migrate` first ([Configuration](#configuration), *Database*).
 
-- **Version.** `.env.example` pins `BT_VERSION=0.1.0rc1`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails.
+- **Version.** `.env.example` pins `BT_VERSION=0.1.0rc2`. Without a `.env`, Compose asks for `:latest`, which only exists once the first *stable* release is on GHCR (pre-releases never move it), so the pull fails.
 - **Mounts.** The container runs as `PUID:PGID` on a read-only root filesystem. `/data` (database, `config.yaml`, the work directory) and `/library` (your published files) must both be mounted, and both must be writable by `PUID:PGID`. If `data/` or `library/` don't exist, Docker creates them owned by root. Boardtape then stops at startup with a one-line error that names the `uid:gid` to `chown` `data/` to. The image declares no volume for `/library`, so Docker never creates an anonymous one that `docker run --rm` or a prune would delete. The library goes in `/library`, which the first run offers.
 - **The PO-token sidecar.** The `youtube` profile starts the bgutil PO-token sidecar beside Boardtape (`--profile` goes before `up`). The Compose file tells Boardtape where it is (`youtube.pot_base_url`, under [Configuration](#configuration)), so there is nothing else to set; the Settings screen's *Sources* section says whether it answers. Without the profile, downloads go ahead without PO tokens. A YouTube source that has a sidecar address of its own, set by hand for an earlier version, keeps it. The sidecar runs read-only with every capability dropped and publishes no port.
 - **Import root.** `./import` (`BT_IMPORT` in `.env`) is mounted read-only at `/import`, the import root Compose sets. To import what is in it: `docker compose exec boardtape boardtape import-dir /import --library "My Library"`, or the Ingest screen. It only needs to be readable by `PUID:PGID`.
@@ -117,7 +117,7 @@ docker run -d --name boardtape --restart unless-stopped \
   --tmpfs /tmp:rw,size=256m,noexec,nosuid,nodev \
   -p 127.0.0.1:8000:8000 \
   -v "$PWD/data:/data" -v "$PWD/library:/library" \
-  ghcr.io/boardtape/boardtape:0.1.0rc1
+  ghcr.io/boardtape/boardtape:0.1.0rc2
 docker logs boardtape                   # the setup token, for the first run
 ```
 
@@ -144,12 +144,12 @@ Then add `--network boardtape -e BOARDTAPE__YOUTUBE__POT_BASE_URL=http://pot:441
 Install it as a tool of its own with [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/), naming the version, since installers skip pre-releases otherwise:
 
 ```bash
-uv tool install boardtape==0.1.0rc1     # or: pipx install boardtape==0.1.0rc1
+uv tool install boardtape==0.1.0rc2     # or: pipx install boardtape==0.1.0rc2
 mkdir boardtape-home && cd boardtape-home
 boardtape serve
 ```
 
-`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc1"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`). It is optional: downloads work without it, without PO tokens. With Docker, `docker run -d --name pot --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>` runs it there, at the tag in [`deploy/versions.env`](deploy/versions.env); [its project](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) also says how to run it without Docker.
+`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc2"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`). It is optional: downloads work without it, without PO tokens. With Docker, `docker run -d --name pot --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>` runs it there, at the tag in [`deploy/versions.env`](deploy/versions.env); [its project](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) also says how to run it without Docker.
 
 ### Reaching it from another machine
 

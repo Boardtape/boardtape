@@ -2,7 +2,31 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0rc2] - 2026-12-24
+
+This second release candidate fixes what the `0.1.0rc1` release checks found. Music Assistant now shows each set's cover, signing in works beside another Boardtape on the same host, Ingest asks before an import would give a set fewer chapters, and Boardtape is easier to see and read inside Home Assistant, in light and dark themes. It is for testing on a network you trust: please try it, and report what you find.
+
+### Highlights
+
+- Music Assistant shows each set's cover: the `.m4a` now carries it, as well as the `.jpg` beside it.
+- Signing in works when another Boardtape is reached under the same host name, such as a Docker Compose install beside the Home Assistant app's own port.
+- Before an imported tracklist would give a set fewer chapters than it has, Ingest says so and lets you choose which tracklist to keep.
+- Tracklists read better: numbered chapter lines no longer put their numbers in the performer, and a set's page says how many of a tracklist's rows have a time.
+- Outlined buttons and their text are easier to see inside Home Assistant, in light and dark themes, and on a phone every table's caption spans its table again.
+
+### Upgrading from `0.1.0rc1`
+
+- Nothing to do: replace the image, or upgrade the packages, and start Boardtape. The database is the same as `0.1.0rc1`'s.
+- A set published before this version gets its embedded cover when it is next published, for example after a new tracklist. Track numbers are taken off chapter lines for sets added from this version on.
+
+### Known limitations
+
+- **The Home Assistant app is released separately, and is experimental.** It lives in [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), and Home Assistant offers its update once that repository moves to this release. It stays `stage: experimental` until its `0.1.0`.
+- **On arm64, the Home Assistant app's PO-token sidecar runs without its `canvas` library**, which cannot load there, in upstream's image too. It still starts and makes tokens, and a YouTube download on arm64 worked with them in `0.1.0rc1`'s release checks ([#433](https://github.com/Boardtape/boardtape/issues/433)).
+- **Processing a long recording needs memory that grows with its length:** about 240 MiB for ten hours at 44.1 kHz with the image's ffmpeg, on top of the server. The README's *Memory* section has the figures, and a job that runs out says so.
+- **Imports are limited to what yt-dlp names.** Local import takes `.m4a` files named `Title [id].m4a`, and tracklists in CSV are not read yet.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Added
 
@@ -560,7 +584,8 @@ It contains the uv workspace, the plugin SDK's 0.x scaffolding, a server shell w
   - the BuildKit frontend, the BuildKit image and the SBOM scanner are pinned by digest;
   - the image uses Debian's `libpq5` through psycopg's pure-Python implementation instead of `psycopg-binary`, whose wheel vendors native libraries without their licence texts.
 
-[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc1...HEAD
+[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc2...HEAD
+[0.1.0rc2]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc1...v0.1.0rc2
 [0.1.0rc1]: https://github.com/Boardtape/boardtape/compare/v0.1.0b1...v0.1.0rc1
 [0.1.0b1]: https://github.com/Boardtape/boardtape/compare/v0.1.0a3...v0.1.0b1
 [0.1.0a3]: https://github.com/Boardtape/boardtape/compare/v0.1.0a2...v0.1.0a3

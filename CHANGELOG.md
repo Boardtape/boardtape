@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0rc3.dev0` after the `0.1.0rc2` release. `BT_VERSION` in `.env.example` stays `0.1.0rc2`.
+
 ## [0.1.0rc2] - 2026-12-24
 
 This second release candidate fixes what the `0.1.0rc1` release checks found. Music Assistant now shows each set's cover, signing in works beside another Boardtape on the same host, Ingest asks before an import would give a set fewer chapters, and Boardtape is easier to see and read inside Home Assistant, in light and dark themes. It is for testing on a network you trust: please try it, and report what you find.

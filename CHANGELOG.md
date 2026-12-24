@@ -40,6 +40,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CI's e2e jobs for Firefox and WebKit install their system libraries from package files kept in the Actions cache, checked against the signed package index, as the ffmpeg step already did, so a slow Ubuntu mirror no longer runs them out of time. `.github/actions/apt-packages` does it for both, `.github/actions/ffmpeg` now calls it, and a `browser-libraries` job keeps main's entries current on every push.
 - A test checks that the troubleshooting page has an entry for every error code a job can end with: the server's error classes, the plugin SDK's fixed-code errors and the codes the built-in plugins give `PluginError`. Codes that only the API, the command line or startup give are listed in the test with the reason.
 - `main` carries the development version `0.1.0rc2.dev0` after the `0.1.0rc1` release. `BT_VERSION` in `.env.example` stays `0.1.0rc1`.
+- The browser test of HA-7 inside Home Assistant is four tests: the default light theme, the default dark theme, themes whose secondary text falls short, and Home Assistant's measurements. Each has its own archive and time limit, and they can run side by side. Under load, at six workers, the old test took 45 to 58 s of its 105 s limit, and the longest part now takes 30 s. They check what the one test did (#444).
 
 ## [0.1.0rc1] - 2026-12-23
 

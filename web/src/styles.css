@@ -518,6 +518,9 @@ main { display: block; }
   .data-table tbody,
   .data-table tr,
   .data-table td { display: block; width: 100%; }
+  /* A caption left as a table caption, with no table around it, gets a box of
+     its own as wide as its longest word, and wraps in a narrow column (#453). */
+  .data-table caption { display: block; }
   .data-table tbody { display: grid; gap: var(--bt-space-2); }
   .data-table tr {
     padding: var(--bt-space-2) var(--bt-space-3);

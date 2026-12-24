@@ -178,6 +178,26 @@ export async function lowControlContrast(where: Page | Frame): Promise<string[]>
   });
 }
 
+// The table captions narrower than their table's frame (#453, HA-7): a caption
+// spans its table, also where a narrow screen stacks the table's rows into
+// cards. Each line says how wide the caption is, and how wide its frame.
+export async function narrowCaptions(where: Page | Frame): Promise<string[]> {
+  return where.evaluate(() => {
+    const found: string[] = [];
+    for (const caption of document.querySelectorAll<HTMLElement>(".data-table caption")) {
+      if (!caption.checkVisibility({ visibilityProperty: true })) continue;
+      const frame = caption.closest<HTMLElement>(".data-table")!;
+      const style = getComputedStyle(frame);
+      const room = frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const width = caption.getBoundingClientRect().width;
+      if (width < room - 1) {
+        found.push(`caption "${(caption.textContent ?? "").trim().slice(0, 40)}" is ${Math.round(width)}px of ${Math.round(room)}px`);
+      }
+    }
+    return found;
+  });
+}
+
 // How far a select's caret is from its right border, and how wide it is, in CSS
 // pixels, read from a picture of the field: the browser may draw the caret
 // itself, where no style can be read. Only the columns past the text are

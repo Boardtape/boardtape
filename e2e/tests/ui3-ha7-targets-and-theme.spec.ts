@@ -25,6 +25,9 @@ import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
+// Each test fills an archive, which waits up to PUBLISHED_WITHIN_MS for its set to
+// be published, then has a minute for its screens: the longest uses half of it
+// at six workers (#444).
 test.setTimeout(PUBLISHED_WITHIN_MS + 60_000);
 
 const DESKTOP = { width: 1184, height: 900 }; // 1440 less Home Assistant's sidebar
@@ -111,49 +114,78 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
   expect(small).toEqual({ "the preview": [], "the result": [], "the bookmarklet": [] });
 });
 
-test("inside Home Assistant, targets, contrast and shapes hold in light, dark and custom themes", async ({
+// What the screens show inside Home Assistant in one theme at one width: the
+// texts and buttons below WCAG AA, whether a screen scrolls sideways, and in
+// the default light theme, whose colours change no size, the small targets
+// and the narrow table captions. Each is a record of what was found, by
+// screen, which a test expects to be empty.
+type Findings = { low: Record<string, string[]>; small: Record<string, string[]>; narrow: Record<string, string[]> };
+
+async function visit(
+  page: Page,
+  filled: FilledArchive,
+  found: Findings,
+  name: string,
+  theme: HomeAssistantTheme,
+  size: typeof PHONE,
+): Promise<void> {
+  await page.setViewportSize(size);
+  for (const [path, text] of screens(filled)) {
+    const frame = await openInHomeAssistant(page, path, theme);
+    await settled(frame, text);
+    const where = `${path}, ${name}, at ${size.width}`;
+    const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
+    if (contrast.length > 0) found.low[where] = contrast;
+    expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
+    if (theme !== LIGHT) continue;
+    const targets = await smallTargets(frame);
+    if (targets.length > 0) found.small[where] = targets;
+    const captions = await narrowCaptions(frame);
+    if (captions.length > 0) found.narrow[where] = captions;
+  }
+}
+
+const nothing = (): Findings => ({ low: {}, small: {}, narrow: {} });
+
+function expectNothing(found: Findings): void {
+  expect.soft(found.small, "targets under 44 by 44 pixels").toEqual({});
+  expect.soft(found.low, "texts and buttons below WCAG AA").toEqual({});
+  expect.soft(found.narrow, "a table's caption spans its table (#453)").toEqual({});
+}
+
+// HA-7 inside Home Assistant is four tests, each with an archive of its own,
+// so that each has its own time limit and they can run side by side (#444).
+// Together they check what one test did before.
+
+test("inside Home Assistant's default light theme, targets, contrast and captions hold at desktop and phone widths", async ({
   page,
   instance,
   fakeJobs,
 }) => {
   const filled = await fillArchive(page.request, instance, fakeJobs);
-  const small: Record<string, string[]> = {};
-  const low: Record<string, string[]> = {};
-  const narrow: Record<string, string[]> = {};
-  const visit = async (name: string, theme: HomeAssistantTheme, size: typeof PHONE) => {
-    await page.setViewportSize(size);
-    for (const [path, text] of screens(filled)) {
-      const frame = await openInHomeAssistant(page, path, theme);
-      await settled(frame, text);
-      const where = `${path}, ${name}, at ${size.width}`;
-      const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
-      if (contrast.length > 0) low[where] = contrast;
-      expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
-      if (theme !== LIGHT) continue; // The colours change no size.
-      const targets = await smallTargets(frame);
-      if (targets.length > 0) small[where] = targets;
-      const captions = await narrowCaptions(frame);
-      if (captions.length > 0) narrow[where] = captions;
-    }
-  };
-  await visit("default light", LIGHT, DESKTOP);
-  await visit("default light", LIGHT, PHONE);
-  await visit("default dark", DARK, DESKTOP);
-  await visit("pale secondary text", PALE_SECONDARY_LIGHT, DESKTOP);
-  await visit("dim secondary text", DIM_SECONDARY_DARK, DESKTOP);
-  // What Ingest says when Home Assistant's sign-in dropped the bookmarklet's export.
-  for (const theme of [LIGHT, DARK]) {
-    const frame = await openInHomeAssistant(page, "/ingest/bookmarklet", theme, { address: true });
-    await settled(frame, "Click the bookmarklet again");
-    const where = `the dropped export, ${theme.dark ? "dark" : "light"}`;
-    const contrast = await lowContrast(frame);
-    if (contrast.length > 0) low[where] = contrast;
-    const targets = await smallTargets(frame);
-    if (targets.length > 0) small[where] = targets;
-  }
-  expect.soft(small).toEqual({});
-  expect.soft(low).toEqual({});
-  expect.soft(narrow, "a table's caption spans its table (#453)").toEqual({});
+  const found = nothing();
+  await visit(page, filled, found, "default light", LIGHT, DESKTOP);
+  await visit(page, filled, found, "default light", LIGHT, PHONE);
+  expectNothing(found);
+});
+
+test("inside Home Assistant's default dark theme, every text and button meets WCAG AA", async ({ page, instance, fakeJobs }) => {
+  const filled = await fillArchive(page.request, instance, fakeJobs);
+  const found = nothing();
+  await visit(page, filled, found, "default dark", DARK, DESKTOP);
+  expectNothing(found);
+});
+
+test("inside Home Assistant, a theme's secondary text that falls short of WCAG AA moves only in lightness", async ({
+  page,
+  instance,
+  fakeJobs,
+}) => {
+  const filled = await fillArchive(page.request, instance, fakeJobs);
+  const found = nothing();
+  await visit(page, filled, found, "pale secondary text", PALE_SECONDARY_LIGHT, DESKTOP);
+  await visit(page, filled, found, "dim secondary text", DIM_SECONDARY_DARK, DESKTOP);
+  expectNothing(found);
 
   // A secondary colour that passes is Home Assistant's own; one that does not
   // keeps its hue and chroma and moves only in lightness.
@@ -180,10 +212,30 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
     expect.soft(used[1]).toBeCloseTo(own[1], 3);
     expect.soft(used[2]).toBeCloseTo(own[2], 1);
   }
+});
+
+test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and the dropped export reads well", async ({
+  page,
+  instance,
+  fakeJobs,
+}) => {
+  await fillArchive(page.request, instance, fakeJobs);
+  // What Ingest says when Home Assistant's sign-in dropped the bookmarklet's export.
+  const found = nothing();
+  await page.setViewportSize(DESKTOP);
+  for (const theme of [LIGHT, DARK]) {
+    const frame = await openInHomeAssistant(page, "/ingest/bookmarklet", theme, { address: true });
+    await settled(frame, "Click the bookmarklet again");
+    const where = `the dropped export, ${theme.dark ? "dark" : "light"}`;
+    const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
+    if (contrast.length > 0) found.low[where] = contrast;
+    const targets = await smallTargets(frame);
+    if (targets.length > 0) found.small[where] = targets;
+  }
+  expectNothing(found);
 
   // Home Assistant's own measurements: its divider around tables and cards,
   // its data table, its tabs and its fields.
-  await page.setViewportSize(DESKTOP);
   const divider = LIGHT.variables["--divider-color"];
   const archive = await openInHomeAssistant(page, "/archive", LIGHT);
   await settled(archive, "Published");

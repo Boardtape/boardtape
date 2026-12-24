@@ -89,8 +89,8 @@ The deployment is two files in [`deploy/compose`](deploy/compose/compose.yaml), 
 
 ```bash
 mkdir boardtape && cd boardtape
-curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc1/deploy/compose/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc1/deploy/compose/.env.example
+curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc2/deploy/compose/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc2/deploy/compose/.env.example
 cp .env.example .env                    # pins BT_VERSION; set PUID/PGID
 mkdir -p data library                   # create both bind mounts first ...
 sudo chown 1000:1000 data library       # ... owned by your PUID:PGID from .env

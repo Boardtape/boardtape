@@ -151,6 +151,27 @@ test("inside Home Assistant, targets, contrast and shapes hold in light, dark an
     const targets = await smallTargets(frame);
     if (targets.length > 0) small[where] = targets;
   }
+  // SET-2's question, for a tracklist that gives the set fewer chapters than
+  // the one it has, at both widths, in light and dark. Asking stores nothing.
+  const oneChapter = ['TITLE "Synthetic Hand Sheet"', 'FILE "set.wav" WAVE', "  TRACK 01 AUDIO", '    TITLE "Cue Tune"', "    INDEX 01 00:00:00", ""];
+  for (const size of [DESKTOP, PHONE]) {
+    await page.setViewportSize(size);
+    for (const theme of [LIGHT, DARK]) {
+      const frame = await openInHomeAssistant(page, `/ingest/attach/${filled.performanceId}`, theme);
+      await settled(frame, "Or paste the tracklist");
+      await frame.getByLabel("Or paste the tracklist").fill(oneChapter.join("\n"));
+      // By keyboard: a pointer left over the page would hover what the measuring scrolls under it.
+      await frame.getByRole("button", { name: "Read the pasted tracklist" }).focus();
+      await page.keyboard.press("Enter");
+      await settled(frame, "This tracklist gives 1 chapter; the tracklist imported before gives 2 chapters.");
+      const where = `the fewer-chapters question, ${theme.dark ? "dark" : "light"}, at ${size.width}`;
+      const contrast = [...(await lowContrast(frame)), ...(await lowControlContrast(frame))];
+      if (contrast.length > 0) low[where] = contrast;
+      const targets = await smallTargets(frame);
+      if (targets.length > 0) small[where] = targets;
+      expect.soft(await sideways(frame), `${where} scrolls sideways`).toBe(0);
+    }
+  }
   expect.soft(small).toEqual({});
   expect.soft(low).toEqual({});
   expect.soft(narrow, "a table's caption spans its table (#453)").toEqual({});

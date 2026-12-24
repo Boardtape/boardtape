@@ -16,7 +16,9 @@
 // content did not change, is moved, not written again (the same bytes, inode
 // and modification time at its new path). Then, from the
 // performance's page, Attach a tracklist opens Ingest with the performance
-// chosen (ARC-4).
+// chosen (ARC-4). Before that, a later export with one timed row, which would
+// give the set fewer chapters, is asked about with both counts, and the
+// operator keeps the set's chapters: nothing is published again (SET-2).
 //
 // The recording comes from the stand-in source (harness/stand-in-source.ts),
 // added through the ingest routes as S2 adds it through the screen, so
@@ -31,6 +33,7 @@ import { gzipSync } from "node:zlib";
 import type { APIRequestContext } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
+import { smallTargets } from "../harness/measure";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 const run = promisify(execFile);
@@ -79,6 +82,16 @@ const EXPORT = {
   tracks: [
     { row: 0, number: "01", is_with: false, artist: "Synthetic One", title: "First Tune", label: null, timestamp: "0:00" },
     { row: 1, number: "02", is_with: false, artist: "Synthetic Two", title: "Second Tune", label: null, timestamp: "0:04" },
+  ],
+};
+
+// A later export of the same set with a time on its first row only: one chapter.
+const SPARSE_EXPORT = {
+  ...EXPORT,
+  extracted_at: "2026-11-02T12:00:00.000Z",
+  tracks: [
+    EXPORT.tracks[0],
+    { row: 1, number: "02", is_with: false, artist: "Synthetic Two", title: "Second Tune", label: null, timestamp: null },
   ],
 };
 
@@ -211,6 +224,46 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   const after = await stat(join(folder, newCover));
   expect(after.mtimeMs).toBe(coverStat.mtimeMs);
   expect(after.ino).toBe(coverStat.ino);
+
+  // SET-2: a later export with one timed row would give the set fewer chapters
+  // than it has. Ingest says so with both counts before the confirm, and the
+  // operator keeps the set's chapters by keyboard: the export is stored,
+  // inactive, and nothing is published again.
+  const jobsNow = async () =>
+    Object.fromEntries(
+      ((await (await page.request.get(`/api/v1/performances/${performanceId}`)).json()) as {
+        jobs: { id: number; kind: string }[];
+      }).jobs
+        .filter((j) => j.kind !== "tracklist.import")
+        .map((j) => [j.kind, j.id]),
+    );
+  const jobsBefore = await jobsNow();
+  await page.goto(`/ingest#tracklist=${payloadOf(SPARSE_EXPORT)}`);
+  const sparse = page.getByRole("region", { name: "The tracklist" });
+  const question = sparse.getByRole("group", { name: "Fewer chapters than the set has now" });
+  await expect(question.getByRole("status")).toHaveText(
+    "This tracklist gives 1 chapter; the tracklist imported before gives 2 chapters.",
+  );
+  await expect(sparse.getByRole("button", { name: /^Attach to / })).toHaveCount(0);
+  expect(await smallTargets(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await question.getByRole("button", { name: "Keep the tracklist imported before" }).focus();
+  await page.keyboard.press("Enter");
+  const kept = page.getByRole("region", { name: "Tracklist sent" });
+  await expect(kept.getByRole("status")).toContainText("The tracklist imported before stays active, and nothing is published again.");
+  await expect(kept.getByText("Succeeded")).toBeVisible({ timeout: PUBLISHED_WITHIN_MS });
+  const stored = (await (await page.request.get(`/api/v1/performances/${performanceId}`)).json()) as {
+    tracklists: { is_active: boolean; row_count: number }[];
+  };
+  expect(stored.tracklists.map((t) => [t.row_count, t.is_active]).sort()).toEqual([
+    [2, false],
+    [2, true],
+  ]);
+  expect(await jobsNow()).toEqual(jobsBefore);
+  expect((await chaptersOf(join(folder, newAudio))).map((c) => c.title)).toEqual([
+    "Synthetic One - First Tune",
+    "Synthetic Two - Second Tune",
+  ]);
 
   // ARC-4: from the performance's page, Attach a tracklist opens Ingest with it chosen.
   await sent.getByRole("link", { name: STAND_IN.closingSet.title }).click();

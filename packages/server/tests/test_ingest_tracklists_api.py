@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import hashlib
 import json
 import os
 from collections.abc import AsyncIterator
@@ -45,13 +46,39 @@ from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine
-from boardtape.db.models import Base, Job, JobStatus, Recording, Role, Tracklist, User
+from boardtape.db.models import (
+    Base,
+    Job,
+    JobStatus,
+    Performance,
+    Recording,
+    Role,
+    Tracklist,
+    TracklistOrigin,
+    User,
+)
+from boardtape.pipeline import tracklists as tracklists_module
 from boardtape.pipeline.core import write_session
-from boardtape.pipeline.tracklists import IMPORT, ImportRequest, import_spec, run_import
+from boardtape.pipeline.tracklists import (
+    IMPORT,
+    SOURCE_PROVIDER,
+    ImportRequest,
+    choose_tracklist,
+    import_spec,
+    run_import,
+    store_tracklists,
+)
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.secrets import SecretsKey
-from boardtape_sdk import ImportPayload, JobContext, SetlistCandidate
+from boardtape_sdk import (
+    EntryTime,
+    ImportPayload,
+    JobContext,
+    SetlistCandidate,
+    SetlistEntry,
+    TrackRef,
+)
 from boardtape_sdk.testing import FakeJobContext, FakeSetlists
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
@@ -845,3 +872,241 @@ async def finish(world: World, job_id: int, status: str, performance_id: int | N
             )
         )
         await db.commit()
+
+
+# ---------------------------------------------------------------- fewer chapters (SET-2)
+
+
+@pytest.fixture
+def republished(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The performances the import job asked to republish, in order."""
+    asked: list[int] = []
+    original = getattr(tracklists_module, "request_republish")  # noqa: B009
+
+    async def spy(*args: Any, performance_id: int, **kwargs: Any) -> Any:
+        asked.append(performance_id)
+        return await original(*args, performance_id=performance_id, **kwargs)
+
+    monkeypatch.setattr(tracklists_module, "request_republish", spy)
+    return asked
+
+
+def one_timed_row(rows: int = 16) -> dict[str, Any]:
+    """``export(rows)`` with a time on its first row only: it gives one chapter."""
+    doc = export(rows, set_title="Synthetic Sparse Set")
+    for track in doc["tracks"][1:]:
+        track["timestamp"] = None
+    return doc
+
+
+async def with_source_chapters(world: World, performance_id: int, count: int = 14) -> int:
+    """Store ``count`` timed chapters read from the recording, as YouTube's would be. Its id."""
+    candidate = SetlistCandidate(
+        provider=SOURCE_PROVIDER,
+        title="Synthetic Chaptered Set",
+        entries=tuple(
+            SetlistEntry(position=i, track=TrackRef(artist=f"Chaptered {i}", title=f"Part {i}"))
+            for i in range(count)
+        ),
+        times=tuple(
+            EntryTime(position=i, start_ms=i * 1000, raw=f"0:{i:02d}") for i in range(count)
+        ),
+    )
+    async with write_session(world.engine) as db:
+        stored = await store_tracklists(
+            db,
+            performance_id=performance_id,
+            recording_id=None,
+            candidates=[candidate],
+            origin=TracklistOrigin.SOURCE_CHAPTERS,
+        )
+    assert stored.active_id is not None
+    return stored.active_id
+
+
+async def active_of(world: World, performance_id: int) -> tuple[int | None, bool]:
+    """The performance's active tracklist, and whether the operator chose it."""
+    async with AsyncSession(world.engine) as db:
+        active = await db.scalar(
+            select(Tracklist.id).where(
+                Tracklist.performance_id == performance_id, Tracklist.is_active.is_(True)
+            )
+        )
+        performance = await db.get(Performance, performance_id)
+        assert performance is not None
+        return active, performance.tracklist_chosen
+
+
+async def test_a_preview_says_when_the_import_gives_fewer_chapters(
+    client: httpx.AsyncClient, world: World
+):
+    """SET-2: both counts, as plans against the same recording length, and the active one."""
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    r = await preview(client, world, draft(one_timed_row(), performance_id=performance_id))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["tracklists"][0]["plan"]["chapters"]) == 1
+    assert body["fewer_chapters"] == {
+        "import_chapters": 1,
+        "active_chapters": 14,
+        "active_tracklist_id": chapters_id,
+        "active_origin": "source_chapters",
+        "active_provider": "youtube",
+    }
+
+
+async def test_no_question_when_the_import_gives_as_many_chapters_or_more(
+    client: httpx.AsyncClient, world: World
+):
+    performance_id = await world.add(CLOSING)
+    await with_source_chapters(world, performance_id, count=2)
+    for doc in (export(2), export(3)):
+        r = await preview(client, world, draft(doc, performance_id=performance_id))
+        assert r.json()["fewer_chapters"] is None, r.text
+
+
+async def test_no_question_without_an_active_tracklist(client: httpx.AsyncClient, world: World):
+    performance_id = await world.add(CLOSING)
+    r = await preview(client, world, draft(one_timed_row(), performance_id=performance_id))
+    assert r.json()["fewer_chapters"] is None
+    r = await submit(client, world, draft(one_timed_row(), performance_id=performance_id))
+    assert r.status_code == 202, r.text
+
+
+async def test_no_question_once_the_operator_chose_a_tracklist(
+    client: httpx.AsyncClient, world: World, republished: list[int]
+):
+    """PD-6: the import does not replace an operator's choice, so there is nothing to ask."""
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    async with write_session(world.engine) as db:
+        await choose_tracklist(db, performance_id, chapters_id)
+    body = draft(one_timed_row(), performance_id=performance_id)
+    assert (await preview(client, world, body)).json()["fewer_chapters"] is None
+    r = await submit(client, world, body)
+    assert r.status_code == 202, r.text
+    result = await run_queued(world, r.json()["job"]["id"])
+    assert result["active_tracklist_id"] == chapters_id
+    assert republished == []
+    assert await active_of(world, performance_id) == (chapters_id, True)
+
+
+async def test_an_unanswered_submission_is_refused_and_queues_nothing(
+    client: httpx.AsyncClient, world: World
+):
+    """ING-11: the server asks again at confirm."""
+    performance_id = await world.add(CLOSING)
+    await with_source_chapters(world, performance_id)
+    r = await submit(client, world, draft(one_timed_row(), performance_id=performance_id))
+    assert r.status_code == 409, r.text
+    body = r.json()
+    assert body["code"] == "tracklist.fewer_chapters"
+    assert body["message"] == (
+        "This tracklist gives 1 chapter, and the performance's active tracklist gives 14 chapters."
+    )
+    assert await imports(world.engine) == []
+
+
+async def test_keeping_the_active_tracklist_stores_the_import_inactive_with_no_republish(
+    client: httpx.AsyncClient, world: World, republished: list[int]
+):
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    answer = {"choice": "keep_active", "active_tracklist_id": chapters_id}
+    r = await submit(
+        client,
+        world,
+        draft(one_timed_row(), performance_id=performance_id, fewer_chapters=answer),
+    )
+    assert r.status_code == 202, r.text
+    [job] = await imports(world.engine)
+    assert job.payload["fewer_chapters"] == "keep_active"
+    result = await run_queued(world, job.id)
+    assert result["added"] == 1
+    assert result["active_tracklist_id"] == chapters_id
+    assert republished == []
+    # Either answer is the operator's choice (PD-6): a later import leaves it.
+    assert await active_of(world, performance_id) == (chapters_id, True)
+    async with AsyncSession(world.engine) as db:
+        imported = await db.get(Tracklist, result["tracklist_ids"][0])
+    assert imported is not None and not imported.is_active
+
+
+async def test_using_the_import_makes_it_active_and_republishes(
+    client: httpx.AsyncClient, world: World, republished: list[int]
+):
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    answer = {"choice": "use_import", "active_tracklist_id": chapters_id}
+    r = await submit(
+        client,
+        world,
+        draft(one_timed_row(), performance_id=performance_id, fewer_chapters=answer),
+    )
+    assert r.status_code == 202, r.text
+    result = await run_queued(world, r.json()["job"]["id"])
+    [imported_id] = result["tracklist_ids"]
+    assert result["active_tracklist_id"] == imported_id
+    assert republished == [performance_id]
+    assert await active_of(world, performance_id) == (imported_id, True)
+
+
+async def test_an_import_with_as_many_chapters_becomes_active_with_no_question(
+    client: httpx.AsyncClient, world: World, republished: list[int]
+):
+    performance_id = await world.add(CLOSING)
+    await with_source_chapters(world, performance_id, count=2)
+    r = await submit(client, world, draft(export(2), performance_id=performance_id))
+    assert r.status_code == 202, r.text
+    result = await run_queued(world, r.json()["job"]["id"])
+    [imported_id] = result["tracklist_ids"]
+    assert result["active_tracklist_id"] == imported_id
+    assert republished == [performance_id]
+    assert await active_of(world, performance_id) == (imported_id, False)
+
+
+async def test_an_answer_about_another_active_tracklist_is_refused(
+    client: httpx.AsyncClient, world: World
+):
+    """The active tracklist changed between the preview and the confirm: preview again."""
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    answer = {"choice": "keep_active", "active_tracklist_id": chapters_id + 1000}
+    r = await submit(
+        client,
+        world,
+        draft(one_timed_row(), performance_id=performance_id, fewer_chapters=answer),
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["code"] == "tracklist.active_changed"
+    assert await imports(world.engine) == []
+
+
+async def test_an_answered_submission_sent_again_returns_the_same_job(
+    client: httpx.AsyncClient, world: World
+):
+    """ING-12: once its import ran, the active tracklist differs, and it is the same job still."""
+    performance_id = await world.add(CLOSING)
+    chapters_id = await with_source_chapters(world, performance_id)
+    answer = {"choice": "use_import", "active_tracklist_id": chapters_id}
+    body = draft(one_timed_row(), performance_id=performance_id, fewer_chapters=answer)
+    first = (await submit(client, world, body)).json()
+    await run_queued(world, first["job"]["id"])
+    await finish(world, first["job"]["id"], JobStatus.SUCCEEDED, performance_id)
+    again = await submit(client, world, body)
+    assert again.status_code == 202, again.text
+    assert (again.json()["job"]["id"], again.json()["queued"]) == (first["job"]["id"], False)
+
+
+async def test_an_unanswered_import_keeps_its_dedupe_key():
+    """A request with no answer is keyed as before there were answers."""
+    request = ImportRequest(payload=ImportPayload(content=b"synthetic"), performance_id=7)
+    answered = request.model_copy(update={"fewer_chapters": "keep_active"})
+    plain = import_spec(request, library_id=1).dedupe_key
+    assert plain != import_spec(answered, library_id=1).dedupe_key
+    stored = request.model_dump(mode="json", exclude={"fewer_chapters"})
+    digest = hashlib.sha256(
+        json.dumps(stored, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert plain == f"{IMPORT}:library:1:{digest}"

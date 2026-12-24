@@ -26,6 +26,22 @@ address they entered for its recording (ING-9).
   and once it has succeeded. A draft whose import failed or was cancelled is
   queued again.
 
+**Fewer chapters** (SET-2, revision 21). When the draft's tracklist would
+become the performance's active one by SET-2's order but gives it fewer
+chapters than the active one does, the preview says so in ``fewer_chapters``,
+with both counts. Both are chapter plans (ING-8) against the same recording
+length: the one the preview shows, and the active tracklist's. There is no
+question when the performance has no active tracklist, or when the operator
+has chosen or edited one (PD-6), since the import does not replace it then.
+The operator's answer comes with the submission, in the draft's own
+``fewer_chapters``, which names the active tracklist it is about. The server
+asks again: with no answer, a submission the question applies to is refused
+with ``409`` ``tracklist.fewer_chapters``; an answer about a tracklist that is
+no longer the active one is refused with ``409`` ``tracklist.active_changed``.
+Either way the Ingest screen previews the draft again and asks anew. An
+answer about the tracklist still active is applied as given, since it is the
+operator's choice (``boardtape.pipeline.tracklists``, "Fewer chapters").
+
 **Refusals** (ING-10). A draft that cannot be read is refused with ``422``
 and a code that says which limit or rule it broke, in the operator's terms:
 ``tracklist.too_large``, ``tracklist.too_many_rows``,
@@ -62,7 +78,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter
 from fastapi import Path as PathParam
@@ -84,7 +100,15 @@ from ...auth.authorize import INGEST_ADD, INGEST_PREVIEW, Actor
 from ...builtin.setlist_1001tl import parser as export
 from ...chapters.planner import CueTrack, Group, PlanError, Skipped, group_entries, plan_chapters
 from ...chapters.timecode import FRAMES_PER_SECOND, format_hms, to_frames
-from ...db.models import Job, JobStatus, Library, Performance, PerformanceState, Recording
+from ...db.models import (
+    Job,
+    JobStatus,
+    Library,
+    Performance,
+    PerformanceState,
+    Recording,
+    Tracklist,
+)
 from ...jobs.redact import RedactingFilter, redact
 from ...pipeline.core import Services
 from ...pipeline.errors import TracklistImporterMissing
@@ -94,12 +118,13 @@ from ...pipeline.tracklists import (
     Target,
     find_importer,
     import_spec,
+    replaced_active,
     resolve_target,
     timed_rows,
 )
 from ...plugins.instances import PLUGIN_LOGGER, CallContext
 from ..deps import DbSession, library_in_path, require
-from ..errors import ApiError, FieldError, NotFound, ValidationFailed
+from ..errors import ApiError, Conflict, FieldError, NotFound, ValidationFailed
 from ..job_deps import JobBackendDep
 from .events import JobSummary
 from .ingest import MAX_URL_LENGTH, PerformanceRef, PipelineDep
@@ -113,6 +138,8 @@ __all__ = [
     "DraftPlan",
     "DraftRow",
     "DraftTracklist",
+    "FewerChapters",
+    "FewerChaptersAnswer",
     "NamedRecording",
     "TracklistDraft",
     "TracklistPreview",
@@ -143,6 +170,18 @@ LibraryId = Annotated[int, PathParam(description="The library's id.")]
 
 
 # ------------------------------------------------------------------ the models
+
+
+class FewerChaptersAnswer(BaseModel):
+    """The operator's answer when a draft gives fewer chapters than the active tracklist."""
+
+    choice: Literal["keep_active", "use_import"] = Field(
+        description="keep_active: the active tracklist stays, and the import is stored "
+        "beside it; use_import: the import becomes active."
+    )
+    active_tracklist_id: int = Field(
+        description="The active tracklist the question was about, as the preview named it."
+    )
 
 
 class TracklistDraft(BaseModel):
@@ -183,6 +222,11 @@ class TracklistDraft(BaseModel):
     ) = Field(
         default=None,
         description="The address the operator entered for its recording (ING-9).",
+    )
+    fewer_chapters: FewerChaptersAnswer | None = Field(
+        default=None,
+        description="The operator's answer to the preview's fewer_chapters question (SET-2). "
+        "Null when there was none.",
     )
 
     @model_validator(mode="after")
@@ -270,6 +314,23 @@ class DraftTracklist(BaseModel):
     plan: DraftPlan
 
 
+class FewerChapters(BaseModel):
+    """A draft that would replace the active tracklist but give fewer chapters (SET-2).
+
+    The operator answers before confirming: keep the active tracklist, or use
+    the import. Both counts are chapter plans against the same recording length.
+    """
+
+    import_chapters: int = Field(description="The chapters the draft's tracklist gives.")
+    active_chapters: int = Field(description="The chapters the active tracklist gives.")
+    active_tracklist_id: int = Field(description="The active tracklist.")
+    active_origin: str = Field(
+        description="Where the active tracklist came from: import, edit, source_chapters or "
+        "source_description. More may be added."
+    )
+    active_provider: str = Field(description="The setlist provider that read it.")
+
+
 class TracklistPreview(BaseModel):
     """What a draft holds, the chapters it gives, and the performance it is for (ING-8).
 
@@ -282,6 +343,12 @@ class TracklistPreview(BaseModel):
     tracklists: list[DraftTracklist] = Field(
         description="In the importer's order. The first is the one the import makes active, "
         "unless the operator chose another; most documents hold one."
+    )
+    fewer_chapters: FewerChapters | None = Field(
+        default=None,
+        description="Set when the import would replace the active tracklist but give fewer "
+        "chapters (SET-2): the operator answers in the draft's fewer_chapters before "
+        "confirming. Null otherwise.",
     )
 
 
@@ -662,18 +729,94 @@ def draft_tracklist(candidate: SetlistCandidate, duration_ms: int | None) -> Dra
     )
 
 
+# ------------------------------------------------------------------ fewer chapters (SET-2)
+
+
+def _chapter_count(candidate: SetlistCandidate, duration_ms: int | None) -> int:
+    return len(_plan(candidate, duration_ms)[0].chapters)
+
+
+async def _fewer_chapters(
+    db: AsyncSession,
+    performance_id: int | None,
+    candidates: Sequence[SetlistCandidate],
+    duration_ms: int | None,
+) -> FewerChapters | None:
+    """The question SET-2 asks before an import gives fewer chapters, if it applies."""
+    if performance_id is None or not candidates:
+        return None
+    first = candidates[0]  # the one the import makes active
+    active = await replaced_active(db, performance_id, first)
+    if active is None:
+        return None
+    try:
+        stored = load_stored(SetlistCandidate, active.candidate)
+    except ValidationError:
+        return None  # an active tracklist that cannot be read has no count to compare
+    active_chapters = _chapter_count(stored, duration_ms)
+    import_chapters = _chapter_count(first, duration_ms)
+    if import_chapters >= active_chapters:
+        return None
+    return FewerChapters(
+        import_chapters=import_chapters,
+        active_chapters=active_chapters,
+        active_tracklist_id=active.id,
+        active_origin=active.origin,
+        active_provider=active.provider,
+    )
+
+
+def _chapters(n: int) -> str:
+    return f"{n} chapter" if n == 1 else f"{n} chapters"
+
+
+async def _check_answer(
+    db: AsyncSession,
+    performance_id: int | None,
+    answer: FewerChaptersAnswer | None,
+    question: FewerChapters | None,
+) -> None:
+    """Refuse a submission whose question is unanswered, or answered about another tracklist."""
+    if answer is not None:
+        active_id: int | None = None
+        if performance_id is not None:
+            active_id = await db.scalar(
+                select(Tracklist.id).where(
+                    Tracklist.performance_id == performance_id, Tracklist.is_active.is_(True)
+                )
+            )
+        if active_id != answer.active_tracklist_id:
+            raise Conflict(
+                "The performance's active tracklist changed since the tracklist was previewed.",
+                code="tracklist.active_changed",
+                hint="Look at the preview again, then choose which tracklist to keep active.",
+            )
+        return
+    if question is not None:
+        raise Conflict(
+            f"This tracklist gives {_chapters(question.import_chapters)}, and the "
+            f"performance's active tracklist gives {_chapters(question.active_chapters)}.",
+            code="tracklist.fewer_chapters",
+            hint="Choose whether to keep the active tracklist or to use this one, then "
+            "confirm again.",
+        )
+
+
 # ------------------------------------------------------------------ submissions
 
 
-async def _done_import(db: AsyncSession, library_id: int, dedupe_key: str) -> Job | None:
-    """The same draft's import, if it succeeded and its performance is still there (ING-12)."""
+async def _same_import(db: AsyncSession, library_id: int, dedupe_key: str) -> Job | None:
+    """The same draft's import, if it is queued, running or succeeded (ING-12).
+
+    One that succeeded counts only while its performance is still there.
+    """
     jobs = await db.scalars(
         select(Job)
         .where(
             Job.kind == IMPORT,
             Job.library_id == library_id,
             Job.dedupe_key == dedupe_key,
-            Job.status == JobStatus.SUCCEEDED,
+            Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.SUCCEEDED)),
         )
         .order_by(Job.id.desc())
         .limit(1)
@@ -681,6 +824,8 @@ async def _done_import(db: AsyncSession, library_id: int, dedupe_key: str) -> Jo
     job = jobs.first()
     if job is None:
         return None
+    if job.status != JobStatus.SUCCEEDED:
+        return job
     performance_id = (job.result or {}).get("performance_id")
     if not isinstance(performance_id, int):
         return None
@@ -705,12 +850,14 @@ async def preview_tracklist(
     read = await _read(db, pipeline.services, library_id, draft)
     target = await _target_out(db, read.target)
     duration_ms = await _duration_ms(db, read.target.performance_id)
+    question = await _fewer_chapters(db, read.target.performance_id, read.candidates, duration_ms)
     await db.commit()  # nothing was written: end the transaction and its lock
     return TracklistPreview(
         library_id=library_id,
         importer=read.provider,
         target=target,
         tracklists=[draft_tracklist(c, duration_ms) for c in read.candidates],
+        fewer_chapters=question,
     )
 
 
@@ -730,7 +877,9 @@ async def submit_tracklist(
     """Check a draft again and queue its import (ING-11, ING-12).
 
     Idempotent: the same draft sent again returns the same job and queues
-    nothing while that job is queued, running or has succeeded (API-5).
+    nothing while that job is queued, running or has succeeded (API-5). A
+    draft that gives fewer chapters than the active tracklist needs the
+    operator's answer first (SET-2): see the module docstring.
     """
     read = await _read(db, pipeline.services, library_id, draft)
     target = read.target
@@ -749,9 +898,18 @@ async def submit_tracklist(
                 )
             ],
         )
-    spec = import_spec(read.request, library_id=library_id, created_by=actor.user_id)
+    answer = draft.fewer_chapters
+    request = read.request
+    if answer is not None:
+        request = request.model_copy(update={"fewer_chapters": answer.choice})
+    spec = import_spec(request, library_id=library_id, created_by=actor.user_id)
     assert spec.dedupe_key is not None
-    done = await _done_import(db, library_id, spec.dedupe_key)
+    # The same draft sent again is the same import, whatever it has changed since (ING-12).
+    done = await _same_import(db, library_id, spec.dedupe_key)
+    if done is None:
+        duration_ms = await _duration_ms(db, target.performance_id)
+        question = await _fewer_chapters(db, target.performance_id, read.candidates, duration_ms)
+        await _check_answer(db, target.performance_id, answer, question)
     target_out = await _target_out(db, target)
     await db.commit()  # the backend queues on a connection of its own
     if done is not None:

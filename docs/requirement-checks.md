@@ -324,7 +324,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 | DOC-1 | Must | work package 8.4<br>`home-assistant-app:.github/workflows/ci.yml#lint`<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). The Home Assistant app's `DOCS.md` is checked in its repository's `lint` job: its links, and that it holds no image. |
 | DOC-2 | Must | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
 | DOC-3 | Must | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
-| DOC-4 | Should | work package 8.4<br>work package 8.2 | 8.4's review of the documentation is the check, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
+| DOC-4 | Should | `packages/server/tests/test_troubleshooting_page.py::test_the_page_lists_every_code_a_job_can_end_with`<br>work package 8.4<br>work package 8.2 | The test checks that [the troubleshooting page](troubleshooting.md) names every code a job can end with: those of the server's errors, the SDK's fixed-code errors and the built-in plugins' own; codes that only the API, the command line or startup give are listed in it with the reason. That each entry's cause and fix are right is 8.4's review of the documentation, recorded at 8.2 with the manual checks (product owner, 2026-12-21). |
 
 ## Install and run
 

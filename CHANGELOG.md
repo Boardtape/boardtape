@@ -29,10 +29,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - A performance's Tracklists table says how many rows have a time, as *1 of 16*, in place of *Yes* or *No*. A list with one timed row said *Yes*, as if it were as good as one with every row timed, and gave one chapter. The API gives the count too, as `timed_rows`, for a performance's tracklists and an Ingest preview; `timed` stays, and is true when any row has a time.
 - After a restore from a backup that leaves out downloaded files, such as the Home Assistant app's, a set's page no longer says the source gave no thumbnail. It says that the thumbnail was kept with the downloaded audio, which is gone, that the cover already in the library is not changed, and that downloading the recording again brings the thumbnail back. Before a recording is downloaded, the page says its thumbnail comes with the download. The API gives the reason as the artwork's `thumbnail_missing`.
 - Inside Home Assistant, outlined buttons such as *Edit the details*, *Make active* and *Cancel* are easier to see. Their border, Home Assistant's quiet neutral one, was 1.2:1 against a light page and 2.9:1 against a dark one; it keeps its hue and is now darkened or lightened to at least 3:1, as WCAG 2.2 asks of a control's edge. The browser tests check every button's edge, inside Home Assistant and outside it.
+- The hint for `youtube.sign_in_required` named a YouTube section of Settings, which does not exist. It says now to check, in Settings, *Sources*, that the PO-token sidecar answers.
 
 ### Internal
 
 - CI's e2e jobs for Firefox and WebKit install their system libraries from package files kept in the Actions cache, checked against the signed package index, as the ffmpeg step already did, so a slow Ubuntu mirror no longer runs them out of time. `.github/actions/apt-packages` does it for both, `.github/actions/ffmpeg` now calls it, and a `browser-libraries` job keeps main's entries current on every push.
+- A test checks that the troubleshooting page has an entry for every error code a job can end with: the server's error classes, the plugin SDK's fixed-code errors and the codes the built-in plugins give `PluginError`. Codes that only the API, the command line or startup give are listed in the test with the reason.
 - `main` carries the development version `0.1.0rc2.dev0` after the `0.1.0rc1` release. `BT_VERSION` in `.env.example` stays `0.1.0rc1`.
 
 ## [0.1.0rc1] - 2026-12-23

@@ -214,6 +214,29 @@ test("inside Home Assistant, a theme's secondary text that falls short of WCAG A
   }
 });
 
+// When Home Assistant's dark mode cannot be read, the UI goes by its theme's
+// background, not by the system's scheme, which home-assistant.css would
+// otherwise follow and move each colour the wrong way (#482).
+test("inside Home Assistant, when its dark mode cannot be read, every text and button meets WCAG AA whatever the system's scheme", async ({
+  page,
+  instance,
+  fakeJobs,
+}) => {
+  const filled = await fillArchive(page.request, instance, fakeJobs);
+  const found = nothing();
+  for (const [name, theme, system, scheme] of [
+    ["light, its dark mode unread, a dark system", { ...LIGHT, dark: null }, "dark", "light"],
+    ["dark, its dark mode unread, a light system", { ...DARK, dark: null }, "light", "dark"],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: system });
+    const frame = await openInHomeAssistant(page, "/archive", theme);
+    await settled(frame, "Published");
+    expect.soft(await frame.locator("html").getAttribute("data-theme"), name).toBe(scheme);
+    await visit(page, filled, found, name, theme, DESKTOP);
+  }
+  expectNothing(found);
+});
+
 test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and Ingest's dropped export and fewer-chapters question read well", async ({
   page,
   instance,

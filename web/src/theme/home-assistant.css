@@ -166,8 +166,9 @@
   --bt-tab-height: 56px;
 }
 
-/* When Home Assistant's dark mode cannot be read, light-dark() follows the
-   system, which may not be Home Assistant's theme: the bounds above would
+/* When neither Home Assistant's dark mode nor its theme's background can be
+   read, there is no data-theme, and light-dark() follows the system, which
+   may not be Home Assistant's theme (#482): the bounds above would
    then move the hover text the wrong way, to about 2:1 on a light fill. So
    the hover text is Home Assistant's primary text colour instead, which its
    theme sets against its own backgrounds, with no guess (UI-3, #480). */

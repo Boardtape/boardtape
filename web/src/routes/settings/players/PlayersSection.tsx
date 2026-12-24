@@ -4,8 +4,9 @@
 // The Settings screen's players section (work package 7.14; PLY-6, PLY-7):
 // each player with its state and the libraries it serves, a test notification
 // with its result in place, and the form that adds a player or changes one,
-// each at an address of its own. The Music Assistant found inside Home
-// Assistant is offered when one is added, so that no one types its address.
+// each at an address of its own, where it can also be deleted (CFG-12). The
+// Music Assistant found inside Home Assistant is offered when one is added, so
+// that no one types its address.
 // The frame (../SettingsScreen.tsx) gives it its heading.
 
 import { useEffect, useState } from "react";
@@ -21,6 +22,7 @@ import { settingsSectionPath } from "../../../router/routes";
 import { useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import type { LoadedPlugin } from "../forms/calls";
+import { DeleteInstance } from "../forms/DeleteInstance";
 import type { Refused } from "../forms/InstanceForm";
 import { InstanceState } from "../plugins/PluginsSection";
 import { LIST, newPlayerPath, placeOf, playerPath } from "./addresses";
@@ -41,6 +43,8 @@ export function PlayersSection() {
   const [state, setState] = useState<State>({ kind: "loading" });
   // What adding a player did, shown on the page it opens.
   const [added, setAdded] = useState<{ id: number; said: string; refused?: Refused } | null>(null);
+  // What deleting a player did, shown on the list it returns to.
+  const [deleted, setDeleted] = useState("");
 
   useEffect(() => {
     let current = true;
@@ -69,6 +73,15 @@ export function PlayersSection() {
   const plugins = state.plugins.filter(loaded);
   const place = placeOf(path);
   const leave = () => navigate(LIST);
+
+  // A deleted player was used by no library: the server refuses otherwise.
+  const forget = (id: number, name: string) => {
+    setAdded(null);
+    setDeleted(`Deleted ${name}.`);
+    setState((s) => (s.kind === "loaded" ? { ...s, players: s.players.filter((p) => p.id !== id) } : s));
+    // Its form may hold edits, which are gone with it.
+    navigate(LIST, { saved: true });
+  };
 
   // The player and the libraries as they are now, in place of what was read.
   const keep = (saved: PluginInstanceOut, changed: LibraryOut[]) =>
@@ -149,6 +162,12 @@ export function PlayersSection() {
                 onCancel={leave}
               />
             )}
+            <DeleteInstance
+              key={`delete-${player.id}`}
+              instance={player}
+              refuses="Boardtape refuses while a library is told of its sets through this player, and says which. To delete it, first untick those libraries under Libraries it serves, and save."
+              onDeleted={(name) => forget(player.id, name)}
+            />
           </>
         ) : (
           <p>There is no player {place.id}. It may have been deleted.</p>
@@ -162,6 +181,9 @@ export function PlayersSection() {
       <p className="settings-muted">
         A player tells your media server when Boardtape has published something, so that it picks up the new files. It is
         told about the libraries it serves.
+      </p>
+      <p className="settings-said" role="status">
+        {deleted}
       </p>
       <DataTable
         caption="Players"

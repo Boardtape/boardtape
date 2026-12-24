@@ -140,8 +140,9 @@ export function showScreenInAddress(
 
 // Whether Home Assistant shows its dark theme, from hass.themes.darkMode on its
 // <home-assistant> element, where the spike read it. null when it cannot be
-// read (outside Home Assistant, or a Home Assistant that has changed), and the
-// theme then follows prefers-color-scheme (decision 25).
+// read (outside Home Assistant, or a Home Assistant that has changed), and
+// theme.tsx then goes by the background colour of Home Assistant's theme, or
+// failing that by prefers-color-scheme (#482).
 export function homeAssistantDarkMode(win: Window = window): boolean | null {
   const page = homeAssistantPage(win);
   if (!page) return null;

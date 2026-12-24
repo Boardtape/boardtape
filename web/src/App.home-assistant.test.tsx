@@ -205,7 +205,7 @@ test("when Home Assistant's session has ended, the page says so and offers a rel
   expect(queryText("button", "Reload")).toBeDefined();
 });
 
-test("the theme follows Home Assistant's dark mode, and the system's when it cannot be read", async () => {
+test("the theme follows Home Assistant's dark mode, its theme's background when that cannot be read, and the system's when neither can", async () => {
   window.localStorage.setItem(THEME_KEY, "light");
   setDarkMode(true);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -218,7 +218,21 @@ test("the theme follows Home Assistant's dark mode, and the system's when it can
   await settle();
   expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
+  // With no dark mode to read, the background of Home Assistant's theme says
+  // which it is, whatever the system's scheme (#482).
   setDarkMode(undefined);
+  const page = homeAssistant.document.documentElement;
+  page.style.setProperty("--primary-background-color", "#111111");
+  vi.advanceTimersByTime(HOME_ASSISTANT_THEME_POLL_MS);
+  await settle();
+  expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+
+  page.style.setProperty("--primary-background-color", "#fafafa");
+  vi.advanceTimersByTime(HOME_ASSISTANT_THEME_POLL_MS);
+  await settle();
+  expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+
+  page.style.removeProperty("--primary-background-color");
   vi.advanceTimersByTime(HOME_ASSISTANT_THEME_POLL_MS);
   await settle();
   expect(document.documentElement.hasAttribute("data-theme")).toBe(false);

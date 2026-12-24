@@ -4,9 +4,11 @@
 // Light or dark (UI-1). Standalone, the UI follows the system's colour scheme
 // unless the user picks light or dark, which this browser remembers. Inside
 // Home Assistant it follows Home Assistant's own light or dark theme instead,
-// and offers no choice (HA-7); when that cannot be read, the system's. The
-// choice is applied as data-theme on <html>, which tokens.css reads; with none,
-// prefers-color-scheme decides.
+// and offers no choice (HA-7). When Home Assistant's dark mode cannot be read,
+// it goes by the background colour of Home Assistant's theme, and only when
+// that cannot be read either, by the system's (#482). The choice is applied as
+// data-theme on <html>, which tokens.css reads; with none, prefers-color-scheme
+// decides.
 //
 // Inside Home Assistant the UI also takes Home Assistant's own theme (ADR-0026):
 // <html> gets data-host="home-assistant", which home-assistant.css reads, and
@@ -29,6 +31,7 @@ import {
   watchHomeAssistantTheme,
 } from "../lib/home-assistant";
 import { ThemeContext, useTheme, type ThemeChoice } from "./context";
+import { isDarkBackground } from "./scheme";
 
 const THEME_CHOICES: readonly { value: ThemeChoice; label: string }[] = [
   { value: "system", label: "System" },
@@ -44,6 +47,30 @@ export const THEME_KEY = "boardtape.theme";
 // Home Assistant sends no message when it changes, and not every change
 // rewrites what watchHomeAssistantTheme() watches.
 export const HOME_ASSISTANT_THEME_POLL_MS = 2000;
+
+// Whether the background of Home Assistant's theme is dark, as the browser
+// resolves its colour, or null when the theme has none that could be read. The
+// last answer is kept, so the poll adds nothing to the page while the
+// background stays the same.
+let lastBackground: { value: string; dark: boolean | null } | null = null;
+
+function homeAssistantBackgroundIsDark(win: Window, values: Record<string, string> | null): boolean | null {
+  const background = values?.["--primary-background-color"];
+  if (!background) return null;
+  if (lastBackground?.value === background) return lastBackground.dark;
+  const doc = win.document;
+  const probe = doc.createElement("i");
+  probe.hidden = true;
+  probe.style.color = background;
+  (doc.body ?? doc.documentElement).append(probe);
+  try {
+    const dark = isDarkBackground(win.getComputedStyle(probe).color);
+    lastBackground = { value: background, dark };
+    return dark;
+  } finally {
+    probe.remove();
+  }
+}
 
 function isChoice(value: unknown): value is ThemeChoice {
   return value === "system" || value === "light" || value === "dark";
@@ -71,8 +98,9 @@ export function ThemeProvider({ children, win = window }: { children: ReactNode;
     const root = win.document.documentElement;
     root.setAttribute("data-host", "home-assistant");
     const look = () => {
-      setHomeAssistantDark(homeAssistantDarkMode(win));
-      applyHomeAssistantTheme(root, readHomeAssistantTheme(win));
+      const values = readHomeAssistantTheme(win);
+      applyHomeAssistantTheme(root, values);
+      setHomeAssistantDark(homeAssistantDarkMode(win) ?? homeAssistantBackgroundIsDark(win, values));
     };
     look();
     const unwatch = watchHomeAssistantTheme(look, win);

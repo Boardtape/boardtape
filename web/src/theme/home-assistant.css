@@ -114,8 +114,16 @@
   --bt-button-bg: transparent;
   --bt-button-border-raw: var(--ha-color-border-neutral-quiet, var(--bt-rule));
   --bt-button-border: light-dark(oklch(from var(--bt-button-border-raw) min(l, 0.6) c h), oklch(from var(--bt-button-border-raw) max(l, 0.56) c h));
+  /* Its hover text, Home Assistant's quiet neutral ink, is 3.4:1 on its quiet
+     hover fill in the light theme, and a button's text needs 4.5:1 (UI-3,
+     #480). It too keeps its hue and chroma and moves in lightness. CSS cannot
+     read the fill's own lightness, so the bounds are sized for a range of
+     fills, not only the default ones: L <= 0.40 on a light fill, which is
+     4.5:1 on any fill from #b6b6b6 up (7.3:1 on #e6e6e6), and L >= 0.70 on a
+     dark one, 4.5:1 on any fill up to #363636 (6.1:1 on #202020). */
   --bt-button-hover-bg: var(--ha-color-fill-neutral-quiet-hover, var(--bt-panel));
-  --bt-button-hover-ink: var(--ha-color-on-neutral-quiet, var(--bt-ink));
+  --bt-button-hover-ink-raw: var(--ha-color-on-neutral-quiet, var(--bt-ink));
+  --bt-button-hover-ink: light-dark(oklch(from var(--bt-button-hover-ink-raw) min(l, 0.4) c h), oklch(from var(--bt-button-hover-ink-raw) max(l, 0.7) c h));
 
   /* Type: Roboto at Home Assistant's sizes, weights and line heights. */
   --bt-font-sans: var(--ha-font-family-body, Roboto, Noto, sans-serif);
@@ -157,6 +165,14 @@
   --bt-head-block: calc((56px - 1lh) / 2);
   --bt-tab-height: 56px;
 }
+
+/* When neither Home Assistant's dark mode nor its theme's background can be
+   read, there is no data-theme, and light-dark() follows the system, which
+   may not be Home Assistant's theme (#482): the bounds above would
+   then move the hover text the wrong way, to about 2:1 on a light fill. So
+   the hover text is Home Assistant's primary text colour instead, which its
+   theme sets against its own backgrounds, with no guess (UI-3, #480). */
+:root[data-host="home-assistant"]:not([data-theme]) { --bt-button-hover-ink: var(--bt-ink); }
 
 /* Home Assistant's status marks are round. Their shapes still differ by tone,
    and the words say the state (UI-3). */

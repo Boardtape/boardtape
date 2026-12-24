@@ -20,7 +20,15 @@ from ..config.settings import ENV_PREFIX, get_settings
 
 
 class ProbeError(RuntimeError):
-    """ffprobe failed or returned unusable data."""
+    """ffprobe failed or returned unusable data.
+
+    ``killed`` is true when the system stopped ffprobe (see :func:`killed_by_system`),
+    most likely because it ran out of memory.
+    """
+
+    def __init__(self, message: str, *, killed: bool = False) -> None:
+        super().__init__(message)
+        self.killed = killed
 
 
 @dataclass(frozen=True)
@@ -94,6 +102,16 @@ def describe_exit(returncode: int) -> str:
     except ValueError:
         name = ""
     return f"killed by signal {-returncode}{name}"
+
+
+def killed_by_system(returncode: int) -> bool:
+    """Whether a tool that :func:`run_tool` ran was stopped by SIGKILL from outside.
+
+    :func:`run_tool` raises :class:`ToolError` on its own timeout, so a SIGKILL
+    that reaches the caller came from someone else: on a server, almost always
+    the kernel's out-of-memory killer, or a container's memory limit (#432).
+    """
+    return returncode == -signal.SIGKILL
 
 
 def run_tool(
@@ -171,7 +189,10 @@ def probe(path: Path, *, timeout: float = 60, ffprobe: str | None = None) -> Pro
     except ToolError as exc:
         raise ProbeError(str(exc)) from exc
     if proc.returncode != 0:
-        raise ProbeError(f"ffprobe failed on {path.name!r} {failure_detail(proc)}")
+        raise ProbeError(
+            f"ffprobe failed on {path.name!r} {failure_detail(proc)}",
+            killed=killed_by_system(proc.returncode),
+        )
     try:
         data = json.loads(proc.stdout or "{}")
         duration = float(data["format"]["duration"])

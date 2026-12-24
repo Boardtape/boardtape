@@ -70,7 +70,7 @@ from boardtape.db.models import (
     TracklistOrigin,
 )
 from boardtape.jobs import JobRecord, Worker
-from boardtape.media.probe import Chapter, probe
+from boardtape.media.probe import Chapter, ProbeError, probe
 from boardtape.pipeline import core
 from boardtape.pipeline import storage as storage_module
 from boardtape.pipeline import tracklists as tracklists_module
@@ -92,7 +92,7 @@ from boardtape.pipeline.storage import LibraryStorage
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape.renditions import tags as tagging
-from boardtape.renditions.mp4_chapters import write_chapters
+from boardtape.renditions.mp4_chapters import ChapterOutOfMemory, write_chapters
 from boardtape_sdk import (
     DownloadedMedia,
     EntryTime,
@@ -1310,6 +1310,52 @@ async def test_the_tools_come_from_the_settings(world: World, worker):
     hint = probe_job.error["hint"] or ""
     assert "install ffmpeg" in hint and "retry this job" in hint
     assert "download job" not in hint
+
+
+async def test_a_probe_the_system_stopped_says_it_ran_out_of_memory(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """#432: a killed ffprobe is a want of memory, not a file that is not audio."""
+
+    def killed(path: Path, **_kwargs: Any) -> Any:
+        raise ProbeError(
+            f"ffprobe failed on {path.name!r} (killed by signal 9 (SIGKILL))", killed=True
+        )
+
+    monkeypatch.setattr("boardtape.pipeline.media.probe", killed)
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    job = await probe_job(world.engine, performance_id)
+    assert job.error is not None
+    assert job.error["code"] == "pipeline.unreadable_audio"
+    assert "ran out of memory" in job.error["message"]
+    hint = job.error["hint"] or ""
+    assert "more memory" in hint and "retry this job" in hint
+    assert "not audio" not in hint
+
+
+async def test_a_render_the_system_stopped_says_how_much_memory_it_needs(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """#432: the render job's error names the memory, and how to give it more."""
+
+    def killed(*_args: Any, **_kwargs: Any) -> bool:
+        raise ChapterOutOfMemory(
+            "ffmpeg failed (killed by signal 9 (SIGKILL)); the system most likely stopped it "
+            "because it ran out of memory: a recording this long needs about 210 MiB for this "
+            "step",
+            needed=210 * 2**20,
+        )
+
+    monkeypatch.setattr("boardtape.pipeline.render.write_chapters", killed)
+    monkeypatch.setattr("boardtape.pipeline.render.remove_chapters", killed)
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    render = next(j for j in await jobs_of(world.engine, performance_id) if j.kind == RENDER)
+    assert render.error is not None and render.error["code"] == "pipeline.render_failed"
+    assert "needs about 210 MiB for this step" in render.error["message"]
+    hint = render.error["hint"] or ""
+    assert "more memory" in hint and "retry the render job" in hint
 
 
 # ---------------------------------------------------------------- SEC-8

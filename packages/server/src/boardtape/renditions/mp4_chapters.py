@@ -27,6 +27,12 @@ remuxed again.
 ffmpeg runs in its own process group, killed whole on a timeout (see
 :func:`boardtape.media.probe.run_tool`). The call blocks: run it from a worker
 thread (``asyncio.to_thread``), never on the event loop.
+
+The step's memory grows with the recording's length, not its size (#432):
+ffmpeg's MP4 demuxer and muxer each keep an entry for every AAC frame until
+the file is written. :func:`memory_needed` is the measured line. When the
+system stops ffmpeg or ffprobe, most likely for want of memory, the error is a
+:class:`ChapterOutOfMemory` that says how much a recording this long needs.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ import tempfile
 import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from mutagen.mp4 import MP4
 
@@ -48,6 +54,7 @@ from ..media.probe import (
     ToolError,
     failure_detail,
     ffmpeg_bin,
+    killed_by_system,
     printable,
     probe,
     run_tool,
@@ -58,6 +65,54 @@ from ._replace import replace_durably
 
 class ChapterError(RuntimeError):
     """Chapter injection failed; the original file is untouched."""
+
+
+class ChapterOutOfMemory(ChapterError):
+    """The system stopped ffmpeg or ffprobe, most likely because it ran out of memory.
+
+    ``needed`` is :func:`memory_needed` for the recording, in bytes, when its
+    length and sample rate could be read.
+    """
+
+    def __init__(self, message: str, *, needed: int | None) -> None:
+        super().__init__(message)
+        self.needed = needed
+
+
+#: The chapter step's peak memory, measured for #432 with the image's ffmpeg
+#: (9.1, linux/arm64): about 16 to 18 MiB, plus 131 to 152 bytes for every AAC
+#: frame, most of it the MP4 demuxer's and muxer's index entries. ffprobe, which
+#: checks the result, needs less. Rounded up; the README quotes this line.
+#: Another build's start can be higher (Ubuntu 24.04's ffmpeg 6.1: 58 to 71
+#: MiB), with about 105 bytes a frame.
+MEMORY_BASE: Final = 20 * 1024 * 1024
+MEMORY_PER_FRAME: Final = 150
+#: Samples in one AAC frame (one channel).
+AAC_FRAME_SAMPLES: Final = 1024
+
+
+def memory_needed(duration: float, sample_rate: int) -> int:
+    """About the most memory, in bytes, the chapter step's ffmpeg needs for an AAC recording."""
+    frames = math.ceil(max(duration, 0.0) * max(sample_rate, 0) / AAC_FRAME_SAMPLES)
+    return MEMORY_BASE + MEMORY_PER_FRAME * frames
+
+
+def _needed(mp4: MP4) -> int | None:
+    info = getattr(mp4, "info", None)
+    length = getattr(info, "length", 0) or 0
+    rate = getattr(info, "sample_rate", 0) or 0
+    if not (isinstance(length, int | float) and isinstance(rate, int)):
+        return None
+    if not (math.isfinite(length) and length > 0 and rate > 0):
+        return None
+    return memory_needed(length, rate)
+
+
+def _out_of_memory(what: str, needed: int | None) -> ChapterOutOfMemory:
+    note = "; the system most likely stopped it because it ran out of memory"
+    if needed is not None:
+        note += f": a recording this long needs about {math.ceil(needed / 2**20)} MiB for this step"
+    return ChapterOutOfMemory(what + note, needed=needed)
 
 
 #: The Nero ``chpl`` atom stores at most 255 bytes per title; ffmpeg cuts there,
@@ -133,11 +188,13 @@ def write_chapters(
         return False
 
     try:
-        original_tags = dict(MP4(audio).tags or {})
+        mp4 = MP4(audio)
+        original_tags = dict(mp4.tags or {})
     except Exception as exc:  # mutagen raises a variety of errors on bad files
         raise ChapterError(
             f"cannot read MP4 tags from {audio.name!r}: {printable(str(exc))}"
         ) from exc
+    needed = _needed(mp4)
 
     try:
         metadata = render_ffmetadata(chapters)
@@ -166,6 +223,7 @@ def write_chapters(
             expected_duration,
             timeout,
             (ffmpeg or ffmpeg_bin(), ffprobe),
+            needed,
         )
     finally:
         for leftover in (out, meta_path):
@@ -190,15 +248,19 @@ def remove_chapters(
     try:
         found = probe(audio, ffprobe=ffprobe)
     except ProbeError as exc:
+        if exc.killed:
+            raise _out_of_memory(f"cannot read {audio.name!r}: {exc}", None) from exc
         raise ChapterError(f"cannot read {audio.name!r}: {exc}") from exc
     if not found.chapters:
         return False
     try:
-        original_tags = dict(MP4(audio).tags or {})
+        mp4 = MP4(audio)
+        original_tags = dict(mp4.tags or {})
     except Exception as exc:  # mutagen raises a variety of errors on bad files
         raise ChapterError(
             f"cannot read MP4 tags from {audio.name!r}: {printable(str(exc))}"
         ) from exc
+    needed = _needed(mp4)
     out: Path | None = None
     try:
         try:
@@ -214,6 +276,7 @@ def remove_chapters(
             expected_duration,
             timeout,
             (ffmpeg or ffmpeg_bin(), ffprobe),
+            needed,
         )
     finally:
         if out is not None:
@@ -230,10 +293,12 @@ def _remux(
     expected_duration: float | None,
     timeout: float,
     tools: tuple[str, str | None],
+    needed: int | None,
 ) -> bool:
     """ffmpeg ``audio`` + ``meta_path`` into ``out``, verify, then replace ``audio``.
 
-    With no ``meta_path``, ``out`` has no chapters at all.
+    With no ``meta_path``, ``out`` has no chapters at all. ``needed`` is
+    :func:`memory_needed` for ``audio``, for the error if the system stops a tool.
     """
     ffmpeg, ffprobe = tools
     inputs = ["-i", f"file:{audio.absolute()}"]  # never an option or a protocol, whatever the name
@@ -264,6 +329,8 @@ def _remux(
     except ToolError as exc:
         raise ChapterError(str(exc)) from exc
     if proc.returncode != 0:
+        if killed_by_system(proc.returncode):
+            raise _out_of_memory(f"ffmpeg failed {failure_detail(proc)}", needed)
         raise ChapterError(f"ffmpeg failed {failure_detail(proc)}")
 
     try:
@@ -282,6 +349,8 @@ def _remux(
     try:
         check = probe(out, ffprobe=ffprobe)
     except ProbeError as exc:
+        if exc.killed:
+            raise _out_of_memory(f"remuxed file failed verification: {exc}", needed) from exc
         raise ChapterError(f"remuxed file failed verification: {exc}") from exc
     if len(check.chapters) != len(chapters):
         raise ChapterError(

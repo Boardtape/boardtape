@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The README's new *Memory* section says how much memory processing a recording needs: it grows with the recording's length, about 240 MiB for ten hours at 44.1 kHz with the image's ffmpeg, on top of the server.
 - The README says how to run the PO-token sidecar with `docker run` and from PyPI, how to finish setup on a server without a browser, how to use `boardtape create-admin` and `boardtape reset-password`, and how Music Assistant on another machine reads the library. Its diagram shows the database.
 - `SECURITY.md` describes the session cookie and its lifetimes, secrets at rest, the absence of telemetry, `server.forwarded_allow_ips` behind a proxy, and what is out of scope.
 - The troubleshooting page has a section for the Home Assistant app, which gives no shell.
@@ -13,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- When the system stops `ffmpeg` or `ffprobe` because memory ran out, the probe or render job says so, and says to give Boardtape more memory and retry. The render job's message says about how much a recording that long needs. They used to say only `killed by signal 9`, and the probe job's hint said the source gave a file that is not audio.
 - The README's *Docker Compose* section said that every setting goes in `.env`. Only the variables the Compose file reads from it do: a `BOARDTAPE__*` variable in `.env` never reached the container, so, for example, a PostgreSQL `BOARDTAPE__DATABASE__URL` there was ignored. Other settings go in `config.yaml` in the data folder.
 - The README's webhook player section said that nothing sends `publication.deleted`. Moving a performance to the library's trash does, with its old paths in `previous_paths`. The section also says now how its examples map onto the *Add Webhook* form, and where Jellyfin keeps its API keys.
 - The troubleshooting page's fixes for `pipeline.working_copy_missing` and `pipeline.unreadable_audio` named **Download again** in cases where the performance's page does not offer it. They say now what to do then, and that a missing `ffprobe` also ends a job with `pipeline.unreadable_audio`.

@@ -13,9 +13,16 @@ import time
 from pathlib import Path
 
 import pytest
+from mutagen.mp4 import MP4
 
 from boardtape.media.probe import Chapter
-from boardtape.renditions.mp4_chapters import ChapterError, write_chapters
+from boardtape.renditions.mp4_chapters import (
+    ChapterError,
+    ChapterOutOfMemory,
+    memory_needed,
+    remove_chapters,
+    write_chapters,
+)
 
 CHAPTERS = [Chapter(0, 2, "One"), Chapter(2, 4, "Two"), Chapter(4, 6, "Three")]
 
@@ -95,11 +102,54 @@ def test_a_silent_ffmpeg_failure_names_the_exit_status(audio, tmp_path, monkeypa
     assert_untouched(audio, before)
 
 
-def test_a_killed_ffmpeg_names_the_signal(audio, tmp_path, monkeypatch):
+def test_a_killed_ffmpeg_names_the_signal_and_the_memory(audio, tmp_path, monkeypatch):
+    """#432: the system stops ffmpeg for want of memory; the error says how much it needs."""
     monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(fake_tool(tmp_path, "kill -9 $$\n")))
+    before = audio.read_bytes()
+    with pytest.raises(ChapterOutOfMemory) as err:
+        write_chapters(audio, CHAPTERS)
+    # 6 s at 44.1 kHz: 20 MiB and 259 frames.
+    assert str(err.value) == (
+        "ffmpeg failed (killed by signal 9 (SIGKILL)); the system most likely stopped it "
+        "because it ran out of memory: a recording this long needs about 21 MiB for this step"
+    )
+    assert err.value.needed == memory_needed(MP4(audio).info.length, 44100)
+    assert_untouched(audio, before)
+
+
+def test_another_signal_is_not_called_a_want_of_memory(audio, tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFMPEG", str(fake_tool(tmp_path, "kill -15 $$\n")))
     with pytest.raises(ChapterError) as err:
         write_chapters(audio, CHAPTERS)
-    assert str(err.value) == "ffmpeg failed (killed by signal 9 (SIGKILL))"
+    assert not isinstance(err.value, ChapterOutOfMemory)
+    assert str(err.value) == "ffmpeg failed (killed by signal 15 (SIGTERM))"
+
+
+def test_a_killed_check_is_a_want_of_memory_too(audio, tmp_path, monkeypatch):
+    """The ffprobe that checks the remuxed file pays for the same index."""
+    killer = fake_tool(tmp_path, "kill -9 $$\n", name="ffprobe")
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(killer))
+    before = audio.read_bytes()
+    with pytest.raises(ChapterOutOfMemory, match=r"^remuxed file failed verification: .*SIGKILL"):
+        write_chapters(audio, CHAPTERS)
+    assert_untouched(audio, before)
+
+
+def test_removing_chapters_with_a_killed_ffprobe_is_a_want_of_memory(audio, tmp_path, monkeypatch):
+    killer = fake_tool(tmp_path, "kill -9 $$\n", name="ffprobe")
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(killer))
+    with pytest.raises(ChapterOutOfMemory, match=r"ran out of memory$") as err:
+        remove_chapters(audio)
+    assert err.value.needed is None
+
+
+def test_memory_needed_follows_the_measured_line():
+    """#432: about 20 MiB plus 150 bytes per AAC frame; 10 hours at 44.1 kHz is about 240 MiB."""
+    assert memory_needed(0, 44100) == 20 * 2**20
+    assert memory_needed(10 * 3600, 44100) == 20 * 2**20 + 150 * 1_550_391
+    assert round(memory_needed(10 * 3600, 44100) / 2**20) == 242
+    assert memory_needed(3600, 48000) > memory_needed(3600, 44100)
+    assert memory_needed(-1, 44100) == memory_needed(3600, 0) == 20 * 2**20
 
 
 def test_ffmpeg_stderr_follows_the_exit_status(audio, tmp_path, monkeypatch):

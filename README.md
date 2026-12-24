@@ -160,6 +160,12 @@ With Compose, set `BT_BIND=0.0.0.0` in `.env`; with `docker run`, publish `-p 80
 
 This is a release candidate: keep it on a network you trust. To expose it beyond your LAN, put a reverse proxy with TLS (Caddy, Traefik or nginx) in front of it, and set `server.base_url` to the public URL. The proxy must forward the original `Host` header. nginx rewrites it by default, so add `proxy_set_header Host $host;`.
 
+### Memory
+
+While it processes a recording, Boardtape runs `ffmpeg` and `ffprobe` beside the server. Their memory grows with the recording's length, not with its size, because both keep an entry for every AAC frame until they are done. With the image's ffmpeg, the step that writes the chapters needs at most about 20 MiB plus 150 bytes a frame. At 44.1 kHz that is about 45 MiB for a one-hour recording, 130 MiB for five hours and 240 MiB for ten; a 48 kHz recording has about 9% more frames. Reading a recording's length, in the probe job, needs less. Another build of ffmpeg, as on a native install, can need more: Ubuntu 24.04's starts about 40 to 55 MiB higher, at any length.
+
+This is on top of what `boardtape serve` itself uses. With a memory limit, such as Docker's `--memory`, leave that much room for the longest recording you process. If the system stops `ffmpeg` or `ffprobe` because memory ran out, the probe or render job fails with a message that says so; the render job's says how much a recording that long needs. Give Boardtape more memory, then retry the job ([Troubleshooting](docs/troubleshooting.md#making-and-publishing-the-files)).
+
 ## First run
 
 Inside Home Assistant there is no setup: Home Assistant signs you in, and the first library is made in Settings, *Libraries*, starting from `/media/boardtape` ([the app's page](https://github.com/Boardtape/home-assistant-app/blob/main/boardtape/DOCS.md#your-first-library)). Everywhere else:

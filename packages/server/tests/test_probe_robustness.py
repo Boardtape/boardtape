@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from boardtape.media.probe import Chapter, ProbeError, describe_exit, probe
+from boardtape.media.probe import Chapter, ProbeError, describe_exit, killed_by_system, probe
 
 
 def fake_tool(tmp_path: Path, script: str, name: str = "ffprobe") -> Path:
@@ -126,6 +126,20 @@ def test_a_killed_ffprobe_names_the_signal(tmp_path, monkeypatch):
     with pytest.raises(ProbeError) as err:
         probe(tmp_path / "x.m4a")
     assert str(err.value) == "ffprobe failed on 'x.m4a' (killed by signal 9 (SIGKILL))"
+    assert err.value.killed  # #432: most likely for want of memory
+
+
+def test_an_ordinary_failure_is_not_a_kill(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDTAPE__TOOLS__FFPROBE", str(fake_tool(tmp_path, "kill -15 $$\n")))
+    with pytest.raises(ProbeError) as err:
+        probe(tmp_path / "x.m4a")
+    assert not err.value.killed
+
+
+def test_killed_by_system():
+    assert killed_by_system(-signal.SIGKILL)
+    assert not killed_by_system(-signal.SIGTERM)
+    assert not killed_by_system(0) and not killed_by_system(1)
 
 
 def test_describe_exit():

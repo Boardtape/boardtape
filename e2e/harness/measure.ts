@@ -178,6 +178,54 @@ export async function lowControlContrast(where: Page | Frame): Promise<string[]>
   });
 }
 
+// The buttons whose text, while the pointer is over them, is below WCAG AA
+// against their hover fill (UI-3, #480): each enabled, visible button is
+// hovered in turn, its colour transition is let finish, and its text is
+// measured against its fill and what is behind it, resolved by the browser
+// through a canvas, as textContrast does. A button whose text is all visually
+// hidden is left out, as it has no text to read.
+export async function lowHoverContrast(where: Page | Frame): Promise<string[]> {
+  const found: string[] = [];
+  for (const button of await where.locator("button:visible:enabled").all()) {
+    if (!(await button.evaluate((b) => (b as HTMLElement).innerText.trim().length > 0))) continue;
+    await button.hover();
+    const low = await button.evaluate(async (element) => {
+      await Promise.all(element.getAnimations({ subtree: false }).map((a) => a.finished));
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const paint = canvas.getContext("2d", { willReadFrequently: true })!;
+      const resolve = (layers: string[]): number[] => {
+        paint.fillStyle = "#fff";
+        paint.fillRect(0, 0, 1, 1);
+        for (const layer of layers) {
+          paint.fillStyle = layer;
+          paint.fillRect(0, 0, 1, 1);
+        }
+        return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const luminance = (rgb: number[]) => {
+        const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const hex = (rgb: number[]) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+      const behind: string[] = [];
+      for (let e: Element | null = element; e; e = e.parentElement) behind.unshift(getComputedStyle(e).backgroundColor);
+      const style = getComputedStyle(element);
+      const fill = resolve(behind);
+      const ink = resolve([...behind, style.color]);
+      const [light, dark] = [luminance(fill), luminance(ink)].sort((a, b) => b - a);
+      const ratio = Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100;
+      const size = parseFloat(style.fontSize);
+      const needs = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700) ? 3 : 4.5;
+      if (ratio >= needs) return null;
+      const name = (element as HTMLElement).innerText.trim().slice(0, 40);
+      return `hovered button "${name}": ${hex(ink)} on ${hex(fill)} is ${ratio}:1`;
+    });
+    if (low) found.push(low);
+  }
+  return found;
+}
+
 // How far a select's caret is from its right border, and how wide it is, in CSS
 // pixels, read from a picture of the field: the browser may draw the caret
 // itself, where no style can be read. Only the columns past the text are

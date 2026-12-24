@@ -154,6 +154,12 @@ const fetchFn: Fetch = async (input, init) => {
     players = [...players, made];
     return json(201, made);
   }
+  const deleting = /^DELETE \/api\/v1\/plugins\/instances\/(\d+)$/.exec(key);
+  if (deleting) {
+    if (!players.some((p) => p.id === Number(deleting[1]))) return json(404, {});
+    players = players.filter((p) => p.id !== Number(deleting[1]));
+    return new Response(null, { status: 204 });
+  }
   const ofPlayer = /^(GET|POST|PATCH) \/api\/v1\/plugins\/instances\/(\d+)(.*)$/.exec(key);
   const player = players.find((p) => p.id === Number(ofPlayer?.[2]));
   if (!ofPlayer || !player) return json(404, {});
@@ -411,6 +417,42 @@ test("with no library, no plugin or no player, the section says so", async () =>
   await open();
   expect(alerts()).toContain("The players could not be read.");
   expect(queryText("caption", "Players")).toBeUndefined();
+});
+
+test("a player is deleted from its page under Players, after a confirmation (CFG-12, #454)", async () => {
+  players = [musicAssistantPlayer()];
+  await open("/settings/players/7");
+  expect(text()).toContain("To delete it, first untick those libraries under Libraries it serves, and save.");
+  await click(byText("button", "Delete Music Assistant"));
+  expect(byText("dialog h2", "Delete Music Assistant?")).toBeTruthy();
+  expect(document.querySelector("dialog")?.textContent).toContain("in that performance's history");
+  await click(byText("dialog button", "Cancel"));
+  expect(requests.filter((r) => r.key.startsWith("DELETE"))).toEqual([]);
+
+  await click(byText("button", "Delete Music Assistant"));
+  await click(byText("dialog button", "Delete instance"));
+  expect(requests.map((r) => r.key)).toContain("DELETE /api/v1/plugins/instances/7");
+  expect(address()).toBe(url("/settings/players"));
+  expect(document.querySelector('.settings-said[role="status"]')?.textContent).toBe("Deleted Music Assistant.");
+  expect(text()).toContain("No players yet.");
+  expect(await violations()).toEqual([]);
+});
+
+test("a player that a library uses is not deleted, and the page says which library (CFG-12, #454)", async () => {
+  players = [musicAssistantPlayer()];
+  libraries = [library(1, "Synthetic Sets", [7])];
+  refusals["DELETE /api/v1/plugins/instances/7"] = {
+    status: 409,
+    message: "'Music Assistant' cannot be deleted while it is in use: the library 'Synthetic Sets' notifies it as a player.",
+  };
+  await open("/settings/players/7");
+  await click(byText("button", "Delete Music Assistant"));
+  await click(byText("dialog button", "Delete instance"));
+  expect(alerts()).toContain("Music Assistant could not be deleted.");
+  expect(alerts()).toContain("the library 'Synthetic Sets' notifies it as a player");
+  expect(address()).toBe(url("/settings/players/7"));
+  expect(players.map((p) => p.id)).toEqual([7]);
+  expect(await violations()).toEqual([]);
 });
 
 test("only the section's own addresses are its places", () => {

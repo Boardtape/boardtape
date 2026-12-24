@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - After a restore from a backup that leaves out downloaded files, such as the Home Assistant app's, a set's page no longer says the source gave no thumbnail. It says that the thumbnail was kept with the downloaded audio, which is gone, that the cover already in the library is not changed, and that downloading the recording again brings the thumbnail back. Before a recording is downloaded, the page says its thumbnail comes with the download. The API gives the reason as the artwork's `thumbnail_missing`.
 - Inside Home Assistant, outlined buttons such as *Edit the details*, *Make active* and *Cancel* are easier to see. Their border, Home Assistant's quiet neutral one, was 1.2:1 against a light page and 2.9:1 against a dark one; it keeps its hue and is now darkened or lightened to at least 3:1, as WCAG 2.2 asks of a control's edge. The browser tests check every button's edge, inside Home Assistant and outside it.
 - The hint for `youtube.sign_in_required` named a YouTube section of Settings, which does not exist. It says now to check, in Settings, *Sources*, that the PO-token sidecar answers.
+- A player's page under Settings, *Players*, now has the same *Delete* as its page under *Plugins*, with the same confirmation. Before, a player could be deleted only from *Plugins*. Boardtape still refuses while a library is told of its sets through the player; the page says which library, and that it is to be unticked under *Libraries it serves* first.
 
 ### Internal
 

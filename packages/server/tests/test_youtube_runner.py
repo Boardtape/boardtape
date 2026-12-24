@@ -563,6 +563,8 @@ def test_failure_codes():
     assert unavailable.code == "source.unavailable" and not unavailable.retryable
     bot = failure(result("ERROR: [youtube] x: Sign in to confirm you're not a bot"), "download x")
     assert bot.code == "youtube.sign_in_required"
+    # The section of Settings the hint names is Sources (web/src/router/routes.ts).
+    assert bot.hint is not None and "in Settings, Sources," in bot.hint
     limited = failure(result("ERROR: unable to download: HTTP Error 429"), "download x")
     assert limited.code == "plugin.rate_limited" and limited.retryable
     plain = failure(RunResult(returncode=2), "download x")

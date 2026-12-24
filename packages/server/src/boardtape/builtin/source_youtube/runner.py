@@ -550,8 +550,8 @@ def failure(result: RunResult, what: str) -> PluginError:
         return PluginError(
             "youtube.sign_in_required",
             message,
-            hint="YouTube asked yt-dlp to sign in. Check the PO-token sidecar in the YouTube "
-            "section of Settings, then retry.",
+            hint="YouTube asked yt-dlp to sign in. Check, in Settings, Sources, that the "
+            "PO-token sidecar answers, then retry.",
         )
     if _RATE_LIMITED.search(joined):
         return RateLimitedError(message, hint="YouTube is limiting requests; the job will retry.")

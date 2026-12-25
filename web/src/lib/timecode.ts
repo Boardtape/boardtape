@@ -64,9 +64,9 @@ export function readTimecode(input: string): ReadTimecode {
   return { kind: "time", ms };
 }
 
-// Milliseconds -> the text the editor shows for a time that came without its
-// own: "H:MM:SS" (or "M:SS"), with the fraction of a second when there is one,
-// so that reading it back gives the same time.
+// Milliseconds -> the text the editor shows for a time that came without text
+// that reads as it: "H:MM:SS" (or "M:SS"), with the fraction of a second when
+// there is one, so that reading it back gives the same time.
 export function editableTimecode(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) throw new RangeError(`invalid milliseconds: ${ms}`);
   const whole = formatTimecode(Math.floor(ms / 1000));

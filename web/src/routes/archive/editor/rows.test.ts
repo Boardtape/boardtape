@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from "vitest";
 
+import { readTimecode } from "../../../lib/timecode";
 import { tracklistContent } from "../test-support";
 import { editOf, moved, problemsOf, rowsOf, sameRows, type EditorRow } from "./rows";
 
@@ -61,6 +62,45 @@ describe("rows to and from the server", () => {
     const content = tracklistContent([["0:05", "A", "One"]]);
     content.rows[0] = { ...content.rows[0]!, timecode: null, start_ms: 4500 };
     expect(rowsOf(content).map((r) => r.timecode)).toEqual(["0:04.5"]);
+  });
+
+  // The editor's text for a row with this text and this time.
+  function shown(timecode: string | null, start_ms: number | null): string {
+    const content = tracklistContent([[timecode, "A", "One"]]);
+    content.rows[0] = { ...content.rows[0]!, timecode, start_ms };
+    return rowsOf(content)[0]!.timecode;
+  }
+
+  it("shows a CUE sheet's MM:SS:FF time so that it reads back as the same time (SET-4)", () => {
+    expect(shown("00:30:00", 30_000)).toBe("0:30");
+    expect(shown("01:00:00", 60_000)).toBe("1:00");
+    expect(shown("62:33:00", 3_753_000)).toBe("1:02:33");
+    expect(shown("00:04:30", 4400)).toBe("0:04.4");
+    expect(shown("00:00:00", 0)).toBe("00:00:00"); // the same time either way
+  });
+
+  it("shows a CUE time with any number of frames so that it reads back to the millisecond", () => {
+    for (let frame = 0; frame < 75; frame += 1) {
+      // The importer's milliseconds for the frame (setlist_manual/cue.py): rounded half up.
+      const ms = 3_690_000 + Math.floor((frame * 2000 + 75) / 150);
+      const text = shown(`61:30:${String(frame).padStart(2, "0")}`, ms);
+      expect(readTimecode(text)).toEqual({ kind: "time", ms });
+    }
+  });
+
+  it("shows H:MM:SS, MM:SS and seconds as the tracklist gave them", () => {
+    expect(shown("01:02:03", 3_723_000)).toBe("01:02:03");
+    expect(shown("62:33", 3_753_000)).toBe("62:33");
+    expect(shown("[0:30]", 30_000)).toBe("[0:30]");
+    expect(shown("75", 75_000)).toBe("75");
+    expect(shown("4.5", 4500)).toBe("4.5");
+  });
+
+  it("shows a row with no time as the tracklist gave it, blank or not readable", () => {
+    expect(shown(null, null)).toBe("");
+    expect(shown("[?]", null)).toBe("[?]");
+    expect(shown("soon", null)).toBe("soon");
+    expect(shown("00:04:80", null)).toBe("00:04:80");
   });
 
   it("sends each row in order with the original row it is", () => {

@@ -5,6 +5,7 @@
 // (m5-chapter-editor.spec.ts) does not reach: a generated form of Settings, and
 // inside Home Assistant's page, whose history entries lie between the frame's.
 // Home Assistant is a stand-in (harness/home-assistant.ts), not the real one.
+// And what was typed outlives a session that ends under the form (#505).
 
 import { expect, test } from "../harness/fixtures";
 import { LIGHT, openInHomeAssistant, PANEL } from "../harness/home-assistant";
@@ -39,6 +40,67 @@ test("a settings form asks before a link, Cancel, Back and signing out, and not 
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page).toHaveURL(/\/settings\/plugins$/);
   await expect(question).toBeHidden();
+});
+
+test("a session that ends under a form keeps what was typed through signing in again", async ({
+  page,
+  signedIn,
+  webhookReceiver,
+}) => {
+  await page.goto("/settings/plugins");
+  await page.getByRole("link", { name: "Set up webhook" }).click();
+  await page.getByLabel("Address").fill(webhookReceiver.url);
+  await page.getByLabel("Name", { exact: true }).fill("Synthetic Receiver");
+  await page.getByLabel("Secret", { exact: true }).fill("synthetic secret 0123456789");
+
+  // The session ends, as when it expires: the server no longer knows this browser.
+  expect((await page.request.post("/api/v1/auth/sign-out")).ok()).toBe(true);
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", level: 1 })).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("Your session has ended.");
+  // Sign-in stands in the form's place: the address is the form's, and the form is out of sight.
+  await expect(page).toHaveURL(new RegExp(`${FORM}$`));
+  await expect(page.getByLabel("Address")).toBeHidden();
+  await expect(page.getByRole("navigation")).toBeHidden();
+
+  await page.getByLabel("Username", { exact: true }).fill(signedIn.username);
+  await page.getByLabel("Password", { exact: true }).fill(signedIn.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Address")).toHaveValue(webhookReceiver.url);
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Synthetic Receiver");
+  await expect(page.getByLabel("Secret", { exact: true })).toHaveValue("synthetic secret 0123456789");
+  await expect(page.getByRole("heading", { name: "Sign in", level: 1 })).toHaveCount(0);
+
+  // Nothing was created by itself; asking again creates it.
+  await expect(page).toHaveURL(new RegExp(`${FORM}$`));
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/settings\/plugins$/);
+});
+
+test("inside Home Assistant, a session that ends under a form is said where the user is looking", async ({
+  page,
+  signedIn,
+  webhookReceiver,
+}) => {
+  void signedIn;
+  const frame = await openInHomeAssistant(page, "/settings/plugins", LIGHT, { address: true });
+  await frame.getByRole("link", { name: "Set up webhook" }).click();
+  await frame.getByLabel("Address").fill(webhookReceiver.url);
+  await frame.getByLabel("Name", { exact: true }).fill("Synthetic Receiver");
+  await frame.getByLabel("Secret", { exact: true }).fill("synthetic secret 0123456789");
+
+  // Home Assistant signed the user out: its Supervisor refuses what comes next.
+  await page.route("**/api/v1/**", (route) =>
+    route.fulfill({ status: 401, contentType: "text/plain", body: "401: Unauthorized" }),
+  );
+  // The button is at the foot of a long form, and the notice at the head of the screen.
+  await frame.getByRole("button", { name: "Create" }).click();
+  const notice = frame.getByRole("alert").filter({ hasText: "Your Home Assistant session has ended." });
+  await expect(notice).toBeInViewport();
+  await expect(notice.getByRole("button", { name: "Reload the page" })).toBeInViewport();
+  await expect(frame.getByRole("button", { name: "Create" })).toBeInViewport();
+  await expect(frame.getByLabel("Name", { exact: true })).toHaveValue("Synthetic Receiver");
 });
 
 test("inside Home Assistant, a link and Home Assistant's Back ask, and Stay keeps both addresses", async ({

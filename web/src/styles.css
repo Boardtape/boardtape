@@ -371,6 +371,33 @@ main { display: block; }
 .gate .page { padding: var(--bt-space-4); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-frame); border-radius: var(--bt-radius); }
 .gate-loading { color: var(--bt-muted); }
 
+/* The session ended under a screen that was open (#505, #506). Outside Home
+   Assistant the screen is kept, out of sight, while sign-in stands in its
+   place. Inside Home Assistant the frame says so above the screen. The words
+   say what happened; the frame in the warning colour only draws the eye. */
+.app[hidden] { display: none; }
+.session-ended,
+.gate-notice {
+  margin-bottom: var(--bt-space-3);
+  padding: var(--bt-space-2) var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-warn);
+  border-radius: var(--bt-radius);
+}
+/* It stays in view: the request that was refused may have been asked for at
+   the foot of a long form, and nothing else on the screen changes. */
+.session-ended {
+  position: sticky;
+  top: var(--bt-space-2);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--bt-space-2) var(--bt-space-3);
+}
+.session-ended p,
+.gate-notice p { margin: 0; }
+
 /* --- Forms --------------------------------------------------------------- */
 
 .form { display: grid; gap: var(--bt-space-4); justify-items: start; }

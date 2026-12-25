@@ -5,9 +5,11 @@
 // choice. Standalone it has the masthead; inside Home Assistant, whose own
 // toolbar names the app, a compact screen switcher instead (HA-7), and in place
 // of Sign out it says Signed in through Home Assistant, since Boardtape keeps no
-// session of its own there (ADR-0023 decisions 16 and 17).
+// session of its own there (ADR-0023 decisions 16 and 17). When Home
+// Assistant's session ends under a screen, the frame says so above the screen,
+// which stays as it is with whatever was typed in it (HA-8, #506).
 
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 
 import type { ErrorResponse } from "../api";
 import { ErrorSummary } from "../components/FormField";
@@ -17,6 +19,7 @@ import { Link } from "../router/router";
 import { HOME, SCREENS } from "../router/routes";
 import { useSession } from "../session/context";
 import { ThemeSelect } from "../theme/theme";
+import { HiddenContext } from "./hidden";
 
 function ScreenNav() {
   const { page } = useRouter();
@@ -69,8 +72,10 @@ function Account() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const homeAssistant = insideHomeAssistant();
+  // Kept out of sight while the user signs in again (App.tsx).
+  const hidden = useContext(HiddenContext);
   return (
-    <div className={homeAssistant ? "app app-home-assistant" : "app"}>
+    <div className={homeAssistant ? "app app-home-assistant" : "app"} hidden={hidden}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -90,8 +95,29 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
       )}
       <main id="main" tabIndex={-1}>
+        {homeAssistant && <SessionEnded />}
         {children}
       </main>
+    </div>
+  );
+}
+
+// Inside Home Assistant, a request was refused because Home Assistant's
+// session has ended. Nothing more can be loaded or saved until the page is
+// loaded again, which signs in through Home Assistant; the screen stays, so
+// that what was typed can still be read and copied.
+function SessionEnded() {
+  const { ended } = useSession();
+  if (!ended) return null;
+  return (
+    <div className="session-ended" role="alert">
+      <p>
+        <strong>Your Home Assistant session has ended.</strong> Boardtape cannot load or save anything until you reload
+        the page. Reloading loses what you have not saved, so copy it first.
+      </p>
+      <button type="button" onClick={() => window.location.reload()}>
+        Reload the page
+      </button>
     </div>
   );
 }

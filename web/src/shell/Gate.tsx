@@ -5,15 +5,19 @@
 // the sign-in and setup pages, and the states where Boardtape cannot say who is
 // signed in yet.
 
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 
 import type { ErrorResponse } from "../api";
 import { ErrorSummary } from "../components/FormField";
+import { HiddenContext } from "./hidden";
 import { Page } from "./Page";
 
 export function Gate({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
+  // Kept out of sight while the user signs in again (App.tsx): the first
+  // library's step, which a signed-in user sees in this frame.
+  const hidden = useContext(HiddenContext);
   return (
-    <div className="app gate">
+    <div className="app gate" hidden={hidden}>
       <header className="gate-header">
         <span className="brand-mark" aria-hidden="true" />
         <p className="gate-wordmark">Boardtape</p>

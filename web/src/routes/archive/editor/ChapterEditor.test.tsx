@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import type { DraftTracklist, EditedRow } from "../../../api/schema";
 import { App } from "../../../App";
 import { url } from "../../../lib/prefix";
 import { readTimecode } from "../../../lib/timecode";
-import { byText, click, queryText, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
+import { byText, click, field, queryText, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
 import { mockServer } from "../../../test/mock-server";
 import { archiveServer, detail, tracklistContent, type ArchiveServer } from "../test-support";
 import { PREVIEW_DELAY_MS } from "./ChapterEditor";
@@ -26,10 +26,22 @@ const PERFORMANCE = 5;
 const ACTIVE = 25; // detail(5)'s active tracklist
 // detail(5)'s recording is 1:02:03 long.
 
+// The page reads its prefix once, so whether it came through Home Assistant is
+// answered here; the browser test goes through a real frame.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
+
 let server: ArchiveServer;
+let session: ReturnType<typeof mockServer>;
 
 beforeAll(() => servePage(PREFIX));
-afterEach(() => unmount());
+afterEach(() => {
+  unmount();
+  homeAssistant.inside = false;
+});
 
 const ROWS: [string | null, string | null, string | null][] = [
   ["0:00", "Synthetic Artist B", "First Track"],
@@ -41,11 +53,17 @@ async function open(
   path: `/${string}` = `/archive/${PERFORMANCE}/editor`,
   content: DraftTracklist = tracklistContent(ROWS),
 ) {
-  const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  session = mockServer({
+    prefix: PREFIX,
+    administrator: ADMIN,
+    signedIn: ADMIN.username,
+    homeAssistantUser: homeAssistant.inside ? "Synthetic Person" : null,
+  });
   server = archiveServer([], {
     details: [detail(PERFORMANCE)],
     contents: [[ACTIVE, content]],
-    fallback: session.fetch,
+    // Looked up at each call, so that a test can make the server stop answering.
+    fallback: (input, init) => session.fetch(input, init),
     prefix: PREFIX,
   });
   window.history.replaceState(null, "", url(path));
@@ -356,6 +374,145 @@ test("a failed save keeps the warning, and leaving the editor removes it", async
   expect(closingAsks()).toBe(true);
   unmount();
   expect(closingAsks()).toBe(false);
+});
+
+// The session ends: the server no longer knows the browser, and refuses.
+function endSession() {
+  session.state.signedIn = null;
+  server.refuse = 401;
+}
+
+async function signInAgain() {
+  server.refuse = null;
+  await type(field("Username"), ADMIN.username);
+  await type(field("Password"), ADMIN.password);
+  await click(button("Sign in"));
+  await settle();
+}
+
+function heading(): string {
+  return [...document.querySelectorAll("h1")].find((h) => !h.closest("[hidden]"))?.textContent ?? "";
+}
+
+function alerts(): string {
+  return [...document.querySelectorAll('[role="alert"]')]
+    .filter((el) => !el.closest("[hidden]"))
+    .map((el) => el.textContent?.trim() ?? "")
+    .join(" | ");
+}
+
+test("a session that ends while chapters are edited keeps the edits through signing in again (SET-5, #505)", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  endSession();
+  // The next keystroke asks for the plan, and is refused.
+  input("Artist", 2).focus();
+  await type(input("Artist", 2), "Synthetic Artist E");
+  await waitForPreview();
+  expect(heading()).toBe("Sign in");
+  expect(alerts()).toContain("Your session has ended.");
+  expect(document.activeElement?.textContent).toBe("Sign in");
+  expect(document.title).toBe("Sign in - Boardtape");
+  // The address is still the editor's: nothing was left. The editor is out of sight.
+  expect(window.location.pathname).toBe(url(`/archive/${PERFORMANCE}/editor`));
+  expect(input("Artist", 2).closest("[hidden]")).not.toBeNull();
+  expect(await violations()).toEqual([]);
+
+  await signInAgain();
+  expect(heading()).toBe("Edit chapters: Synthetic Set 5");
+  expect(document.querySelector("[hidden] h1")).toBeNull();
+  expect(document.activeElement).toBe(input("Artist", 2));
+  expect(document.querySelector(".editor-plan-state")?.textContent).toContain("The plan could not be updated.");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
+  expect(values()[1]).toEqual(["4:30", "Synthetic Artist E", "Second Track"]);
+  expect(document.title).toBe("Edit chapters: Synthetic Set 5 - Boardtape");
+
+  await click(button("Save the edit"));
+  expect(saves()).toHaveLength(1);
+  expect((saves()[0]!.body as { rows: EditedRow[] }).rows.map((r) => r.title)).toEqual([
+    "First Track (edited)",
+    "Second Track",
+    "No Time",
+  ]);
+  await settle();
+  expect(document.querySelector(".editor-saved")?.textContent).toContain("Saved.");
+});
+
+test("a save refused because the session ended keeps the edits through signing in again (SET-5, #505)", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  endSession();
+  await click(button("Save the edit"));
+  expect(heading()).toBe("Sign in");
+  expect(alerts()).toContain("anything you had not saved still needs saving");
+
+  await signInAgain();
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
+  expect(saves()).toHaveLength(0);
+  await click(button("Save the edit"));
+  expect(saves()).toHaveLength(1);
+});
+
+test("a server that stops answering as the session is checked keeps the edits until it answers again", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  // The save is refused, and the question of who is signed in gets no answer.
+  const answer = session.fetch;
+  session.fetch = () => Promise.reject(new TypeError("synthetic: no answer"));
+  server.refuse = 401;
+  await click(button("Save the edit"));
+  expect(heading()).toBe("Boardtape is not available");
+
+  session.fetch = answer;
+  server.refuse = null;
+  await click(button("Try again"));
+  expect(heading()).toBe("Edit chapters: Synthetic Set 5");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
+});
+
+test("signing out oneself leaves the editor, as before", async () => {
+  await open();
+  await click(button("Sign out"));
+  expect(heading()).toBe("Sign in");
+  expect(window.location.pathname).toBe(url("/sign-in"));
+  expect(alerts()).toBe("");
+  expect(document.querySelector("[hidden]")).toBeNull();
+});
+
+test("someone else signing in after the session ended starts the editor afresh", async () => {
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  endSession();
+  await click(button("Save the edit"));
+  expect(heading()).toBe("Sign in");
+
+  const other = { username: "synthetic-other", password: "synthetic password 0002" };
+  session.state.administrator = other;
+  server.refuse = null;
+  await type(field("Username"), other.username);
+  await type(field("Password"), other.password);
+  await click(button("Sign in"));
+  await settle();
+  expect(heading()).toBe("Edit chapters: Synthetic Set 5");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track"]);
+});
+
+test("inside Home Assistant, a save refused because the session ended says so, and keeps the edits (HA-8, #506)", async () => {
+  homeAssistant.inside = true;
+  await open();
+  await type(input("Title", 1), "First Track (edited)");
+  await waitForPreview();
+  server.refuse = 401;
+  await click(button("Save the edit"));
+  expect(alerts()).toContain("Your Home Assistant session has ended.");
+  expect(button("Reload the page")).toBeDefined();
+  expect(heading()).toBe("Edit chapters: Synthetic Set 5");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
+  expect(await violations()).toEqual([]);
 });
 
 test("a performance with no tracklist has nothing to edit", async () => {

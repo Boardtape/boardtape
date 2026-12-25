@@ -17,6 +17,8 @@ import { kindLabel } from "../activity/jobs";
 
 // What a refused call does: signed out, outside Home Assistant, the shell asks
 // again and shows sign-in; inside it, Home Assistant's own sign-in has ended.
+// The session has usually seen a 401 already (session.tsx), and then there is
+// nothing to ask again; a 403 it has not.
 // The function stays the same while the session changes, so a screen's fetch
 // that depends on it does not run again because of the refresh it caused.
 export function useOnDenied(): () => void {
@@ -26,7 +28,7 @@ export function useOnDenied(): () => void {
     current.current = session;
   });
   return useCallback(() => {
-    if (!insideHomeAssistant()) void current.current.refresh();
+    if (!insideHomeAssistant() && !current.current.ended) void current.current.refresh();
   }, []);
 }
 

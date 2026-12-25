@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Boardtape version
-      description: Output of `boardtape version`, or the image tag.
+      description: In Boardtape, open Settings, Diagnostics; the version is under Versions. Or give the output of `boardtape version`, or the image tag.
     validations:
       required: true
   - type: dropdown

@@ -286,7 +286,7 @@ ffprobe -v error -show_chapters -of compact "/media/boardtape-test/Test Artist G
 
 1. In **Settings → Apps → App store**, open **Music Assistant** (not a beta or development version), install it, turn on **Show in sidebar**, and start it.
 2. Open it from the sidebar and accept the defaults of its first start.
-3. In Music Assistant's **Settings → Providers**, add **Filesystem (local disk)** with the path `/media/boardtape-test`.
+3. In Music Assistant's settings, open **Music**, choose **Add a music source**, search for **Local files** and add it. Choose **Music** as what to add, open the folder `/media/boardtape-test`, and choose **Finish**. In Music Assistant 2.10, add a **Filesystem (local disk)** music provider instead, and type that path.
 
 The library should show three artists and four albums. On the versions this guide was checked with, each chaptered set appeared as a single 6-minute track on an album of type "Live", with no chapters on the album page. Spike #14 looks at chapters further.
 

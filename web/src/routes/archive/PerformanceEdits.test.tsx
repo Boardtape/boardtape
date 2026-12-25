@@ -21,12 +21,13 @@ const PREFIX = "/boardtape";
 const ADMIN = { username: "synthetic-admin", password: "synthetic password 0001" };
 
 let server: ArchiveServer;
+let session: ReturnType<typeof mockServer>;
 
 beforeAll(() => servePage(PREFIX));
 afterEach(() => unmount());
 
 async function open(page: PerformanceDetail) {
-  const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = archiveServer([performance(page.id)], { details: [page], fallback: session.fetch, prefix: PREFIX });
   window.history.replaceState(null, "", url(`/archive/${page.id}`));
   await render(<App fetch={server.fetch} />);
@@ -127,6 +128,28 @@ test("an edit the server refuses says why, and keeps the form and its values", a
   expect(alertText()).toContain("The details were not saved. Performance 3 would be published to");
   expect(alertText()).toContain("Edit the title, performer or date of one of them");
   expect(field("Title").value).toBe("Synthetic Taken");
+});
+
+test("details typed when the session ends are still there after signing in again (#505)", async () => {
+  await open(detail(3));
+  await click(button("Edit the details"));
+  await type(field("Title"), "Synthetic Renamed");
+  session.state.signedIn = null;
+  server.refuse = 401;
+  await click(button("Save the details"));
+  expect(byText("h1", "Sign in")).toBeDefined();
+  expect(alertText()).toContain("Your session has ended.");
+
+  server.refuse = null;
+  await type(field("Username"), ADMIN.username);
+  await type(field("Password"), ADMIN.password);
+  await click(button("Sign in"));
+  await settle();
+  expect(queryText("h1", "Sign in")).toBeUndefined();
+  expect(field("Title").value).toBe("Synthetic Renamed");
+  expect(server.edits).toEqual([]);
+  await click(button("Save the details"));
+  expect(server.edits).toHaveLength(1);
 });
 
 test("the artwork shows where the cover comes from, and an upload replaces it (PUB-3)", async () => {

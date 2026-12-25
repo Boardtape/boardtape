@@ -5,7 +5,7 @@ import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, render, servePage, settle, unmount, violations } from "../../test/dom";
+import { render, servePage, settle, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { StreamEnvironmentContext } from "./environment";
 import { FakeStreamEnvironment, job, jobServer } from "./test-support";
@@ -40,9 +40,16 @@ test.each([401, 403])("a %i stops the stream and says the Home Assistant session
   server.refuse = status;
   env.latest.fail();
   await settle();
-  const alert = document.querySelector('.activity-notice[role="alert"]')!;
-  expect(alert.textContent).toContain("Your Home Assistant session has ended.");
-  expect(byText("button", "Reload the page")).toBeDefined();
+  // Said once, with one way to reload: by the frame for a 401, which every
+  // screen can meet (#506), and by this screen for a 403.
+  const alerts = [...document.querySelectorAll('[role="alert"]')];
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]!.className).toBe(status === 401 ? "session-ended" : "activity-notice");
+  expect(alerts[0]!.textContent).toContain("Your Home Assistant session has ended.");
+  expect([...document.querySelectorAll("button")].filter((b) => b.textContent === "Reload the page")).toHaveLength(1);
+  expect(document.querySelector(".activity-notice")?.textContent).toContain(
+    "Live updates have stopped, and what is shown may be out of date.",
+  );
   expect(document.querySelector(".activity-list")?.textContent).toContain("Running");
   expect(env.openSources).toEqual([]);
   env.advance(10 * 60_000);

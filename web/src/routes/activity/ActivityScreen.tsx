@@ -70,8 +70,18 @@ export function ActivityScreen() {
 // known state.
 function StreamNotice({ feed }: { feed: Feed }) {
   const { stream } = feed;
+  const session = useSession();
   if (stream.kind === "ended") {
     const homeAssistant = insideHomeAssistant();
+    // Inside Home Assistant the frame already says that the session has ended,
+    // and offers the reload (Shell.tsx): here, only what it means for this view.
+    if (homeAssistant && session.ended) {
+      return (
+        <div className="activity-notice" data-state="ended" role="status">
+          <p>Live updates have stopped, and what is shown may be out of date.</p>
+        </div>
+      );
+    }
     return (
       <div className="activity-notice" data-state="ended" role="alert">
         <p>

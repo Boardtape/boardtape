@@ -3,7 +3,9 @@
 
 // Sign in with a username and password (AUTH-1). Never shown inside Home
 // Assistant, where Home Assistant's sign-in is the only one. Once signed in,
-// the shell opens the screen the user asked for, or the Archive.
+// the shell opens the screen the user asked for, or the Archive. When the
+// session ended under a screen that was open, the page stands in that screen's
+// place and says so (`ended`); the screen is behind it as it was (#505).
 
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 
@@ -20,7 +22,7 @@ interface Missing {
   password?: string;
 }
 
-export function SignInPage() {
+export function SignInPage({ ended = false }: { ended?: boolean }) {
   const fetchFn = useFetch();
   const session = useSession();
   const [username, setUsername] = useState("");
@@ -64,7 +66,15 @@ export function SignInPage() {
   const problems = missing.username || missing.password;
   return (
     <Gate>
-      <Page title="Sign in">
+      <Page title="Sign in" announce={ended}>
+        {ended && (
+          <div className="gate-notice" role="alert">
+            <p>
+              <strong>Your session has ended.</strong> Sign in again to go on where you were. What you typed is still
+              there, but anything you had not saved still needs saving.
+            </p>
+          </div>
+        )}
         {refused && (
           <ErrorSummary title={refused.message}>{refused.hint && <p>{refused.hint}</p>}</ErrorSummary>
         )}

@@ -7,7 +7,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { LibraryOut, PerformanceDetail, PerformanceSummary } from "../../api/schema";
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, choose, click, queryText, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, field, queryText, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { SEARCH_DELAY_MS } from "./ArchiveScreen";
 import { archiveServer, detail, library, performance, type ArchiveServer } from "./test-support";
@@ -293,8 +293,40 @@ test("a list the server refuses for a signed-out session asks for the session ag
   await open("/archive", { performances: [performance(1)] });
   const before = session.requests.filter((r) => r === "GET api/v1/auth/session").length;
   server.refuse = 401;
+  session.state.signedIn = null;
   await click(checkbox("Queued"));
   expect(session.requests.filter((r) => r === "GET api/v1/auth/session").length).toBe(before + 1);
+});
+
+test("a list refused because the session ended is asked for again once signed in (#505)", async () => {
+  await open("/archive", { performances: [performance(1), performance(2, { state: "queued" })] });
+  server.refuse = 401;
+  session.state.signedIn = null;
+  await click(checkbox("Queued"));
+  expect(byText("h1", "Sign in")).toBeDefined();
+  expect(window.location.pathname).toBe(url("/archive"));
+
+  server.refuse = null;
+  await type(field("Username"), ADMIN.username);
+  await type(field("Password"), ADMIN.password);
+  await click(byText("button", "Sign in"));
+  await settle();
+  expect(queryText("h1", "Sign in")).toBeUndefined();
+  expect(checkbox("Queued").checked).toBe(true);
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 2"]);
+});
+
+test("inside Home Assistant, an archive refused because the session ended says so and offers to reload (HA-8, #506)", async () => {
+  homeAssistant.inside = true;
+  session = mockServer({ prefix: PREFIX, administrator: ADMIN, homeAssistantUser: "Synthetic Person" });
+  server = archiveServer([performance(1)], { fallback: session.fetch, prefix: PREFIX });
+  server.refuse = 401;
+  window.history.replaceState(null, "", url("/archive"));
+  await render(<App fetch={server.fetch} />);
+  const alert = document.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain("Your Home Assistant session has ended.");
+  expect(byText("button", "Reload the page")).toBeDefined();
+  expect(await violations()).toEqual([]);
 });
 
 test("a list that fails to load says so", async () => {

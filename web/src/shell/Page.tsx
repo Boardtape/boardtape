@@ -6,32 +6,39 @@
 // screen reader announces the change and keyboard users start from the top of
 // the new page (UI-3).
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type ReactNode } from "react";
 
 import { useRouter } from "../router/context";
+import { HiddenContext } from "./hidden";
 
 export function Page({
   title,
   documentTitle = title,
+  announce = false,
   children,
   className,
 }: {
   title: string;
   // The browser tab's title, where it says more than the heading.
   documentTitle?: string;
+  // The page took another's place without a change of address: focus moves to
+  // its heading even on the first page.
+  announce?: boolean;
   children?: ReactNode;
   className?: string;
 }) {
   const { changes } = useRouter();
+  const hidden = useContext(HiddenContext);
   const heading = useRef<HTMLHeadingElement>(null);
 
+  // A page kept out of sight leaves the tab's title to the page shown.
   useEffect(() => {
-    document.title = `${documentTitle} - Boardtape`;
-  }, [documentTitle]);
+    if (!hidden) document.title = `${documentTitle} - Boardtape`;
+  }, [documentTitle, hidden]);
 
   useEffect(() => {
-    if (changes > 0) heading.current?.focus();
-  }, [changes]);
+    if (changes > 0 || announce) heading.current?.focus();
+  }, [changes, announce]);
 
   return (
     <div className={className ? `page ${className}` : "page"}>

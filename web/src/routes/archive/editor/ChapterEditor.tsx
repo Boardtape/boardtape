@@ -264,9 +264,10 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
             said: new Map(rows.map((r) => [r.key, saying(r)])),
           });
           setPreviewState("current");
-        } else if (result.denied) {
-          onDenied();
         } else {
+          // Refused because the session ended, too: the plan shown is an
+          // earlier one, and the next change asks again.
+          if (result.denied) onDenied();
           setPreviewState("failed");
         }
       });

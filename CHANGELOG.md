@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **After a publish failed while writing a file, the next edit or *Republish* said that the file was changed outside Boardtape** ([#508](https://github.com/Boardtape/boardtape/issues/508)). On a full disk, say, the set's record already had the new file's fingerprint while the library still had the old file, so only a retry of the failed job knew that file for Boardtape's own. An edit or *Republish* made after the failure now knows it too, and publishes. If the failed publish had also been moving a file to a new path, the next one finishes that move first, where it used to leave the file behind at its old path. A file that really was changed outside Boardtape is still never replaced without your confirmation.
 - The README's steps for the Music Assistant player are for Music Assistant 2.11, the current version: the folder is added as a *Local files* music source and picked from a list, and a network share is added under *Storage* first. A note gives the names 2.10 uses, and another says how to refresh an album that still shows its old track titles.
 - When Music Assistant has no library source that reads files, the player's settings say to add a *Local files* source, the name Music Assistant 2.11 uses, and give the 2.10 name too.
 - The README and the guides name the button that opens Home Assistant's app store: **Install app**, under Settings, *Apps*. They called it *App store*, which is the title of the page it opens.

@@ -9,7 +9,9 @@ It reads the render job's result and writes through the library's storage
 whose content is already there (PUB-2). In order, each step safe to run again after a crash:
 
 0. **Unfinished moves.** The moves an earlier attempt of this job claimed in
-   step 2 and did not finish (the job's payload, ``moves``) are done first.
+   step 2 and did not finish (the job's payload, ``moves``) are done first,
+   after those of the performance's earlier publish jobs that did not finish
+   (*What a failed publish leaves*, below).
 1. **Moved or dropped files.** A rendition whose key changed (a new
    performer, title, date or layout) but whose content did not, such as the
    cover, is *moved* in step 3, not written again, as relayout moves it
@@ -65,6 +67,18 @@ Otherwise nothing is written and the job fails with
 replaced. A republish that writes a missing file again, and changes nothing
 else, tells the players of it as an *updated* publication; one that writes
 nothing tells no one (REC-5).
+
+**What a failed publish leaves** (#508). A job that fails after its claim, on
+a full disk say, leaves the rows with the new keys and hashes, and the library
+with the old files: the hashes of those, and the moves still to do, are only
+in its payload. Its retry reads them there. So does the performance's next
+publish job, when the operator edits or republishes the set instead of
+retrying: it takes over the ``previous`` hashes and the ``moves`` of every
+publish job of the performance since the last one that succeeded
+(``_left_unfinished``), so that it knows a file Boardtape wrote for its own,
+and finishes a move before it decides where each file goes from. A hash is
+taken over only from a claim that replaced it at that key, so a file is never
+taken for Boardtape's unless Boardtape wrote those very bytes there.
 """
 
 from __future__ import annotations
@@ -86,6 +100,7 @@ from ..db.models import (
     DeliveryStatus,
     FileStatus,
     Job,
+    JobStatus,
     Performance,
     PerformanceState,
     Publication,
@@ -93,7 +108,7 @@ from ..db.models import (
     utcnow,
 )
 from ..jobs.backend import JobRecord
-from .core import RENDER, Services, load, upstream_result, write_session
+from .core import PUBLISH, RENDER, Services, load, upstream_result, write_session
 from .errors import ChangedOutside, PipelineInputMissing
 from .files import file_in_work_dir, remove_files, sha256_file
 from .layout import check_paths_free, fold_key
@@ -158,9 +173,11 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
                 )
             ).all()
         )
+        left = await _left_unfinished(db, performance_id, job.id)
 
-    # 0. What an earlier attempt claimed and did not finish moving.
-    unfinished = _claimed_moves(job.payload)
+    # 0. What an earlier attempt, or an earlier job that failed, claimed and did
+    # not finish moving: the oldest claim first.
+    unfinished = [move for payload in (*left, job.payload) for move in _claimed_moves(payload)]
     if unfinished:
         ctx.progress(stage="publish", message="Moving files to their new paths.")
         await whole(_move_all(services, storage, library_id, performance_id, unfinished))
@@ -173,7 +190,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
         await check_paths_free(db, library_id, performance_id, keys.values())
     moves = await _unchanged_moves(storage, recorded, files, keys)
     moved = {move.rendition for move in moves}
-    ours = _ours(recorded, job.payload.get("previous"))
+    ours = _ours(recorded, *(payload.get("previous") for payload in (*left, job.payload)))
     outside: list[tuple[str, str]] = []
     restored: list[str] = []
     for rendition, path in paths.items():
@@ -435,15 +452,45 @@ async def _set_moves(db: AsyncSession, job_id: int, moves: Sequence[Move]) -> No
     await db.execute(update(Job).where(Job.id == job_id).values(payload=payload))
 
 
+async def _left_unfinished(
+    db: AsyncSession, performance_id: int, job_id: int
+) -> list[Mapping[str, Any]]:
+    """The payloads of the performance's publish jobs that claimed and did not finish.
+
+    Oldest first: every other publish job of the performance since the last
+    one that succeeded. See *What a failed publish leaves* in the module's
+    docstring. A job that retention has deleted has left nothing here: its
+    file is then taken for changed outside Boardtape, and the operator confirms it.
+    """
+    jobs = (
+        await db.execute(
+            select(Job.status, Job.payload)
+            .where(Job.kind == PUBLISH, Job.performance_id == performance_id, Job.id != job_id)
+            .order_by(Job.id.desc())
+        )
+    ).all()
+    left: list[Mapping[str, Any]] = []
+    for status, payload in jobs:
+        if status == JobStatus.SUCCEEDED:
+            break
+        if payload:
+            left.append(payload)
+    return left[::-1]
+
+
 def _ours(
-    recorded: Sequence[PublicationFile], previous: Mapping[str, Sequence[str]] | None
+    recorded: Sequence[PublicationFile], *previous: Mapping[str, Sequence[str]] | None
 ) -> dict[str, set[str]]:
-    """The hashes of the files Boardtape wrote at each key, case-folded (REC-4)."""
+    """The hashes of the files Boardtape wrote at each key, case-folded (REC-4).
+
+    ``previous`` are the hashes that claims replaced, as jobs' payloads keep them.
+    """
     ours: dict[str, set[str]] = {}
     for row in recorded:
         ours.setdefault(row.key_folded, set()).add(row.content_hash)
-    for folded, hashes in (previous or {}).items():
-        ours.setdefault(folded, set()).update(hashes)
+    for kept in previous:
+        for folded, hashes in (kept or {}).items():
+            ours.setdefault(folded, set()).update(hashes)
     return ours
 
 

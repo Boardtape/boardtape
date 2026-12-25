@@ -65,6 +65,7 @@ from boardtape.db.engine import create_engine
 from boardtape.db.models import (
     AuditEntry,
     Delivery,
+    FileStatus,
     Job,
     JobLog,
     JobStatus,
@@ -80,7 +81,7 @@ from boardtape.pipeline.core import PLAN, PROBE, PUBLISH, RENDER
 from boardtape.pipeline.layout import fold_key
 from boardtape.pipeline.render import ARTWORK_GONE
 from boardtape.plugins.instances import PluginInstances
-from boardtape_sdk import SourceMetadata
+from boardtape_sdk import PluginError, SourceMetadata
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 USERNAME = "synthetic-edit-admin"
@@ -1034,6 +1035,172 @@ async def test_someone_else_s_file_at_a_new_path_stops_the_move_and_a_retry_fini
     assert claimed["new"] in after and cover not in after
     assert after[claimed["new"]] == before[cover]
     assert stat_of(world, claimed["new"]) == cover_stat
+
+
+async def last_publish(world: World, performance_id: int) -> Job:
+    """The performance's newest publish job."""
+    async with AsyncSession(world.engine) as db:
+        job = (
+            await db.scalars(
+                select(Job)
+                .where(Job.performance_id == performance_id, Job.kind == PUBLISH)
+                .order_by(Job.id.desc())
+            )
+        ).first()
+    assert job is not None
+    return job
+
+
+async def published_or_stuck(world: World, performance_id: int) -> None:
+    """Wait for the set's jobs to end, and fail at once if they left it needing attention."""
+    ended = await wait_for(
+        world.engine, performance_id, PerformanceState.PUBLISHED, PerformanceState.NEEDS_ATTENTION
+    )
+    failed = await last_publish(world, performance_id)
+    assert ended.state == PerformanceState.PUBLISHED, failed.error
+
+
+def refuse_the_next_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the library refuse its next write, as a full disk does, and take the ones after."""
+    real_put = LocalStorage.put
+
+    async def put(self: LocalStorage, key: str, src: Path, meta: Any) -> Any:
+        monkeypatch.setattr(LocalStorage, "put", real_put)
+        raise PluginError("local.io_error", "[Errno 28] No space left on device (synthetic)")
+
+    monkeypatch.setattr(LocalStorage, "put", put)
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("layout", [BY_SOURCE_ID])
+@pytest.mark.parametrize("then", ["edit", "republish"])
+async def test_a_publish_that_failed_while_writing_does_not_make_the_file_someone_else_s(
+    world: World, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, then: str
+):
+    """REC-3, #508: the file is the one Boardtape wrote, though its row has the new hash by then."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        before = library_files(world.root)
+        (audio,) = [k for k in before if k.endswith(".m4a")]
+
+        refuse_the_next_write(monkeypatch)
+        r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Encore"})
+        assert r.status_code == 200, r.text
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        failed = await last_publish(world, performance_id)
+        assert failed.status == JobStatus.FAILED
+        assert failed.error is not None and failed.error["code"] == "local.io_error"
+        assert library_files(world.root) == before  # the old file is still there, whole
+
+        # Space is freed. The operator does not retry that job, but goes on with the set.
+        if then == "edit":
+            r = await client.patch(
+                performance_url(performance_id), json={"title": "Synthetic Finale"}
+            )
+            assert r.status_code == 200, r.text
+        else:
+            r = await client.post(f"{performance_url(performance_id)}/republish")
+            assert r.status_code == 202, r.text
+        await published_or_stuck(world, performance_id)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    after = library_files(world.root)
+    assert set(after) == set(before) and after[audio] != before[audio]
+    tags = MP4(world.root / audio).tags
+    title = "Synthetic Finale" if then == "edit" else "Synthetic Encore"
+    assert tags is not None and tags["\xa9alb"] == [title]
+    async with AsyncSession(world.engine) as db:
+        rows = (await db.scalars(select(PublicationFile))).all()
+    assert {row.key: row.content_hash for row in rows} == after
+    assert FileStatus.CHANGED not in {row.status for row in rows}
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("layout", [BY_SOURCE_ID])
+async def test_an_old_copy_put_back_after_the_publish_succeeded_is_still_someone_else_s(
+    world: World, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-3, REC-4: what a failed publish left counts only until a publish has succeeded."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        (audio,) = [k for k in library_files(world.root) if k.endswith(".m4a")]
+        old_copy = (world.root / audio).read_bytes()
+
+        refuse_the_next_write(monkeypatch)
+        r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Encore"})
+        assert r.status_code == 200, r.text
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        failed = await last_publish(world, performance_id)
+        assert await retry_as_operator(world, failed.id) == failed.id
+        await settled(world, performance_id)
+
+        # Someone puts the copy they kept of the old file back in its place.
+        (world.root / audio).write_bytes(old_copy)
+        r = await client.post(f"{performance_url(performance_id)}/republish")
+        assert r.status_code == 202, r.text
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        refused = await last_publish(world, performance_id)
+        assert refused.error is not None and refused.error["code"] == "publish.changed_outside"
+        assert (world.root / audio).read_bytes() == old_copy  # not replaced
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+
+@pytest.mark.ffmpeg
+async def test_an_edit_after_a_move_that_was_stopped_leaves_no_file_behind(
+    world: World, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-4, #508: the next publish finishes the move the failed one had claimed."""
+    worker = make_worker(world)
+    await worker.start()
+    try:
+        performance_id = await world.add(CLOSING)
+        await settled(world, performance_id)
+        before = library_files(world.root)
+        (cover,) = [k for k in before if k.endswith(".jpg")]
+        cover_stat = stat_of(world, cover)
+
+        # Someone else's file at the cover's new path stops the move, as in the test above.
+        real_move = LocalStorage.move
+        intruder: list[Path] = []
+
+        async def move(self: LocalStorage, src_key: str, dst_key: str) -> Any:
+            if not intruder:
+                intruder.append(self.root / dst_key)
+                intruder[0].parent.mkdir(parents=True, exist_ok=True)
+                intruder[0].write_bytes(b"synthetic intruder")
+            return await real_move(self, src_key, dst_key)
+
+        monkeypatch.setattr(LocalStorage, "move", move)
+        r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Encore"})
+        assert r.status_code == 200, r.text
+        await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+        failed = await last_publish(world, performance_id)
+        assert failed.error is not None and failed.error["code"] == "publish.changed_outside"
+        assert stat_of(world, cover) == cover_stat  # still where it was
+
+        # The operator moves that file out of the way, and edits the set again.
+        intruder[0].unlink()
+        r = await client.patch(performance_url(performance_id), json={"title": "Synthetic Finale"})
+        assert r.status_code == 200, r.text
+        await published_or_stuck(world, performance_id)
+    finally:
+        await worker.stop(dt.timedelta(seconds=2))
+
+    after = library_files(world.root)
+    assert cover not in after, "the cover was left at the path it had two edits ago"
+    assert sorted(Path(key).suffix for key in after) == sorted(Path(key).suffix for key in before)
+    (moved,) = [k for k in after if k.endswith(".jpg")]
+    assert "Synthetic Finale" in moved
+    assert after[moved] == before[cover] and stat_of(world, moved) == cover_stat
+    assert empty_folders(world.root) == []
 
 
 @pytest.mark.ffmpeg

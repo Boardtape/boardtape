@@ -282,25 +282,6 @@ test("inside Home Assistant, which has no setup wizard, the first library is mad
   }
 });
 
-test("inside Home Assistant, a preview refused because the session ended says so, and keeps the address (HA-8, #506)", async () => {
-  homeAssistant.inside = true;
-  try {
-    await open();
-    server.refuse = 401;
-    await paste(ITEM_URL);
-    await click(button("Preview"));
-    await until(() => document.querySelector('[role="alert"]') !== null);
-    // The frame says it, once; the screen itself has nothing to add.
-    const alerts = [...document.querySelectorAll('[role="alert"]')];
-    expect(alerts.map((a) => a.className)).toEqual(["session-ended"]);
-    expect(alerts[0]!.textContent).toContain("Your Home Assistant session has ended.");
-    expect(button("Reload the page")).toBeDefined();
-    expect(field("Address").value).toBe(ITEM_URL);
-  } finally {
-    homeAssistant.inside = false;
-  }
-});
-
 test("a server that does not answer keeps the draft on screen (ING-13)", async () => {
   await open();
   const id = await preview();

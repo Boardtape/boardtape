@@ -77,7 +77,7 @@ The image is `ghcr.io/boardtape/boardtape`, for amd64 and arm64. Pin a version: 
 
 ### Home Assistant
 
-Boardtape runs inside Home Assistant as the [Boardtape app](https://github.com/Boardtape/home-assistant-app), which Home Assistant builds on your machine from the published image. It needs Home Assistant 2026.12.0 or later. In short: add `https://github.com/Boardtape/home-assistant-app` under **Settings**, **Apps**, **App store**, **Repositories**, install **Boardtape**, start it, and open it from the sidebar. Home Assistant signs you in.
+Boardtape runs inside Home Assistant as the [Boardtape app](https://github.com/Boardtape/home-assistant-app), which Home Assistant builds on your machine from the published image. It needs Home Assistant 2026.12.0 or later. In short: open **Settings**, **Apps**, **Install app**, add `https://github.com/Boardtape/home-assistant-app` under **Repositories** in the menu at the top right, install **Boardtape**, start it, and open it from the sidebar. Home Assistant signs you in.
 
 The app's own page, [Boardtape for Home Assistant](https://github.com/Boardtape/home-assistant-app/blob/main/boardtape/DOCS.md), is written for Home Assistant users, and Home Assistant shows it in the app's **Documentation** tab: the install, the first library in `/media/boardtape`, Music Assistant, the bookmarklet, imports, the app's options, backups and updates. (Home Assistant called its apps *add-ons* until 2026.)
 

@@ -154,6 +154,19 @@ def test_five_wrong_tokens_end_it_and_the_log_says_what_next(caplog: pytest.LogC
     assert token not in message
 
 
+@pytest.mark.parametrize("presented", ["cl\u00e9", "\u4ee4\u724c", "token\udc80"])
+def test_a_token_with_a_character_outside_ascii_is_refused_and_counted(presented: str):
+    # hmac.compare_digest raises on text that is not ASCII (#514).
+    state = SetupState()
+    token = state.issue_token()
+    for _ in range(MAX_TOKEN_FAILURES - 1):
+        assert not state.check_token(presented)
+    assert state.token_issued
+    assert state.check_token(token)
+    assert not state.check_token(f"{token}\u00e9")
+    assert not state.token_issued
+
+
 def test_marking_setup_complete_drops_the_token():
     state = SetupState()
     token = state.issue_token()
@@ -353,6 +366,16 @@ def test_a_missing_a_wrong_and_a_reused_token_get_the_same_answer(app: FastAPI):
     assert first["message"] == "The setup token is not valid."
     for r in answers:
         assert (r.status_code, r.json()) == (403, first)
+    assert users(app) == []
+
+
+def test_a_token_with_a_character_outside_ascii_gets_the_same_answer(app: FastAPI):
+    issue(app)
+    with local(app) as client:
+        wrong = client.post("/api/v1/setup", json=form("not-the-token"))
+        accented = client.post("/api/v1/setup", json=form("cl\u00e9"))
+    assert (accented.status_code, accented.json()) == (403, wrong.json())
+    assert accented.json()["code"] == "setup.token_refused"
     assert users(app) == []
 
 

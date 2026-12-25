@@ -1,6 +1,6 @@
 # ADR-0031: A subscription remembers the items it has seen
 
-- **Status:** proposed (2026-12-25). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what is stored, and which items a subscription adds.
+- **Status:** accepted (2026-12-25). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what is stored, and which items a subscription adds.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SUB-2, SUB-3 and PD-7. No requirement changes.
 - **Builds on:** [ADR-0012](0012-source-plugin-interface.md), which gave `discover` its cursor. It supersedes nothing: the cursor stays in the SDK, as a hint.
@@ -63,9 +63,21 @@ Measured on 2026-12-25 with yt-dlp 2026.12.12, the version in `uv.lock`, cookie-
 
 ## Decision
 
-This section is the recommended outcome; it is not decided yet.
+Accepted on 2026-12-25 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #519](https://github.com/Boardtape/boardtape/issues/519#issuecomment-8076727241):
 
-**E.**
+> **Decision (2026-12-25): ADR-0031 accepted, with one added condition.** I decide this as product owner and engineering lead.
+>
+> I accept:
+>
+> 1. The table of item ids each subscription has seen (decisions 1 to 5), and the schema revision it needs before `0.1.0rc3`.
+> 2. How deep a check reads (decision 6), and the larger number of requests to YouTube that comes with it. I accept that more than 100 new items in one channel tab between two checks can be missed.
+> 3. That existing subscriptions start again from now (decisions 10 and 11), and that recordings they already missed are not added by themselves. The `0.1.0rc3` notes must say this plainly, and say how to add them.
+>
+> **Condition:** before `0.1.0rc3`, the requests and time for one check of a long playlist are measured and recorded on #504. If the figures look too high for an hourly check, bring the playlist depth in decision 6 back to me before the release.
+>
+> The rest of the ADR is accepted as recommended.
+
+**E,** with that condition. The decisions below are the decision.
 
 ### What is stored
 
@@ -101,6 +113,7 @@ This section is the recommended outcome; it is not decided yet.
 ## Consequences
 
 - **A user** gets what *new items only* says, from any playlist or channel address. Existing subscriptions need nothing done, but may have missed items to add by hand.
+- **The condition on a long playlist** is met before `0.1.0rc3`: the requests and the time of one check are measured and recorded on [#504](https://github.com/Boardtape/boardtape/issues/504). If they look too high for an hourly check, the playlist depth in decision 6 goes back to the product owner.
 - **YouTube sees more requests.** A check that found nothing new used to stop at the first item. It now reads up to 100 items a tab for a channel, and a playlist whole. A long playlist checked every hour is the worst case.
 - **A schema revision,** `0002`, the first since `0001`. It adds a table and changes no data. SQLite copies its database first and migrates at startup; on PostgreSQL the operator runs `boardtape migrate` ([Upgrades](../database.md)). The `0.1.0rc3` notes say so: `0.1.0rc2`'s said that there was nothing to do. Going back to `0.1.0rc2` needs that copy.
 - **Size:** at most a row for each item listed, so some thousands for a large channel.

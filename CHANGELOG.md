@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The README has a button that opens your Home Assistant and offers to add the Boardtape app's repository, with its address filled in.
+
 ### Fixed
 
 - The README's steps for the Music Assistant player are for Music Assistant 2.11, the current version: the folder is added as a *Local files* music source and picked from a list, and a network share is added under *Storage* first. A note gives the names 2.10 uses, and another says how to refresh an album that still shows its old track titles.

@@ -241,7 +241,7 @@ def test_a_description_without_a_tracklist_gives_none(description: str):
     assert description_candidate(metadata(description=description)) is None
 
 
-# ---------------------------------------------------------------- track numbers (#449)
+# ---------------------------------------------------------- track numbers (#449, #496)
 
 NUMBERED = Path(__file__).parent / "fixtures" / "ytdlp" / "numbered_chapters.info.json"
 
@@ -285,8 +285,22 @@ def test_a_numbered_set_s_description_loses_its_track_numbers():
         (["1 - A - B", "2 \u2013 C - D"], ["A - B", "C - D"]),
         (["Intro", "11. A - B", "12. C - D"], ["Intro", "A - B", "C - D"]),
         (["1. A - B", "Interlude", "2. C - D"], ["A - B", "Interlude", "C - D"]),
+        (["1. A - B", "2. C - D", "4. E - F"], ["A - B", "C - D", "E - F"]),
+        (
+            [f"{n}. A{n} - B" for n in (1, 2, 3, 4, 6, 7, 9, 10)],
+            [f"A{n} - B" for n in (1, 2, 3, 4, 6, 7, 9, 10)],
+        ),
     ],
-    ids=["dot", "zero-padded", "bracket", "dash", "an intro first", "an entry between"],
+    ids=[
+        "dot",
+        "zero-padded",
+        "bracket",
+        "dash",
+        "an intro first",
+        "an entry between",
+        "half the steps by one",
+        "two numbers skipped",
+    ],
 )
 def test_a_list_s_track_numbers_are_dropped(texts: list[str], expected: list[str]):
     assert drop_track_numbers(texts) == expected
@@ -301,8 +315,23 @@ def test_a_list_s_track_numbers_are_dropped(texts: list[str], expected: list[str
         ["1. A - B", "3. C - D"],
         ["2. A - B", "1. C - D"],
         ["1.5 Mix - A", "2.5 Mix - B"],
+        ["311 - First", "702 - Second"],
+        ["1. A - B", "2. C - D", "5. E - F", "9. G - H"],
+        ["1. A - B", "2. C - D", "2. E - F"],
+        ["1. A - B", "2. C - D", "3. E - F", "1. G - H"],
     ],
-    ids=["no punctuation", "one number", "one numbered", "a gap", "counting down", "decimals"],
+    ids=[
+        "no punctuation",
+        "one number",
+        "one numbered",
+        "a gap",
+        "counting down",
+        "decimals",
+        "names that go up",
+        "mostly gaps",
+        "a repeated number",
+        "starting again",
+    ],
 )
 def test_names_that_start_with_a_number_are_kept(texts: list[str]):
     assert drop_track_numbers(texts) == texts

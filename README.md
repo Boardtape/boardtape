@@ -68,7 +68,7 @@ There are four ways to install Boardtape, and each runs the same server. Inside 
 
 | Route | For | Pre-release to install |
 |---|---|---|
-| [Home Assistant](#home-assistant) | Home Assistant OS or a supervised installation, beside Music Assistant | the app's `0.1.0rc2`, experimental |
+| [Home Assistant](#home-assistant) | Home Assistant OS, beside Music Assistant | the app's `0.1.0rc2`, experimental |
 | [Docker Compose](#docker-compose) | a home server or NAS with Docker | image `0.1.0rc2` |
 | [Docker without Compose](#docker-without-compose) | Docker, with the container run your own way | image `0.1.0rc2` |
 | [From PyPI](#from-pypi) | a machine without containers | package `boardtape==0.1.0rc2` |

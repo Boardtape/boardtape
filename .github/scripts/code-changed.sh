@@ -2,22 +2,30 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Says whether a pull request or merge-queue group changes anything but prose,
-# for ci.yml's `changes` job: writes `code=true` or `code=false` to
-# $GITHUB_OUTPUT. A push to main is `false`: see below. Otherwise any doubt
-# counts as code: an unknown event, a missing base, a
-# failed diff or an empty one.
+# Says what a pull request or merge-queue group changes, for ci.yml's `changes`
+# job. Writes two answers to $GITHUB_OUTPUT:
 #
-# The prose-only list is deliberately short. Files that a test, a build or a
-# lint step reads are not on it, even though they are Markdown: README.md (a
-# test runs its webhook receiver), DESIGN.md (scripts/sync_brand.py), the
-# package READMEs (the wheels), THIRD_PARTY_LICENSES.md (the image and a
-# server test).
+#   code   anything but prose changed: every job runs
+#   tests  code or README.md changed: the server tests run
+#
+# So a README.md change with no code runs the server tests and skips the rest,
+# the browser tests included. A push to main is `false` for both: see below.
+# Otherwise any doubt counts as code: an unknown event, a missing base, a failed
+# diff or an empty one.
+#
+# The prose list is deliberately short. Files that a test, a build or a lint
+# step reads are not on it, even though they are Markdown: README.md (only
+# server tests read it: they run its webhook receiver and check its player
+# examples), DESIGN.md (scripts/sync_brand.py), the package READMEs (the
+# wheels), THIRD_PARTY_LICENSES.md (the image and a server test).
 set -euo pipefail
 
 answer() {
-  echo "code=$1" >> "$GITHUB_OUTPUT"
-  echo "code=$1: $2"
+  {
+    echo "code=$1"
+    echo "tests=$2"
+  } >> "$GITHUB_OUTPUT"
+  echo "code=$1 tests=$2: $3"
   exit 0
 }
 
@@ -26,18 +34,22 @@ case "${EVENT:-}" in
   merge_group) base="${MQ_BASE:-}" ;;
   # The merge queue already tested this exact commit. ci.yml still runs the
   # jobs that refresh main's caches, which every pull request reads.
-  push) answer false "a push to main was tested in the merge queue" ;;
-  *) answer true "event ${EVENT:-unknown} always runs everything" ;;
+  push) answer false false "a push to main was tested in the merge queue" ;;
+  *) answer true true "event ${EVENT:-unknown} always runs everything" ;;
 esac
-[ -n "$base" ] || answer true "no base commit"
+[ -n "$base" ] || answer true true "no base commit"
 
-files=$(git diff --name-only "$base" HEAD) || answer true "the diff failed"
-[ -n "$files" ] || answer true "the diff is empty"
+# --no-renames lists a moved file's old path too: code moved into docs/ is code.
+files=$(git diff --no-renames --name-only "$base" HEAD) || answer true true "the diff failed"
+[ -n "$files" ] || answer true true "the diff is empty"
 
+readme=false
 while IFS= read -r file; do
   case "$file" in
-    docs/* | AGENTS.md | CHANGELOG.md | CLAUDE.md | CODE_OF_CONDUCT.md | CONTRIBUTING.md | PRODUCT.md | SECURITY.md) ;;
-    *) answer true "$file is not prose-only" ;;
+    docs/* | .github/ISSUE_TEMPLATE/* | AGENTS.md | CHANGELOG.md | CLAUDE.md | CODE_OF_CONDUCT.md | CONTRIBUTING.md | PRODUCT.md | SECURITY.md) ;;
+    README.md) readme=true ;;
+    *) answer true true "$file is not prose-only" ;;
   esac
 done <<< "$files"
-answer false "only prose changed"
+[ "$readme" = false ] || answer false true "only prose and README.md changed"
+answer false false "only prose changed"

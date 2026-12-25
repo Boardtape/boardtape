@@ -23,9 +23,10 @@
 # enforced"). Every required check must run on merge_group, or the queue waits
 # until it times out.
 #
-# A change to prose only (docs/ and a few top-level Markdown files, as
-# .github/scripts/code-changed.sh lists them) runs lint and clients and skips
-# the rest: the `changes` job decides. A skipped job still satisfies a required
+# A change to prose only (docs/, the issue forms and a few top-level Markdown
+# files, as .github/scripts/code-changed.sh lists them) runs lint and clients and
+# skips the rest: the `changes` job decides. If README.md changes too, `test`
+# also runs, because server tests read it. A skipped job still satisfies a required
 # check. Matrix jobs skip their steps instead of the whole job, because a job
 # skipped before its matrix expands reports under the unexpanded name
 # ("test (py${{ matrix.python }}, ...)"), which never matches the required
@@ -63,6 +64,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      tests: ${{ steps.diff.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -200,7 +202,7 @@ jobs:
       postgres:
         # An empty image skips the service on the SQLite legs. tag@digest:
         # Renovate's regex manager bumps both (scripts/check_pins.py).
-        image: ${{ matrix.db == 'postgres' && needs.changes.outputs.code == 'true' && 'postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a' || '' }}
+        image: ${{ matrix.db == 'postgres' && needs.changes.outputs.tests == 'true' && 'postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a' || '' }}
         env:
           POSTGRES_USER: boardtape
           POSTGRES_PASSWORD: boardtape
@@ -212,24 +214,24 @@ jobs:
     env:
       BOARDTAPE_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://boardtape:boardtape@127.0.0.1:5432/boardtape' || '' }}
     steps:
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.tests == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.tests == 'true'
         name: ffmpeg
         # Ubuntu's ffmpeg (.github/actions/ffmpeg), with apt's timeouts
         # and its Ubuntu-only sources, from package files kept in the
         # Actions cache: the runners' mirror sometimes trickles for an hour.
         timeout-minutes: 5
         uses: ./.github/actions/ffmpeg
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.tests == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - if: needs.changes.outputs.code == 'true'
+      - if: needs.changes.outputs.tests == 'true'
         run: uv sync --all-extras
-      - if: needs.changes.outputs.code == 'true' && !(matrix.python == '3.15' && matrix.db == 'sqlite')
+      - if: needs.changes.outputs.tests == 'true' && !(matrix.python == '3.15' && matrix.db == 'sqlite')
         # A worker per core. Each makes its own PostgreSQL database (conftest.py).
         run: uv run pytest -n auto --dist worksteal
       # The coverage floor (work package 8.5): the line coverage of boardtape and
@@ -237,7 +239,7 @@ jobs:
       # as (docs/releasing.md). pyproject.toml's [tool.coverage] holds the packages,
       # the floor and patch = subprocess, which measures the pytest-xdist workers.
       # The report fails the step when the total falls below the floor.
-      - if: needs.changes.outputs.code == 'true' && matrix.python == '3.15' && matrix.db == 'sqlite'
+      - if: needs.changes.outputs.tests == 'true' && matrix.python == '3.15' && matrix.db == 'sqlite'
         name: pytest, with coverage
         run: |
           uv run coverage run -m pytest -n auto --dist worksteal

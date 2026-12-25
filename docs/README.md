@@ -51,6 +51,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0028](adr/0028-plugin-outbound-hosts.md) | How a plugin declares its outbound hosts |
   | [0029](adr/0029-ingress-prefix-header.md) | The Ingress prefix comes from `X-Forwarded-Prefix` |
   | [0030](adr/0030-home-assistant-app-runtime.md) | How the Home Assistant app runs: a root start that prepares the folders, and the sidecar inside |
+  | [0031](adr/0031-subscription-seen-items.md) | A subscription remembers the items it has seen (proposed) |
 
 ## Phase 0 spikes
 

@@ -186,7 +186,7 @@ To delete a snapshot you no longer need, run `sudo qemu-img snapshot -d <tag> /v
 
 The official **Terminal & SSH** app gives you a shell in the browser, through Ingress. It needs no extra network access, and it can see the folders this guide uses.
 
-1. Go to **Settings → Apps → App store**, open **Terminal & SSH** (by Home Assistant, not the community "Advanced SSH & Web Terminal"), and install it.
+1. Go to **Settings → Apps → Install app**, open **Terminal & SSH** (by Home Assistant, not the community "Advanced SSH & Web Terminal"), and install it.
 2. Turn on **Show in sidebar**, start the app, and open **Terminal** from the sidebar.
 
 In the Terminal & SSH app on this install:
@@ -284,9 +284,9 @@ ffprobe -v error -show_chapters -of compact "/media/boardtape-test/Test Artist G
 
 ## 10. Install Music Assistant
 
-1. In **Settings → Apps → App store**, open **Music Assistant** (not a beta or development version), install it, turn on **Show in sidebar**, and start it.
+1. In **Settings → Apps → Install app**, open **Music Assistant** (not a beta or development version), install it, turn on **Show in sidebar**, and start it.
 2. Open it from the sidebar and accept the defaults of its first start.
-3. In Music Assistant's **Settings → Providers**, add **Filesystem (local disk)** with the path `/media/boardtape-test`.
+3. In Music Assistant's settings, open **Music**, choose **Add a music source**, search for **Local files** and add it. Choose **Music** as what to add, open the folder `/media/boardtape-test`, and choose **Finish**. In Music Assistant 2.10, add a **Filesystem (local disk)** music provider instead, and type that path.
 
 The library should show three artists and four albums. On the versions this guide was checked with, each chaptered set appeared as a single 6-minute track on an album of type "Live", with no chapters on the album page. Spike #14 looks at chapters further.
 

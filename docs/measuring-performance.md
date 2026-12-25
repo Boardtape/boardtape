@@ -57,7 +57,7 @@ Home Assistant OS has no terminal of its own. The community's *Advanced SSH & We
 
 **Before you start:** turning *Protection mode* off gives that app full control of the system: of Home Assistant, of every other app and of the machine's files. Whether to do it is your own choice. Turn it back on as soon as you have your figures.
 
-1. Install *Advanced SSH & Web Terminal* from **Settings → Apps → App store** if you do not have it. On its **Info** tab, turn **Protection mode** off and restart the app.
+1. Install *Advanced SSH & Web Terminal* from **Settings → Apps → Install app** if you do not have it. On its **Info** tab, turn **Protection mode** off and restart the app.
 2. Open its terminal and run steps 1 to 3 above, with a folder on the USB disk in place of `/mnt/usb/boardtape-measure`. Step 3's note applies here too: wait until it is gone.
 3. When the script has finished, go back to the app's **Info** tab, turn **Protection mode** on again and restart the app.
 

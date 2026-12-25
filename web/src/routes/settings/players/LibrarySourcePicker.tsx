@@ -99,8 +99,9 @@ export function LibrarySourcePicker({ player, form }: { player: PluginInstanceOu
         <>
           {sources.length === 0 && (
             <p>
-              Music Assistant has no library source that reads files. In Music Assistant&apos;s settings, add a Filesystem
-              provider for the folder Boardtape publishes to, then list the sources again.
+              Music Assistant has no library source that reads files. In Music Assistant&apos;s settings, add a Local files
+              source for the folder Boardtape publishes to (a Filesystem provider in Music Assistant 2.10), then list the
+              sources again.
             </p>
           )}
           {sources.map((s) => option(s.id, s.name, describe(s)))}

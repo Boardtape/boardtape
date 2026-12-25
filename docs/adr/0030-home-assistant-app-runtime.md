@@ -18,7 +18,7 @@ Work package 7.9 packages Boardtape as a Home Assistant app, in a repository of 
 
 **The folders.** The image runs as user 1000 (the Dockerfile's `USER boardtape`; Compose's `PUID:PGID`). The Supervisor mounts the app's `/data` as `root:root 0755` and the shared media folder as `root:root 0755`, and its app configuration has no key that sets the container's user or the folders' owner. On the development VM the published image, unchanged, does not start: "data directory /data is not writable by uid:gid 1000:1000 (owner 0:0)". Every earlier check there ran the server as root ([spike, folders](../spikes/2026-12-home-assistant-app-runtime.md#results-folders)).
 
-What the Supervisor gives every app, measured: a writable root filesystem, Docker's default capabilities (`CHOWN`, `DAC_OVERRIDE`, `SETUID`, `SETGID` and ten others), no `no-new-privileges`, no seccomp filter, and AppArmor's `docker-default` profile. None of that can be changed from the app's `config.yaml`. So in the app, *SECURITY.md*'s *Deployment* controls (non-root, read-only root filesystem, every capability dropped, `no-new-privileges`) cannot all hold at the container's level, whatever this ADR chooses. Compose is not affected.
+What the Supervisor gives every app, measured: a writable root filesystem, Docker's default capabilities (`CHOWN`, `DAC_OVERRIDE`, `SETUID`, `SETGID` and ten others), no `no-new-privileges`, no seccomp filter, and AppArmor's `docker-default` profile. Apart from the AppArmor profile, none of that can be changed by the app's configuration. The Supervisor loads a profile of the app's own from an `apparmor.txt` beside `config.yaml`, and `apparmor: false` in `config.yaml` turns AppArmor off; this ADR does neither. (Corrected on 2026-12-25: this paragraph and decision 12 said that the AppArmor profile could not be changed either.) So in the app, *SECURITY.md*'s *Deployment* controls (non-root, read-only root filesystem, every capability dropped, `no-new-privileges`) cannot all hold at the container's level, whatever this ADR chooses. Compose is not affected.
 
 Other decisions bound the choice:
 
@@ -79,7 +79,7 @@ Options C and E. The decisions below are the decision.
 
 ### What *SECURITY.md* says
 
-12. **Its *Deployment* item says, for the Home Assistant app,** that the container starts as root only to prepare `/data` and `/media/boardtape`; that the server and the sidecar then run without root, capabilities or new privileges; that the root filesystem is writable and the container keeps Docker's default capabilities and AppArmor's default profile, because the Supervisor offers no setting for them; and that the sidecar listens on the container's loopback only. 7.9 writes it, or 8.4 if 7.9 has merged before it.
+12. **Its *Deployment* item says, for the Home Assistant app,** that the container starts as root only to prepare `/data` and `/media/boardtape`; that the server and the sidecar then run without root, capabilities or new privileges; that the root filesystem is writable and the container keeps Docker's default capabilities, because the Supervisor offers no setting for them; that it keeps AppArmor's default profile, because the app ships none of its own; and that the sidecar listens on the container's loopback only. 7.9 writes it, or 8.4 if 7.9 has merged before it.
 
 ## Consequences
 

@@ -295,6 +295,38 @@ test("a server that does not answer keeps the draft on screen (ING-13)", async (
   expect(detail("Title")).toBe("Synthetic Artist - Closing Set");
 });
 
+test("a request for the preview's state that fails is asked again, until the preview has run (#507)", async () => {
+  await open();
+  const id = await preview();
+  // The network drops for a moment, and the screen says so.
+  server.refuse = 0;
+  await until(() => text().includes("The preview could not be read."), POLL_MS * 3);
+  expect(text()).toContain("Boardtape did not answer.");
+  expect(text()).toContain("Boardtape asks again by itself");
+  const asked = server.requests.length;
+  await until(() => server.requests.length > asked, POLL_MS * 3);
+
+  // It is back, and the job has finished meanwhile.
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  server.refuse = null;
+  await until(() => text().includes("Add to Synthetic Library 1"), POLL_MS * 5);
+  expect(text()).not.toContain("The preview could not be read.");
+  expect(detail("Title")).toBe("Synthetic Artist - Closing Set");
+}, 10_000);
+
+test("a cancel that fails is still said while the preview is followed (#507)", async () => {
+  await open();
+  await preview();
+  server.refuse = 500;
+  await click(button("Cancel"));
+  await until(() => text().includes("could not be cancelled"));
+  server.refuse = null;
+  // The preview is read again, which does not take the cancel's failure away.
+  const asked = server.requests.length;
+  await until(() => server.requests.length > asked + 1, POLL_MS * 4);
+  expect(text()).toContain("could not be cancelled");
+});
+
 test("a session that ended keeps the draft, and signing in again brings it back (ING-13)", async () => {
   await open();
   const id = await preview();

@@ -58,6 +58,7 @@ import {
   type SubscriptionOut,
 } from "./calls";
 import { clearDraft, readDraft, writeDraft, type Draft } from "./draft";
+import { delayBeforeAsking, oneMore, type Unread } from "./polling";
 import { ImportForm } from "./ImportForm";
 import { SubscribeForm } from "./SubscribeForm";
 import { TracklistForm } from "./TracklistForm";
@@ -93,7 +94,10 @@ export function IngestScreen() {
   const [urlError, setUrlError] = useState<string | undefined>();
   const [libraryError, setLibraryError] = useState<string | undefined>();
   const [preview, setPreview] = useState<IngestPreview | null>(null);
-  const [failure, setFailure] = useState<{ title: string; error: ErrorResponse } | null>(null);
+  // `reading`: the preview's state could not be read, which the next request
+  // that succeeds takes back. Any other failure stays until the draft changes.
+  const [failure, setFailure] = useState<{ title: string; error: ErrorResponse; reading?: true } | null>(null);
+  const [unread, setUnread] = useState<Unread | null>(null);
   const [busy, setBusy] = useState<"preview" | "confirm" | "cancel" | null>(null);
   const [added, setAdded] = useState<{ result: IngestAdded; preview: IngestPreview } | null>(null);
   const [subscribing, setSubscribing] = useState(false);
@@ -131,27 +135,35 @@ export function IngestScreen() {
     };
   }, [address, fetchFn, onDenied]);
 
-  // The preview the draft names, and again while its job runs.
+  // The preview the draft names, and again while its job runs. A request that
+  // fails is asked again too, more slowly (polling.ts, #507).
   const previewId = draft.previewId;
   const settled = preview !== null && preview.id === previewId && !isActive(preview.job.status);
+  const failures = unread !== null && unread.id === previewId ? unread.times : 0;
   useEffect(() => {
     if (previewId === null || libraryId === null || settled) return;
     let current = true;
-    const delay = preview?.id === previewId ? POLL_MS : 0;
+    const delay = preview?.id === previewId || failures > 0 ? delayBeforeAsking(POLL_MS, failures) : 0;
     const timer = window.setTimeout(() => {
       void getPreview(fetchFn, libraryId, previewId).then((result) => {
         if (!current) return;
-        if (result.ok) setPreview(result.data);
-        else if (result.denied) onDenied();
+        if (result.ok) {
+          setPreview(result.data);
+          setUnread(null);
+          setFailure((f) => (f?.reading ? null : f));
+        } else if (result.denied) onDenied();
         else if (result.status === 404) setDraft((d) => ({ ...d, previewId: null }));
-        else setFailure({ title: "The preview could not be read.", error: result.error });
+        else {
+          setFailure({ title: "The preview could not be read.", error: result.error, reading: true });
+          setUnread((u) => oneMore(u, previewId));
+        }
       });
     }, delay);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [previewId, libraryId, settled, preview, fetchFn, onDenied]);
+  }, [previewId, libraryId, settled, preview, failures, fetchFn, onDenied]);
 
   const shown = preview !== null && preview.id === previewId ? preview : null;
 
@@ -290,6 +302,7 @@ export function IngestScreen() {
         <ErrorSummary title={failure.title}>
           <p>{failure.error.message}</p>
           {failure.error.hint && <p>{failure.error.hint}</p>}
+          {failure.reading && <p>Boardtape asks again by itself until the preview has run.</p>}
         </ErrorSummary>
       )}
 

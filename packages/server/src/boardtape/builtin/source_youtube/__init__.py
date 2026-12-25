@@ -51,10 +51,16 @@ rebuilt from the ref's or item's id, never the string the operator typed
   and reads it, and deletes the directory.
 - ``discover`` lists a playlist or channel lazily (``--flat-playlist``), in
   the order yt-dlp gives, which is newest first for a channel's tab or a
-  playlist of uploads. A channel URL without a tab lists each of its tabs
-  (videos, live, shorts) one after the other. An item's ``cursor`` is its id;
-  ``discover`` stops at the cursor's item, and at the first item published at
-  or before ``since``. An item ref yields that item without running yt-dlp.
+  playlist of uploads, and the owner's order for any other playlist, whose
+  new items may be at the bottom. A channel URL without a tab lists each of
+  its tabs (videos, live, shorts) one after the other. So the list is not
+  newest first as a whole, and ``discover`` does not end it at the cursor's
+  item (ADR-0031): an item's ``cursor`` is its id, and a cursor only says
+  that this is a later check, which reads the first ``LATER_CHANNEL_DEPTH``
+  items of each tab of a channel, where a first listing reads
+  ``LISTING_DEPTH``. A playlist is read ``LISTING_DEPTH`` deep every time.
+  ``discover`` stops at the first item published at or before ``since``. An
+  item ref yields that item without running yt-dlp.
 
 The instance's runs share one ``runner.RunLimiter`` (SRC-7).
 
@@ -116,6 +122,8 @@ from boardtape_sdk import (
 from .._skeleton import BuiltinPlugin
 from .argv import (
     DEFAULT_POT_BASE_URL,
+    LATER_CHANNEL_DEPTH,
+    LISTING_DEPTH,
     DownloadOptions,
     StdoutMarkers,
     check_pot_base_url,
@@ -421,6 +429,18 @@ def _canonical(ref: SourceRef) -> SourceRef:
     return rebuilt
 
 
+def _depth(listing: SourceRef, cursor: str | None) -> int:
+    """How many items to read of ``listing``, or of each of its tabs (ADR-0031, decision 6).
+
+    A cursor says that this is a later check. A channel's new items are at the
+    top of each tab, so a later check reads only that; a playlist may add them
+    at the bottom, so it is read as deep every time.
+    """
+    if listing.kind == SourceKind.CHANNEL and cursor is not None:
+        return LATER_CHANNEL_DEPTH
+    return LISTING_DEPTH
+
+
 def _item_ref(ref: SourceRef) -> SourceRef:
     if ref.kind != SourceKind.ITEM:
         raise _invalid_ref(ref)
@@ -658,6 +678,7 @@ class YouTubeSource(BuiltinPlugin):
         since: AwareDatetime | None = None,
         cursor: str | None = None,
     ) -> AsyncIterator[SourceItem]:
+        """The items under ``ref``, as yt-dlp lists them (see the module's docstring)."""
         listing = _canonical(ref)
         if listing.kind == SourceKind.ITEM:
             if cursor != listing.id:
@@ -670,7 +691,12 @@ class YouTubeSource(BuiltinPlugin):
             async with self._limiter.run():
                 cookie_file = install_cookies(self.options, rundir)
                 args = discover_argv(
-                    listing.url, rundir, self.options, markers=markers, cookie_file=cookie_file
+                    listing.url,
+                    rundir,
+                    self.options,
+                    markers=markers,
+                    cookie_file=cookie_file,
+                    depth=_depth(listing, cursor),
                 )
                 async with self._run(args, rundir, markers, ctx) as run:
                     seen: set[str] = set()
@@ -681,8 +707,6 @@ class YouTubeSource(BuiltinPlugin):
                         if item is None or item.ref.id in seen:
                             continue
                         seen.add(item.ref.id)
-                        if cursor is not None and item.ref.id == cursor:
-                            return
                         if since is not None and _at_or_before(item, since):
                             return
                         yield item

@@ -101,10 +101,11 @@ class SourcePluginContract:
     """Subclass in a test module; override :meth:`make_source` and :meth:`source_urls`."""
 
     pytestmark = pytest.mark.asyncio
-    #: Set to False if ``discover`` ignores ``since`` (the core then stops at the
-    #: first item it already has).
+    #: Set to False if ``discover`` ignores ``since`` (the core skips the items
+    #: it has already dealt with).
     honours_since: ClassVar[bool] = True
-    #: Set to False if ``discover`` ignores ``cursor``.
+    #: Set to False if ``discover`` ignores ``cursor``, or takes it only as the
+    #: sign of a later check and lists items it has listed before.
     honours_cursor: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:

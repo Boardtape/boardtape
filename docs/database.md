@@ -2,7 +2,7 @@
 
 Boardtape keeps its state in one database: SQLite at `<data_dir>/boardtape.db` (`/data/boardtape.db` in the container) by default, or PostgreSQL. Alembic migrations create and change its schema.
 
-There are two revisions: the empty baseline, `0000`, and `0001`, which adds every table of Phase 1, described in [The schema](#the-schema) below. `0001` is the schema users keep: the alphas' revisions were squashed into it before `0.1.0b1` ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy), and a later release changes it with revisions numbered from `0013`.
+There are three revisions: the empty baseline, `0000`; `0001`, which adds every table of Phase 1; and `0013`, which adds the table of the items each subscription has seen ([ADR-0031](adr/0031-subscription-seen-items.md)) and came with `0.1.0rc3`. [The schema](#the-schema) below describes the tables. `0001` is the schema users keep: the alphas' revisions were squashed into it before `0.1.0b1` ([implementation plan](plans/phase1-implementation-plan.md#m1-foundations), schema policy), and a later release changes it with revisions numbered from `0013`.
 
 ### A database from an alpha
 
@@ -141,7 +141,7 @@ These are for contributors. [CONTRIBUTING.md](../CONTRIBUTING.md#database-migrat
 
 ## The schema
 
-`boardtape.db.models` defines it and revision `0001` creates it; `boardtape migrate --check` fails when the two disagree. Nothing in the application uses these tables yet: each arrives with the work package that needs it, in the [implementation plan](plans/phase1-implementation-plan.md).
+`boardtape.db.models` defines it and revisions `0001` and `0013` create it; `boardtape migrate --check` fails when the two disagree. Nothing in the application uses these tables yet: each arrives with the work package that needs it, in the [implementation plan](plans/phase1-implementation-plan.md).
 
 ### Conventions
 
@@ -188,7 +188,8 @@ The archive:
 
 | Table | One row is | Notes |
 |---|---|---|
-| `subscriptions` | a playlist or channel | Its source reference, the backfill choice (SUB-2), and the cursor discovery keeps between runs. Deleting one keeps its performances (SUB-4). |
+| `subscriptions` | a playlist or channel | Its source reference, the backfill choice (SUB-2), and the cursor discovery keeps between runs, which is a hint for the source. Deleting one keeps its performances (SUB-4). |
+| `subscription_seen_items` | an item a subscription has seen | The subscription and the item's id at its source, and nothing else about the item ([ADR-0031](adr/0031-subscription-seen-items.md)). A check records an item once it has queued it, found it in the library, or left it out by the title filter or the backfill choice, and skips it from then on, wherever the listing has it; a live or upcoming item is not recorded until it has ended. The rows go with the subscription. Added by revision `0013`. |
 | `performances` | a recorded event | PIPE-1's state, the title, performer and date that tags and paths use (PUB-5), whether the operator chose the active tracklist (SET-2), and when it was deleted (REC-7). The image the operator uploaded as its artwork, in place of the source's thumbnail, as a path inside the data directory (`artwork/performance-<id>/`), and that file's SHA-256, so a render uses it only while it is whole and unchanged; both are empty while the cover comes from the thumbnail (PUB-3). Whether the operator set the performer, and the performer the source or an import gave, which it falls back to when the active tracklist names none (PUB-5). |
 | `recordings` | the audio of a performance | The source item it came from and the source's metadata as fetched (SET-3). A source item is in a library at most once (PIPE-3). Its downloaded working copy, as a path inside the work directory, and that file's SHA-256, so a later render reuses it only while it is whole and unchanged (REC-6, PUB-11). |
 | `tracklists` | one provider's tracklist | The validated tracklist, its provider, its origin (import, edit, source chapters, description), its row count and whether it is timed (SET-1). At most one per performance is active; an edit is a new row that names its original (SET-7). |

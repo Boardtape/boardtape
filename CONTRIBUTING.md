@@ -123,14 +123,14 @@ CI runs `uv sync --all-extras` and `uv run pytest -n auto --dist worksteal` with
 
 Read the [rules for migration revisions](docs/database.md#rules-for-migration-revisions) first: released revisions are frozen, and you renumber yours if `main` gains one before your pull request merges.
 
-Revision IDs are sequential four-digit numbers: the baseline is `0000` and the schema `0001`. The alphas' `0002` to `0012` were squashed into `0001` and are never used again, so the next revision is `0013`. Always pass `--rev-id`.
+Revision IDs are sequential four-digit numbers: the baseline is `0000` and the schema `0001`. The alphas' `0002` to `0012` were squashed into `0001` and are never used again, so `0013` follows `0001`, and the next revision is `0014`. Always pass `--rev-id`.
 
 `--autogenerate` compares the models with a database at head, and every command below must use the same database. So point them all at a scratch database first. From the repository root:
 
 ```bash
 export BOARDTAPE__DATABASE__URL=sqlite+aiosqlite:///scratch.db
 uv run boardtape migrate     # bring the scratch database to the current head
-uv run alembic -c packages/server/src/boardtape/db/alembic.ini revision -m "add widgets" --rev-id 0013 --autogenerate
+uv run alembic -c packages/server/src/boardtape/db/alembic.ini revision -m "add widgets" --rev-id 0014 --autogenerate
 # review the new file in packages/server/src/boardtape/db/alembic/versions/
 uv run boardtape migrate     # apply it
 uv run boardtape migrate --check

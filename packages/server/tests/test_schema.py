@@ -54,8 +54,9 @@ PLANNED_TABLES = {
     *("recordings", "tracklists", "publications", "publication_files", "job_logs"),
     "deliveries",
 }
-#: Beyond the plan's list: a library's player targets (LIB-1).
-EXTRA_TABLES = {"player_targets"}
+#: Beyond the plan's list: a library's player targets (LIB-1), and the items a
+#: subscription has seen (ADR-0031, revision 0013).
+EXTRA_TABLES = {"player_targets", "subscription_seen_items"}
 
 #: Rows that belong to a library (ADR-0003). ``jobs``, ``job_logs``,
 #: ``schedules`` and ``audit_log`` may be about no library, so theirs is nullable.
@@ -63,6 +64,7 @@ LIBRARY_SCOPED = {
     *("library_members", "invitations", "player_targets", "subscriptions", "performances"),
     *("recordings", "tracklists", "publications", "publication_files", "deliveries"),
     *("jobs", "job_logs", "schedules", "audit_log"),
+    "subscription_seen_items",
 }
 NULLABLE_LIBRARY = {"jobs", "job_logs", "schedules", "audit_log"}
 

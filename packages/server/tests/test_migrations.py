@@ -241,7 +241,7 @@ def test_every_table_of_the_squash_never_reuses_an_id_on_sqlite(settings: Settin
             ).all()
     finally:
         engine.dispose()
-    assert len(tables) == 20
+    assert len(tables) == 21  # 0001's twenty, and 0013's subscription_seen_items
     assert [name for name, sql in tables if "AUTOINCREMENT" not in sql.upper()] == []
 
 

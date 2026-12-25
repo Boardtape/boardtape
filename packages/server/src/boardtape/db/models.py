@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The ORM models: schema 0001 (``docs/database.md`` describes every table).
+"""The ORM models: schema 0001 and revision 0013 (``docs/database.md`` describes every table).
 
 Conventions, the same on every table:
 
@@ -25,7 +25,7 @@ Conventions, the same on every table:
   is ``NULL`` when no person did: the CLI, the scheduler, a subscription run.
   Deleting a user keeps the rows and clears it.
 - **No default lives in the database:** every default is set in Python, so the
-  models and migration 0001 are the only two places that define the schema.
+  models and the migrations are the only two places that define the schema.
 """
 
 from __future__ import annotations
@@ -531,7 +531,9 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
 
     ``source``, ``source_kind``, ``external_id`` and ``source_url`` are the
     SDK's ``SourceRef``; ``cursor`` and ``since`` are what discovery stores
-    between runs (ADR-0012). ``backfill`` is the choice of SUB-2: ``new``,
+    between runs (ADR-0012): the cursor is a hint for the source, and
+    ``subscription_seen_items`` says what a run has dealt with (ADR-0031).
+    ``backfill`` is the choice of SUB-2: ``new``,
     ``recent`` (with ``backfill_count``) or ``all``; ``baseline_at`` is when
     the first successful run applied it. ``title_filter``
     and ``title_filter_mode`` (``include`` or ``exclude``) are SUB-7's filter
@@ -559,6 +561,28 @@ class Subscription(_Library, _Timestamps, _CreatedBy, Base):
     title_filter: Mapped[str | None] = mapped_column(Text)
     title_filter_mode: Mapped[str | None] = mapped_column(Value)
     baseline_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime())
+
+
+class SubscriptionSeenItem(_Library, Base):
+    """An item a subscription has seen, so that no later check takes it for new (ADR-0031).
+
+    ``library_id`` is the subscription's (ADR-0003), and ``external_id`` the
+    item's id at its source, as ``recordings.external_id`` is. A check records
+    an item once it has queued it, found it in the library, or left it out by
+    the title filter or the backfill choice; never a live or upcoming one,
+    which a later check adds once it has ended (ING-5). The row holds nothing
+    else about the item: no title, address or date. It stays when the item
+    leaves the library, so that the subscription does not add it again, and
+    goes with the subscription.
+    """
+
+    __tablename__ = "subscription_seen_items"
+    __table_args__ = _table_args(UniqueConstraint("subscription_id", "external_id"))
+
+    subscription_id: Mapped[int] = mapped_column(
+        Id, ForeignKey("subscriptions.id", ondelete="CASCADE")
+    )
+    external_id: Mapped[str] = mapped_column(Name)
 
 
 def _given_performer(context: Any) -> Any:

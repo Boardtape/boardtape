@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin.setlist_manual.cue import parse_cue
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
 from boardtape.db import migrate
@@ -633,6 +634,36 @@ async def test_an_edit_keeps_with_rows_and_the_timing_it_did_not_change(
     assert saved.entries[1].track.label == "Synthetic Label"
     kept = saved.times[1]
     assert (kept.position, kept.start_ms, kept.confidence) == (2, 3000, 0.4)
+
+
+async def test_editing_a_title_keeps_every_time_of_a_cue_sheet(
+    world: World, client: httpx.AsyncClient
+):
+    """SET-4, SET-5: the times as the editor shows them (``rowsOf``), one for each CUE frame."""
+    performance_id = await world.add(CLOSING)
+    await set_length(world, performance_id, 2 * 3600 * 1000)
+    sheet = ['FILE "set.wav" WAVE']
+    for frame in range(75):
+        sheet += [f"TRACK {frame + 1:02d} AUDIO", f'TITLE "Tune {frame}"']
+        sheet += [f"INDEX 01 61:30:{frame:02d}"]
+    parsed = parse_cue("\n".join(sheet).encode())
+    candidate = parsed.model_copy(
+        update={"times": tuple(t.model_copy(update={"confidence": 0.4}) for t in parsed.times)}
+    )
+    original = await store_candidate(world, performance_id, candidate, TracklistOrigin.IMPORT)
+    starts = [t.start_ms or 0 for t in candidate.times]
+    assert starts[:3] == [3_690_000, 3_690_013, 3_690_027]
+
+    rows = [
+        row(f"1:01:30.{start % 1000:03d}", None, f"Tune {i}", from_position=i)
+        for i, start in enumerate(starts)
+    ]
+    rows[1]["title"] = "Tune 1 (edited)"
+    r = await client.post(edits_url(performance_id, original), json={"rows": rows})
+    assert r.status_code == 200, r.text
+    saved = await stored_candidate(world, r.json()["tracklist_id"])
+    assert saved.entries[1].track.title == "Tune 1 (edited)"
+    assert saved.times == candidate.times  # start, source, confidence and the sheet's text
 
 
 async def test_a_row_that_is_not_the_tracklist_s_is_a_problem(

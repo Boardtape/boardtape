@@ -38,14 +38,22 @@ export function blankRow(): EditorRow {
   return { key: newKey(), fromPosition: null, timecode: "", artist: "", title: "" };
 }
 
-// The tracklist's rows as the editor holds them: each timecode as the
-// tracklist gave it, or, for a time that came without its own text, written
-// so that it reads back as the same time.
+// The text the editor shows for a row's time. It is the tracklist's own where
+// that reads as the row's time, or where the row has no time. Otherwise it is
+// written so that it reads back as the same time: a time may come without text,
+// and a CUE sheet's text is MM:SS:FF, which would read as H:MM:SS (#492).
+function timecodeOf({ timecode, start_ms }: DraftTracklist["rows"][number]): string {
+  if (start_ms === null) return timecode ?? "";
+  const read = readTimecode(timecode ?? "");
+  return timecode !== null && read.kind === "time" && read.ms === start_ms ? timecode : editableTimecode(start_ms);
+}
+
+// The tracklist's rows as the editor holds them.
 export function rowsOf(content: DraftTracklist): EditorRow[] {
   return content.rows.map((row) => ({
     key: newKey(),
     fromPosition: row.position,
-    timecode: row.timecode ?? (row.start_ms !== null ? editableTimecode(row.start_ms) : ""),
+    timecode: timecodeOf(row),
     artist: row.artist ?? "",
     title: row.title ?? "",
   }));

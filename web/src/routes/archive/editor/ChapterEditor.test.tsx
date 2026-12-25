@@ -3,9 +3,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, test } from "vitest";
 
-import type { EditedRow } from "../../../api/schema";
+import type { DraftTracklist, EditedRow } from "../../../api/schema";
 import { App } from "../../../App";
 import { url } from "../../../lib/prefix";
+import { readTimecode } from "../../../lib/timecode";
 import { byText, click, queryText, render, servePage, settle, type, unmount, violations } from "../../../test/dom";
 import { mockServer } from "../../../test/mock-server";
 import { archiveServer, detail, tracklistContent, type ArchiveServer } from "../test-support";
@@ -36,11 +37,14 @@ const ROWS: [string | null, string | null, string | null][] = [
   [null, "Synthetic Artist D", "No Time"],
 ];
 
-async function open(path: `/${string}` = `/archive/${PERFORMANCE}/editor`) {
+async function open(
+  path: `/${string}` = `/archive/${PERFORMANCE}/editor`,
+  content: DraftTracklist = tracklistContent(ROWS),
+) {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = archiveServer([], {
     details: [detail(PERFORMANCE)],
-    contents: [[ACTIVE, tracklistContent(ROWS)]],
+    contents: [[ACTIVE, content]],
     fallback: session.fetch,
     prefix: PREFIX,
   });
@@ -168,6 +172,31 @@ test("rows are added, deleted and moved, and the edit is saved in their new orde
     { from_position: null, timecode: "10:00", artist: "Synthetic Artist E", title: "Added Track" },
   ]);
   expect(saves()[0]!.path).toBe(`api/v1/performances/${PERFORMANCE}/tracklists/${ACTIVE}/edits`);
+});
+
+test("editing only a title of a tracklist from a CUE sheet leaves its times as they were (SET-4, SET-5)", async () => {
+  // A CUE sheet's times are MM:SS:FF. Read as H:MM:SS, the third is past the
+  // end of the recording, and the last cannot be read.
+  const content = tracklistContent([
+    ["0:00", "Synthetic Artist B", "First Track"],
+    ["0:30", "Synthetic Artist C", "Second Track"],
+    ["2:00", "Synthetic Artist D", "Third Track"],
+    ["2:30.96", "Synthetic Artist E", "Fourth Track"],
+  ]);
+  ["00:00:00", "00:30:00", "02:00:00", "02:30:72"].forEach((timecode, i) => {
+    content.rows[i] = { ...content.rows[i]!, timecode };
+  });
+  await open(undefined, content);
+  expect(values().map((r) => r[0])).toEqual(["00:00:00", "0:30", "2:00", "2:30.96"]);
+  await type(input("Title", 2), "Second Track (edited)");
+  expect([1, 2, 3, 4].map(errorOf)).toEqual([null, null, null, null]);
+  await click(button("Save the edit"));
+
+  expect(saves()).toHaveLength(1);
+  const sent = saves()[0]!.body as { rows: EditedRow[] };
+  expect(sent.rows.map((r) => readTimecode(r.timecode ?? ""))).toEqual(
+    [0, 30_000, 120_000, 150_960].map((ms) => ({ kind: "time", ms })),
+  );
 });
 
 test("the plan beside the rows is the server's, for the rows as they are now", async () => {

@@ -51,6 +51,52 @@ const EXPORT = {
   ],
 };
 
+// A library with the closing set in it, added and published by its tracklist:
+// a JSON document as `data`, or a file's bytes in base64 as `content`.
+async function published(
+  request: APIRequestContext,
+  dataDir: string,
+  tracklist: { data: unknown } | { content: string; filename: string },
+): Promise<{ folder: string; performanceId: number }> {
+  const folder = join(dataDir, "library");
+  await mkdir(folder);
+  const storage = await created(request, "/api/v1/plugins/instances", {
+    kind: "storage",
+    plugin: "local",
+    name: "Synthetic Sets",
+    config: { root: folder },
+  });
+  const library = await created(request, "/api/v1/libraries", {
+    name: "Synthetic Sets",
+    storage_instance_id: storage.id,
+  });
+  await created(request, "/api/v1/plugins/instances", {
+    kind: "source",
+    plugin: STAND_IN.plugin,
+    name: "Synthetic Source",
+  });
+
+  // The tracklist, with its recording's address: the import adds the recording.
+  const submitted = await request.post(`/api/v1/libraries/${library.id}/ingest/tracklists`, {
+    data: { ...tracklist, url: STAND_IN.closingSet.url },
+  });
+  expect(submitted.status(), await submitted.text()).toBe(202);
+  const importJob = ((await submitted.json()) as { job: { id: number } }).job.id;
+  await expect
+    .poll(
+      async () => ((await (await request.get(`/api/v1/jobs/${importJob}`)).json()) as { status: string }).status,
+      { timeout: PUBLISHED_WITHIN_MS, intervals: [500] },
+    )
+    .toBe("succeeded");
+  const listed = (await (await request.get("/api/v1/performances")).json()) as { items: { id: number }[] };
+  expect(listed.items).toHaveLength(1);
+  const performanceId = listed.items[0].id;
+  await expect
+    .poll(async () => cueBelow(folder), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
+    .toContain('TITLE "Second Tune"');
+  return { folder, performanceId };
+}
+
 test("the operator edits the active tracklist from the performance's page, and the edit is published", async ({
   page,
   instance,
@@ -59,42 +105,7 @@ test("the operator edits the active tracklist from the performance's page, and t
   void signedIn;
   test.setTimeout(2 * PUBLISHED_WITHIN_MS + 30_000);
 
-  const folder = join(instance.dataDir, "library");
-  await mkdir(folder);
-  const storage = await created(page.request, "/api/v1/plugins/instances", {
-    kind: "storage",
-    plugin: "local",
-    name: "Synthetic Sets",
-    config: { root: folder },
-  });
-  const library = await created(page.request, "/api/v1/libraries", {
-    name: "Synthetic Sets",
-    storage_instance_id: storage.id,
-  });
-  await created(page.request, "/api/v1/plugins/instances", {
-    kind: "source",
-    plugin: STAND_IN.plugin,
-    name: "Synthetic Source",
-  });
-
-  // The tracklist, with its recording's address: the import adds the recording.
-  const submitted = await page.request.post(`/api/v1/libraries/${library.id}/ingest/tracklists`, {
-    data: { data: EXPORT, url: STAND_IN.closingSet.url },
-  });
-  expect(submitted.status(), await submitted.text()).toBe(202);
-  const importJob = ((await submitted.json()) as { job: { id: number } }).job.id;
-  await expect
-    .poll(
-      async () => ((await (await page.request.get(`/api/v1/jobs/${importJob}`)).json()) as { status: string }).status,
-      { timeout: PUBLISHED_WITHIN_MS, intervals: [500] },
-    )
-    .toBe("succeeded");
-  const listed = (await (await page.request.get("/api/v1/performances")).json()) as { items: { id: number }[] };
-  expect(listed.items).toHaveLength(1);
-  const performanceId = listed.items[0].id;
-  await expect
-    .poll(async () => cueBelow(folder), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
-    .toContain('TITLE "Second Tune"');
+  const { folder, performanceId } = await published(page.request, instance.dataDir, { data: EXPORT });
 
   // ARC-4: from the performance's page, into the editor.
   await page.goto(`/archive/${performanceId}`);
@@ -169,4 +180,40 @@ test("the operator edits the active tracklist from the performance's page, and t
   await expect(tracklists.getByRole("row")).toHaveCount(3); // the head and two tracklists
   await expect(tracklists.getByText("Edited")).toBeVisible();
   await expect(tracklists.getByRole("button", { name: "Make the tracklist from 1001tracklists active (Imported)" })).toBeVisible();
+});
+
+test("editing only a title of a tracklist from a CUE sheet publishes the same times", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  test.setTimeout(2 * PUBLISHED_WITHIN_MS + 30_000);
+
+  // MM:SS:FF: 4.4 seconds, in a nine-second recording. Read as H:MM:SS it is past the end.
+  const sheet = [
+    'FILE "set.wav" WAVE',
+    "TRACK 01 AUDIO",
+    'TITLE "First Tune"',
+    "INDEX 01 00:00:00",
+    "TRACK 02 AUDIO",
+    'TITLE "Second Tune"',
+    "INDEX 01 00:04:30",
+    "",
+  ].join("\n");
+  const { folder, performanceId } = await published(page.request, instance.dataDir, {
+    content: Buffer.from(sheet).toString("base64"),
+    filename: "synthetic.cue",
+  });
+  expect(await cueBelow(folder)).toContain("INDEX 01 00:04:30");
+
+  await page.goto(`/archive/${performanceId}/editor`);
+  await expect(page.getByLabel("Timecode of row 2")).toHaveValue("0:04.4");
+  await page.getByLabel("Title of row 1").fill("First Tune (edited)");
+  await page.getByRole("button", { name: "Save the edit" }).click();
+  await expect(page.getByText("Saved. Your edit is now the active tracklist, and the original is kept.")).toBeVisible();
+  await expect
+    .poll(async () => cueBelow(folder), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
+    .toContain('TITLE "First Tune (edited)"');
+  expect(await cueBelow(folder)).toContain("INDEX 01 00:04:30");
 });

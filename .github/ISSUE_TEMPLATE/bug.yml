@@ -20,7 +20,7 @@ body:
     id: deployment
     attributes:
       label: Deployment
-      options: [Docker Compose, Docker (other), pip / uv, from source]
+      options: [Home Assistant app, Docker Compose, Docker (other), pip / uv, from source]
     validations:
       required: true
   - type: textarea
@@ -40,5 +40,5 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics and logs
-      description: The output of `boardtape diagnostics` (from Phase 1) and the relevant log lines.
+      description: The diagnostics report and the relevant log lines. For the report, open Settings, Diagnostics, and choose Copy as text; `boardtape doctor` prints the same report.
       render: text

@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `main` carries the development version `0.1.0rc3.dev0` after the `0.1.0rc2` release. `BT_VERSION` in `.env.example` stays `0.1.0rc2`.
+- CI treats a change to the issue forms as prose, and a pull request that changes only prose and `README.md` runs the server tests, which read the README, but not the browser tests, the image builds or the other jobs. A file moved from code into `docs/` now counts as code.
 
 ## [0.1.0rc2] - 2026-12-24
 

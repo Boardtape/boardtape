@@ -12,7 +12,7 @@ import { byText, choose, click, field, queryText, render, servePage, settle, typ
 import { mockServer } from "../../test/mock-server";
 import { ingestServer, library } from "./test-support";
 import { TRACKLIST_DRAFT_KEY } from "./tracklist-draft";
-import { SEARCH_DELAY_MS } from "./TracklistForm";
+import { IMPORT_POLL_MS, SEARCH_DELAY_MS } from "./TracklistForm";
 import { CUE_SHEET, exportOf, IMPORT_JOB, tracklistServer, type TracklistServer } from "./tracklist-test-support";
 
 // The tracklist half of the Ingest screen against an in-memory server (work
@@ -342,6 +342,21 @@ test("a server that does not answer the submission keeps the draft on screen (IN
   expect(text()).toContain("The tracklist is still here");
   expect(button("Attach to Synthetic Artist - Closing Set").disabled).toBe(false);
 });
+
+test("a request for the import's state that gets no answer is asked again, until the import has run (#507)", async () => {
+  await open();
+  await pasteText(JSON.stringify(exportOf()));
+  await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
+  // The network drops for a moment: the first two requests for the job fail.
+  server.jobUnanswered = 2;
+  await click(button("Attach to Synthetic Artist - Closing Set"));
+  await until(() => text().includes("Tracklist sent"));
+  await until(() => text().includes("Its state could not be read just now"));
+  // Asked again after a second, then after two.
+  await until(() => text().includes("Its chapters are being published again."), IMPORT_POLL_MS * 5);
+  expect(server.jobRequests).toBe(3);
+  expect(text()).not.toContain("Its state could not be read just now");
+}, 10_000);
 
 test("a session that ended keeps the draft, and signing in again brings it back (ING-13)", async () => {
   const payload = await payloadOf(exportOf());

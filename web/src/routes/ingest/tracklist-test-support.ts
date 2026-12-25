@@ -64,6 +64,10 @@ export interface TracklistServer {
   posted: { route: "preview" | "submit"; body: TracklistDraft }[];
   // Set, and the submission answers this status; 0 throws, as an unreachable server does.
   refuseSubmit: number | null;
+  // How many of the next requests for the import's job get no answer, as when
+  // the network drops for a moment, and how many requests for it there were.
+  jobUnanswered: number;
+  jobRequests: number;
   // The performance's active tracklist, when a tracklist with fewer chapters than
   // it is asked about (SET-2): changed between preview and confirm, the confirm
   // is refused as the server refuses it.
@@ -185,6 +189,8 @@ export function tracklistServer({ fallback, prefix = "" }: { fallback: Fetch; pr
     ],
     posted: [],
     refuseSubmit: null,
+    jobUnanswered: 0,
+    jobRequests: 0,
     active: null,
     fetch: async (input, init) => {
       const address = new URL(input, "http://mock.test");
@@ -202,6 +208,11 @@ export function tracklistServer({ fallback, prefix = "" }: { fallback: Fetch; pr
         return read(server, Number(tracklists[1]), body, route);
       }
       if (method === "GET" && path === `api/v1/jobs/${IMPORT_JOB}`) {
+        server.jobRequests += 1;
+        if (server.jobUnanswered > 0) {
+          server.jobUnanswered -= 1;
+          throw new TypeError("Failed to fetch");
+        }
         return json(200, { ...job(IMPORT_JOB, { kind: "tracklist.import", status: "succeeded", performance_id: 7 }), log: [] });
       }
       if (method === "GET" && path === "api/v1/performances") {

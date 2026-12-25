@@ -61,6 +61,7 @@ import { isActive, kindLabel } from "../activity/jobs";
 import { getPerformance, listPerformances, NO_FILTERS } from "../archive/calls";
 import { performanceTitle, useOnDenied } from "../archive/performances";
 import { getJob, previewTracklist, submitTracklist, type TracklistBody, type TracklistPreview, type TracklistSubmitted } from "./calls";
+import { delayBeforeAsking, oneMore, type Unread } from "./polling";
 import {
   EMPTY_TRACKLIST_DRAFT,
   pastedBytes,
@@ -327,25 +328,32 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     };
   }, [draft, libraryId, submitted, retry, fetchFn, onDenied]);
 
-  // A queued import, followed until it has run.
+  // A queued import, followed until it has run. A request that fails is asked
+  // again too, more slowly (polling.ts, #507).
   const importJob = submitted?.job ?? null;
   const importId = submitted?.result.job.id ?? null;
   const settled = importJob !== null && !isActive(importJob.status);
+  const [unread, setUnread] = useState<Unread | null>(null);
+  const failures = unread !== null && unread.id === importId ? unread.times : 0;
   useEffect(() => {
     if (importId === null || settled) return;
     let current = true;
+    const delay = importJob === null && failures === 0 ? 0 : delayBeforeAsking(IMPORT_POLL_MS, failures);
     const timer = window.setTimeout(() => {
       void getJob(fetchFn, importId).then((result) => {
         if (!current) return;
-        if (result.ok) setSubmitted((s) => (s && s.result.job.id === importId ? { ...s, job: result.data } : s));
-        else if (result.denied) onDenied();
+        if (result.ok) {
+          setUnread(null);
+          setSubmitted((s) => (s && s.result.job.id === importId ? { ...s, job: result.data } : s));
+        } else if (result.denied) onDenied();
+        else setUnread((u) => oneMore(u, importId));
       });
-    }, importJob === null ? 0 : IMPORT_POLL_MS);
+    }, delay);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [importId, importJob, settled, fetchFn, onDenied]);
+  }, [importId, importJob, settled, failures, fetchFn, onDenied]);
 
   const take = (bytes: Uint8Array, from: DocumentFrom, filename: string | null, mediaType: string | null) => {
     setFellBack(null);
@@ -579,7 +587,14 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
         </div>
       )}
 
-      {submitted && <SubmittedView submitted={submitted.result} job={submitted.job} answered={submitted.answered} />}
+      {submitted && (
+        <SubmittedView
+          submitted={submitted.result}
+          job={submitted.job}
+          answered={submitted.answered}
+          unread={failures > 0 && !settled}
+        />
+      )}
     </section>
   );
 }
@@ -976,7 +991,18 @@ function Chooser({
 
 // What confirming did: the import job, and the performance (ING-12); and,
 // when the operator kept the active tracklist (SET-2), that it stays.
-function SubmittedView({ submitted, job, answered }: { submitted: TracklistSubmitted; job: JobDetail | null; answered: Answered }) {
+// `unread`: the import's state could not be read just now, and is asked for again.
+function SubmittedView({
+  submitted,
+  job,
+  answered,
+  unread,
+}: {
+  submitted: TracklistSubmitted;
+  job: JobDetail | null;
+  answered: Answered;
+  unread: boolean;
+}) {
   const current = job ?? submitted.job;
   const kept = answered?.choice === "keep_active" ? activeName(answered.question) : null;
   const performance = submitted.target.performance;
@@ -989,6 +1015,12 @@ function SubmittedView({ submitted, job, answered }: { submitted: TracklistSubmi
           {submitted.queued ? "Its import is queued: " : "It was sent before: "}
           <Link to={activityJobPath(current.id)}>{kindLabel(current.kind)}</Link> <JobStatus status={current.status} />
         </p>
+        {unread && (
+          <p>
+            Its state could not be read just now, so what is shown may be out of date. Boardtape asks again by itself
+            until the import has run.
+          </p>
+        )}
         {performanceId !== null && (
           <p>
             For <Link to={archivePerformancePath(performanceId)}>{performance ? performanceTitle(performance) : `performance ${performanceId}`}</Link>.

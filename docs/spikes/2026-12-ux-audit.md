@@ -149,7 +149,8 @@ At 360 pixels the index is the page, and a section shows one link back in place 
 4. **The detector,** by a ninth reviewer that saw no critique: `impeccable detect` over `web/src` and `web/index.html`, with and without the project's configuration, and a search of the source for what it does not look for.
 5. **`audit`,** once over `web/`: the detector's result, the captures' measurements, the build's sizes and the running UI.
 6. **In the running UI:** the stops for the Tab key on Activity, the empty table at 360 pixels, and whether Impeccable's overlay loads.
-7. **Checking.** Every finding a reviewer made was read again against the source before it went into this report, and each defect was confirmed there or in the running UI. The findings' severities and kinds are this report's, not always the reviewer's.
+7. **On a real Home Assistant:** the installed app on the development VM, as [below](#on-a-real-home-assistant).
+8. **Checking.** Every finding a reviewer made was read again against the source before it went into this report, and each defect was confirmed there or in the running UI. The findings' severities and kinds are this report's, not always the reviewer's.
 
 What differs from the skill's own procedure: its reports were not saved under `.impeccable/` and nothing was sent to an Impeccable account (none is signed in); and its closing questions to the user are replaced by [the choices below](#for-the-product-owner-to-choose).
 
@@ -190,7 +191,7 @@ What works, and should be kept through any change:
 
 ## What was not checked
 
-- **A real Home Assistant.** The development VM was running, and opening Boardtape in it needs the product owner to sign in to Home Assistant. Everything "inside Home Assistant" here is the harness's stand-in, which shows the look and not Home Assistant's own sidebar, toolbar, app mode or sign-in. Not seen, therefore: the first open after an install, the first library's form with its folder filled in, "Found Music Assistant in this Home Assistant", the list of library sources from a real Music Assistant, Sources with the sidecar running (SD-2), and whether leaving through Home Assistant's sidebar asks about unsaved chapters.
+- **Most of a real Home Assistant.** The [walk on the development VM](#on-a-real-home-assistant) read the screens of an installed app that was already set up, and changed nothing. Not seen there, therefore: the first open after an install, the first library's form with its folder filled in, "Found Music Assistant in this Home Assistant", adding a recording from YouTube, a failed job, and Sources with the sidecar stopped. The installed app was `0.1.0rc2`, nine commits older than the audited `main`.
 - **A phone.** 360 pixels is a narrow desktop window. The keypad of ED-1, touch, the companion app and whether a bookmarklet can be installed on a phone at all (ST-12) were not tried.
 - **Firefox and Safari.** The captures are Chromium's.
 - **A screen reader.** Roles and names were read in the source.
@@ -200,6 +201,28 @@ What works, and should be kept through any change:
 - **Recordings of real length and real sources.** The recordings are generated tones, and the source is the tests' stand-in, so YouTube's own messages were not seen.
 - **How fast long lists draw** on a slow phone.
 - **The detector's rules for a drawn page,** and its overlay: see [Technical audit](#technical-audit).
+
+## On a real Home Assistant
+
+The development VM: Home Assistant 2026.12.2 with the Boardtape app at `0.1.0rc2` and Music Assistant, in Chromium, dark theme, at the pane's width and at 375 pixels. The app was already set up, with one library, a Music Assistant player and two sets; one of the sets is not synthetic, so no picture was kept and it is not named here. Every screen was read, and nothing was saved, added or sent.
+
+What it confirmed:
+
+- **The fit.** Under Home Assistant's own toolbar (40 pixels) Boardtape reads as part of it. Nothing scrolls sideways at 375 pixels.
+- **SH-2 and ST-1.** On a phone "Signed in through Home Assistant" is the first line, above the switcher, and Settings has three rows of tabs; the section's own heading starts about 360 pixels down a screen of 812.
+- **SD-2,** in part: with the sidecar running and marked OK at `http://127.0.0.1:4416`, the address field still says "In the Compose stack: http://pot:4416".
+- **SD-13.** "Every check passed" stands above three plugin instances marked "Not known", on an installation that has published two sets and notified Music Assistant.
+- **SD-11.** Security opens with the own port's password form while the port is off.
+- **SD-12, AC-3.** The audit log says "Plugin instance 3" and "Library 1"; Activity says "Performance 2" and "Library 1", and has 22 rows for two sets.
+- **SD-15.** The boot-time settings are more than 20 rows, among them `development.fake_jobs`.
+- **ST-3,** from the other side: with the "Local files" source for Boardtape's folder already added in Music Assistant, the list of library sources is clear, and names the folders in each. A user without that source would see a list that lacks it and no word on adding it.
+
+What it added:
+
+- **ED-13:** leaving the editor through Home Assistant loses unsaved rows without a question. It was tried by sending Home Assistant's own router to another panel, as its sidebar does, not by a tap on the sidebar.
+- The editor showed a tracklist from a CUE sheet with its times read as hours ("00:30:00" for 0:30) and an error on a row nobody had edited. That is the defect fixed on `main` in #494, after `0.1.0rc2`; it is not a finding of this audit.
+
+Not seen: see [What was not checked](#what-was-not-checked).
 
 ## For the product owner to choose
 
@@ -227,7 +250,7 @@ Each improvement can be taken before `0.1.0`, later, or not at all. The grouping
 | SH-4 | "Ingest" becomes "Add" | PD-2 |
 | ST-2 | Another word for "player" | PLY-1 and the PRD's terms |
 | SH-3 | "Signed in through Home Assistant" leaves the shell | ADR-0023 decision 17 |
-| ED-11 | The editor keeps a draft in the browser | SET-5; what is stored in the browser |
+| ED-11, ED-13 | The editor keeps a draft in the browser, which is also the one remedy for leaving through Home Assistant's sidebar | SET-5; what is stored in the browser |
 | FR-7 | The wizard ends on Ingest | SETUP-5 and browser check S1 |
 | ST-10 | Moving a library's files asks first | UI-6's reading of "destructive" |
 | SD-9 | A plugin's schema says which field depends on which | The SDK |
@@ -387,6 +410,7 @@ Every finding has an identifier, a severity and a kind.
 | ED-10 | P2 | both | Nothing says, before the click, that saving publishes the set again. "Saving keeps it, and makes your edit the active tracklist" leaves "it" unclear. `ChapterEditor.tsx:468-471`, `:577` | "Saving keeps the original tracklist, makes your edit the active one and publishes the set again." Button: "Save and publish again". | SET-7 | improvement |
 | ED-11 | P2 | both | Edits are held in memory only. A phone that drops the tab loses a long session, and the dialog on leaving offers only Leave and Stay. `ChapterEditor.tsx:95`, `router/router.tsx:241-251` | Keep a draft in the browser for each tracklist and offer to restore it. | SET-5 | improvement; **PRD** (new behaviour) |
 | ED-12 | P3 | both | The rows say Timecode and Artist; the plan says Starts at and Performer. While it loads, the page is "Edit chapters of performance 12". `ChapterEditor.tsx:142`, `:525`, `:604-609` | One word for one thing; "Edit chapters" while it loads. | none | improvement |
+| ED-13 | P2 | Home Assistant | Leaving the editor through Home Assistant itself loses unsaved rows without a question. The "Leave without saving?" dialog covers Boardtape's own links, and the browser's warning covers a closed or reloaded tab; Home Assistant's sidebar removes the app's frame, and neither is asked. Seen on the real Home Assistant: a changed title was gone on return. A page in a frame cannot stop its parent, so no dialog can fix it. `router/router.tsx:241-251` | The draft of ED-11 is the remedy. | SET-5 says nothing of leaving | improvement; **PRD**, with ED-11 |
 
 ### First run and empty screens
 
@@ -447,7 +471,7 @@ These are in `Boardtape/home-assistant-app`, under `boardtape/`. [#517](https://
 | ID | Sev. | Design | What is wrong, and the evidence | Recommendation | Requirement | Kind |
 |---|---|---|---|---|---|---|
 | SD-1 | P1 | both | Sources gives no verdict. A source that is ready shows no badge, so the user reads six parts (yt-dlp, Deno, the challenge solver, the PO-token plugin, the PO-token sidecar, cookies) to learn whether YouTube works. `routes/settings/sources/SourcesSection.tsx:132-133` | Under "YouTube", one badge and one sentence: "YouTube is ready", or the part that is not. The six parts behind "What it downloads with", open when one is not well. | CFG-8: all stay on the page | improvement |
-| SD-2 | P2 | Home Assistant | Inside Home Assistant the sidecar's field says "In the Compose stack: http://pot:4416", and when the sidecar does not answer the hint is 'In the Compose stack, start it with "docker compose --profile youtube up -d"'. There the sidecar runs inside the app and the user has no shell. Seen in the stand-in and read in the source; the real app, where the sidecar answers, was not opened. `packages/server/src/boardtape/builtin/source_youtube/__init__.py:302`, `sidecar.py:77` | Inside Home Assistant: "Restart the Boardtape app", and no Compose sentence. | HA-2: "Nothing requires Docker Compose, a shell"; CFG-11 | **defect**, [#523](https://github.com/Boardtape/boardtape/issues/523) |
+| SD-2 | P2 | Home Assistant | Inside Home Assistant the sidecar's field says "In the Compose stack: http://pot:4416", and when the sidecar does not answer the hint is 'In the Compose stack, start it with "docker compose --profile youtube up -d"'. There the sidecar runs inside the app and the user has no shell. The field's sentence was then seen in the installed app, with the sidecar running; the hint for a sidecar that does not answer was seen in the stand-in and read in the source. `packages/server/src/boardtape/builtin/source_youtube/__init__.py:302`, `sidecar.py:77` | Inside Home Assistant: "Restart the Boardtape app", and no Compose sentence. | HA-2: "Nothing requires Docker Compose, a shell"; CFG-11 | **defect**, [#523](https://github.com/Boardtape/boardtape/issues/523) |
 | SD-3 | P1 | both | The YouTube form has ten fields at equal weight: its name, the sidecar's address, three for a proxy, a verbose log, extra yt-dlp options, the cookie notice, the cookies file and Enabled. On an ordinary day the launch user needs none. `routes/settings/forms/InstanceForm.tsx:150-169` | Keep Enabled and the cookies. The rest behind "Advanced". | CFG-3: all stay editable | improvement |
 | SD-4 | P2 | both | YouTube's form exists twice. In Sources the cookies file is locked until the notice is ticked; from Plugins (Edit, Add another) the generic form has it open, in another order. `routes/settings/plugins/PluginsSection.tsx:143`, `:180`; `sources/SourcesSection.tsx:135-137` | Send "Edit" for a YouTube source to Sources. | CFG-9: the server still refuses | improvement |
 | SD-5 | P2 | both | Three different checks have nearly one name: "Check again" (the parts), "Check now" (health), "Check again" (the report). Diagnostics says "Check it in Settings, Plugins." as text. `SourcesSection.tsx:199`, `PluginsSection.tsx:283`, `diagnostics/Report.tsx:121` | Show the health result and "Check now" in Sources, and make the hint a link. | CFG-5 | improvement |

@@ -21,10 +21,12 @@ em dash between spaces). ``ID`` and ``ID - ID`` are an unknown track.
 Title``, ``01) Artist - Title`` or ``1 - Artist - Title``, in their chapters or
 their description. :func:`drop_track_numbers` takes such a number off before
 the text is split, so that it does not become part of the artist. It does so
-only when at least two entries are numbered and their numbers count up by one,
-entry after entry: a list's numbering, not a name. A name that only starts with
-a number, such as ``4 Example Strings`` or ``311 - Title`` in a list that is
-not numbered, is kept as it is.
+only when at least two entries are numbered, their numbers go up from entry to
+entry, and at least half of those steps are by one: a list's numbering, not a
+name. An upload may skip a few of its numbers, such as a track left out of the
+chapters (#496). A name that only starts with a number, such as
+``4 Example Strings`` or ``311 - Title`` in a list that is not numbered, is
+kept as it is.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ _TRACK_NUMBER = re.compile(r"^(?P<number>\d{1,4})(?:[.)]\s+|\s+[-\u2013\u2014]\s
 
 
 def drop_track_numbers(texts: Sequence[str]) -> list[str]:
-    """``texts`` without their track numbers, when they are numbered as a list (#449).
+    """``texts`` without their track numbers, when they are numbered as a list (#449, #496).
 
     An entry that is not numbered, such as an intro before the first track,
     stays as it is. See the module docstring.
@@ -74,7 +76,8 @@ def drop_track_numbers(texts: Sequence[str]) -> list[str]:
     numbered = [(i, _TRACK_NUMBER.match(text)) for i, text in enumerate(texts)]
     found = [(i, match) for i, match in numbered if match is not None]
     numbers = [int(match["number"]) for _i, match in found]
-    if len(found) < 2 or any(b != a + 1 for a, b in itertools.pairwise(numbers)):
+    steps = [b - a for a, b in itertools.pairwise(numbers)]
+    if not steps or min(steps) < 1 or steps.count(1) * 2 < len(steps):
         return list(texts)
     out = list(texts)
     for i, match in found:

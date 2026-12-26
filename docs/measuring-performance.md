@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Measuring performance: PERF-3 and PERF-4
 
-This page is for testers of the release candidate `0.1.0rc2` who have a Raspberry Pi 5 or other arm64 hardware. Two of Boardtape's targets have not yet been measured on such a machine ([PRD-0001](prd/0001-phase1-v0.1.md#103-performance-and-reliability), section 11.2, check 4):
+This page is for testers of the release candidate `0.1.0rc2` who have a Raspberry Pi 5 or other arm64 hardware. Two of Boardtape's targets have not yet been measured on a Raspberry Pi ([PRD-0001](prd/0001-phase1-v0.1.md#103-performance-and-reliability), section 11.2, check 4):
 
 - **PERF-3:** on a Raspberry Pi 5 with the library on a USB disk, processing a two-hour recording, from finished download to published files, takes under one minute.
 - **PERF-4:** an idle instance uses under 300 MiB of memory.
@@ -40,7 +40,7 @@ On a Raspberry Pi 5 running Raspberry Pi OS (64-bit), or any other Linux machine
 
 3. Run it in that release's image, which has the Python, Boardtape and `ffmpeg` it needs.
 
-   The command was run as written on 2026-12-26, with `0.1.0rc2`, on Linux Mint 22.3 with Docker 29.1.3 on an amd64 machine. Nobody has yet run it on arm64: if it fails on yours, say so in your report.
+   The command was run on 2026-12-26, with `0.1.0rc2`, on two machines: an amd64 one with Linux Mint 22.3 and Docker 29.1.3, and an arm64 one, an Apple silicon Mac with Docker Desktop. On both, a folder on the internal disk stood in for the USB disk. Nobody has yet run it on a Raspberry Pi: if it fails on yours, say so in your report.
 
    ```bash
    docker run --rm --init --user "$(id -u):$(id -g)" \

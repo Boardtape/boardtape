@@ -576,7 +576,9 @@ main { display: block; }
     padding-top: 0.2em;
   }
   .data-table-value { overflow-wrap: anywhere; }
-  .data-table-empty { display: block; }
+  /* The message of an empty table has no column name beside it, so it is no
+     card's grid: it takes the whole width. As specific as the rule above. */
+  .data-table td.data-table-empty { display: block; }
 }
 
 /* The brand's 16-segment LCD meter (ProgressMeter): unlit segments are the

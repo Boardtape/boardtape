@@ -116,8 +116,12 @@ class SetupState:
         Missing, wrong, used and invalidated tokens are all just ``False``.
         """
         token = self._token
-        offered = (presented or "").strip()
-        if token is not None and offered and hmac.compare_digest(offered, token):
+        # Compared as bytes: given text, compare_digest raises on any character
+        # outside ASCII, and a wrong token must be refused, not be an error
+        # (#514). A lone surrogate, which UTF-8 has no bytes for, is passed
+        # through for the same reason. The token itself is ASCII.
+        offered = (presented or "").strip().encode("utf-8", "surrogatepass")
+        if token is not None and offered and hmac.compare_digest(offered, token.encode("ascii")):
             return True
         if token is not None:
             self._failures += 1

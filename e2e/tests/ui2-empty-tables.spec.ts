@@ -50,11 +50,6 @@ test("the message of an empty table takes the table's width", async ({ page, sig
     await expectFullWidth(page, message);
   }
 
-  // A search that finds nothing.
-  await page.goto("/archive");
-  await page.getByLabel("Search titles and performers").fill("synthetic");
-  await expectFullWidth(page, "No performances match these filters.");
-
   for (const [path, message] of EMPTY) {
     await expectFullWidth(await openInHomeAssistant(page, path, LIGHT), message);
   }

@@ -65,7 +65,7 @@ function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArc
     ["/settings/libraries", "{performer}/{date}"],
     [`/settings/libraries/${libraryId}`, "checked only when you ask"],
     [`/settings/players/${playerId}`, "library sources could not be listed"],
-    ["/settings/diagnostics", "Copy as text"],
+    ["/settings/diagnostics", "Copy the report"],
     ["/settings/plugins", "Installed plugins"],
     ["/settings/bookmarklet", "Make bookmarklet"],
     ["/settings/security", "Audit log, newest first"],

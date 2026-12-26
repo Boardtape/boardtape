@@ -34,7 +34,7 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
   - A performance's page edits its details and artwork, checks and repairs its files, and deletes it to a trash that keeps it for 30 days. The Settings screen moves a library's files to a new layout, and checks them.
 - **Deliver.** Notify Music Assistant, or anything with a webhook (Jellyfin, Plex, Navidrome, Home Assistant).
   - The Music Assistant player rescans only the library folder Boardtape publishes to. The webhook player sends signed JSON that a receiver can verify, or a request you design for a media server's refresh endpoint. See [Players](#players).
-- **Follow and manage it.** The Activity screen shows each job as it runs, with its log, and retries or cancels it. The Archive lists every performance. Settings, *Security*, changes the password, makes API keys for scripts, and shows the audit log of what each account did.
+- **Follow and manage it.** The Activity screen shows each job as it runs, with its log, says why a job failed, and retries or cancels it. The Archive lists every performance. Settings, *Security*, changes the password, makes API keys for scripts, and shows the audit log of what each account did.
 - **Run it your way.** As a Home Assistant app, in Docker, or from PyPI, on amd64 and arm64, with SQLite or PostgreSQL. Settings' *Diagnostics* section, and `boardtape doctor`, say what is wrong and what to do about it.
 
 ## How it's built
@@ -154,10 +154,11 @@ Install it as a tool of its own with [uv](https://docs.astral.sh/uv/) or [pipx](
 ```bash
 uv tool install boardtape==0.1.0rc2     # or: pipx install boardtape==0.1.0rc2
 mkdir boardtape-home && cd boardtape-home
+mkdir library                           # the folder the first library publishes to
 boardtape serve
 ```
 
-`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc2"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`). It is optional: downloads work without it, without PO tokens. With Docker, `docker run -d --name pot --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>` runs it there, at the tag in [`deploy/versions.env`](deploy/versions.env); [its project](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) also says how to run it without Docker.
+`boardtape serve` reads `config.yaml` from the folder it is started in, and keeps its data directory in `data` there; on SQLite it creates and migrates the database when it starts. It listens on `127.0.0.1:8000` and prints the setup token, for [First run](#first-run). The first run asks for the library's folder by its full path, and the folder must exist already: here, what `pwd` prints, followed by `/library`. Any other folder that Boardtape's user can write will do. Keep it running the way your system runs services, such as a systemd unit, always from the same folder or with `BOARDTAPE_CONFIG` and `BOARDTAPE__DATA_DIR` set. For PostgreSQL, install `"boardtape[postgres]==0.1.0rc2"` and run `boardtape migrate` before `serve`. The PO-token sidecar is looked for at `http://127.0.0.1:4416`, its address when it runs on the same computer (`youtube.pot_base_url`). It is optional: downloads work without it, without PO tokens. With Docker, `docker run -d --name pot --restart unless-stopped -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:<BGUTIL_IMAGE_TAG>` runs it there, at the tag in [`deploy/versions.env`](deploy/versions.env); [its project](https://github.com/Brainicism/bgutil-ytdlp-pot-provider) also says how to run it without Docker.
 
 ### Reaching it from another machine
 
@@ -185,7 +186,7 @@ Inside Home Assistant there is no setup: Home Assistant signs you in, and the fi
 
 **Without the setup page,** `boardtape create-admin <username>` makes the first administrator from the command line and closes setup. **A lost password** is set again with `boardtape reset-password <username>`, which also ends that account's sessions. Both ask for the password twice, or read it from standard input with `--password-stdin`. With Compose, run them in the running container: `docker compose exec boardtape boardtape reset-password <username>`. Inside Home Assistant there is no password: Home Assistant signs you in.
 
-Then add a recording.
+Then add a recording. While the Archive is empty, it lists the steps that fill it, each a link: **Create a library** while there is none, **Add a recording**, and, as an option, **Connect Music Assistant**.
 
 ## Adding a recording
 
@@ -242,7 +243,7 @@ A player reaches only the address its instance is configured with, which is chec
 
 ### The Music Assistant player
 
-The `music_assistant` player tells [Music Assistant](https://www.music-assistant.io/) to rescan the one library source that reads Boardtape's library folder, and no other. Music Assistant answers at once and scans in the background, skipping the files that did not change, so a new set shows up a moment after it is published. It needs Music Assistant 2.10 or later, and refuses an older version. It was run with 2.10.16 and 2.11.2; the run with 2.11.2 was in containers, not yet as Home Assistant apps. The steps below are for 2.11.
+The `music_assistant` player tells [Music Assistant](https://www.music-assistant.io/) to rescan the one library source that reads Boardtape's library folder, and no other. Music Assistant answers at once and scans in the background, skipping the files that did not change, so a new set shows up a moment after it is published. It needs Music Assistant 2.10 or later, and refuses an older version. It was run with 2.10.16 and 2.11.2, both as Home Assistant apps, and with 2.11.2 in containers too. The steps below are for 2.11.
 
 1. **Add the folder to Music Assistant** as a music source: in Music Assistant's settings, open *Music*, choose *Add a music source*, search for *Local files* and add it. Choose *Music* as what to add, open the folder Boardtape publishes the library to, as Music Assistant sees it, and choose *Finish*. With *Music*, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
 
@@ -468,7 +469,7 @@ What `serve` prints for a person, such as the setup token at the first start or 
 
 ### Diagnostics
 
-The Settings screen's *Diagnostics* section reports how the installation is doing: the versions of Boardtape, its SDK, Python and the tools it runs, the database and its migrations, the data directory and each library (whether it can be reached, and its free space), the worker and the scheduler, and each plugin instance's last health check. *Copy the report* copies the same report for a bug report, with passwords, keys, tokens and the secrets Boardtape knows removed. Something that is not set up says what sets it up.
+The Settings screen's *Diagnostics* section reports how the installation is doing. It begins with its verdict in one sentence, such as *1 check failed, with 2 warnings*, then names each failed check and each warning with what to do about it. The whole report follows: the versions of Boardtape, its SDK, Python and the tools it runs, the database and its migrations, the data directory and each library (whether it can be reached, and its free space), the worker and the scheduler, and each plugin instance's last health check. *Copy the report* copies the same report for a bug report, with passwords, keys, tokens and the secrets Boardtape knows removed. Something that is not set up says what sets it up.
 
 `boardtape doctor` prints the same report, and exits 0 when every required check and every integration that is switched on passes, warnings included, and 1 otherwise. An integration that is switched off is listed as off. It changes nothing: no settings, no migration, no job, no download, and it runs no plugin's health check. The worker and the scheduler run in `boardtape serve`, so `doctor` asks its health route on this machine for them. When no server answers, they are *not known*, which does not count as a failure: exit 0 does not mean the server is running. The report's *Worker* and *Scheduler* rows say whether one answered. In the Compose stack:
 

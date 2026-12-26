@@ -40,7 +40,7 @@ On a Raspberry Pi 5 running Raspberry Pi OS (64-bit), or any other Linux machine
 
 3. Run it in that release's image, which has the Python, Boardtape and `ffmpeg` it needs.
 
-   **Not yet tried.** Nobody has run this command on Linux yet, so it may not work as written. Do not follow it until this note is gone from the page.
+   The command was run as written on 2026-12-26, with `0.1.0rc2`, on Linux Mint 22.3 with Docker 29.1.3 on an amd64 machine. Nobody has yet run it on arm64: if it fails on yours, say so in your report.
 
    ```bash
    docker run --rm --init --user "$(id -u):$(id -g)" \
@@ -57,8 +57,10 @@ Home Assistant OS has no terminal of its own. The community's *Advanced SSH & We
 
 **Before you start:** turning *Protection mode* off gives that app full control of the system: of Home Assistant, of every other app and of the machine's files. Whether to do it is your own choice. Turn it back on as soon as you have your figures.
 
+**Not yet tried on Home Assistant OS.** Nobody has followed these steps in that app's terminal yet, so they may not work as written there.
+
 1. Install *Advanced SSH & Web Terminal* from **Settings → Apps → Install app** if you do not have it. On its **Info** tab, turn **Protection mode** off and restart the app.
-2. Open its terminal and run steps 1 to 3 above, with a folder on the USB disk in place of `/mnt/usb/boardtape-measure`. Step 3's note applies here too: wait until it is gone.
+2. Open its terminal and run steps 1 to 3 above, with a folder on the USB disk in place of `/mnt/usb/boardtape-measure`.
 3. When the script has finished, go back to the app's **Info** tab, turn **Protection mode** on again and restart the app.
 
 If you are the first tester to follow these steps, please say in your report whether they worked as written, and what you had to do differently.

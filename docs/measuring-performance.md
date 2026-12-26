@@ -57,13 +57,39 @@ Home Assistant OS has no terminal of its own. The community's *Advanced SSH & We
 
 **Before you start:** turning *Protection mode* off gives that app full control of the system: of Home Assistant, of every other app and of the machine's files. Whether to do it is your own choice. Turn it back on as soon as you have your figures.
 
-**Not yet tried on Home Assistant OS.** Nobody has followed these steps in that app's terminal yet, so they may not work as written there.
+Steps 2 to 7 were tried on 2026-12-26, with `0.1.0rc2` and version 24.2.1 of that app, on Home Assistant OS 18.4 in an amd64 virtual machine. That machine has no USB disk, so the folder was in `/media` on its own disk. Nobody has yet tried step 1, or any of the steps on a Raspberry Pi.
 
-1. Install *Advanced SSH & Web Terminal* from **Settings → Apps → Install app** if you do not have it. On its **Info** tab, turn **Protection mode** off and restart the app.
-2. Open its terminal and run steps 1 to 3 above, with a folder on the USB disk in place of `/mnt/usb/boardtape-measure`.
-3. When the script has finished, go back to the app's **Info** tab, turn **Protection mode** on again and restart the app.
+1. Add the USB disk to Home Assistant: **Settings → System → Storage → Add storage**, with **Local disk** as the type, `usb` as the name and **Media** as the usage. This needs Home Assistant 2026.11 or later, and a disk that is already formatted ([Local disk storage](https://www.home-assistant.io/common-tasks/os/#local-disk-storage)). The disk is then the folder `/media/usb`.
+2. Install *Advanced SSH & Web Terminal* from **Settings → Apps → Install app** if you do not have it. It does not start until it has a password or a key for SSH, even if you only use its terminal in the browser: on its **Configuration** tab, open **ssh**, set a password of its own or add your public key under **authorized_keys**, and save. To keep SSH itself closed, empty the port under **Network** and save that too.
+3. On its **Info** tab, turn **Protection mode** off. Then start the app, or restart it if it was running.
+4. Choose **Open Web UI**, and make a folder on the USB disk with the script in it:
 
-If you are the first tester to follow these steps, please say in your report whether they worked as written, and what you had to do differently.
+   ```bash
+   mkdir -p /media/usb/boardtape-measure
+   cd /media/usb/boardtape-measure
+   curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc2/scripts/measure_performance.py
+   ```
+
+5. Run the script. Docker looks for folders on the system itself, not in the terminal app, and there `/media` is `/mnt/data/supervisor/media`. With the command for other Linux machines above, it stops at `read-only file system`.
+
+   ```bash
+   HOST_FOLDER=/mnt/data/supervisor/media/usb/boardtape-measure
+   docker run --rm --init --user "$(id -u):$(id -g)" \
+     -v "$HOST_FOLDER/measure_performance.py:/measure.py:ro" \
+     -v "$HOST_FOLDER:/library" \
+     --entrypoint python ghcr.io/boardtape/boardtape:0.1.0rc2 /measure.py --library /library
+   ```
+
+6. When the script has finished, copy its report. Then remove the folder and the image:
+
+   ```bash
+   cd && rm -r /media/usb/boardtape-measure
+   docker rmi ghcr.io/boardtape/boardtape:0.1.0rc2
+   ```
+
+7. On the app's **Info** tab, turn **Protection mode** on again and restart the app, or uninstall it if you installed it only for this.
+
+Please say in your report whether the steps worked as written, step 1 above all, and what you had to do differently.
 
 ## Running it from a checkout
 

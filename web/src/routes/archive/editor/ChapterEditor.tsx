@@ -11,11 +11,12 @@
 // chapters it gives: the server's own plan, from the preview route, so the
 // operator checks the planner's answer, not a copy of it (SET-6). Saving
 // stores the edit as a new tracklist, keeps the original, makes the edit
-// active and queues a republish (SET-7).
+// active and queues a republish (SET-7). What a save did, or why it failed, is
+// said beside the button, which keeps the focus (#530).
 
 import "./editor.css";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { DraftRow, DraftTracklist, ErrorResponse, PerformanceDetail, TracklistEdited } from "../../../api/schema";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -95,6 +96,18 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
   const [rows, setRows] = useState<EditorRow[]>([]);
   // The last save, shown once the editor has moved on to the edit it made.
   const [saved, setSaved] = useState<TracklistEdited | null>(null);
+  // The editor is made again for the edit a save made. The new one stands where
+  // the old one did: the page keeps its place, which WebKit loses while the old
+  // one goes, and the Save button takes the focus again if it had it.
+  const saveId = useId();
+  const place = useRef<{ top: number; onSave: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const before = place.current;
+    if (!before) return;
+    place.current = null;
+    if (before.onSave) document.getElementById(saveId)?.focus({ preventScroll: true });
+    if (document.scrollingElement) document.scrollingElement.scrollTop = before.top;
+  }, [loaded, saveId]);
 
   useEffect(() => {
     let current = true;
@@ -125,13 +138,19 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
         durationMs: detail.data.content.plan.duration_ms,
         content: detail.data.content,
       };
+      if (startFrom !== null) {
+        place.current = {
+          top: document.scrollingElement?.scrollTop ?? 0,
+          onSave: document.activeElement?.id === saveId,
+        };
+      }
       setRows(base.rows);
       setLoaded({ kind: "loaded", performance: performance.data, base });
     })();
     return () => {
       current = false;
     };
-  }, [fetchFn, performanceId, onDenied, attempt, startFrom]);
+  }, [fetchFn, performanceId, onDenied, attempt, startFrom, saveId]);
 
   if (loaded.kind !== "loaded") {
     const title =
@@ -170,6 +189,7 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
   return (
     <Editor
       key={loaded.base.tracklistId}
+      saveId={saveId}
       performance={loaded.performance}
       base={loaded.base}
       moving={moving}
@@ -191,6 +211,8 @@ function BackLink({ performanceId }: { performanceId: number }) {
 }
 
 interface EditorProps {
+  // The Save button's id, the same when the editor is made again.
+  saveId: string;
   performance: PerformanceDetail;
   base: Base;
   rows: EditorRow[];
@@ -207,7 +229,7 @@ function signature(rows: readonly EditorRow[]): string {
   return JSON.stringify([rows.map((r) => r.key), editOf(rows)]);
 }
 
-function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onSaved }: EditorProps) {
+function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSaved, onSaved }: EditorProps) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const id = useId();
@@ -231,6 +253,15 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
   const [discarding, setDiscarding] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const focusNext = useRef<string | null>(null);
+  // What the last save did stands under the Save button. Each answer brings it
+  // into view, unless the operator has scrolled away from the button meanwhile.
+  const report = useRef<HTMLDivElement>(null);
+  const [answers, setAnswers] = useState(0);
+  useEffect(() => {
+    const save = document.getElementById(saveId)?.getBoundingClientRect();
+    if (answers === 0 || !save || save.bottom < 0 || save.top > window.innerHeight) return;
+    report.current?.scrollIntoView?.({ block: "nearest" });
+  }, [answers, saveId]);
 
   const changed = !sameRows(rows, base.rows);
   // While an edit is saved, and until the editor has moved on to it, the rows
@@ -341,12 +372,11 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
   }
 
   async function save() {
-    if (busy) return;
+    if (busy || !changed) return;
     setRefused(true);
     setSaveError(null);
     if (problems.size > 0) {
-      const first = rows.find((row) => problems.has(row.key));
-      if (first) document.getElementById(`${id}-${first.key}-timecode`)?.focus();
+      setAnswers((n) => n + 1);
       return;
     }
     const keys = rows.map((r) => r.key);
@@ -356,6 +386,7 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
     if (result.ok) {
       setRefused(false);
       setSaved(result.data);
+      setAnswers((n) => n + 1);
       onSaved(result.data);
       return;
     }
@@ -365,6 +396,7 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
     }
     // SET-5: the edits stay as they are.
     setSaveError(result.error);
+    setAnswers((n) => n + 1);
     setServerProblems(byRow(result.error.fields, keys));
   }
 
@@ -505,43 +537,6 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
         </div>
       </dl>
 
-      {refused && invalid.length > 0 && (
-        <ErrorSummary title="The edit was not saved: correct the rows marked first.">
-          <ul className="link-list">
-            {invalid.map((row) => (
-              <li key={row.key}>
-                <a href={`#${id}-${row.key}-timecode`}>
-                  Row {(indexOf.get(row.key) ?? 0) + 1}: {problems.get(row.key)?.message}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </ErrorSummary>
-      )}
-      {saveError && invalid.length === 0 && (
-        <ErrorSummary title="The edit was not saved. Your changes are still here.">
-          <p>
-            {saveError.message}
-            {saveError.hint && ` ${saveError.hint}`}
-          </p>
-        </ErrorSummary>
-      )}
-      {saved && (
-        <div className="sheet editor-saved" role="status">
-          <p>
-            Saved. Your edit is now the active tracklist, and the original is kept.{" "}
-            {saved.republish ? (
-              <>
-                The performance will be published again:{" "}
-                <Link to={activityJobPath(saved.republish.id)}>job {saved.republish.id}</Link>.
-              </>
-            ) : (
-              "Nothing had changed, so nothing is published again."
-            )}
-          </p>
-        </div>
-      )}
-
       <section className="archive-section" aria-labelledby={`${id}-rows`} aria-busy={busy || undefined}>
         <h2 id={`${id}-rows`}>Rows</h2>
         <div className="editor-rows">
@@ -589,10 +584,14 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
 
       <div className="form-actions editor-actions">
         <button
+          id={saveId}
           type="button"
           className="primary"
           onClick={() => void save()}
-          disabled={busy || rows.length === 0 || !changed}
+          // A disabled button loses the focus. From the press until the next
+          // change it is only marked as one, and save() does nothing.
+          disabled={!busy && !saved && (rows.length === 0 || !changed)}
+          aria-disabled={busy || saved !== null || undefined}
           aria-busy={saving || undefined}
         >
           {saving ? "Saving" : "Save the edit"}
@@ -601,6 +600,44 @@ function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onS
           Discard changes
         </button>
         {!changed && !saved && <p className="editor-unchanged">No changes yet.</p>}
+      </div>
+      <div ref={report} className="editor-report">
+        {refused && invalid.length > 0 && (
+          <ErrorSummary title="The edit was not saved: correct the rows marked first.">
+            <ul className="link-list">
+              {invalid.map((row) => (
+                <li key={row.key}>
+                  <a href={`#${id}-${row.key}-timecode`}>
+                    Row {(indexOf.get(row.key) ?? 0) + 1}: {problems.get(row.key)?.message}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </ErrorSummary>
+        )}
+        {saveError && invalid.length === 0 && (
+          <ErrorSummary title="The edit was not saved. Your changes are still here.">
+            <p>
+              {saveError.message}
+              {saveError.hint && ` ${saveError.hint}`}
+            </p>
+          </ErrorSummary>
+        )}
+        {saved && (
+          <div className="sheet editor-saved" role="status">
+            <p>
+              Saved. Your edit is now the active tracklist, and the original is kept.{" "}
+              {saved.republish ? (
+                <>
+                  The performance will be published again:{" "}
+                  <Link to={activityJobPath(saved.republish.id)}>job {saved.republish.id}</Link>.
+                </>
+              ) : (
+                "Nothing had changed, so nothing is published again."
+              )}
+            </p>
+          </div>
+        )}
       </div>
 
       <p className="visually-hidden" role="status">

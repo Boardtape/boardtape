@@ -129,6 +129,20 @@ async function waitForPreview() {
   await settle();
 }
 
+// Presses Save as a keyboard does: with the focus on it.
+async function pressSave() {
+  button("Save the edit").focus();
+  await click(button("Save the edit"));
+}
+
+// #530: the report stands right after the buttons, and Save still has the focus.
+function expectReportBesideSave(report: Element | null) {
+  const save = button("Save the edit");
+  expect(report).not.toBeNull();
+  expect(save.closest(".form-actions")?.nextElementSibling?.contains(report)).toBe(true);
+  expect(document.activeElement).toBe(save);
+}
+
 function saves() {
   return server.posted.filter((p) => p.path.endsWith("/edits"));
 }
@@ -181,12 +195,13 @@ test("a row out of time order is marked, on the row that goes back in time", asy
 test("saving is refused while any row is invalid, and nothing is sent", async () => {
   await open();
   await type(input("Timecode", 2), "soon");
-  await click(button("Save the edit"));
+  await pressSave();
   expect(saves()).toEqual([]);
   const summary = document.querySelector(".error-summary");
   expect(summary?.textContent).toContain("The edit was not saved: correct the rows marked first.");
   expect(summary?.textContent).toContain("Row 2: This is not a timecode.");
-  expect(document.activeElement).toBe(input("Timecode", 2));
+  expect(summary?.querySelector("a")?.getAttribute("href")).toBe(`#${input("Timecode", 2).id}`);
+  expectReportBesideSave(summary);
   expect(values()[1]).toEqual(["soon", "Synthetic Artist C", "Second Track"]);
 });
 
@@ -290,8 +305,9 @@ test("a failed save keeps every edit, and marks what the server refused on its r
     body: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
   };
   await type(input("Timecode", 2), "4:31");
-  await click(button("Save the edit"));
+  await pressSave();
   expect(document.querySelector(".error-summary")?.textContent).toContain("The server is busy. Try again.");
+  expectReportBesideSave(document.querySelector(".error-summary"));
   expect(values()).toEqual([
     ["0:00", "Synthetic Artist B", "First Track (edited)"],
     ["4:31", "Synthetic Artist C", "Second Track"],
@@ -303,14 +319,19 @@ test("a failed save keeps every edit, and marks what the server refused on its r
 test("a saved edit becomes the tracklist the editor starts from, and names its republish", async () => {
   await open();
   await type(input("Title", 2), "Second Track (edited)");
-  await click(button("Save the edit"));
+  await pressSave();
   await settle();
   const notice = document.querySelector(".editor-saved");
   expect(notice?.textContent).toContain("Saved. Your edit is now the active tracklist, and the original is kept.");
   expect(notice?.querySelector("a")?.textContent).toMatch(/^job \d+$/);
   expect(document.querySelector(".page-lead")?.textContent).toContain("Editing the tracklist from synthetic-import (Edited)");
   expect(values()[1]).toEqual(["4:30", "Synthetic Artist C", "Second Track (edited)"]);
-  expect(button("Save the edit").disabled).toBe(true);
+  // The editor was made again for the edit. Its button has the focus, and so is
+  // marked as disabled, not disabled: pressing it again saves nothing.
+  expectReportBesideSave(notice);
+  expect(button("Save the edit").getAttribute("aria-disabled")).toBe("true");
+  await pressSave();
+  expect(saves()).toHaveLength(1);
   expect(await violations()).toEqual([]);
 });
 

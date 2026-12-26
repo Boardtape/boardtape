@@ -33,5 +33,11 @@
 
 .editor-actions { align-items: center; }
 .editor-unchanged { color: var(--bt-muted); }
+/* Marked as disabled, so that it keeps the focus while a save is under way and
+   after it: the look of a disabled button (styles.css). */
+.editor-actions button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
 
+/* What the last save did, under its button. */
+.editor-report { display: grid; gap: var(--bt-space-3); }
+.editor-report:empty { display: none; }
 .editor-saved { border-color: var(--bt-ok); }

@@ -43,10 +43,13 @@ interface Options {
   libraries?: LibraryOut[];
   // Every performance route answers this status from the start.
   refuse?: number;
+  // A player, of the plugin named.
+  player?: string;
 }
 
-async function open(path: `/${string}`, { performances = [], refuse, ...rest }: Options = {}) {
+async function open(path: `/${string}`, { performances = [], refuse, player, ...rest }: Options = {}) {
   session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
+  if (player) session.state.instances.push({ id: 1, kind: "player", plugin: player, name: "Synthetic Player", config: {} });
   server = archiveServer(performances, { ...rest, fallback: session.fetch, prefix: PREFIX });
   server.refuse = refuse ?? null;
   window.history.replaceState(null, "", url(path));
@@ -137,13 +140,74 @@ test("a long title is shown in full, to wrap rather than be cut (ARC-6)", async 
   expect(byText(".archive-list a", title).textContent).toBe(title);
 });
 
+// The empty archive's steps, by their links.
+function steps(): [string, string | null][] {
+  return [...document.querySelectorAll(".first-steps-list a")].map((a) => [a.textContent ?? "", a.getAttribute("href")]);
+}
+
 test("an empty archive offers Ingest (ARC-2)", async () => {
   await open("/archive");
   const empty = document.querySelector(".archive-empty")!;
   expect(empty.textContent).toContain("The archive is empty.");
+  expect(steps()).toEqual([
+    ["Add a recording", url("/ingest")],
+    ["Connect Music Assistant", url("/settings/players")],
+  ]);
+  expect(empty.textContent).toContain("Optional: to listen to your recordings there.");
+  expect(document.querySelector('[role="search"]')).toBeNull();
+  expect(document.querySelector(".archive-list table")).toBeNull();
+  expect(queryText("button", "Show deleted performances")).toBeUndefined();
   expect(await violations()).toEqual([]);
-  await click(byText("a", "Ingest screen"));
+  await click(byText("a", "Add a recording"));
   expect(window.location.pathname).toBe(url("/ingest"));
+});
+
+test.each([
+  ["outside Home Assistant", false, "/setup/library"],
+  ["inside Home Assistant", true, "/settings/libraries/new"],
+] as const)("%s, an empty archive with no library starts with creating one", async (_where, inside, address) => {
+  homeAssistant.inside = inside;
+  await open("/archive", { libraries: [] });
+  expect(steps()).toEqual([
+    ["Create a library", url(address)],
+    ["Add a recording", url("/ingest")],
+    ["Connect Music Assistant", url("/settings/players")],
+  ]);
+  expect(document.querySelector(".archive-empty-import")).not.toBeNull();
+  expect(await violations()).toEqual([]);
+});
+
+test("an empty archive with a player does not ask for one", async () => {
+  await open("/archive", { player: "webhook" });
+  expect(steps().map(([text]) => text)).toEqual(["Add a recording"]);
+});
+
+test("an archive with a set and no player says how to listen in Music Assistant", async () => {
+  await open("/archive", { performances: [performance(1)] });
+  const line = document.querySelector(".first-steps-player")!;
+  expect(line.textContent).toBe("To listen in Music Assistant, connect it under Settings, Players.");
+  expect(line.querySelector("a")!.getAttribute("href")).toBe(url("/settings/players"));
+  expect(await violations()).toEqual([]);
+
+  unmount();
+  await open("/archive", { performances: [performance(1)], player: "music_assistant" });
+  expect(rows()).toHaveLength(1);
+  expect(document.querySelector(".first-steps-player")).toBeNull();
+});
+
+test("an archive whose performances are all deleted still leads to them", async () => {
+  await open("/archive", { performances: [performance(1, { state: "deleted" })] });
+  expect(steps().map(([text]) => text)).toContain("Add a recording");
+
+  await click(byText("button", "Show deleted performances"));
+  expect(rows().map((r) => r[0])).toEqual(["Synthetic Set 1"]);
+  expect(checkbox("Deleted").checked).toBe(true);
+  expect(document.activeElement).toBe(document.querySelector(".archive-list"));
+
+  // The filters stay once they are open, so clearing them is not a dead end.
+  await click(byText("button", "Clear the search and filters"));
+  expect(checkbox("Deleted").checked).toBe(false);
+  expect(steps().map(([text]) => text)).toContain("Add a recording");
 });
 
 test("an empty archive explains import-dir (ARC-2)", async () => {

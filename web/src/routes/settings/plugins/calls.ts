@@ -27,7 +27,7 @@ export async function readInstalled(fetchFn: Fetch): Promise<Result<Installed>> 
   return { ok: true, data: { plugins: plugins.data.items, instances: instances.data } };
 }
 
-async function allInstances(fetchFn: Fetch): Promise<Result<PluginInstanceOut[]>> {
+export async function allInstances(fetchFn: Fetch): Promise<Result<PluginInstanceOut[]>> {
   const found: PluginInstanceOut[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {

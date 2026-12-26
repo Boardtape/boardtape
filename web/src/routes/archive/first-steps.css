@@ -1,0 +1,29 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * The empty Archive's steps (.archive-empty), on the shell's tokens
+ * (styles.css), which makes every link a whole target (UI-3). The first step
+ * is the page's one primary action and looks like a primary button, though it
+ * opens a page and so is a link.
+ */
+
+.first-steps { gap: var(--bt-space-3); max-width: 42rem; }
+.first-steps p { margin: 0; }
+.first-steps-list { display: grid; gap: var(--bt-space-3); margin: 0; padding-inline-start: 1.5rem; }
+.first-steps-action { font-weight: var(--bt-weight-strong); }
+.first-steps-primary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--bt-target);
+  margin: 0;
+  padding: 0 var(--bt-space-3);
+  border: var(--bt-control-border) solid var(--bt-accent-fill);
+  border-radius: var(--bt-radius-button);
+  background: var(--bt-accent-fill);
+  color: var(--bt-on-accent);
+  text-decoration: none;
+}
+.first-steps-primary:hover { background: var(--bt-accent-fill-hover); border-color: var(--bt-accent-fill-hover); color: var(--bt-on-accent); }
+.first-steps-primary:focus-visible { outline-offset: 2px; }
+.first-steps-player { margin: 0; }

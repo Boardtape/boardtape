@@ -3,12 +3,11 @@
 
 // The Archive screen, where the UI opens once signed in (S1): every
 // performance, newest added first or by the date performed (#162), searched by
-// title and performer, filtered by state and library, and paged (ARC-1), with
-// what to do when it is empty
-// (ARC-2). Each performance has its own page at archive/<id>
-// (PerformanceView, ARC-3 to ARC-5), and its chapter editor at
-// archive/<id>/editor (ChapterEditor, SET-4 to SET-7). Long titles wrap
-// rather than hide (ARC-6).
+// title and performer, filtered by state and library, and paged (ARC-1). While
+// it is empty, the steps that fill it stand there instead (FirstSteps, ARC-2).
+// Each performance has its own page at archive/<id> (PerformanceView, ARC-3 to
+// ARC-5), and its chapter editor at archive/<id>/editor (ChapterEditor, SET-4
+// to SET-7). Long titles wrap rather than hide (ARC-6).
 
 import "./archive.css";
 
@@ -23,12 +22,13 @@ import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
 import { activityJobPath, archiveEditorOf, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
-import { insideHomeAssistant } from "../../lib/home-assistant";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { Time } from "../../components/Time";
 import { isFiltered, listPerformances, NO_FILTERS, type Filters } from "./calls";
 import { ChapterEditor } from "./editor/ChapterEditor";
+import { ConnectPlayerHint, FirstSteps } from "./FirstSteps";
+import { useHasPlayer } from "./has-player";
 import { attentionText, dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";
 import { PerformanceView } from "./PerformanceView";
 
@@ -65,12 +65,16 @@ function PerformanceList() {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const libraries = useLibraries();
+  const hasPlayer = useHasPlayer();
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [search, setSearch] = useState("");
   const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<ErrorResponse | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<ErrorResponse | null>(null);
+  // The filters stay once the user has opened the deleted performances with them.
+  const [filtersOpened, setFiltersOpened] = useState(false);
+  const list = useRef<HTMLElement>(null);
   // Only the latest request's answer is shown.
   const latest = useRef(0);
 
@@ -121,39 +125,68 @@ function PerformanceList() {
   const loading = shown === null || shown.filters !== filters;
   const libraryList = libraries.kind === "loaded" ? libraries.libraries : [];
 
+  // Nothing in the archive, and no filter that could be the reason.
+  const empty = shown !== null && shown.rows.length === 0 && !isFiltered(shown.filters);
+
+  const showDeleted = () => {
+    setFiltersOpened(true);
+    setFilters((before) => ({ ...before, states: ["deleted"] }));
+    // The button pressed goes with the steps: the list takes the focus.
+    list.current?.focus();
+  };
+
   return (
     <Page title="Archive" className="archive">
-      <ListFilters
-        filters={filters}
-        search={search}
-        onSearch={setSearch}
-        onChange={setFilters}
-        onClear={() => {
-          setSearch("");
-          setFilters((before) => ({ ...NO_FILTERS, sort: before.sort }));
-        }}
-        libraryPicker={
-          <LibraryPicker
-            id="archive-library"
-            label="Library"
-            any="All libraries"
-            libraries={libraryList}
-            value={filters.libraryId}
-            onChange={(libraryId) => setFilters((before) => ({ ...before, libraryId }))}
-          />
-        }
-      />
+      {/* An empty archive has nothing to filter. Until the first answer it is
+          not known to be empty, and filters that came and went would only flash. */}
+      {(filtersOpened || (shown === null ? error !== null : !empty)) && (
+        <ListFilters
+          filters={filters}
+          search={search}
+          onSearch={setSearch}
+          onChange={setFilters}
+          onClear={() => {
+            setSearch("");
+            setFilters((before) => ({ ...NO_FILTERS, sort: before.sort }));
+          }}
+          libraryPicker={
+            <LibraryPicker
+              id="archive-library"
+              label="Library"
+              any="All libraries"
+              libraries={libraryList}
+              value={filters.libraryId}
+              onChange={(libraryId) => setFilters((before) => ({ ...before, libraryId }))}
+            />
+          }
+        />
+      )}
       {error && shown !== null && (
         <ErrorSummary title={`The archive could not be refreshed. ${error.message}`} />
       )}
-      <section className="archive-list" aria-label="Performances" aria-busy={loading || undefined}>
-        <DataTable
-          caption={(SORTS.find((s) => s.value === filters.sort) ?? SORTS[0]).caption}
-          columns={COLUMNS}
-          rows={shown?.rows ?? []}
-          rowKey={(row) => row.id}
-          empty={<Empty loaded={shown !== null} error={error} filtered={isFiltered(shown?.filters ?? filters)} />}
-        />
+      {shown !== null && !empty && hasPlayer === false && <ConnectPlayerHint />}
+      <section
+        ref={list}
+        tabIndex={-1}
+        className="archive-list"
+        aria-label="Performances"
+        aria-busy={loading || undefined}
+      >
+        {empty && libraries.kind !== "loading" ? (
+          <FirstSteps
+            hasLibrary={libraries.kind === "loaded" ? libraryList.length > 0 : null}
+            hasPlayer={hasPlayer}
+            onShowDeleted={showDeleted}
+          />
+        ) : (
+          <DataTable
+            caption={(SORTS.find((s) => s.value === filters.sort) ?? SORTS[0]).caption}
+            columns={COLUMNS}
+            rows={shown?.rows ?? []}
+            rowKey={(row) => row.id}
+            empty={<Empty loaded={shown !== null && !empty} error={error} />}
+          />
+        )}
         {moreError && <ErrorSummary title={`Could not load more performances. ${moreError.message}`} />}
         {shown !== null && shown.nextCursor !== null && !loading && (
           <button type="button" onClick={() => void loadMore()} disabled={loadingMore} aria-busy={loadingMore || undefined}>
@@ -165,7 +198,7 @@ function PerformanceList() {
   );
 }
 
-function Empty({ loaded, error, filtered }: { loaded: boolean; error: ErrorResponse | null; filtered: boolean }) {
+function Empty({ loaded, error }: { loaded: boolean; error: ErrorResponse | null }) {
   if (!loaded) {
     return error ? (
       <>
@@ -176,34 +209,7 @@ function Empty({ loaded, error, filtered }: { loaded: boolean; error: ErrorRespo
       "Loading the archive."
     );
   }
-  if (filtered) return "No performances match these filters.";
-  // ARC-2: an empty archive says how to fill it.
-  return (
-    <div className="archive-empty">
-      <p>
-        <strong>The archive is empty.</strong>
-      </p>
-      <p>
-        Add a recording on the <Link to="ingest">Ingest screen</Link>: paste a link to it, and Boardtape downloads,
-        tags and publishes it to your library. It appears here as soon as it is added.
-      </p>
-      {/* Inside Home Assistant there is no shell to run import-dir in (HA-2):
-          the app's import root is Home Assistant's share folder. */}
-      {insideHomeAssistant() ? (
-        <p className="archive-empty-import">
-          Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
-          <code>Title [id].m4a</code> as yt-dlp names them, in Home Assistant&apos;s <code>share</code> folder, or a
-          folder in it, for example with the Samba share app, and import them on the Ingest screen.
-        </p>
-      ) : (
-        <p className="archive-empty-import">
-          Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
-          <code>Title [id].m4a</code> as yt-dlp names them, in an import root, and run <code>boardtape import-dir</code>{" "}
-          with the folder and the library, or import them on the Ingest screen.
-        </p>
-      )}
-    </div>
-  );
+  return "No performances match these filters.";
 }
 
 function ListFilters({

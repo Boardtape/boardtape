@@ -230,6 +230,17 @@ test("rows are added, deleted and moved, and the edit is saved in their new orde
   expect(saves()[0]!.path).toBe(`api/v1/performances/${PERFORMANCE}/tracklists/${ACTIVE}/edits`);
 });
 
+// A phone's keypad for numbers has no colon on iOS, so no H:MM:SS or MM:SS
+// could be typed. No test sees the keypad: this holds what asks for it.
+test("a timecode field asks a phone for its full keyboard, which has a colon (SET-4, #522)", async () => {
+  await open();
+  await click(button("Add a row"));
+  for (const row of [1, 4]) {
+    expect(input("Timecode", row).type).toBe("text");
+    expect(["", "text"]).toContain(input("Timecode", row).getAttribute("inputmode") ?? "");
+  }
+});
+
 test("editing only a title of a tracklist from a CUE sheet leaves its times as they were (SET-4, SET-5)", async () => {
   // A CUE sheet's times are MM:SS:FF. Read as H:MM:SS, the third is past the
   // end of the recording, and the last cannot be read.

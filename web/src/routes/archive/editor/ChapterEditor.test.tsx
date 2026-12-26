@@ -67,7 +67,30 @@ async function open(
     prefix: PREFIX,
   });
   window.history.replaceState(null, "", url(path));
-  await render(<App fetch={server.fetch} />);
+  held = null;
+  await render(
+    <App
+      fetch={async (input, init) => {
+        const method = init?.method ?? "GET";
+        if (held?.wanted(method, String(input))) await held.until;
+        return server.fetch(input, init);
+      }}
+    />,
+  );
+}
+
+// A request that gets no answer until the test lets it: for what happens meanwhile.
+let held: { wanted(method: string, address: string): boolean; until: Promise<void> } | null = null;
+
+function hold(wanted: (method: string, address: string) => boolean): () => Promise<void> {
+  let release = () => {};
+  const mine = { wanted, until: new Promise<void>((resolve) => (release = resolve)) };
+  held = mine;
+  return async () => {
+    if (held === mine) held = null;
+    release();
+    await settle();
+  };
 }
 
 function input(what: "Timecode" | "Artist" | "Title", row: number): HTMLInputElement {
@@ -289,6 +312,59 @@ test("a saved edit becomes the tracklist the editor starts from, and names its r
   expect(values()[1]).toEqual(["4:30", "Synthetic Artist C", "Second Track (edited)"]);
   expect(button("Save the edit").disabled).toBe(true);
   expect(await violations()).toEqual([]);
+});
+
+test("while an edit is saved, and until the editor has moved on to it, the rows cannot be changed (SET-5, #512)", async () => {
+  await open();
+  await type(input("Title", 2), "Second Track (edited)");
+  await waitForPreview();
+  const before = values();
+
+  // The save has no answer yet. What is typed now would be lost when the saved edit is loaded.
+  const answerTheSave = hold((method, address) => method === "POST" && address.endsWith("/edits"));
+  await click(button("Save the edit"));
+  expect(saves()).toHaveLength(0);
+  const locked = () => [
+    ...[...document.querySelectorAll<HTMLInputElement>(".editor-rows input")].map((i) => i.readOnly),
+    ...["Move row 2 up", "Move row 1 down", "Delete row 1", "Add a row"].map((name) => button(name).disabled),
+  ];
+  expect(new Set(locked())).toEqual(new Set([true]));
+  expect(document.querySelector(".editor-rows")?.closest("section")?.getAttribute("aria-busy")).toBe("true");
+  await type(input("Title", 1), "Typed during the save");
+  expect(values()).toEqual(before);
+
+  // Saved: the editor loads the edit it made, and the rows are replaced when it has.
+  const answerTheRest = hold((method) => method === "GET");
+  await answerTheSave();
+  expect(saves()).toHaveLength(1);
+  expect(document.querySelector(".editor-saved")?.textContent).toContain("Saved.");
+  expect(new Set(locked())).toEqual(new Set([true]));
+  await type(input("Title", 1), "Typed while the edit is loaded");
+  expect(values()).toEqual(before);
+
+  await answerTheRest();
+  expect(document.querySelector(".page-lead")?.textContent).toContain("(Edited)");
+  expect(values()).toEqual(before);
+  expect(new Set(locked())).toEqual(new Set([false]));
+  expect(document.querySelector(".editor-rows")?.closest("section")?.hasAttribute("aria-busy")).toBe(false);
+
+  // From here on, typing is an unsaved edit of the saved one, as before.
+  await type(input("Title", 1), "First Track (later)");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (later)"]);
+  expect(document.querySelector(".editor-saved")).toBeNull();
+  expect(button("Save the edit").disabled).toBe(false);
+});
+
+test("a save that fails gives the rows back for editing (SET-5, #512)", async () => {
+  await open();
+  await type(input("Title", 2), "Second Track (edited)");
+  await waitForPreview();
+  server.refuse = 503;
+  await click(button("Save the edit"));
+  expect(document.body.textContent).toContain("The edit was not saved. Your changes are still here.");
+  expect(input("Title", 1).readOnly).toBe(false);
+  await type(input("Title", 1), "First Track (edited)");
+  expect(values()[0]).toEqual(["0:00", "Synthetic Artist B", "First Track (edited)"]);
 });
 
 test("discarding asks first, then puts the rows back as they were saved", async () => {

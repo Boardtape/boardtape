@@ -210,8 +210,21 @@ test("editing only a title of a tracklist from a CUE sheet publishes the same ti
   await page.goto(`/archive/${performanceId}/editor`);
   await expect(page.getByLabel("Timecode of row 2")).toHaveValue("0:04.4");
   await page.getByLabel("Title of row 1").fill("First Tune (edited)");
+  // #512: while the save is under way the rows cannot be typed in. What was typed then was lost.
+  let answerTheSave = () => {};
+  const answered = new Promise<void>((resolve) => (answerTheSave = resolve));
+  await page.route("**/edits", async (route) => {
+    await answered;
+    await route.continue();
+  });
   await page.getByRole("button", { name: "Save the edit" }).click();
+  await expect(page.getByRole("button", { name: "Saving" })).toBeVisible();
+  await expect(page.getByLabel("Title of row 2")).not.toBeEditable();
+  await expect(page.getByRole("button", { name: "Add a row" })).toBeDisabled();
+  answerTheSave();
   await expect(page.getByText("Saved. Your edit is now the active tracklist, and the original is kept.")).toBeVisible();
+  await expect(page.getByLabel("Title of row 2")).toBeEditable();
+  await page.unroute("**/edits");
   await expect
     .poll(async () => cueBelow(folder), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
     .toContain('TITLE "First Tune (edited)"');

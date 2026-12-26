@@ -80,6 +80,20 @@ test("each #paste= reason is explained, the downloaded file first, and the file 
   await expect(preview.getByLabel("Find a performance")).toBeVisible();
   await expect(preview.getByLabel("Or the address of its recording")).toBeVisible();
 
+  // The same file, dropped on the other half of the page, as the notice says it can be (#510).
+  await preview.getByRole("button", { name: "Discard" }).click();
+  await expect(preview).toHaveCount(0);
+  const carried = await page.evaluateHandle((content) => {
+    const data = new DataTransfer();
+    data.items.add(new File([content], "dropped.json", { type: "application/json" }));
+    return data;
+  }, JSON.stringify(DOWNLOADED));
+  const elsewhere = page.getByRole("heading", { name: "Add from an address" });
+  await elsewhere.dispatchEvent("dragover", { dataTransfer: carried });
+  await elsewhere.dispatchEvent("drop", { dataTransfer: carried });
+  await expect(preview.getByText("dropped.json, from a file.")).toBeVisible();
+  await expect(preview.getByRole("cell", { name: "Second Tune" })).toBeVisible();
+
   // What the bookmarklet copied, pasted: the same preview.
   await preview.getByRole("button", { name: "Discard" }).click();
   await page.getByLabel("Or paste the tracklist").fill(JSON.stringify(DOWNLOADED));

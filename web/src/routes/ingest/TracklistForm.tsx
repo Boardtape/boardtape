@@ -24,7 +24,7 @@
 //
 // Every string of a tracklist is shown as text, never as markup.
 
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import type {
   DraftRow,
@@ -393,12 +393,40 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     take(bytes, "paste", null, null);
   };
 
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault();
-    setDragging(false);
-    const file = event.dataTransfer.files[0];
-    if (file) void readFile(file);
-  };
+  // A file dropped anywhere on the screen is the tracklist (ING-7, #510). The
+  // fall-back's texts say "drop it on this page", and a drop that nothing
+  // cancels makes the browser open the file in place of Boardtape. So the
+  // window listens, not the box. A drag that carries no file, such as text
+  // dragged into a field, is left to the browser.
+  const readDropped = useEffectEvent((file: File) => void readFile(file));
+  useEffect(() => {
+    const carriesFile = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    const over = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      event.preventDefault(); // without it the browser never sends the drop
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      setDragging(true);
+    };
+    // Leaving one element for another is followed by the next dragover at once.
+    const leave = (event: DragEvent) => {
+      if (event.relatedTarget === null) setDragging(false);
+    };
+    const drop = (event: DragEvent) => {
+      if (!carriesFile(event)) return;
+      event.preventDefault();
+      setDragging(false);
+      const file = event.dataTransfer?.files[0];
+      if (file) readDropped(file);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   const discard = () => {
     setPreviewed(null);
@@ -463,20 +491,11 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
         />
       )}
 
-      <div
-        className="ingest-drop"
-        data-dragging={dragging ? "" : undefined}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-      >
+      <div className="ingest-drop" data-dragging={dragging ? "" : undefined}>
         <div className="field">
           <label htmlFor="ingest-tracklist-file">Tracklist file</label>
           <p id="ingest-tracklist-file-hint" className="field-hint">
-            Drop the file here, or choose it: the .json file the bookmarklet downloads, or a .cue file. At most 2 MiB.
+            Drop the file anywhere on this page, or choose it: the .json file the bookmarklet downloads, or a .cue file. At most 2 MiB.
           </p>
           <input
             ref={fileInput}

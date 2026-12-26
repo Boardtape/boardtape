@@ -51,6 +51,9 @@ export interface Router {
   // Says that something on the page is unsaved, until the function it returns
   // is called. For useUnsavedChanges.
   hold(): () => void;
+  // Whether anything on the page is unsaved, for the frame to say so inside
+  // Home Assistant (shell/Shell.tsx).
+  unsaved: boolean;
 }
 
 export const RouterContext = createContext<Router | null>(null);
@@ -64,9 +67,11 @@ export function useRouter(): Router {
 // The one guard for unsaved edits (SET-5, #250). A form calls it with whether
 // it holds any. While one does, a link, the browser's Back and Forward, and
 // signing out ask first, and *Stay* keeps the edits (router.tsx); closing or
-// reloading the tab makes the browser ask. The `beforeunload` listener is there
-// only while something is unsaved, so the page can still go into the
-// back/forward cache otherwise.
+// reloading the tab makes the browser ask. Nothing can ask when Home
+// Assistant's own sidebar takes the page away, so there the frame says to save
+// first (shell/Shell.tsx, #564). The `beforeunload` listener is there only
+// while something is unsaved, so the page can still go into the back/forward
+// cache otherwise.
 export function useUnsavedChanges(unsaved: boolean): void {
   const { hold } = useRouter();
   // Before the browser can deliver another event, and gone with the form, so a

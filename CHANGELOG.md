@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - The README has a button that opens your Home Assistant and offers to add the Boardtape app's repository, with its address filled in.
+- Inside Home Assistant, a page with changes you have not saved says to save them before you leave through Home Assistant's sidebar ([#564](https://github.com/Boardtape/boardtape/issues/564)). Home Assistant then takes Boardtape's page away without asking, and Boardtape cannot stop it: the changes are lost, in the chapter editor, a set's details and the settings forms alike. The sentence stands at the foot of the window while there is something to save. Boardtape's own links still ask *Leave without saving?*, and outside Home Assistant nothing changes.
 - A lost password for the Home Assistant app's own port can be reset without a shell ([#490](https://github.com/Boardtape/boardtape/issues/490)). Open Boardtape from Home Assistant, then Settings, *Security*, **Reset a lost password**: it asks for a new password, not the current one. It signs out every browser signed in as you on that port, and your API keys keep working. The audit log records it as *Reset the password*. Everywhere else, changing a password still needs the current one. The route is `POST /api/v1/auth/reset-password`, and it refuses a Boardtape session and an API key with `403 auth.home_assistant_required` ([ADR-0032](docs/adr/0032-own-port-password-reset.md)).
 
 ### Changed

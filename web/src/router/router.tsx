@@ -89,11 +89,15 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
 
   // How many forms on the page hold unsaved edits.
   const holds = useRef(0);
+  // The same, for what is drawn: whether there are any.
+  const [unsaved, setUnsaved] = useState(false);
   const hold = useCallback(() => {
-    holds.current += 1;
-    return () => {
-      holds.current -= 1;
+    const count = (by: 1 | -1) => {
+      holds.current += by;
+      setUnsaved(holds.current > 0);
     };
+    count(1);
+    return () => count(-1);
   }, []);
   const [asking, setAsking] = useState<Asking | null>(null);
   // Mounted with the first question, and kept, so it can give the focus back.
@@ -229,8 +233,9 @@ export function RouterProvider({ children, win = window }: { children: ReactNode
         else action();
       },
       hold,
+      unsaved,
     }),
-    [state, panelPrefix, ask, go, hold, base, win],
+    [state, panelPrefix, ask, go, hold, unsaved, base, win],
   );
 
   return (

@@ -97,6 +97,14 @@ test("the operator edits the title and replaces the artwork, and each is publish
   await page.getByRole("button", { name: "Edit the details" }).click();
   await expect(page.getByLabel("Title")).toBeFocused();
   await page.getByLabel("Title").fill("Synthetic Encore");
+  // #511: a link asks first while the typing is not saved, and Stay keeps it.
+  const question = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.getByRole("navigation").getByRole("link", { name: "Activity" }).first().click();
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Stay" }).click();
+  await expect(question).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/archive/${performanceId}$`));
+  await expect(page.getByLabel("Title")).toHaveValue("Synthetic Encore");
   await page.getByRole("button", { name: "Save the details" }).click();
   await expect(page.getByText("The details are saved.")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Synthetic Encore" })).toBeVisible();

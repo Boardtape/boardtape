@@ -109,6 +109,71 @@ test("cancelling the edit sends nothing and keeps the values", async () => {
   expect(fact("Title")).toBe("Synthetic Set 3");
 });
 
+// Whether closing or reloading the tab now would ask first: a listener that
+// cancels the event is what makes the browser ask.
+function closingAsks(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("details typed and not saved ask before a link is followed or the tab is closed (#511)", async () => {
+  await open(detail(3));
+  await click(button("Edit the details"));
+  // Open, with nothing typed: nothing to lose.
+  expect(closingAsks()).toBe(false);
+
+  await type(field("Title"), "Synthetic Sunrise Set");
+  expect(closingAsks()).toBe(true);
+  const elsewhere = document.querySelector<HTMLAnchorElement>(`nav a[href="${PREFIX}/activity"]`)!;
+  await click(elsewhere);
+  expect(byText("dialog h2", "Leave without saving?").closest("dialog")!.open).toBe(true);
+  expect(await violations()).toEqual([]);
+  await click(byText("dialog button", "Stay"));
+  expect(window.location.pathname).toBe(url("/archive/3"));
+  expect(field("Title").value).toBe("Synthetic Sunrise Set");
+
+  // Typed back to what it was: nothing to lose again.
+  await type(field("Title"), "Synthetic Set 3");
+  expect(closingAsks()).toBe(false);
+
+  await type(field("Date"), "2026-06-21");
+  expect(closingAsks()).toBe(true);
+  await click(elsewhere);
+  await click(byText("dialog button", "Leave"));
+  expect(window.location.pathname).toBe(url("/activity"));
+  expect(closingAsks()).toBe(false);
+});
+
+test("details that were cancelled or saved do not ask (#511)", async () => {
+  await open(detail(3));
+  await click(button("Edit the details"));
+  await type(field("Title"), "Synthetic Other");
+  await click(button("Cancel"));
+  expect(closingAsks()).toBe(false);
+
+  await click(button("Edit the details"));
+  await type(field("Title"), "Synthetic Sunrise Set");
+  expect(closingAsks()).toBe(true);
+  await click(button("Save the details"));
+  await settle();
+  expect(status()).toContain("The details are saved.");
+  expect(closingAsks()).toBe(false);
+});
+
+test("details the server refused still ask (#511)", async () => {
+  await open(detail(3));
+  server.refuseEdit = {
+    status: 503,
+    body: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+  };
+  await click(button("Edit the details"));
+  await type(field("Title"), "Synthetic Sunrise Set");
+  await click(button("Save the details"));
+  expect(alertText()).toContain("The details were not saved.");
+  expect(closingAsks()).toBe(true);
+});
+
 test("an edit the server refuses says why, and keeps the form and its values", async () => {
   await open(detail(3));
   server.refuseEdit = {

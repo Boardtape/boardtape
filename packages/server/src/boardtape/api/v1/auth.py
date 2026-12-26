@@ -16,6 +16,9 @@
   Home Assistant's sign-in made, who has neither, to sign in with on HA-10's
   own port (ADR-0023 decision 26). Needs no current password; AUTH-2's rule
   applies. ``204``.
+- ``POST /api/v1/auth/reset-password``: a new password, through Home Assistant
+  only, for a user who lost theirs (HA-10, ADR-0032). Needs no current one, and
+  ends every session of the user's; their API keys keep working. ``204``.
 - ``POST /api/v1/auth/end-other-sessions``: ends every session but the
   current one; ``200`` with how many ended (AUTH-5).
 - ``GET``, ``POST /api/v1/auth/keys`` and ``DELETE /api/v1/auth/keys/{key_id}``:
@@ -29,10 +32,13 @@ Which credential may do what (AUTH-7, ADR-0023 decisions 16 and 17):
   itself a new key or revoke the owner's others.
 - Through Home Assistant's Ingress there is no Boardtape session: signing in
   and out and ending sessions answer ``409 auth.through_home_assistant``.
-  Reading the session, the password (first or changed) and managing keys work.
+  Reading the session, the password (first, changed or reset) and managing keys
+  work.
+- Only through Ingress is a password reset (ADR-0032): a Boardtape session and
+  an API key are each refused, ``403 auth.home_assistant_required``.
 
 Everything here that changes something writes an audit entry (AUTH-8): a
-sign-in and a failed one, a sign-out, a password change, ending sessions, and
+sign-in and a failed one, a sign-out, a password change or reset, ending sessions, and
 a key's creation and revocation. None holds a secret (SEC-7).
 """
 
@@ -54,6 +60,7 @@ from ...auth.authorize import (
     ACCOUNT_END_OTHER_SESSIONS,
     ACCOUNT_FIRST_PASSWORD,
     ACCOUNT_READ,
+    ACCOUNT_RESET_PASSWORD,
     ACCOUNT_SIGN_OUT,
     API_KEYS_CREATE,
     API_KEYS_READ,
@@ -78,6 +85,7 @@ from ..deps import DbSession, require
 from ..errors import (
     CurrentPasswordIncorrect,
     FieldError,
+    HomeAssistantRequired,
     NoPassword,
     NotFound,
     PasswordAlreadySet,
@@ -142,6 +150,14 @@ class FirstPassword(BaseModel):
     username: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_USERNAME_LENGTH)
     ] = Field(description="What to sign in with. Leading and trailing spaces are removed.")
+    new_password: str = Field(
+        description="Checked against the password rule; the form confirms it before sending."
+    )
+
+
+class ResetPassword(BaseModel):
+    """The reset form, inside Home Assistant."""
+
     new_password: str = Field(
         description="Checked against the password rule; the form confirms it before sending."
     )
@@ -372,6 +388,42 @@ async def first_password(
     except IntegrityError:  # the same username, taken since the check above
         await db.rollback()
         raise _username_taken() from None
+
+
+@router.post("/reset-password", status_code=204, operation_id="auth_reset_password")
+async def reset_password(
+    form: ResetPassword,
+    actor: Annotated[Actor, require(ACCOUNT_RESET_PASSWORD)],
+    db: DbSession,
+) -> None:
+    """Reset your own lost password through Home Assistant, without the current one (HA-10).
+
+    Home Assistant's sign-in is the authority (ADR-0032): a Boardtape session
+    and an API key are each refused with ``403 auth.home_assistant_required``.
+    AUTH-2's rule applies. Every session of yours ends, since they are all on
+    HA-10's own port; your API keys keep working. A user with no password sets
+    a first one instead (``409 auth.no_password``).
+    """
+    if actor.via != Via.HOME_ASSISTANT:
+        raise HomeAssistantRequired()
+    user = await db.get(User, actor.user_id)
+    if user is None:
+        raise NotFound()
+    if user.password_hash is None:
+        raise NoPassword()
+    try:
+        user.password_hash = await run_in_threadpool(hash_password, form.new_password)
+    except PasswordRejected as err:
+        raise _password_refused(err, "new_password") from None
+    ended = await end_sessions(db, user.id)
+    await audit.record(
+        db,
+        actor,
+        ACCOUNT_RESET_PASSWORD,
+        audit.Target.user(user.id),
+        details={"sessions_ended": ended},
+    )
+    await db.commit()
 
 
 def _username_taken() -> UsernameTaken:

@@ -196,6 +196,10 @@ ACCOUNT_END_OTHER_SESSIONS = Action("account.end_other_sessions", Instance)
 #: Set a first username and password, for a user Home Assistant's sign-in made,
 #: to sign in on HA-10's own port (ADR-0023 decision 26).
 ACCOUNT_FIRST_PASSWORD = Action("account.first_password", Instance)
+#: Reset your own password without the current one, through Home Assistant only
+#: (HA-10, ADR-0032). Also what ``boardtape reset-password`` records
+#: (``audit.PASSWORD_RESET``): the entry's actor tells the two apart.
+ACCOUNT_RESET_PASSWORD = Action("account.reset_password", Instance)
 #: List your API keys (AUTH-7).
 API_KEYS_READ = Action("api_keys.read", Instance)
 #: Create an API key (AUTH-7).

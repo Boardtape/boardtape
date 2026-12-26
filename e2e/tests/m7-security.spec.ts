@@ -174,6 +174,22 @@ test("inside Home Assistant the section shows the own port, the API keys and the
   await expect(frame.getByLabel("Current password")).toHaveCount(1);
   await expect(frame.getByRole("button", { name: /Sign out/ })).toHaveCount(0);
 
+  // A lost password is reset without the current one (ADR-0032). The form says
+  // what that ends and what it leaves before it is opened. The reset itself is
+  // not sent: this browser has a Boardtape session, which the server refuses.
+  await expect(frame.getByText("Resetting it signs out every browser signed in as you on Boardtape\u2019s own port")).toBeVisible();
+  await expect(frame.getByText("Your API keys keep working")).toBeVisible();
+  await frame.getByRole("button", { name: "Reset a lost password" }).click();
+  const reset = frame.getByRole("form", { name: "Reset the password without the current one" });
+  await expect(reset.getByLabel("New password", { exact: true })).toBeFocused();
+  await expect(reset.getByLabel("New password", { exact: true })).toHaveAccessibleDescription(/At least 12 characters/);
+  expect(await frame.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  const refused = await page.request.post("/api/v1/auth/reset-password", { data: { new_password: NEW_PASSWORD } });
+  expect(refused.status(), await refused.text()).toBe(403);
+  await reset.getByRole("button", { name: "Cancel" }).click();
+  await expect(reset).toHaveCount(0);
+  await expect(frame.getByRole("button", { name: "Reset a lost password" })).toBeFocused();
+
   await frame.getByLabel("Name of a new key").fill("Synthetic automation");
   await frame.getByRole("button", { name: "Create key" }).click();
   await expect(frame.getByRole("region", { name: "Copy the new key Synthetic automation now" })).toBeVisible();

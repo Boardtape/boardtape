@@ -226,6 +226,13 @@ def changing_the_password(run: Run) -> None:
 
 
 @case()
+def resetting_the_password(run: Run) -> None:
+    """The reset form (ADR-0032), refused outside Home Assistant with what was typed in it."""
+    new = run.secret("new password", synthetic("reset"))
+    run.signed_in().post("/api/v1/auth/reset-password", json={"new_password": new})
+
+
+@case()
 def api_keys(run: Run) -> None:
     """A key: created (its one showing), listed, used, refused, revoked, then refused again."""
     c = run.signed_in()

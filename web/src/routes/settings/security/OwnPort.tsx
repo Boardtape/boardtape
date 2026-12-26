@@ -6,7 +6,8 @@
 // password that sign in there. A user Home Assistant's sign-in made has
 // neither, and sets them here without a current password (AUTH-2's rule
 // applies); once set, the password is changed with the current one (the
-// form SecuritySection.tsx passes as `change`).
+// form SecuritySection.tsx passes as `change`), or reset without it when it is
+// lost (ResetPassword.tsx, ADR-0032).
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
@@ -18,6 +19,7 @@ import { useOnDenied } from "../../archive/performances";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, PASSWORD_RULE } from "../../setup/SetupPage";
 import { account, firstPassword, ownPort, type SessionInfo } from "./calls";
 import { Refusal, Said } from "./feedback";
+import { ResetPassword } from "./ResetPassword";
 import { useSaid } from "./said";
 
 type Loaded<T> = { kind: "loading" } | { kind: "loaded"; value: T } | { kind: "failed"; error: ErrorResponse };
@@ -65,6 +67,11 @@ export function OwnPort({ onChanged, change }: { onChanged(): void; change: Reac
     onChanged();
   };
 
+  const reset = () => {
+    say("Your password is reset. Every browser signed in as you on Boardtape's own port is signed out. Your API keys still work.");
+    onChanged();
+  };
+
   return (
     <>
       <h3>Boardtape&rsquo;s own port</h3>
@@ -88,6 +95,7 @@ export function OwnPort({ onChanged, change }: { onChanged(): void; change: Reac
               You sign in there as <strong>{user.value.username}</strong>. To change your password, give the current one.
             </p>
             {change}
+            <ResetPassword onReset={reset} />
           </>
         ) : (
           <FirstPassword onSet={set} />

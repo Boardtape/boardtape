@@ -31,8 +31,12 @@ whose content is already there (PUB-2). In order, each step safe to run again af
 3. **Move, then write.** Each move with the driver's ``move``, which never
    replaces a file: a new key that holds someone else's file by then stops the
    job with ``publish.changed_outside``, and its retry moves the file once
-   that one is gone. A cancel waits for the claim and the moves to end. Then
-   each other file with ``put``, giving its hash, which the driver checks.
+   that one is gone. Then each other file with ``put``, giving its hash, which
+   the driver checks. A cancel waits for the claim, the moves and the file
+   being written or deleted to end (``moves.whole``): a driver may do its work
+   in a thread, which a cancel does not stop, and a job that ended before its
+   thread would change the library after the job had ended. A set deleted
+   meanwhile then got its file after its trash job had run (#509).
 4. **Published.** ``publications.published_at`` and the performance's state;
    the moves leave the job's payload.
 5. **Notify.** If the claim in step 2 changed a file (a new key or hash, a
@@ -222,7 +226,7 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             continue
         current = await storage.stat(old.key)
         if current is not None and current.content_hash == old.content_hash:
-            await storage.delete(old.key)
+            await whole(storage.delete(old.key))
 
     # 2. Claim the keys, and 3. move the files whose content did not change.
     change = await whole(
@@ -238,13 +242,16 @@ async def run_publish(services: Services, job: JobRecord, ctx: JobContext) -> di
             done=done,
             total=len(to_write),
         )
-        await storage.put(
-            keys[rendition],
-            path,
-            ObjectMeta(
-                content_type=CONTENT_TYPES.get(rendition),
-                content_hash=str(files[rendition]["content_hash"]),
-            ),
+        # To its end, even if the job is stopped meanwhile (#509).
+        await whole(
+            storage.put(
+                keys[rendition],
+                path,
+                ObjectMeta(
+                    content_type=CONTENT_TYPES.get(rendition),
+                    content_hash=str(files[rendition]["content_hash"]),
+                ),
+            )
         )
 
     # 4. Published.
@@ -453,22 +460,22 @@ async def _set_moves(db: AsyncSession, job_id: int, moves: Sequence[Move]) -> No
 
 
 async def _left_unfinished(
-    db: AsyncSession, performance_id: int, job_id: int
+    db: AsyncSession, performance_id: int, job_id: int | None = None
 ) -> list[Mapping[str, Any]]:
     """The payloads of the performance's publish jobs that claimed and did not finish.
 
-    Oldest first: every other publish job of the performance since the last
-    one that succeeded. See *What a failed publish leaves* in the module's
-    docstring. A job that retention has deleted has left nothing here: its
-    file is then taken for changed outside Boardtape, and the operator confirms it.
+    Oldest first: every publish job of the performance, other than ``job_id``,
+    since the last one that succeeded. See *What a failed publish leaves* in
+    the module's docstring. A job that retention has deleted has left nothing
+    here: its file is then taken for changed outside Boardtape, and the
+    operator confirms it.
     """
-    jobs = (
-        await db.execute(
-            select(Job.status, Job.payload)
-            .where(Job.kind == PUBLISH, Job.performance_id == performance_id, Job.id != job_id)
-            .order_by(Job.id.desc())
-        )
-    ).all()
+    query = select(Job.status, Job.payload).where(
+        Job.kind == PUBLISH, Job.performance_id == performance_id
+    )
+    if job_id is not None:
+        query = query.where(Job.id != job_id)
+    jobs = (await db.execute(query.order_by(Job.id.desc()))).all()
     left: list[Mapping[str, Any]] = []
     for status, payload in jobs:
         if status == JobStatus.SUCCEEDED:
@@ -476,6 +483,21 @@ async def _left_unfinished(
         if payload:
             left.append(payload)
     return left[::-1]
+
+
+async def written_by_boardtape(
+    db: AsyncSession, performance_id: int, recorded: Sequence[PublicationFile]
+) -> dict[str, set[str]]:
+    """The hashes of the files Boardtape wrote at each of the performance's keys, case-folded.
+
+    For the jobs that are not a publish, the trash and the restore (#509): the
+    hashes the rows record, and those that the claims of the performance's
+    unfinished publish jobs replaced. A publish stopped between its claim and
+    its write leaves the rows with the new files' hashes and the library with
+    the old files, which are Boardtape's all the same.
+    """
+    left = await _left_unfinished(db, performance_id)
+    return _ours(recorded, *(payload.get("previous") for payload in left))
 
 
 def _ours(

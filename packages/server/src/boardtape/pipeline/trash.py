@@ -17,7 +17,10 @@ the library is moving files (``TrashBusy``, retried). Then, for each of the
 publication's files, each step safe to run again:
 
 1. a file that is still the one Boardtape wrote, at its recorded key with its
-   recorded hash, goes into the library's trash. The job makes a random id for
+   recorded hash, goes into the library's trash. So does the file a publish
+   was about to replace when the delete stopped it: the row then has the new
+   file's hash, and the old file's is in that job's payload
+   (``publish.written_by_boardtape``, #509). The job makes a random id for
    it, records the id in ``publication_files.trash_key``, asks the storage for
    ``trash(key, id)``, and then marks the row *trashed*. The id is stored before
    the file moves, so nothing that stops the job loses it (ADR-0027). The write
@@ -89,6 +92,7 @@ import logging
 import secrets
 import shutil
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any, Final, NoReturn
 
@@ -125,6 +129,7 @@ from .files import MEDIA_DIR, performance_dir
 from .layout import PathOwner, fold_key
 from .moves import whole
 from .notify import queue_notify, record_change
+from .publish import written_by_boardtape
 from .relayout import RELAYOUT
 from .storage import LibraryStorage, library_storage
 
@@ -397,9 +402,15 @@ async def _update_file(engine: AsyncEngine, file_id: int, **values: Any) -> None
         )
 
 
-def _is_ours(found: StoredObject | None, row: PublicationFile) -> bool:
-    """Whether ``found``, at the row's key, is the file Boardtape wrote there (REC-4)."""
-    return found is not None and found.content_hash == row.content_hash
+def _is_ours(
+    found: StoredObject | None, row: PublicationFile, ours: Mapping[str, AbstractSet[str]]
+) -> bool:
+    """Whether ``found``, at the row's key, is a file Boardtape wrote there (REC-4).
+
+    ``ours`` is ``publish.written_by_boardtape``: the row's own hash, and the
+    hash of a file that a publish stopped before its write was about to replace.
+    """
+    return found is not None and found.content_hash in ours.get(row.key_folded, ())
 
 
 async def _trash_file(engine: AsyncEngine, storage: LibraryStorage, row: PublicationFile) -> bool:
@@ -429,10 +440,12 @@ async def _trash_files(
     """Trash each of the performance's files not trashed yet; see the module docstring."""
     counts = {"trashed": 0, "left": 0}
     async with AsyncSession(services.engine) as db:
-        rows = [row for row in await _files(db, performance_id) if row.status != FileStatus.TRASHED]
+        files = await _files(db, performance_id)
+        ours = await written_by_boardtape(db, performance_id, files)
+    rows = [row for row in files if row.status != FileStatus.TRASHED]
     for row in rows:
         current = await storage.stat(row.key)
-        if _is_ours(current, row):
+        if _is_ours(current, row, ours):
             ctx.progress(stage="trash", message=f"Moving the {row.rendition} file to the trash.")
             if await whole(_trash_file(services.engine, storage, row)):
                 counts["trashed"] += 1
@@ -526,6 +539,7 @@ async def _restore_files(
     """Put each file with a trash id back at its key; see the module docstring."""
     async with AsyncSession(services.engine) as db:
         rows = await _files(db, performance_id)
+        ours = await written_by_boardtape(db, performance_id, rows)
     for row in rows:
         if row.trash_key is None:  # it never went to the trash: is it at its key?
             if row.status != FileStatus.MISSING and await storage.stat(row.key) is None:
@@ -536,7 +550,7 @@ async def _restore_files(
         try:
             await storage.restore(row.trash_key, row.key)
         except (ObjectNotFoundError, ObjectExistsError) as exc:
-            if _is_ours(await storage.stat(row.key), row):
+            if _is_ours(await storage.stat(row.key), row, ours):
                 # An earlier attempt put it back, or its move to the trash never
                 # finished. Whatever is left under the id is a copy of it.
                 await storage.purge(row.trash_key)

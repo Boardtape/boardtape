@@ -20,8 +20,10 @@ names one. They publish, so they need ffmpeg and ffprobe. All data is synthetic.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import os
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -53,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from boardtape.api import ui
 from boardtape.api.app import create_app
 from boardtape.auth.authorize import Actor, Via
+from boardtape.builtin import storage_local
 from boardtape.builtin.storage_local import TRASH_NAME, LocalStorage
 from boardtape.config import Settings
 from boardtape.config.settings import DatabaseSettings
@@ -77,6 +80,7 @@ from boardtape.db.models import (
 )
 from boardtape.jobs.context import WorkerJobContext
 from boardtape.pipeline import core
+from boardtape.pipeline import publish as publish_module
 from boardtape.pipeline import trash as trash_module
 from boardtape.pipeline.core import CHAIN
 from boardtape.pipeline.files import MEDIA_DIR, performance_dir
@@ -90,6 +94,7 @@ from boardtape.pipeline.trash import (
     sweep_trash,
 )
 from boardtape.plugins.instances import PluginInstances
+from boardtape.storage.atomic import stage_copy_fd
 from boardtape_sdk import PublishedEvent, StoredObject
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
@@ -98,6 +103,8 @@ PERFORMANCES = "/api/v1/performances"
 
 #: Every recording of the fake source has the same performer: one path for all.
 ONE_PATH = "{performer}.m4a"
+#: A path that an edit of the title does not change: the same key, new content.
+BY_SOURCE_ID = "{performer}/{source_id}.m4a"
 
 
 class ActorSource:
@@ -370,6 +377,163 @@ async def test_delete_stops_the_chain_and_nothing_is_published(
     assert job.result == {"trashed": 0, "left": 0}
     assert library_files(world.root) == {}
     assert await state_of(engine, performance_id) == PerformanceState.DELETED
+
+
+class HeldCopy:
+    """The local driver's copy of an audio file, held in its thread as a slow disk holds it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.hold = False
+        self.copying, self.go, self.done = threading.Event(), threading.Event(), threading.Event()
+        copy = stage_copy_fd  # the driver's own, which it takes from storage.atomic
+
+        def held(src_fd: int, dest: Path, **kwargs: Any) -> str:
+            if not (self.hold and dest.suffix == ".m4a"):
+                return copy(src_fd, dest, **kwargs)
+            self.copying.set()
+            self.go.wait(30)
+            try:
+                return copy(src_fd, dest, **kwargs)
+            finally:
+                self.done.set()
+
+        monkeypatch.setattr(storage_local, "stage_copy_fd", held)
+
+    async def started(self) -> None:
+        assert await asyncio.to_thread(self.copying.wait, 30), "the audio file was never copied"
+
+    async def let_go(self) -> None:
+        self.go.set()
+        assert await asyncio.to_thread(self.done.wait, 30), "the copy never ended"
+
+
+async def deleted_during(
+    world: World, client: httpx.AsyncClient, performance_id: int, copy: HeldCopy
+) -> Job:
+    """Delete the performance while ``copy`` is held, then let the copy end: its trash job."""
+    await copy.started()
+    await delete_it(client, performance_id)
+    # Every chance for the trash job to run while the file is still being copied.
+    with contextlib.suppress(AssertionError):
+        await wait_for_job(world.engine, TRASH, JobStatus.SUCCEEDED, within=1.5)
+    await copy.let_go()
+    (job,) = await wait_for_job(world.engine, TRASH, JobStatus.SUCCEEDED)
+    return job
+
+
+@pytest.mark.ffmpeg
+async def test_a_set_deleted_while_its_file_is_copied_leaves_nothing_in_the_library(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-7 (#509): the copy runs in a thread, and a cancelled job must not end before it."""
+    monkeypatch.setattr(trash_module, "_BUSY_RETRY_MS", 100)
+    copy = HeldCopy(monkeypatch)
+    copy.hold = True
+    worker = make_worker(world, heartbeat_every=dt.timedelta(milliseconds=100))
+    await worker.start()
+    try:
+        performance_id = await world.add(WARM_UP)
+        job = await deleted_during(world, client, performance_id, copy)
+    finally:
+        copy.go.set()
+        await worker.stop(dt.timedelta(seconds=2))
+
+    assert library_files(world.root) == {}
+    rows = await files_of(engine, performance_id)
+    assert {row.status for row in rows} == {FileStatus.TRASHED}
+    # What reached the library is in the trash, under the id its row has.
+    assert [path.suffix for path in in_trash(world.root)].count(".m4a") == 1
+    assert ids_in_trash(world.root) == sorted(row.trash_key for row in rows if row.trash_key)
+    assert await warnings_of(engine, job.id) == []
+    assert await state_of(engine, performance_id) == PerformanceState.DELETED
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("layout", [BY_SOURCE_ID])
+async def test_a_set_deleted_while_it_is_published_again_leaves_nothing_in_the_library(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-7 (#509): the file being replaced is Boardtape's own, and so is the new one."""
+    (performance_id,) = await publish(world, WARM_UP)
+    assert len(library_files(world.root)) == 2
+    monkeypatch.setattr(trash_module, "_BUSY_RETRY_MS", 100)
+    copy = HeldCopy(monkeypatch)
+    copy.hold = True
+    worker = make_worker(world, heartbeat_every=dt.timedelta(milliseconds=100))
+    await worker.start()
+    try:
+        r = await client.patch(
+            f"{PERFORMANCES}/{performance_id}", json={"title": "Synthetic Encore"}
+        )
+        assert r.status_code == 200, r.text
+        job = await deleted_during(world, client, performance_id, copy)
+    finally:
+        copy.go.set()
+        await worker.stop(dt.timedelta(seconds=2))
+
+    assert library_files(world.root) == {}
+    assert await warnings_of(engine, job.id) == []
+    rows = await files_of(engine, performance_id)
+    assert {row.status for row in rows} == {FileStatus.TRASHED}
+    assert len(in_trash(world.root)) == 2
+    assert ids_in_trash(world.root) == ids_of(rows)
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.parametrize("layout", [BY_SOURCE_ID])
+async def test_a_set_deleted_before_its_new_files_are_written_has_its_old_ones_trashed(
+    client: httpx.AsyncClient, world: World, engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """REC-4, REC-7 (#509): a publish stopped after its claim leaves Boardtape's older file.
+
+    The rows then have the new files' hashes, and the library the old files:
+    the trash job knows them by the hashes the claim kept in the job's payload.
+    """
+    (performance_id,) = await publish(world, WARM_UP)
+    before = library_files(world.root)
+    claimed, cancelled, go = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    claim, request_cancel = publish_module._claim_and_move, WorkerJobContext.request_cancel
+
+    async def stopped_after_the_claim(*args: Any) -> Any:
+        change = await claim(*args)
+        claimed.set()
+        await asyncio.wait_for(go.wait(), 30)
+        return change
+
+    def seen(self: WorkerJobContext) -> None:
+        request_cancel(self)
+        cancelled.set()
+
+    monkeypatch.setattr(publish_module, "_claim_and_move", stopped_after_the_claim)
+    monkeypatch.setattr(WorkerJobContext, "request_cancel", seen)
+    monkeypatch.setattr(trash_module, "_BUSY_RETRY_MS", 100)
+    worker = make_worker(world, heartbeat_every=dt.timedelta(milliseconds=100))
+    await worker.start()
+    try:
+        r = await client.patch(
+            f"{PERFORMANCES}/{performance_id}", json={"title": "Synthetic Encore"}
+        )
+        assert r.status_code == 200, r.text
+        await asyncio.wait_for(claimed.wait(), 30)
+        await delete_it(client, performance_id)
+        await asyncio.wait_for(cancelled.wait(), 30)
+        go.set()
+        (job,) = await wait_for_job(engine, TRASH, JobStatus.SUCCEEDED)
+    finally:
+        go.set()
+        await worker.stop(dt.timedelta(seconds=2))
+
+    assert library_files(world.root) == {}
+    assert await warnings_of(engine, job.id) == []
+    assert job.result == {"trashed": 2, "left": 0}
+    rows = await files_of(engine, performance_id)
+    assert ids_in_trash(world.root) == ids_of(rows)
+
+    # A restore puts back what was there. Its publish step was stopped, so it needs attention.
+    await restore_it(client, performance_id)
+    await run_until(world, RESTORE, JobStatus.SUCCEEDED)
+    assert library_files(world.root) == before
+    assert await state_of(engine, performance_id) == PerformanceState.NEEDS_ATTENTION
 
 
 @pytest.mark.ffmpeg

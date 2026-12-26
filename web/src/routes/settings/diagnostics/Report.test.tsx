@@ -91,6 +91,62 @@ const row = (name: string) =>
     .find((r) => r.textContent?.includes(name))!
     .querySelectorAll(".data-table-value");
 
+const verdict = () => document.querySelector("h3")?.textContent;
+
+test("the report begins with its verdict, then what is wrong with its hint, before the tables", async () => {
+  await open(() =>
+    json(200, {
+      ...REPORT,
+      checks: [
+        check("library.1", "storage", { name: "Synthetic Sets", status: "warning", message: "Its disk is nearly full.", hint: "Free some space." }),
+        ...REPORT.checks,
+        // It is not in use, so the result has it as a warning (CLI-7).
+        check("plugin.4", "plugins", { name: "Synthetic Player", status: "fail", message: "It broke.", counts: false }),
+      ],
+    }),
+  );
+  expect(verdict()).toBe("1 check failed, with 2 warnings.");
+  const list = document.querySelector(".diagnostics-problems")!;
+  expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "Failure ffmpegffmpeg cannot be found or started.Set tools.ffmpeg.",
+    "Failure Synthetic PlayerIt broke.",
+    "Warning Synthetic SetsIts disk is nearly full.Free some space.",
+  ]);
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const table = document.querySelector("table")!;
+  expect(before(document.querySelector("h3")!, list)).toBe(true);
+  expect(before(list, table)).toBe(true);
+  // The two buttons are side by side, under the verdict.
+  const buttons = [...document.querySelectorAll(".settings-actions button")].slice(0, 2);
+  expect(buttons.map((b) => b.textContent)).toEqual(["Check again", "Copy the report"]);
+  expect(buttons[0].nextElementSibling).toBe(buttons[1]);
+  expect(before(buttons[1], table)).toBe(true);
+  expect(await violations()).toEqual([]);
+});
+
+test("the verdict is the server's result: a plugin instance not checked is counted beside it", async () => {
+  const unchecked = (id: number) =>
+    check(`plugin.${id}`, "plugins", { name: `Synthetic ${id}`, status: "unknown", message: "It has not been checked yet." });
+  const report = (status: string, ...checks: DiagnosticCheck[]) => open(() => json(200, { ...REPORT, status, checks }));
+  const beside = () => document.querySelector("h3")!.nextElementSibling!;
+
+  await report("ok", check("tool.ffmpeg", "tools"), unchecked(1), unchecked(2), unchecked(3));
+  expect(verdict()).toBe("Every check passed.");
+  expect(beside().textContent).toBe("3 plugin instances have not been checked. Check them in Plugins.");
+  expect(beside().querySelector("a")!.getAttribute("href")).toBe("/settings/plugins");
+  expect(document.querySelector(".diagnostics-problems")).toBeNull();
+  unmount();
+
+  await report("warning", check("library.1", "storage", { status: "warning" }), unchecked(1));
+  expect(verdict()).toBe("Passed, with 1 warning.");
+  expect(beside().textContent).toBe("1 plugin instance has not been checked. Check it in Plugins.");
+  unmount();
+
+  // Something else that could not be told is not for Plugins to check.
+  await report("ok", check("jobs.worker", "jobs", { status: "unknown" }));
+  expect(beside().textContent).toMatch(/^Made /);
+});
+
 test("the report lists each group's checks, with their status in words", async () => {
   await open(() => json(200, REPORT));
   const captions = [...document.querySelectorAll("caption")].map((c) => c.textContent);
@@ -102,7 +158,7 @@ test("the report lists each group's checks, with their status in words", async (
   ]);
   expect(row("Synthetic Hook")[1].textContent).toBe("Off");
   expect(row("Something new")[1].textContent).toBe("novel_status");
-  expect(document.querySelector("main p .status-badge")?.textContent).toBe("A check failed");
+  expect(verdict()).toBe("1 check failed.");
   expect(await violations()).toEqual([]);
 });
 
@@ -120,29 +176,31 @@ test("the report's lead names boardtape doctor outside Home Assistant only (HA-2
 
 test("the report is copied as the server's text, or selected where there is no clipboard", async () => {
   await open(() => json(200, REPORT));
-  const said = () => document.querySelector('.settings-said[role="status"]')?.textContent;
+  const said = () => [...document.querySelectorAll('.settings-said[role="status"]')].map((p) => p.textContent);
   const writeText = vi.fn(async () => undefined);
   vi.stubGlobal("navigator", { ...window.navigator, clipboard: { writeText } });
-  await click(byText("button", "Copy as text"));
+  await click(byText("button", "Copy the report"));
   expect(writeText).toHaveBeenCalledWith(TEXT);
-  expect(said()).toBe("Copied.");
+  expect(said()).toEqual(["Copied.", ""]);
 
   vi.stubGlobal("navigator", { ...window.navigator, clipboard: undefined }); // plain HTTP
-  await click(byText("button", "Copy as text"));
-  expect(said()).toContain("It could not be copied.");
+  await click(byText("button", "Copy the report"));
+  // Said at the text, where the focus is then.
+  expect(said()).toEqual(["", "It could not be copied. The text is selected: copy it from there."]);
   const text = document.querySelector("textarea")!;
   expect(text.value).toBe(TEXT);
   expect([text.selectionStart, text.selectionEnd]).toEqual([0, TEXT.length]);
+  expect(document.activeElement).toBe(text);
 });
 
 test("check again asks for a new report", async () => {
   let made = 0;
   const asked = await open(() => {
     made += 1;
-    return json(200, { ...REPORT, status: made === 1 ? "fail" : "ok" });
+    return json(200, { ...REPORT, ...(made > 1 && { status: "ok", checks: [check("tool.ffmpeg", "tools")] }) });
   });
   await click(byText("button", "Check again"));
-  await vi.waitFor(() => expect(document.querySelector("main p .status-badge")?.textContent).toBe("Every check passed"));
+  await vi.waitFor(() => expect(verdict()).toBe("Every check passed."));
   expect(asked.filter((p) => p === "/api/v1/system/diagnostics")).toHaveLength(2);
 });
 

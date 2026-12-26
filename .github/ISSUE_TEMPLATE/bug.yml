@@ -40,5 +40,5 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics and logs
-      description: The diagnostics report and the relevant log lines. For the report, open Settings, Diagnostics, and choose Copy as text; `boardtape doctor` prints the same report.
+      description: The diagnostics report and the relevant log lines. For the report, open Settings, Diagnostics, and choose Copy the report; `boardtape doctor` prints the same report.
       render: text

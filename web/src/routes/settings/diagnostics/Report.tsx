@@ -6,8 +6,12 @@
 // The server makes and redacts it, the text included, so what is copied here
 // is what it sent. Checks and groups this UI has never heard of are shown as
 // the server words them.
+//
+// It begins with its verdict, in one sentence, then what is wrong and what to
+// do about it. The verdict is the server's (CFG-10, CLI-7), which leaves out a
+// plugin instance whose health is not known: those are counted beside it.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { DiagnosticCheck, DiagnosticsReport, ErrorResponse } from "../../../api/schema";
 import { DataTable, type Column } from "../../../components/DataTable";
@@ -16,6 +20,8 @@ import { insideHomeAssistant } from "../../../lib/home-assistant";
 import { StatusBadge, type Tone } from "../../../components/StatusBadge";
 import { clientFor, useFetch } from "../../../session/http";
 import { Time } from "../../../components/Time";
+import { Link } from "../../../router/router";
+import { settingsSectionPath } from "../../../router/routes";
 import { attempt } from "../../archive/calls";
 import { useOnDenied } from "../../archive/performances";
 
@@ -43,11 +49,26 @@ const STATUSES: Record<string, { tone: Tone; text: string }> = {
   unknown: { tone: "neutral", text: "Not known" },
 };
 
-const RESULTS: Record<string, { tone: Tone; text: string }> = {
-  ok: { tone: "success", text: "Every check passed" },
-  warning: { tone: "warning", text: "Passed, with warnings" },
-  fail: { tone: "failure", text: "A check failed" },
-};
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// The overall result in a sentence. A failure that does not count, such as a
+// plugin that is not in use, is a warning in it, as it is in the result.
+function verdict(report: DiagnosticsReport): string {
+  const failures = report.checks.filter((c) => c.status === "fail" && c.counts).length;
+  const warnings = report.checks.filter((c) => isProblem(c)).length - failures;
+  switch (report.status) {
+    case "ok":
+      return "Every check passed.";
+    case "warning":
+      return `Passed, with ${count(warnings, "warning")}.`;
+    case "fail":
+      return `${count(failures, "check")} failed${warnings > 0 ? `, with ${count(warnings, "warning")}` : ""}.`;
+    default:
+      return `Result: ${report.status}`;
+  }
+}
+
+const isProblem = (c: DiagnosticCheck) => c.status === "fail" || c.status === "warning";
 
 function Badge({ of, value }: { of: Record<string, { tone: Tone; text: string }>; value: string }) {
   const { tone, text } = of[value] ?? { tone: "neutral", text: value };
@@ -77,18 +98,6 @@ export function Report() {
 
   return (
     <>
-      <h3>Report</h3>
-      <p className="settings-muted">
-        {/* Inside Home Assistant there is no command line to run doctor in (HA-2). */}
-        {insideHomeAssistant() ? (
-          "How this installation is doing."
-        ) : (
-          <>
-            How this installation is doing, as <code>boardtape doctor</code> also prints it.
-          </>
-        )}{" "}
-        It changes nothing, and runs no plugin&apos;s health check: each plugin instance shows its last one.
-      </p>
       {state.kind === "loading" && <p className="empty">Making the report. Asking each tool for its version takes a moment.</p>}
       {state.kind === "failed" && (
         <ErrorSummary title="The report could not be made.">
@@ -112,16 +121,63 @@ export function Report() {
 
 function Loaded({ report, checking, onAgain }: { report: DiagnosticsReport; checking: boolean; onAgain: () => void }) {
   const groups = [...new Set(report.checks.map((c) => c.group))];
+  // Failures before warnings; each in the report's order.
+  const problems = report.checks.filter(isProblem).sort((a, b) => Number(b.status === "fail") - Number(a.status === "fail"));
+  const unchecked = report.checks.filter((c) => c.group === "plugins" && c.status === "unknown").length;
+  const text = useRef<HTMLTextAreaElement>(null);
+  const { copy, said } = useCopy(report.text, text);
   return (
     <>
-      <p>
-        <Badge of={RESULTS} value={report.status} /> Made <Time value={report.generated_at} />.
+      <h3 className="diagnostics-verdict">{verdict(report)}</h3>
+      {unchecked > 0 && (
+        <p>
+          {count(unchecked, "plugin instance has", "plugin instances have")} not been checked. Check{" "}
+          {unchecked === 1 ? "it" : "them"} in <Link to={settingsSectionPath("plugins")}>Plugins</Link>.
+        </p>
+      )}
+      <p className="settings-muted">
+        Made <Time value={report.generated_at} />.
       </p>
       <div className="settings-actions">
         <button type="button" onClick={onAgain} disabled={checking}>
           {checking ? "Checking" : "Check again"}
         </button>
+        <button type="button" onClick={(event) => void copy(event.currentTarget)}>
+          Copy the report
+        </button>
       </div>
+      <p className="settings-said" role="status">
+        {said.copied}
+      </p>
+      {problems.length > 0 && (
+        <>
+          <h3>What to look at</h3>
+          {/* list-style: none drops list semantics in WebKit/VoiceOver; role restores them. */}
+          <ul className="diagnostics-problems" role="list">
+            {problems.map((c) => (
+              <li key={c.id}>
+                <span className="diagnostics-problem">
+                  <Badge of={STATUSES} value={c.status} /> <span className="settings-name">{c.name}</span>
+                </span>
+                {c.message && <span className="settings-url">{c.message}</span>}
+                {c.hint && <span className="settings-url">{c.hint}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h3>The whole report</h3>
+      <p className="settings-muted">
+        {/* Inside Home Assistant there is no command line to run doctor in (HA-2). */}
+        {insideHomeAssistant() ? (
+          "How this installation is doing."
+        ) : (
+          <>
+            How this installation is doing, as <code>boardtape doctor</code> also prints it.
+          </>
+        )}{" "}
+        It changes nothing, and runs no plugin&apos;s health check: each plugin instance shows its last one.
+      </p>
       <div className="diagnostics-report">
         {groups.map((group) => (
           <DataTable
@@ -134,7 +190,19 @@ function Loaded({ report, checking, onAgain }: { report: DiagnosticsReport; chec
           />
         ))}
       </div>
-      <CopyText text={report.text} />
+      <h3>For a bug report</h3>
+      <p className="settings-muted">
+        The same report as text, with passwords, keys, tokens and every secret Boardtape knows removed. Paste it into an
+        issue as it is.
+      </p>
+      <div className="form diagnostics-text">
+        <Field label="The report as text">
+          {(control) => <textarea {...control} ref={text} readOnly rows={12} value={report.text} spellCheck={false} />}
+        </Field>
+      </div>
+      <p className="settings-said" role="status">
+        {said.selected}
+      </p>
     </>
   );
 }
@@ -155,43 +223,31 @@ const COLUMNS: Column<DiagnosticCheck>[] = [
   },
 ];
 
-function CopyText({ text }: { text: string }) {
-  const [said, setSaid] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
+// Copies the report from the button at its top. What came of it is said where
+// the person is then: at the button, or at the text they are to copy.
+function useCopy(text: string, field: RefObject<HTMLTextAreaElement | null>) {
+  const [said, setSaid] = useState({ copied: "", selected: "" });
   // A screen reader skips a message that repeats the last one.
-  const say = (words: string) => setSaid((last) => (last === words ? `${words}\u00a0` : words));
+  const say = (where: "copied" | "selected", words: string) =>
+    setSaid((last) => ({ copied: "", selected: "", [where]: last[where] === words ? `${words}\u00a0` : words }));
 
-  const copy = async () => {
+  const copy = async (button: HTMLButtonElement) => {
     try {
       await navigator.clipboard.writeText(text);
-      say("Copied.");
+      say("copied", "Copied.");
     } catch {
-      // Over plain HTTP there is no clipboard API: copy what the field shows.
+      // Over plain HTTP there is no clipboard API: copy what the field shows,
+      // without leaving the button.
+      field.current?.focus({ preventScroll: true });
       field.current?.select();
-      say(document.execCommand?.("copy") ? "Copied." : "It could not be copied. The text is selected: copy it from there.");
+      if (document.execCommand?.("copy")) {
+        button.focus({ preventScroll: true });
+        say("copied", "Copied.");
+      } else {
+        field.current?.scrollIntoView?.({ block: "center" });
+        say("selected", "It could not be copied. The text is selected: copy it from there.");
+      }
     }
   };
-
-  return (
-    <>
-      <h3>For a bug report</h3>
-      <p className="settings-muted">
-        The same report as text, with passwords, keys, tokens and every secret Boardtape knows removed. Paste it into an
-        issue as it is.
-      </p>
-      <div className="form diagnostics-text">
-        <Field label="The report as text">
-          {(control) => <textarea {...control} ref={field} readOnly rows={12} value={text} spellCheck={false} />}
-        </Field>
-        <div className="form-actions">
-          <button type="button" onClick={() => void copy()}>
-            Copy as text
-          </button>
-        </div>
-      </div>
-      <p className="settings-said" role="status">
-        {said}
-      </p>
-    </>
-  );
+  return { copy, said };
 }

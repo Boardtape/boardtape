@@ -1,7 +1,13 @@
 /* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
-/* The diagnostics section: the report's text, in columns as doctor prints it. */
+/* The diagnostics section: the verdict, at the weight of the section's own
+   heading; what is wrong; and the report's text, in columns as doctor prints it. */
+
+.page .diagnostics-verdict { font-size: var(--bt-text-xl); font-weight: var(--bt-weight-title); }
+.diagnostics-problems { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--bt-space-2); }
+.diagnostics-problems li { display: grid; gap: var(--bt-space-1); max-width: 56rem; }
+.diagnostics-problem { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-1); }
 
 .diagnostics-text { max-width: 56rem; }
 .diagnostics-text textarea {
@@ -12,6 +18,7 @@
   white-space: pre;
   overflow-x: auto;
 }
+.diagnostics-problems + h3,
 .diagnostics-text + .settings-said + h3,
 .settings-section .data-table + h3 { margin-block-start: var(--bt-space-4); }
 

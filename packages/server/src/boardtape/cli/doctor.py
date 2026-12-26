@@ -49,7 +49,7 @@ async def make_report(settings: Settings) -> DiagnosticsReport:
     from sqlalchemy import pool
 
     from ..api.app import plugin_defaults
-    from ..builtin.source_youtube import override
+    from ..builtin.source_youtube import override, sidecar
     from ..db.engine import create_engine
     from ..diagnostics import Database, Sources, collect, database_kind, database_status
     from ..plugins.install import load_plugins
@@ -57,6 +57,7 @@ async def make_report(settings: Settings) -> DiagnosticsReport:
     from ..secrets import SecretsKey, SecretsKeyError, load_key
 
     override.configure(settings.data_dir / override.TOOLS_DIR)  # the yt-dlp an update installed
+    sidecar.configure(home_assistant=settings.home_assistant.enabled)
     url = settings.database_url
     status, current = await database_status(url, may_create=False)
     engine = create_engine(url, poolclass=pool.NullPool) if current else None

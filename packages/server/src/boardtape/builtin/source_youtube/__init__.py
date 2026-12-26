@@ -155,7 +155,7 @@ from .runner import (
     failure,
     find_ytdlp,
 )
-from .sidecar import check_sidecar
+from .sidecar import check_sidecar, describe_address
 from .versions import PLUGIN_PACKAGE, Component, check_versions, runs_with, worst
 
 VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -307,7 +307,7 @@ class YouTubeConfig(BaseModel):
     pot_base_url: str = Field(
         title="PO-token sidecar address",
         default=DEFAULT_POT_BASE_URL,
-        description="The PO-token sidecar's URL. In the Compose stack: http://pot:4416.",
+        json_schema_extra=describe_address,  # its description, which the install decides
     )
     # Before ``cookies``: its validator reads the answer, and a form shows the
     # notice first.

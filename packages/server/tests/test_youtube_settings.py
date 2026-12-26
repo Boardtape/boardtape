@@ -32,8 +32,10 @@ from test_youtube_runner import FAST, item, make_stand_in, make_youtube, runs, u
 
 from boardtape.api import ui
 from boardtape.api.app import create_app
+from boardtape.api.ingress import SUPERVISOR_ADDRESS
 from boardtape.auth.setup import create_administrator
 from boardtape.builtin.source_youtube import YouTubeConfig, YouTubeSource, versions
+from boardtape.builtin.source_youtube import sidecar as sidecar_module
 from boardtape.builtin.source_youtube.credentials import (
     COOKIE_NOTICE,
     check_proxy,
@@ -43,7 +45,7 @@ from boardtape.builtin.source_youtube.credentials import (
 from boardtape.builtin.source_youtube.runner import REDACTED
 from boardtape.builtin.source_youtube.sidecar import check_sidecar
 from boardtape.config import Settings
-from boardtape.config.settings import DatabaseSettings, YouTubeSettings
+from boardtape.config.settings import DatabaseSettings, HomeAssistantSettings, YouTubeSettings
 from boardtape.db import migrate
 from boardtape.db.engine import create_engine, immediate
 from boardtape.db.models import JobStatus, PluginInstance, PluginKind
@@ -301,6 +303,34 @@ async def test_an_unavailable_sidecar_says_so_and_which_setting_to_change():
     assert title is not None and title in (found.hint or "")
 
 
+@pytest.fixture
+def in_the_app() -> Iterator[None]:
+    """Boardtape runs as the Home Assistant app."""
+    sidecar_module.configure(home_assistant=True)
+    yield
+    sidecar_module.configure(home_assistant=False)
+
+
+@pytest.mark.usefixtures("in_the_app")
+async def test_inside_home_assistant_the_hint_is_something_a_user_there_can_do(
+    sidecar: Any, monkeypatch: pytest.MonkeyPatch
+):
+    """HA-2, #523: no Compose and no shell. The app's own sidecar is at the default address."""
+    monkeypatch.setattr(sidecar_module, "DEFAULT_POT_BASE_URL", "http://127.0.0.1:9")
+    async with httpx.AsyncClient() as http:
+        own = await check_sidecar(http, "http://127.0.0.1:9/", "2.0.2")
+        elsewhere = await check_sidecar(http, "http://127.0.0.1:19", "2.0.2")
+        other = await check_sidecar(http, sidecar(b"<html>router</html>"), "2.0.2")
+    assert own.status == elsewhere.status == HealthStatus.WARN
+    assert own.hint == (
+        "Restart the Boardtape app in Home Assistant. If the sidecar still does not answer, look "
+        "at the app's Log tab."
+    )
+    title = YouTubeConfig.model_fields["pot_base_url"].title
+    assert elsewhere.hint == other.hint
+    assert (elsewhere.hint or "").startswith(f'Leave "{title}" empty')
+
+
 @pytest.mark.parametrize(
     ("body", "status"),
     [
@@ -444,7 +474,9 @@ INSTANCES = "/api/v1/plugins/instances"
 
 
 def youtube_schema(client: TestClient) -> dict[str, Any]:
-    plugins = client.get("/api/v1/plugins").json()["items"]
+    answer = client.get("/api/v1/plugins")
+    assert answer.status_code == 200, answer.text
+    plugins = answer.json()["items"]
     (found,) = [p for p in plugins if p["kind"] == "source" and p["id"] == "youtube"]
     return found["config_schema"]["properties"]
 
@@ -484,6 +516,42 @@ def test_a_native_install_expects_the_sidecar_on_this_machine(signed_in: Any):
     assert youtube_schema(c)["pot_base_url"]["default"] == "http://127.0.0.1:4416"
     shown = {s["name"]: s for s in c.get("/api/v1/settings").json()["items"]}
     assert shown["youtube.pot_base_url"]["value"] == "http://127.0.0.1:4416"
+
+
+def test_inside_home_assistant_the_address_is_left_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """HA-2, #523: the setting's text names no Compose stack there, and does elsewhere."""
+    monkeypatch.setattr(ui, "BUNDLED_WEB", tmp_path / "no-bundled-ui")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'boardtape.db'}"
+    boot = Settings(
+        data_dir=tmp_path,
+        database=DatabaseSettings(url=url),
+        home_assistant=HomeAssistantSettings(enabled=True),
+    )
+    migrate.upgrade("head", boot)
+    supervisor = TestClient(
+        create_app(boot),
+        base_url="http://homeassistant.local:8123",
+        client=(SUPERVISOR_ADDRESS, 50000),
+        headers={
+            "X-Ingress-Path": "/api/hassio_ingress/Synthetic_Token-0123456789",
+            "X-Forwarded-Prefix": "/api/hassio_ingress/Synthetic_Token-0123456789",
+            "X-Remote-User-Id": "0123456789abcdef0123456789abcdef",
+            "X-Remote-User-Name": "synthetic-admin",
+            "X-Remote-User-Display-Name": "Synthetic Admin",
+            "X-Remote-User-Groups": "system-admin",
+        },
+    )
+    with supervisor as c:
+        inside = youtube_schema(c)["pot_base_url"]
+    assert inside["description"] == (
+        "The PO-token sidecar's URL. Leave it empty: the Boardtape app runs a sidecar of its own."
+    )
+    assert inside["default"] == "http://127.0.0.1:4416"
+    # The server that ran there has stopped: the texts are the other installs' again.
+    outside = YouTubeConfig.model_json_schema()["properties"]["pot_base_url"]
+    assert outside["description"].endswith("In the Compose stack: http://pot:4416.")
 
 
 def test_compose_gives_the_sidecars_address():

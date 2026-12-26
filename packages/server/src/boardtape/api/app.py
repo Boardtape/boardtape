@@ -21,7 +21,7 @@ from starlette.types import ASGIApp
 from .. import __version__
 from ..auth import audit
 from ..auth.setup import SetupState
-from ..builtin.source_youtube import override
+from ..builtin.source_youtube import override, sidecar
 from ..config import Settings, get_settings
 from ..db.engine import create_engine, ensure_sqlite_parent_dir
 from ..db.models import JobStatus, PluginKind
@@ -277,6 +277,8 @@ async def _open_plugin_instances(
     Shutdown closes every live plugin object, then the client. The
     deployment's own defaults for a built-in plugin are passed here (#202).
     """
+    sidecar.configure(home_assistant=settings.home_assistant.enabled)
+    stack.callback(sidecar.configure, home_assistant=False)
     key = load_or_create_key(settings.data_dir)
     http = httpx.AsyncClient()
     stack.push_async_callback(http.aclose)

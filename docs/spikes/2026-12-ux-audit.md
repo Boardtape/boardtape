@@ -29,7 +29,7 @@ Issue #499 asks three things of each screen, inside Home Assistant first and sta
 
 **Fit: the look fits; the words and the first run do not yet.** Inside Home Assistant the UI looks like part of it, in light and dark, and the checks in CI hold the contrast and the targets. What does not fit is vocabulary written for the Compose operator ("container", "sidecar", "import roots", "cron expression", `docker compose`), a first open that asks the user to find the first step, and three rows of tabs on a phone in Settings. Standalone, it follows the practice of an operating tool, with one exception: the masthead holds a fifth of a phone's screen (SH-1).
 
-**Defects:** four, each with a Bug issue in M8: [#520](https://github.com/Boardtape/boardtape/issues/520) (AL-1), [#521](https://github.com/Boardtape/boardtape/issues/521) (IN-2), [#522](https://github.com/Boardtape/boardtape/issues/522) (ED-1) and [#523](https://github.com/Boardtape/boardtape/issues/523) (SD-2). No finding is P0.
+**Defects:** five, each with a Bug issue in M8: [#520](https://github.com/Boardtape/boardtape/issues/520) (AL-1), [#521](https://github.com/Boardtape/boardtape/issues/521) (IN-2), [#522](https://github.com/Boardtape/boardtape/issues/522) (ED-1), [#523](https://github.com/Boardtape/boardtape/issues/523) (SD-2) and, by the product owner's ruling, [#530](https://github.com/Boardtape/boardtape/issues/530) (ED-2). No finding is P0.
 
 ## The changes that would help most
 
@@ -116,7 +116,7 @@ No wizard and no gate: the empty Archive carries the steps.
 2. **After the library is created:** Ingest, with "Created *name*." as its status.
 3. **The Archive with a library and no player:** the list, and one line for step 3 that can be dismissed.
 
-ARC-2's offer of Ingest and its explanation of importing both stay on the page. HA-3 already speaks of "the first-library step" inside Home Assistant, and ADR-0023 decision 17 rules out only the setup token and its routes, so this reads as within the accepted requirements. A step that blocks the screens until it is done would be new: SETUP-5 is for outside Home Assistant. **The product owner should confirm that reading.**
+ARC-2's offer of Ingest and its explanation of importing both stay on the page. HA-3 already speaks of "the first-library step" inside Home Assistant, and ADR-0023 decision 17 rules out only the setup token and its routes, so this reads as within the accepted requirements. A step that blocks the screens until it is done would be new: SETUP-5 is for outside Home Assistant. The product owner [confirmed that reading](#what-the-product-owner-chose).
 
 ### Settings navigation
 
@@ -258,7 +258,25 @@ Each improvement can be taken before `0.1.0`, later, or not at all. The grouping
 
 **Everything else** is P3 or P2 polish, for whenever its screen is next changed.
 
-ED-2 is listed as an improvement. If the owner reads "a failed save is not shown where the user is" as breaking the second product principle, it is a defect, and joins M8.
+### What the product owner chose
+
+On 2026-12-25, in [a comment on the pull request](https://github.com/Boardtape/boardtape/pull/524#issuecomment-8079186280):
+
+- **ED-2 is a defect:** "A failed save that is reported out of sight of the Save button breaks 'failures explain themselves'." It is [#530](https://github.com/Boardtape/boardtape/issues/530).
+- **For `0.1.0`,** as issues in M8:
+
+  | Findings | Issue |
+  |---|---|
+  | AC-2, AC-3, and AC-4's count alone | [#531](https://github.com/Boardtape/boardtape/issues/531) |
+  | FR-1, AL-2, FR-5 | [#533](https://github.com/Boardtape/boardtape/issues/533) |
+  | ST-3, ST-4, ST-5 | [#534](https://github.com/Boardtape/boardtape/issues/534) |
+  | SD-13, as far as it needs no change to CFG-10, and SD-14 | [#535](https://github.com/Boardtape/boardtape/issues/535) |
+  | SH-2 | [#536](https://github.com/Boardtape/boardtape/issues/536) |
+
+- **Everything else waits until after `0.1.0`,** the structural changes among them, and TA-1 comes before any of those.
+- **First run inside Home Assistant:** the reading above is confirmed, "provided nothing blocks the screens until a step is done".
+- **PRD revisions:** a change request for ACT-1 now, [#537](https://github.com/Boardtape/boardtape/issues/537); none yet for the other nine, ED-13 among them.
+- **ED-1** ([#522](https://github.com/Boardtape/boardtape/issues/522)): the owner will try the field on a phone.
 
 ## Rejected findings
 
@@ -399,7 +417,7 @@ Every finding has an identifier, a severity and a kind.
 | ID | Sev. | Design | What is wrong, and the evidence | Recommendation | Requirement | Kind |
 |---|---|---|---|---|---|---|
 | ED-1 | P1 | both | The timecode field has `inputMode="decimal"`. A phone then shows a keypad of digits and a decimal mark, on iOS with no colon, so `H:MM:SS` and `MM:SS` cannot be typed into a new or emptied field: only seconds can. Read from the source and from how the keypad is documented; not tried on a phone. `routes/archive/editor/ChapterEditor.tsx:389`, hint at `:483` | The full keyboard, or accept a full stop or a space between the parts and say so. | SET-4: "Timecodes accept `H:MM:SS`, `MM:SS` and seconds" | **defect**, [#522](https://github.com/Boardtape/boardtape/issues/522) |
-| ED-2 | P1 | both | What a save did is shown above the rows; the button is below the plan, about 11,000 pixels lower on a phone and 3,300 on a desktop. Nothing scrolls. After a save that worked, the editor is made again, the focus is lost, and the foot shows a disabled button and nothing else. A save that failed looks, from the button, as if nothing happened. Both messages are announced to a screen reader. `ChapterEditor.tsx:500-522`, `:569-583`, `:168` | Say it beside the Save button, and keep the focus there. | SET-5, SET-7, product principle 2 | improvement (the owner may judge it a defect) |
+| ED-2 | P1 | both | What a save did is shown above the rows; the button is below the plan, about 11,000 pixels lower on a phone and 3,300 on a desktop. Nothing scrolls. After a save that worked, the editor is made again, the focus is lost, and the foot shows a disabled button and nothing else. A save that failed looks, from the button, as if nothing happened. Both messages are announced to a screen reader. `ChapterEditor.tsx:500-522`, `:569-583`, `:168` | Say it beside the Save button, and keep the focus there. | SET-5, SET-7, product principle 2 | **defect**, by the owner's ruling, [#530](https://github.com/Boardtape/boardtape/issues/530) |
 | ED-3 | P1 | both | Save and Discard are only at the foot: 12,000 pixels down inside Home Assistant on a phone, 15 screens. To correct row 3 the user scrolls past 19 cards and the 22 cards of the plan. `ChapterEditor.tsx:569-583`; `editor.css` has nothing sticky | A bar fixed to the foot of the window: "2 rows changed", Save, Discard, and the count of errors. | SET-5, UI-2 | improvement |
 | ED-4 | P1 | both | Each row always carries Move up, Move down and Delete: 66 buttons, half the stops for the Tab key. A moved row keeps its timecode, so in a timed tracklist a move at once makes "This is earlier than row N". Delete is 4 pixels from Move down, takes effect at once and cannot be undone. `ChapterEditor.tsx:424-459`, `:311-317`; `editor.css:28` | One "More" menu a row (Move up, Move down, Add a row below, Delete), and after a delete, "Row 7 deleted. Undo". | SET-4: all four stay; UI-3 | improvement |
 | ED-5 | P2 | both | With nothing merged or skipped, the plan's table repeats the 22 rows above it, whose starts already stand in "In the plan": half the page on a desktop, about 3,700 pixels on a phone. `ChapterEditor.tsx:542-567` | A line, "22 chapters, 0 merged, 0 skipped", and the table behind a disclosure that is open when a row is merged or skipped. | SET-6: the plan stays beside each row | improvement |

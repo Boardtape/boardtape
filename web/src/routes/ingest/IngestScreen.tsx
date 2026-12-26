@@ -99,9 +99,10 @@ export function IngestScreen() {
   const [failure, setFailure] = useState<{ title: string; error: ErrorResponse; reading?: true } | null>(null);
   const [unread, setUnread] = useState<Unread | null>(null);
   const [busy, setBusy] = useState<"preview" | "confirm" | "cancel" | null>(null);
-  const [added, setAdded] = useState<{ result: IngestAdded; preview: IngestPreview } | null>(null);
+  // With the library each went to, which is not the one chosen for the next (#513).
+  const [added, setAdded] = useState<{ result: IngestAdded; preview: IngestPreview; library: LibraryOut | null } | null>(null);
   const [subscribing, setSubscribing] = useState(false);
-  const [subscribed, setSubscribed] = useState<SubscriptionOut | null>(null);
+  const [subscribed, setSubscribed] = useState<{ subscription: SubscriptionOut; library: LibraryOut | null } | null>(null);
   const urlField = useRef<HTMLInputElement>(null);
 
   const list = libraries.kind === "loaded" ? libraries.libraries : [];
@@ -177,7 +178,7 @@ export function IngestScreen() {
   };
 
   const onSubscribed = (subscription: SubscriptionOut) => {
-    setSubscribed(subscription);
+    setSubscribed({ subscription, library: list.find((l) => l.id === subscription.library_id) ?? null });
     setSubscribing(false);
     setPreview(null);
     clearDraft();
@@ -236,7 +237,7 @@ export function IngestScreen() {
     const result = await confirmPreview(fetchFn, libraryId, shown.id);
     setBusy(null);
     if (result.ok) {
-      setAdded({ result: result.data, preview: shown });
+      setAdded({ result: result.data, preview: shown, library });
       setPreview(null);
       clearDraft();
       setDraft((d) => ({ ...d, url: "", previewId: null }));
@@ -321,8 +322,8 @@ export function IngestScreen() {
         />
       )}
 
-      {added && <AddedView added={added.result} preview={added.preview} library={library} />}
-      {subscribed && <SubscribedView subscription={subscribed} library={library} />}
+      {added && <AddedView added={added.result} preview={added.preview} library={added.library} />}
+      {subscribed && <SubscribedView subscription={subscribed.subscription} library={subscribed.library} />}
 
       {!(libraries.kind === "loaded" && list.length === 0) && <TracklistForm libraries={list} attach={ingestAttachOf(path)} />}
       {libraries.kind === "loaded" && list.length > 0 && <ImportForm libraries={list} />}

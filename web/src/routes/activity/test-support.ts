@@ -232,6 +232,10 @@ export interface JobServer {
   logs: Map<number, JobLogLine[]>;
   // The job requests it has answered, as "METHOD path?query".
   requests: string[];
+  // The performances there are, by id, with their titles; one not here is gone.
+  titles: Map<number, string | null>;
+  // The requests for performances it has answered.
+  titleRequests: string[];
   // Set, and every job route answers this status (401, 403, 500).
   refuse: number | null;
   // Set, and each job request that matches it ("METHOD path?query") is answered
@@ -267,6 +271,8 @@ export function jobServer(initial: JobSummary[], fallback: Fetch, prefix = ""): 
     jobs,
     logs,
     requests,
+    titles: new Map(),
+    titleRequests: [],
     refuse: null,
     holding: null,
     held: [],
@@ -294,6 +300,14 @@ export function jobServer(initial: JobSummary[], fallback: Fetch, prefix = ""): 
       const address = new URL(input, "http://mock.test");
       // Below the prefix, with no leading slash, as test/mock-server.ts has it.
       const path = address.pathname.slice(prefix.length).replace(/^\/+/, "");
+      if (path.startsWith("api/v1/performances")) {
+        server.titleRequests.push(`GET /${path}${address.search}`);
+        const items = [...server.titles].map(([id, title]) => ({ id, title }));
+        const id = Number(/\d+$/.exec(path)?.[0]);
+        if (!id) return json(200, { items, next_cursor: null });
+        const found = items.find((p) => p.id === id);
+        return found ? json(200, found) : problem(404, "http.not_found", `There is no performance ${id}.`);
+      }
       if (!path.startsWith("api/v1/jobs")) return fallback(input, init);
       const method = (init?.method ?? "GET").toUpperCase();
       requests.push(`${method} ${url(`/${path}`, "")}${address.search}`);

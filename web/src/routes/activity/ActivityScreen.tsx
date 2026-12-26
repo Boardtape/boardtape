@@ -18,23 +18,28 @@ import { Link } from "../../router/router";
 import { activityJobOf, activityJobPath } from "../../router/routes";
 import { useSession } from "../../session/context";
 import { Page } from "../../shell/Page";
+import { FAILED_ONLY, failedText, useFailedJobs } from "./failed";
 import { useJobFeed, type Feed } from "./feed";
 import { JobStatus, JobTarget, Progress } from "./format";
 import { Time } from "../../components/Time";
 import {
   attemptsText,
   kindLabel,
+  libraryName,
   libraryText,
   NO_FILTERS,
   isFiltered,
+  retryText,
   stageText,
   statusLabel,
   STATUSES,
   waitingFor,
   type Filters,
+  type JobList,
   type JobSummary,
 } from "./jobs";
 import { JobView } from "./JobView";
+import { useNames, type Names } from "./names";
 
 export function ActivityScreen() {
   const { path } = useRouter();
@@ -46,6 +51,8 @@ export function ActivityScreen() {
     if (!insideHomeAssistant()) void session.refresh();
   }, [session]);
   const feed = useJobFeed(filters, onDenied);
+  const names = useNames(feed.list.rows, feed.snapshots);
+  const failed = useFailedJobs(feed, filters.libraryId);
   const jobId = activityJobOf(path);
 
   if (jobId !== null) {
@@ -59,8 +66,9 @@ export function ActivityScreen() {
   return (
     <Page title="Activity" className="activity">
       <StreamNotice feed={feed} />
-      <JobFilters filters={filters} onChange={setFilters} libraries={librariesOf(feed.list.rows, filters)} />
-      <JobTable feed={feed} filtered={isFiltered(filters)} />
+      <FailedCount failed={failed} filters={filters} onChange={setFilters} />
+      <JobFilters filters={filters} onChange={setFilters} libraries={librariesOf(names, feed.list.rows, filters)} />
+      <JobTable feed={feed} names={names} filtered={isFiltered(filters)} />
     </Page>
   );
 }
@@ -126,13 +134,40 @@ function StreamNotice({ feed }: { feed: Feed }) {
   );
 }
 
-// The libraries the filter offers: those of the jobs shown, and the one chosen.
-// Libraries have no names until milestone M4 (work package 4.3) adds them.
-function librariesOf(rows: readonly JobSummary[], filters: Filters): number[] {
-  const ids = new Set<number>();
+// How many jobs have failed, above the list, so that a failure is not lost
+// under later jobs: pressed, the list shows those alone, and pressed again every
+// status. The list's order is never changed for them (ACT-1).
+function FailedCount({
+  failed,
+  filters,
+  onChange,
+}: {
+  failed: JobList;
+  filters: Filters;
+  onChange(filters: Filters): void;
+}) {
+  if (failed.rows.length === 0) return null;
+  const only = filters.statuses.length === 1 && filters.statuses[0] === FAILED_ONLY[0];
+  return (
+    <p className="activity-failed">
+      <button
+        type="button"
+        aria-pressed={only}
+        onClick={() => onChange({ ...filters, statuses: only ? [] : FAILED_ONLY })}
+      >
+        {failedText(failed)}
+      </button>
+    </p>
+  );
+}
+
+// The libraries the filter offers: every library, and one that is gone while a
+// job shown, or the filter, still names it.
+function librariesOf(names: Names, rows: readonly JobSummary[], filters: Filters): { id: number; name: string }[] {
+  const ids = new Set<number>(names.libraries.map((l) => l.id));
   for (const row of rows) if (row.library_id !== null) ids.add(row.library_id);
   if (filters.libraryId !== null) ids.add(filters.libraryId);
-  return [...ids].sort((a, b) => a - b);
+  return [...ids].sort((a, b) => a - b).map((id) => ({ id, name: libraryName(id, names.libraries) }));
 }
 
 function JobFilters({
@@ -142,7 +177,7 @@ function JobFilters({
 }: {
   filters: Filters;
   onChange(filters: Filters): void;
-  libraries: number[];
+  libraries: { id: number; name: string }[];
 }) {
   const toggle = (status: string, on: boolean) => {
     const statuses = on ? [...filters.statuses, status] : filters.statuses.filter((s) => s !== status);
@@ -177,9 +212,9 @@ function JobFilters({
           }}
         >
           <option value="">All libraries</option>
-          {libraries.map((id) => (
+          {libraries.map(({ id, name }) => (
             <option key={id} value={String(id)}>
-              Library {id}
+              {name}
             </option>
           ))}
         </select>
@@ -198,6 +233,13 @@ function StatusCell({ job }: { job: JobSummary }) {
   return (
     <span className="activity-status">
       <JobStatus status={job.status} />
+      {/* ACT-1: a job that failed says why in the list. Its page says the rest. */}
+      {job.status === "failed" && job.error && (
+        <span className="activity-status-cause">
+          <span>{job.error.message}</span>
+          <span className="activity-status-note">{retryText(job.error)}</span>
+        </span>
+      )}
       {waiting?.kind === "job" && (
         <span className="activity-status-note">
           Waits for <Link to={activityJobPath(waiting.id)}>job {waiting.id}</Link>
@@ -213,11 +255,19 @@ function StatusCell({ job }: { job: JobSummary }) {
   );
 }
 
-const COLUMNS: Column<JobSummary>[] = [
+const columns = (names: Names): Column<JobSummary>[] => [
   { key: "job", header: "Job", cell: (job) => <Link to={activityJobPath(job.id)}>Job {job.id}</Link> },
   { key: "operation", header: "Operation", cell: (job) => kindLabel(job.kind) },
-  { key: "target", header: "Target", cell: (job) => <JobTarget job={job} /> },
-  { key: "library", header: "Library", cell: (job) => libraryText(job) },
+  {
+    key: "target",
+    header: "Target",
+    cell: (job) => (
+      <span className="activity-target">
+        <JobTarget job={job} names={names} />
+      </span>
+    ),
+  },
+  { key: "library", header: "Library", cell: (job) => libraryText(job, names.libraries) },
   { key: "status", header: "Status", cell: (job) => <StatusCell job={job} /> },
   { key: "stage", header: "Stage", cell: (job) => stageText(job) ?? <span className="activity-none">None</span> },
   {
@@ -232,7 +282,7 @@ const COLUMNS: Column<JobSummary>[] = [
   { key: "updated", header: "Last updated", cell: (job) => <Time value={job.updated_at} /> },
 ];
 
-function JobTable({ feed, filtered }: { feed: Feed; filtered: boolean }) {
+function JobTable({ feed, names, filtered }: { feed: Feed; names: Names; filtered: boolean }) {
   const { list, loaded } = feed;
   const empty = !loaded ? (
     feed.loadError ? (
@@ -248,7 +298,7 @@ function JobTable({ feed, filtered }: { feed: Feed; filtered: boolean }) {
   );
   return (
     <section className="activity-list" aria-label="Jobs">
-      <DataTable caption="Jobs, newest first" columns={COLUMNS} rows={list.rows} rowKey={(job) => job.id} empty={empty} />
+      <DataTable caption="Jobs, newest first" columns={columns(names)} rows={list.rows} rowKey={(job) => job.id} empty={empty} />
       {feed.moreError && <ErrorSummary title={`Could not load older jobs. ${feed.moreError.message}`} />}
       {list.nextCursor !== null && (
         <button

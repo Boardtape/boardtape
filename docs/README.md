@@ -6,7 +6,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 
 - **[Database](database.md):** upgrades, backups (SQLite and PostgreSQL), going back to an older version, and the rules for migration revisions.
 - **[A Home Assistant development VM](development/home-assistant-dev-vm.md):** a disposable Home Assistant OS VM on KVM and libvirt for testing the Home Assistant app and Music Assistant support: a private network, snapshots and how to restore them, and synthetic test media.
-- **[Measuring performance](measuring-performance.md):** for beta testers, how to measure PERF-3 and PERF-4 with `scripts/measure_performance.py`, and what to report.
+- **[Measuring performance](measuring-performance.md):** for testers, how to measure PERF-3 and PERF-4 with `scripts/measure_performance.py`, and what to report.
 - **[Design system](../DESIGN.md):** the web UI's colours, type, components and Home Assistant mode, with the [product context](../PRODUCT.md) they serve.
 - **[Releasing](releasing.md):** tags, PyPI trusted publishing, images and `:latest`, the GitHub Release, one-time repository setup, recovering from a partial release.
 - **[Roadmap](roadmap.md):** what each phase is for, where it stands and which PRD defines it.

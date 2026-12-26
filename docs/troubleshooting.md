@@ -11,7 +11,7 @@ This page lists the error codes a job can end with, each with its cause and what
 
 Every download, publish, subscription check and other piece of work is a job. A job that fails keeps its error, which has a stable code, a message, and often a hint:
 
-- **Activity** shows it on the job's page, under *Why it failed*: the message, the hint, `Code:` and the code, and whether a retry may help. The job's log, on the same page, has the whole story, a plugin's own output included. **Retry** runs the job again; **Cancel** stops one that is running.
+- **Activity** shows a failed job's message in its list, with whether a retry may help. A button above the list counts the failed jobs, such as *2 failed*, and shows them alone. The job's page has the rest, under *Why it failed*: the message again, the hint, and `Code:` with the code. The job's log, on the same page, has the whole story, a plugin's own output included. **Retry** runs the job again; **Cancel** stops one that is running.
 - **The performance's page** says *Needs attention* when one of its steps failed for good or was cancelled, names the step, and links to its job.
 - **The server log** has one line per failed attempt, from the logger `boardtape.jobs.failure`: `ERROR` once the job has failed for good, `WARNING` for an attempt that will be retried ([Logs](../README.md#logs)). In Home Assistant, that is the app's **Log** tab.
 

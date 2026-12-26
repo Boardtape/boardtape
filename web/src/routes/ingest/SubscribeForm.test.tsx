@@ -4,9 +4,10 @@
 import { act } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 
+import type { LibraryOut } from "../../api/schema";
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, click, field, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, field, render, servePage, settle, timesWithoutZone, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { POLL_MS, RECOGNISE_DELAY_MS } from "./IngestScreen";
 import { CHECK_DELAY_MS } from "./SubscribeForm";
@@ -14,6 +15,7 @@ import {
   ingestServer,
   ITEM_URL,
   item,
+  library,
   listing,
   PLAYLIST_URL,
   subscriptionOut,
@@ -60,6 +62,10 @@ function button(name: string): HTMLButtonElement {
   return byText<HTMLButtonElement>("button", name);
 }
 
+function libraryPicker(): HTMLSelectElement {
+  return document.querySelector<HTMLSelectElement>("#ingest-library")!;
+}
+
 function count(): string {
   return document.querySelector(".ingest-count")?.textContent ?? "";
 }
@@ -81,13 +87,15 @@ async function asked() {
 
 // The Ingest screen with a playlist's preview ready, and the form open;
 // `before` sets the server up first.
-async function subscribeForm(before: (server: IngestServer) => void = () => {}) {
+// With `libraries`, more than one, the first is chosen.
+async function subscribeForm(before: (server: IngestServer) => void = () => {}, libraries?: LibraryOut[]) {
   const address = PLAYLIST_URL;
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
-  server = ingestServer({ fallback: session.fetch, prefix: PREFIX });
+  server = ingestServer({ fallback: session.fetch, prefix: PREFIX, ...(libraries ? { libraries } : {}) });
   before(server);
   window.history.replaceState(null, "", url("/ingest"));
   await render(<App fetch={server.fetch} />);
+  if (libraries) await choose(libraryPicker(), String(libraries[0].id));
   await type(field("Address"), address);
   await sleep(RECOGNISE_DELAY_MS + 25);
   await settle();
@@ -229,6 +237,17 @@ test("subscribing creates the subscription, says when it is next checked, and po
   expect(document.querySelector("main time")?.getAttribute("datetime")).toBe("2026-11-02T00:00:00Z");
   await click(byText("main a", "Manage subscriptions in Settings"));
   expect(window.location.pathname).toBe(url("/settings/subscriptions"));
+});
+
+test("the message goes on naming the library that was subscribed, when another is chosen afterwards (#513)", async () => {
+  await subscribeForm(() => {}, [library(1), library(2)]);
+  await click(button("Subscribe"));
+  await until(() => text().includes("Synthetic Library 1 is subscribed to"));
+
+  await choose(libraryPicker(), "2");
+  await settle();
+  expect(text()).toContain("Synthetic Library 1 is subscribed to");
+  expect(text()).not.toContain("Synthetic Library 2 is subscribed to");
 });
 
 test("where the listing was cut off, a count that reaches past it says \"or more\" (SUB-2)", async () => {

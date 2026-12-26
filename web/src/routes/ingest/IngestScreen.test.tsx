@@ -265,6 +265,22 @@ test("with two libraries, one must be chosen, and the preview is for it (LIB-4)"
   expect([...server.previews.values()][0].library_id).toBe(2);
 });
 
+test("the message goes on naming the library the recording went to, when another is chosen for the next one (#513)", async () => {
+  await open({ libraries: [library(1), library(2)] });
+  const picker = () => document.querySelector<HTMLSelectElement>("#ingest-library")!;
+  await choose(picker(), "1");
+  const id = await preview();
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => text().includes("Add to Synthetic Library 1"), POLL_MS * 3);
+  await click(button("Add to Synthetic Library 1"));
+  await until(() => text().includes("Added to Synthetic Library 1"));
+
+  await choose(picker(), "2");
+  await settle();
+  expect(text()).toContain("Added to Synthetic Library 1: ");
+  expect(text()).not.toContain("Added to Synthetic Library 2");
+});
+
 test("with no library, the screen says so and where to create one", async () => {
   await open({ libraries: [] });
   expect(text()).toContain("There is no library to add recordings to yet.");

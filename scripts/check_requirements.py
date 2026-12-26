@@ -25,6 +25,8 @@ implementation plan and the repository:
     ``it(...)`` or ``describe(...)`` call;
   - a CI job, in backticks: ``.github/workflows/<file>.yml#<job id>``;
   - ``release check N``: one of the manual release checks of PRD section 11.2;
+  - ``[documentation review](URL)``: a review of the documentation, where URL is the
+    issue comment in this repository that records its dated result;
   - ``work package X.Y``: a row of the implementation plan that brings the check;
   - a test or CI job in another Boardtape repository, in backticks, after that
     repository's name and a colon: ``home-assistant-app:tests/test_x.py::name``
@@ -35,10 +37,10 @@ implementation plan and the repository:
     does. Without one, the reference's form is checked, and the script lists
     the references it could not read.
 
-``--exit M7`` also fails on a **Must** that has neither a test, a CI job nor a
-release check, unless it names a work package of a later milestone: that is
-the milestone's exit (plan, M7 *Exit*). It also fails on a row whose *Note*
-starts with "Partly" and that names no work package, of any priority, so that
+``--exit M7`` also fails on a **Must** that has neither a test, a CI job, a release
+check nor a documentation review, unless it names a work package of a later
+milestone: that is the milestone's exit (plan, M7 *Exit*). It also fails on a
+row whose *Note* starts with "Partly" and that names no work package, of any priority, so that
 a known gap cannot pass an exit unseen. Without it, the script prints how many
 **Must** requirements still wait on a work package, and the rows that are only
 partly checked with no work package, and which.
@@ -77,6 +79,11 @@ TEST_FILE = re.compile(
     r"|web/src/.+\.test\.tsx?"
     r"|e2e/tests/.+\.spec\.ts"
     r"|clients/bookmarklet/test/.+\.(?:mjs|js))$"
+)
+#: A documentation review, with a link to the comment that records its result.
+REVIEW = re.compile(
+    r"^\[documentation review\]\(https://github\.com/Boardtape/boardtape"
+    r"/issues/\d+#issuecomment-\d+\)$"
 )
 WORKFLOW = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 #: A check in another repository: its name, a colon, and the reference there.
@@ -255,11 +262,18 @@ class Checker:
         return self._sources[key]
 
     def kind(self, check: str) -> str:
-        """``test``, ``ci``, ``manual`` or ``work package``; raises ValueError with the problem."""
+        """``test``, ``ci``, ``manual``, ``review`` or ``work package``; or raises ValueError."""
         if m := re.fullmatch(r"release check (\d+)", check):
             if int(m.group(1)) not in self.release_checks:
                 raise ValueError(f"PRD section 11.2 has no release check {m.group(1)}")
             return "manual"
+        if check.startswith("[documentation review]"):
+            if not REVIEW.match(check):
+                raise ValueError(
+                    f"{check!r} does not link to the comment in Boardtape/boardtape that "
+                    "records its result"
+                )
+            return "review"
         if m := re.fullmatch(r"work package (\d+\.\d+)", check):
             if m.group(1) not in self.work_packages:
                 raise ValueError(f"the implementation plan has no work package {m.group(1)}")
@@ -267,7 +281,8 @@ class Checker:
         if not (m := re.fullmatch(r"`([^`]+)`", check)):
             raise ValueError(
                 f"{check!r} is not a check: give `path`, `path::name`, "
-                "`.github/workflows/<file>.yml#<job>`, 'release check N' or 'work package X.Y'"
+                "`.github/workflows/<file>.yml#<job>`, 'release check N', "
+                "'[documentation review](URL)' or 'work package X.Y'"
             )
         reference = m.group(1)
         if other := OTHER.match(reference):
@@ -394,7 +409,7 @@ def check(
     checker = Checker(root, release_checks(prd), work_packages(plan), others, checkouts)
     requirements = prd_requirements(prd)
     seen: dict[str, int] = {}
-    kinds = {"test": 0, "ci": 0, "manual": 0, "work package": 0}
+    kinds = {"test": 0, "ci": 0, "manual": 0, "review": 0, "work package": 0}
     for row in list_rows(listed):
         at = f"{where}:{row.line}"
         if row.id in seen:
@@ -456,7 +471,8 @@ def summary(report: Report) -> Iterable[str]:
     yield (
         f"{c['requirements']} requirements, {c['musts']} of them Must; "
         f"{c['test checks']} tests, {c['ci checks']} CI jobs, {c['manual checks']} release "
-        f"checks and {c['work package checks']} work packages named."
+        f"checks, {c['review checks']} documentation reviews and "
+        f"{c['work package checks']} work packages named."
     )
     if report.waiting:
         by_package: dict[str, list[str]] = {}

@@ -163,11 +163,16 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
     );
   }
 
+  // Saved, and the edit that the save made is still being loaded: the rows
+  // shown are about to be replaced by its rows (#512).
+  const moving = startFrom !== null && loaded.base.tracklistId !== startFrom;
+
   return (
     <Editor
       key={loaded.base.tracklistId}
       performance={loaded.performance}
       base={loaded.base}
+      moving={moving}
       rows={rows}
       setRows={setRows}
       saved={saved}
@@ -189,6 +194,8 @@ interface EditorProps {
   performance: PerformanceDetail;
   base: Base;
   rows: EditorRow[];
+  // The editor is moving on to the edit just saved; see ChapterEditor.
+  moving: boolean;
   setRows(update: (rows: EditorRow[]) => EditorRow[]): void;
   saved: TracklistEdited | null;
   setSaved(saved: TracklistEdited | null): void;
@@ -200,7 +207,7 @@ function signature(rows: readonly EditorRow[]): string {
   return JSON.stringify([rows.map((r) => r.key), editOf(rows)]);
 }
 
-function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: EditorProps) {
+function Editor({ performance, base, moving, rows, setRows, saved, setSaved, onSaved }: EditorProps) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const id = useId();
@@ -226,6 +233,11 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   const focusNext = useRef<string | null>(null);
 
   const changed = !sameRows(rows, base.rows);
+  // While an edit is saved, and until the editor has moved on to it, the rows
+  // cannot be changed. The saved edit's rows replace them, so what was typed
+  // meanwhile was lost, under "Saved" (#512). The fields are read-only, not
+  // disabled: they keep the focus, and look as they did.
+  const busy = saving || moving;
 
   useUnsavedChanges(changed && saved === null);
 
@@ -290,6 +302,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   });
 
   function update(key: string, field: "timecode" | "artist" | "title", value: string) {
+    if (busy) return;
     setSaved(null);
     setRows((current) => current.map((row) => (row.key === key ? { ...row, [field]: value } : row)));
     setServerProblems((current) => {
@@ -302,7 +315,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
 
   function move(index: number, by: -1 | 1) {
     const row = rows[index];
-    if (!row) return;
+    if (!row || busy) return;
     setSaved(null);
     setRows((current) => moved(current, index, index + by));
     focusNext.current = `${id}-${row.key}-${by < 0 ? "up" : "down"}`;
@@ -310,6 +323,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   }
 
   function remove(index: number) {
+    if (busy) return;
     const next = rows[index + 1] ?? rows[index - 1];
     setSaved(null);
     setRows((current) => current.filter((_, i) => i !== index));
@@ -318,6 +332,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   }
 
   function add() {
+    if (busy) return;
     const row = blankRow();
     setSaved(null);
     setRows((current) => [...current, row]);
@@ -326,6 +341,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
   }
 
   async function save() {
+    if (busy) return;
     setRefused(true);
     setSaveError(null);
     if (problems.size > 0) {
@@ -388,6 +404,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
           problem={problems.get(row.key)}
           className="tc"
           inputMode="decimal"
+          readOnly={busy}
           onChange={(value) => update(row.key, "timecode", value)}
         />
       ),
@@ -400,6 +417,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
           id={`${id}-${row.key}-artist`}
           label={`Artist of row ${(indexOf.get(row.key) ?? 0) + 1}`}
           value={row.artist}
+          readOnly={busy}
           onChange={(value) => update(row.key, "artist", value)}
         />
       ),
@@ -412,6 +430,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
           id={`${id}-${row.key}-title`}
           label={`Title of row ${(indexOf.get(row.key) ?? 0) + 1}`}
           value={row.title}
+          readOnly={busy}
           onChange={(value) => update(row.key, "title", value)}
         />
       ),
@@ -432,7 +451,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
               id={`${id}-${row.key}-up`}
               type="button"
               aria-label={`Move row ${index + 1} up`}
-              disabled={index === 0}
+              disabled={busy || index === 0}
               onClick={() => move(index, -1)}
             >
               Up
@@ -441,7 +460,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
               id={`${id}-${row.key}-down`}
               type="button"
               aria-label={`Move row ${index + 1} down`}
-              disabled={index === rows.length - 1}
+              disabled={busy || index === rows.length - 1}
               onClick={() => move(index, 1)}
             >
               Down
@@ -450,6 +469,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
               id={`${id}-${row.key}-delete`}
               type="button"
               aria-label={`Delete row ${index + 1}`}
+              disabled={busy}
               onClick={() => remove(index)}
             >
               Delete
@@ -522,7 +542,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
         </div>
       )}
 
-      <section className="archive-section" aria-labelledby={`${id}-rows`}>
+      <section className="archive-section" aria-labelledby={`${id}-rows`} aria-busy={busy || undefined}>
         <h2 id={`${id}-rows`}>Rows</h2>
         <div className="editor-rows">
           <DataTable
@@ -534,7 +554,7 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
           />
         </div>
         <div className="form-actions">
-          <button id={`${id}-add`} type="button" onClick={add}>
+          <button id={`${id}-add`} type="button" onClick={add} disabled={busy}>
             Add a row
           </button>
         </div>
@@ -572,12 +592,12 @@ function Editor({ performance, base, rows, setRows, saved, setSaved, onSaved }: 
           type="button"
           className="primary"
           onClick={() => void save()}
-          disabled={saving || rows.length === 0 || !changed}
+          disabled={busy || rows.length === 0 || !changed}
           aria-busy={saving || undefined}
         >
           {saving ? "Saving" : "Save the edit"}
         </button>
-        <button type="button" onClick={() => setDiscarding(true)} disabled={saving || !changed}>
+        <button type="button" onClick={() => setDiscarding(true)} disabled={busy || !changed}>
           Discard changes
         </button>
         {!changed && !saved && <p className="editor-unchanged">No changes yet.</p>}
@@ -616,6 +636,7 @@ function RowInput({
   problem,
   className,
   inputMode,
+  readOnly,
   onChange,
 }: {
   id: string;
@@ -624,6 +645,7 @@ function RowInput({
   problem?: RowProblem;
   className?: string;
   inputMode?: "decimal";
+  readOnly?: boolean;
   onChange(value: string): void;
 }) {
   const errorId = `${id}-error`;
@@ -637,6 +659,7 @@ function RowInput({
         className={className}
         value={value}
         inputMode={inputMode}
+        readOnly={readOnly}
         autoComplete="off"
         spellCheck={false}
         aria-invalid={problem ? true : undefined}

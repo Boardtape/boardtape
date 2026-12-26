@@ -17,7 +17,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 import { expect, test } from "../harness/fixtures";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
@@ -158,6 +158,7 @@ test("the operator edits the active tracklist from the performance's page, and t
   await expect(page.getByText("This is not before the end of the recording, at 0:09.").first()).toBeVisible();
   await page.getByRole("button", { name: "Save the edit" }).click();
   await expect(page.getByText("The edit was not saved: correct the rows marked first.")).toBeVisible();
+  await page.getByRole("link", { name: /^Row 2: This is not before the end/ }).press("Enter");
   await expect(page.getByLabel("Timecode of row 2")).toBeFocused();
 
   // SET-6: corrected, the server's plan for the edit.
@@ -229,4 +230,60 @@ test("editing only a title of a tracklist from a CUE sheet publishes the same ti
     .poll(async () => cueBelow(folder), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
     .toContain('TITLE "First Tune (edited)"');
   expect(await cueBelow(folder)).toContain("INDEX 01 00:04:30");
+});
+
+// #530: with this many rows, the top of the editor is screens above the button.
+const LONG = {
+  ...EXPORT,
+  tracks: Array.from({ length: 22 }, (_, i) => ({
+    number: String(i + 1),
+    timestamp: ["0:00", "0:04"][i] ?? "",
+    artist: `Synthetic Artist ${i + 1}`,
+    title: i === 1 ? "Second Tune" : `Tune ${i + 1}`,
+  })),
+};
+
+// The report is in the window together with the Save button, which has the focus.
+async function expectReportAtSave(page: Page, text: string): Promise<void> {
+  const save = page.getByRole("button", { name: "Save the edit" });
+  await expect(page.getByText(text)).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeFocused();
+}
+
+test("what a save did, and why it failed, is shown at the Save button, which keeps the focus", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  test.setTimeout(2 * PUBLISHED_WITHIN_MS + 30_000);
+  const { performanceId } = await published(page.request, instance.dataDir, { data: LONG });
+  await page.goto(`/archive/${performanceId}/editor`);
+  const save = page.getByRole("button", { name: "Save the edit" });
+
+  // Refused: a row is wrong. The report leads to it.
+  await page.getByLabel("Timecode of row 1", { exact: true }).fill("soon");
+  await save.press("Enter");
+  await expectReportAtSave(page, "The edit was not saved: correct the rows marked first.");
+  await page.getByRole("link", { name: /^Row 1: This is not a timecode/ }).press("Enter");
+  await expect(page.getByLabel("Timecode of row 1", { exact: true })).toBeFocused();
+  await page.getByLabel("Timecode of row 1", { exact: true }).fill("0:00");
+
+  // Refused by the server.
+  await page.getByLabel("Title of row 1", { exact: true }).fill("Tune 1 (edited)");
+  await page.route("**/edits", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+    }),
+  );
+  await save.press("Enter");
+  await expectReportAtSave(page, "The edit was not saved. Your changes are still here.");
+  await page.unroute("**/edits");
+
+  // Saved. The editor starts again from the edit, and the button is still where it was.
+  await save.press("Enter");
+  await expect(page.getByText(/^Editing the tracklist from .* \(Edited\)/)).toBeAttached();
+  await expectReportAtSave(page, "Saved. Your edit is now the active tracklist, and the original is kept.");
 });

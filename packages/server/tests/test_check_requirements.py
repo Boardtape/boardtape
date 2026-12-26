@@ -85,6 +85,8 @@ jobs:
     runs-on: ubuntu-24.04
 """
 
+REVIEW = "[documentation review](https://github.com/Boardtape/boardtape/issues/1#issuecomment-23)"
+
 ROWS: dict[str, tuple[str, ...]] = {
     "S1": ("Success criterion", "`e2e/tests/s1.spec.ts`"),
     "ONE-1": ("Must", "`packages/server/tests/test_one.py::test_one_thing`"),
@@ -210,6 +212,16 @@ def test_a_row_with_no_check_fails(checker: ModuleType, repo: Path) -> None:
         ("`docs/process.md#lint`", "is not a workflow"),
         ("release check 3", "has no release check 3"),
         ("work package 9.1", "has no work package 9.1"),
+        ("documentation review", "is not a check"),
+        ("[documentation review]()", "does not link to the comment"),
+        (
+            "[documentation review](https://github.com/Boardtape/boardtape/issues/1)",
+            "does not link",
+        ),
+        (
+            "[documentation review](https://example.com/issues/1#issuecomment-2)",
+            "does not link to the comment",
+        ),
         ("tested by hand", "is not a check"),
         ("packages/server/tests/test_one.py", "is not a check"),
     ],
@@ -236,6 +248,7 @@ def test_a_check_that_does_not_exist_fails(
         "`web/src/one.test.tsx::a tagged table $a`",
         "`.github/workflows/ci.yml#e2e`",
         "release check 1<br>`e2e/tests/s1.spec.ts`",
+        REVIEW,
     ],
 )
 def test_each_kind_of_check_is_found(checker: ModuleType, repo: Path, check: str) -> None:
@@ -276,6 +289,8 @@ def test_at_a_milestone_s_exit_a_must_needs_a_check_or_a_later_work_package(
     assert "ONE-1 is a Must with no check at the exit of M7" in problems[0]
     assert _problems(checker, waiting_on_m7, exit_of=6) == []
     assert _problems(checker, _with(repo, ONE_1=("Must", "work package 8.4")), exit_of=7) == []
+    assert _problems(checker, _with(repo, ONE_1=("Must", REVIEW)), exit_of=7) == []
+    _with(repo, ONE_1=ROWS["ONE-1"])
     # A Should may wait on any work package.
     assert _problems(checker, repo, exit_of=7) == []
 

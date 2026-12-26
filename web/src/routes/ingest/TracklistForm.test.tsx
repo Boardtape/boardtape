@@ -229,6 +229,43 @@ test("the tracklist has its own area apart from the address, and a file dropped 
   expect(await violations()).toEqual([]);
 });
 
+test("a file dropped anywhere on the screen is read, as the fall-back's text says; dragged text is left to the browser (ING-7, #510)", async () => {
+  await open();
+  const area = section().querySelector<HTMLElement>(".ingest-drop")!;
+  const address = document.querySelector<HTMLElement>("section.ingest-url")!;
+  const file = new File([CUE_SHEET], "dropped-elsewhere.cue", { type: "" });
+  const dragged = (type: string, carried: "file" | "text") => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    const dataTransfer = carried === "file" ? { files: [file], types: ["Files"] } : { files: [], types: ["text/plain"] };
+    Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+    return event;
+  };
+  const send = async (target: HTMLElement, event: Event) => {
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  // Text dragged into a field is the browser's to handle: nothing is cancelled, nothing read.
+  const overText = await send(field("Address"), dragged("dragover", "text"));
+  const droppedText = await send(field("Address"), dragged("drop", "text"));
+  expect([overText.defaultPrevented, droppedText.defaultPrevented]).toEqual([false, false]);
+  expect(area.hasAttribute("data-dragging")).toBe(false);
+
+  // A file over the other half of the screen: the browser may not open it in place of Boardtape.
+  const over = await send(address, dragged("dragover", "file"));
+  expect(over.defaultPrevented).toBe(true);
+  expect(area.hasAttribute("data-dragging")).toBe(true);
+  const dropped = await send(address, dragged("drop", "file"));
+  expect(dropped.defaultPrevented).toBe(true);
+  await settle();
+  await until(() => text().includes("dropped-elsewhere.cue, from a file."));
+  expect(area.hasAttribute("data-dragging")).toBe(false);
+  expect(server.posted.map((p) => p.route)).toEqual(["preview"]);
+  expect(server.posted[0].body).toMatchObject({ filename: "dropped-elsewhere.cue" });
+});
+
 test("a hand-off over the parser's limits is refused before anything is shown or sent (ING-6, ING-10)", async () => {
   const tracks = Array.from({ length: 1001 }, (_, i) => ({ number: String(i + 1), title: `Synthetic Tune ${i}` }));
   const payload = await payloadOf(exportOf({ tracks }));

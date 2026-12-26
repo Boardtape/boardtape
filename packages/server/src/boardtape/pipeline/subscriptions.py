@@ -13,12 +13,17 @@ as the scheduler's (``schedule:<id>``), so a subscription never has two runs
 active at once.
 
 **A run** (SUB-3) asks the source for the items under the playlist or the
-channel, newest first, passing the stored ``cursor`` so that a source that
-can filter lists only what is newer, and stopping at the cursor's item for
-one that cannot. ``since`` is not passed: for a playlist, a recording added
-today may have been published years ago. Each item it lists is then decided
-(``plan_run``):
+channel, and decides on every one it lists, in whatever order they come: it
+never stops at an item it knows (ADR-0031). A listing is not always newest
+first: a playlist may add its new items at the bottom, and a channel's
+address without a tab lists one tab after the other. The stored ``cursor`` is
+passed as a hint that this is a later run, so that a source that can filter
+lists only what is newer, and one that cannot may read less deep. ``since``
+is not passed: for a playlist, a recording added today may have been
+published years ago. Each item it lists is then decided (``plan_run``):
 
+- seen by an earlier run (``subscription_seen_items``): skipped, wherever
+  the listing has it, and whether it is still in the library or not;
 - live or upcoming: skipped, and listed again by the next run, so it is
   queued once it has ended (ING-5);
 - left out by the title filter (SUB-7): skipped;
@@ -27,12 +32,20 @@ today may have been published years ago. Each item it lists is then decided
   playlist's items once (ING-4), and the new performance records the
   subscription that produced it.
 
+**The items a run has seen** are the ones it queued, found in the library, or
+left out by the title filter or the backfill choice. A live or upcoming item
+is not seen until a run has dealt with it in one of those ways. A run decides
+on at most ``MAX_LISTED`` items that are new to it; a later run leaves the rest
+to the next one, and keeps its cursor meanwhile.
+
 Nothing is written while the source answers (rule 12): the run reads the
 subscription, lets go of the database, lists, then adds, and records the new
-cursor last, so a run that dies part-way is simply run again, and adds what it
-did not (``add_item`` finds the rest). A run that finds nothing new succeeds
-and says nothing (SUB-3). Its result holds its counts (SUB-5): ``found``,
-``queued`` and ``skipped``, with the reasons for the skips.
+cursor and the items it has seen last, in one transaction, so a run that dies
+part-way is simply run again, and adds what it did not (``add_item`` finds the
+rest). A run that finds nothing new succeeds and says nothing (SUB-3). Its
+result holds its counts (SUB-5): ``found``, the items that were new to the
+subscription, ``queued`` and ``skipped``, with the reasons for the skips, and
+``listed``, how many items the source listed.
 
 **The first run** applies the backfill choice of SUB-2 (PD-7): ``new`` (the
 default) queues nothing that the listing already holds, ``recent`` queues the
@@ -40,18 +53,30 @@ default) queues nothing that the listing already holds, ``recent`` queues the
 not live or upcoming; those already in the library count towards it), and
 ``all`` queues every one. It is the first run that succeeds that sets
 ``baseline_at``; until then every run is a first run, so a first run that
-fails leaves the choice to the next.
+fails leaves the choice to the next. It applies the choice to the first
+``MAX_LISTED`` items, and the items listed past them are seen too, so that
+no later run takes one of them for new.
 
-**The cursor** a run stores is the newest item's, of those at or before which
+**The cursor** a run stores is the first item's, of those at or before which
 everything listed is done: a live or upcoming item is not done, so the cursor
-stays below it and the next run lists it again. A run that lists nothing, or
-only live or upcoming items, keeps the cursor it had.
+stays below it, and a source that lists only what is newer lists it again. A
+run that lists nothing, or only live or upcoming items, keeps the cursor it
+had. Nothing is decided by the cursor: it is the source's hint.
+
+**A subscription made before 0.1.0rc3** has a cursor and no seen items
+(ADR-0031, decision 10). Its first run afterwards builds the list: it passes
+no cursor, so that the source reads as deep as for a first run, queues what
+is listed above the old cursor's item, as the older version would have, and
+takes everything else for seen. If the cursor's item is no longer listed, it
+queues nothing: an item the older version missed cannot be told from one that
+was there before the subscription, so it is not added by itself, and Ingest
+adds it by its address.
 
 **Outages** (SUB-6). Missed run times are not replayed: the scheduler queues
 one catch-up run per schedule once it is back. A run that fails, because the
-source cannot be reached, moves no cursor, so the next run that succeeds finds
-what was published meanwhile. A subscription whose last three runs failed
-needs attention (SUB-5, ``needs_attention``).
+source cannot be reached, moves no cursor and records nothing as seen, so the
+next run that succeeds finds what was published meanwhile. A subscription
+whose last three runs failed needs attention (SUB-5, ``needs_attention``).
 
 A discovery job is not a pipeline step: it is not in ``CHAIN`` or
 ``STATE_DURING``, so ``after_lease_expired`` leaves it alone, and one whose
@@ -62,11 +87,12 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape_sdk import JobContext, SourceItem, SourceKind, SourcePlugin, SourceRef
@@ -80,6 +106,7 @@ from ..db.models import (
     Recording,
     Schedule,
     Subscription,
+    SubscriptionSeenItem,
 )
 from ..errors import BoardtapeError
 from ..jobs.backend import Enqueued, JobBackend, JobRecord, JobSpec
@@ -120,13 +147,14 @@ __all__ = [
 #: The discovery job's kind, and its schedule's.
 DISCOVER: Final = "subscription.discover"
 
-#: The most items one run lists; the newest are kept (as a preview's).
+#: The most items new to it that one run decides on; the first listed are kept (as a preview's).
 MAX_LISTED: Final = MAX_LISTING_ITEMS
 
 #: How many failed runs in a row make a subscription need attention (SUB-5).
 FAILED_RUNS_FOR_ATTENTION: Final = 3
 
-#: How many ids one ``IN`` clause holds when a listing is checked against the library.
+#: How many ids one ``IN`` clause holds when a listing is checked against the library,
+#: and how many seen items one ``INSERT`` records.
 _CHUNK = 500
 
 #: SUB-1's presets, and the cron expression each stands for.
@@ -205,6 +233,7 @@ class Decision(StrEnum):
     """What a run does with one listed item."""
 
     QUEUE = "queue"
+    SEEN = "seen"  # dealt with by an earlier run of the subscription (ADR-0031)
     IN_LIBRARY = "in_library"
     LIVE_OR_UPCOMING = "live_or_upcoming"
     FILTERED = "filtered"
@@ -213,13 +242,23 @@ class Decision(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RunPlan:
-    """What a run does with each item it listed, newest first."""
+    """What a run does with each item it listed, in the listing's order."""
 
     decisions: tuple[tuple[Listed, Decision], ...]
 
     @property
     def to_queue(self) -> list[Listed]:
         return [item for item, decision in self.decisions if decision == Decision.QUEUE]
+
+    @property
+    def new(self) -> int:
+        """How many of the items no earlier run had seen."""
+        return len(self.decisions) - self.count(Decision.SEEN)
+
+    @property
+    def dealt_with(self) -> list[str]:
+        """The ids of the items that are seen once this run is recorded (ADR-0031, decision 2)."""
+        return [item.id for item, d in self.decisions if d != Decision.LIVE_OR_UPCOMING]
 
     def count(self, decision: Decision) -> int:
         return sum(1 for _, d in self.decisions if d == decision)
@@ -239,18 +278,24 @@ def plan_run(
     *,
     in_library: set[str],
     first_run: bool,
+    seen: AbstractSet[str] = frozenset(),
     backfill: str = Backfill.NEW,
     backfill_count: int | None = None,
     title_filter: TitleFilter | None = None,
 ) -> RunPlan:
-    """Decide what a run does with each of ``items``, newest first (SUB-2, SUB-3, SUB-7).
+    """Decide what a run does with each of ``items``, as listed (SUB-2, SUB-3, SUB-7).
 
-    ``in_library`` holds the ids of the items already in the library. A first
-    run applies ``backfill``; any later run queues every new item.
+    ``seen`` holds the ids of the items an earlier run dealt with, which are
+    skipped wherever they are listed, and ``in_library`` those of the items
+    already in the library. A first run applies ``backfill``, to the items in
+    the order they are listed; any later run queues every new item.
     """
     taken = 0
     decisions: list[tuple[Listed, Decision]] = []
     for item in items:
+        if item.id in seen:
+            decisions.append((item, Decision.SEEN))
+            continue
         if item.live_status in REFUSED_LIVE_STATUSES:
             decisions.append((item, Decision.LIVE_OR_UPCOMING))
             continue
@@ -498,11 +543,36 @@ class _Snapshot:
     instance_id: int
     ref: SourceRef
     first_run: bool
+    #: The cursor the last run stored.
     cursor: str | None
+    #: The ids of the items the earlier runs have seen.
+    seen: frozenset[str]
     backfill: str
     backfill_count: int | None
     title_filter: TitleFilter | None
     source: SourcePlugin = field(repr=False)
+
+    @property
+    def from_an_older_version(self) -> bool:
+        """Whether this run builds the seen items of a subscription that has only a cursor.
+
+        A subscription of this version that has a cursor has seen the cursor's
+        item, so one with a cursor and nothing seen was last run before
+        ``subscription_seen_items`` existed (ADR-0031, decision 10). One with
+        neither has dealt with nothing yet, in either version: every item
+        listed is new to it.
+        """
+        return not self.first_run and self.cursor is not None and not self.seen
+
+    @property
+    def builds_the_list(self) -> bool:
+        """Whether this run takes everything it lists for seen, past ``MAX_LISTED`` too."""
+        return self.first_run or self.from_an_older_version
+
+    @property
+    def hint(self) -> str | None:
+        """The cursor to pass the source: none for a run that reads as deep as a first one."""
+        return None if self.builds_the_list else self.cursor
 
 
 async def _snapshot(services: Services, subscription_id: int) -> _Snapshot | None:
@@ -517,7 +587,11 @@ async def _snapshot(services: Services, subscription_id: int) -> _Snapshot | Non
                 hint="Delete the subscription, and subscribe again from Ingest.",
             )
         live = cast(SourcePlugin, await services.instances.get(db, row))
-        first_run = subscription.baseline_at is None
+        seen = await db.scalars(
+            select(SubscriptionSeenItem.external_id).where(
+                SubscriptionSeenItem.subscription_id == subscription_id
+            )
+        )
         return _Snapshot(
             library_id=subscription.library_id,
             instance_id=row.id,
@@ -527,8 +601,9 @@ async def _snapshot(services: Services, subscription_id: int) -> _Snapshot | Non
                 id=subscription.external_id,
                 url=subscription.source_url,
             ),
-            first_run=first_run,
-            cursor=None if first_run else subscription.cursor,
+            first_run=subscription.baseline_at is None,
+            cursor=subscription.cursor,
+            seen=frozenset(seen.all()),
             backfill=subscription.backfill,
             backfill_count=subscription.backfill_count,
             title_filter=TitleFilter.of(subscription.title_filter, subscription.title_filter_mode),
@@ -536,23 +611,41 @@ async def _snapshot(services: Services, subscription_id: int) -> _Snapshot | Non
         )
 
 
-async def _list(
-    snapshot: _Snapshot, ctx: JobContext, limit: int = MAX_LISTED
-) -> tuple[list[Listed], bool]:
-    """The items under the subscription's playlist or channel, newest first, and if cut short."""
+async def _list(snapshot: _Snapshot, ctx: JobContext) -> list[Listed]:
+    """Every item the source lists under the subscription's playlist or channel, once each."""
     items: list[Listed] = []
-    seen: set[str] = set()
-    async for item in snapshot.source.discover(snapshot.ref, ctx, cursor=snapshot.cursor):
-        if snapshot.cursor is not None and item.cursor == snapshot.cursor:
-            break  # a source that ignores the cursor stops here
-        if item.ref.kind != SourceKind.ITEM or item.ref.id in seen:
+    listed: set[str] = set()
+    async for item in snapshot.source.discover(snapshot.ref, ctx, cursor=snapshot.hint):
+        if item.ref.kind != SourceKind.ITEM or item.ref.id in listed:
             continue
-        if len(items) >= limit:
-            return items, True
-        seen.add(item.ref.id)
+        listed.add(item.ref.id)
         items.append(Listed.of(item))
         ctx.progress(stage="discover", done=len(items))
-    return items, False
+    return items
+
+
+def _seen_by_an_older_version(items: Sequence[Listed], cursor: str | None) -> frozenset[str]:
+    """What a subscription that has only ``cursor`` takes for seen (ADR-0031, decision 10).
+
+    The cursor's item and everything listed after it, if the cursor's item is
+    listed; everything, if it is not. Never a live or upcoming item.
+    """
+    at = next((n for n, item in enumerate(items) if item.cursor == cursor), 0)
+    return frozenset(i.id for i in items[at:] if i.live_status not in REFUSED_LIVE_STATUSES)
+
+
+def _within_limit(
+    items: Sequence[Listed], seen: AbstractSet[str], limit: int
+) -> tuple[Sequence[Listed], Sequence[Listed]]:
+    """``items`` up to the item after which ``limit`` of them are new, and the rest."""
+    new = 0
+    for position, item in enumerate(items):
+        if item.id in seen:
+            continue
+        if new == limit:
+            return items[:position], items[position:]
+        new += 1
+    return items, ()
 
 
 async def run_discover(
@@ -568,18 +661,31 @@ async def run_discover(
         return {"deleted": True}
     await services.limiter.pace(snapshot.instance_id, snapshot.source.rate_limit, ctx)
     ctx.progress(stage="discover", message="Asking the source for new items.")
-    items, truncated = await _list(snapshot, ctx)
+    listing = await _list(snapshot, ctx)
+    seen = snapshot.seen
+    if snapshot.from_an_older_version:
+        seen = _seen_by_an_older_version(listing, snapshot.cursor)
+        ctx.log.info(
+            "This subscription was last checked by a version of Boardtape that kept no list of "
+            "the items it had seen. %d of the %d items listed now are taken for seen. An item "
+            "that version missed is not added by itself: add it from Ingest, by its address.",
+            len(seen),
+            len(listing),
+        )
+    items, rest = _within_limit(listing, seen, MAX_LISTED)
+    truncated = any(item.id not in seen for item in rest)
     if truncated:
         ctx.log.warning(
-            "The listing holds more than %d new items; only the newest were looked at.",
+            "The listing holds more than %d new items; only the first were looked at.",
             MAX_LISTED,
         )
     async with AsyncSession(services.engine) as db:
         present = await ids_in_library(
-            db, snapshot.library_id, snapshot.ref.source, [i.id for i in items]
+            db, snapshot.library_id, snapshot.ref.source, [i.id for i in items if i.id not in seen]
         )
     plan = plan_run(
         items,
+        seen=seen,
         in_library=present,
         first_run=snapshot.first_run,
         backfill=snapshot.backfill,
@@ -600,13 +706,24 @@ async def run_discover(
         if added.created:
             created.append(added.performance_id)
         ctx.progress(stage="queue", done=done, total=len(to_queue))
-    deleted = await _record(services.engine, subscription_id, plan, snapshot, created)
+    dealt_with = plan.dealt_with
+    if snapshot.builds_the_list:
+        # Past the limit too, so that no later run takes one of them for new.
+        dealt_with += [i.id for i in rest if i.live_status not in REFUSED_LIVE_STATUSES]
+    # A later run that left new items to the next keeps its cursor, so that a
+    # source that lists only what is newer lists them again.
+    if rest and not snapshot.builds_the_list:
+        cursor = snapshot.cursor
+    else:
+        cursor = plan.next_cursor(snapshot.cursor)
+    deleted = await _record(services.engine, subscription_id, cursor, snapshot, created, dealt_with)
     in_library = plan.count(Decision.IN_LIBRARY) + len(to_queue) - len(created)
     result: dict[str, Any] = {
         "first_run": snapshot.first_run,
-        "found": len(items),
+        "listed": len(listing),
+        "found": plan.new,
         "queued": len(created),
-        "skipped": len(items) - len(created),
+        "skipped": plan.new - len(created),
         "in_library": in_library,
         "live_or_upcoming": plan.count(Decision.LIVE_OR_UPCOMING),
         "filtered": plan.count(Decision.FILTERED),
@@ -616,23 +733,29 @@ async def run_discover(
     }
     if deleted:
         result["deleted"] = True
-    ctx.progress(1.0, stage="discover", done=len(items), message=_summary(result))
+    ctx.progress(1.0, stage="discover", done=len(listing), message=_summary(result))
     return result
 
 
 async def _record(
     engine: AsyncEngine,
     subscription_id: int,
-    plan: RunPlan,
+    cursor: str | None,
     snapshot: _Snapshot,
     created: list[int],
+    dealt_with: Sequence[str],
 ) -> bool:
-    """Store the run's cursor and baseline, and link the new performances. True if deleted."""
+    """Store the run's cursor, baseline and seen items, and link the new performances.
+
+    One transaction, the run's last (ADR-0031, decision 3). True if the
+    subscription was deleted meanwhile.
+    """
     async with write_session(engine) as db:
-        subscription = await db.get(Subscription, subscription_id)
+        # Locked on PostgreSQL, so that two runs never record the same item at once.
+        subscription = await db.get(Subscription, subscription_id, with_for_update=True)
         if subscription is None:
             return True
-        subscription.cursor = plan.next_cursor(snapshot.cursor)
+        subscription.cursor = cursor
         if snapshot.first_run:
             subscription.baseline_at = dt.datetime.now(dt.UTC)
         if created:
@@ -640,6 +763,30 @@ async def _record(
                 update(Performance)
                 .where(Performance.id.in_(created), Performance.subscription_id.is_(None))
                 .values(subscription_id=subscription_id)
+            )
+        # Read again inside the transaction: a run that was taken for dead may have
+        # recorded some of them since this one read the subscription.
+        known = set(
+            (
+                await db.scalars(
+                    select(SubscriptionSeenItem.external_id).where(
+                        SubscriptionSeenItem.subscription_id == subscription_id
+                    )
+                )
+            ).all()
+        )
+        new = [item_id for item_id in dict.fromkeys(dealt_with) if item_id not in known]
+        for start in range(0, len(new), _CHUNK):
+            await db.execute(
+                insert(SubscriptionSeenItem),
+                [
+                    {
+                        "library_id": subscription.library_id,
+                        "subscription_id": subscription_id,
+                        "external_id": item_id,
+                    }
+                    for item_id in new[start : start + _CHUNK]
+                ],
             )
     return False
 

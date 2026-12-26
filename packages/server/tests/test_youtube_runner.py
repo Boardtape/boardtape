@@ -30,7 +30,13 @@ from boardtape.builtin.source_youtube import (
     YouTubeConfig,
     YouTubeSource,
 )
-from boardtape.builtin.source_youtube.argv import FORMAT_CHAIN, StdoutMarkers
+from boardtape.builtin.source_youtube.argv import (
+    FORMAT_CHAIN,
+    LATER_CHANNEL_DEPTH,
+    LISTING_DEPTH,
+    StdoutMarkers,
+    discover_argv,
+)
 from boardtape.builtin.source_youtube.runner import (
     REDACTED,
     RunLimiter,
@@ -40,6 +46,7 @@ from boardtape.builtin.source_youtube.runner import (
     check_free_space,
     failure,
 )
+from boardtape.pipeline.preview import MAX_LISTING_ITEMS
 from boardtape_sdk import (
     HealthStatus,
     LiveStatus,
@@ -148,6 +155,9 @@ def youtube(bin_dir: Path) -> YouTubeSource:
 
 
 class TestYouTubeSourceContract(SourcePluginContract):
+    #: A cursor only says how deep to read: the list does not end at its item (ADR-0031).
+    honours_cursor = False
+
     async def make_source(self, tmp_path: Path, context: PluginContext) -> YouTubeSource:
         return make_youtube(tmp_path / "bin", context)
 
@@ -430,6 +440,55 @@ async def test_discover_lists_videos_once_with_their_details(
     )
     assert all(i.cursor == i.ref.id for i in items)
     assert list(ctx.workdir.iterdir()) == [], "the listing's own directory is removed"
+
+
+def depth_asked(run: dict[str, Any]) -> str:
+    """What the run's ``--playlist-items`` was: how deep yt-dlp was asked to read."""
+    argv = run["argv"]
+    assert argv.count("--playlist-items") == 1
+    return argv[argv.index("--playlist-items") + 1]
+
+
+@pytest.mark.parametrize(
+    ("url", "cursor", "depth"),
+    [
+        ("https://www.youtube.com/playlist?list=PLsynthetic01", None, "1:5001"),
+        # New items may be at the bottom of a playlist: it is read as deep every time.
+        ("https://www.youtube.com/playlist?list=PLsynthetic01", "BTlist00003", "1:5001"),
+        ("https://www.youtube.com/@synthetic-dj", None, "1:5001"),
+        # A later check of a channel reads the top of each tab.
+        ("https://www.youtube.com/@synthetic-dj", "BTlist00003", "1:100"),
+        ("https://www.youtube.com/@synthetic-dj/streams", "BTlist00003", "1:100"),
+    ],
+)
+async def test_discover_asks_yt_dlp_for_a_depth_and_never_stops_at_the_cursor(
+    youtube: YouTubeSource,
+    ctx: FakeJobContext,
+    bin_dir: Path,
+    url: str,
+    cursor: str | None,
+    depth: str,
+):
+    """ADR-0031 decisions 6 and 9: the cursor chooses the depth, and nothing else."""
+    ref = youtube.claims(url)
+    assert ref is not None
+    items = [i async for i in youtube.discover(ref, ctx, cursor=cursor)]
+    assert [i.ref.id for i in items] == ["BTlist00004", "BTlist00003", "BTlist00002", "BTlist00001"]
+    (run,) = runs(bin_dir)
+    assert depth_asked(run) == depth
+
+
+def test_the_listing_depth_is_one_more_than_the_core_looks_at():
+    """So that a listing of more than 5,000 items still says that there were more."""
+    assert LISTING_DEPTH == MAX_LISTING_ITEMS + 1
+    assert LATER_CHANNEL_DEPTH == 100
+    with pytest.raises(ValueError, match="at least one item"):
+        discover_argv(
+            "https://www.youtube.com/playlist?list=PLsynthetic01",
+            Path("/synthetic/work"),
+            markers=StdoutMarkers.new(),
+            depth=0,
+        )
 
 
 async def test_stopping_a_listing_stops_yt_dlp(

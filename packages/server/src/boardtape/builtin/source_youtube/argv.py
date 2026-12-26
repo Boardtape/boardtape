@@ -113,6 +113,13 @@ FORMAT_CHAIN = (
     "141/bestaudio[ext=m4a][acodec^=mp4a][audio_channels<=?2]/bestaudio[ext=m4a]/bestaudio"
 )
 MATCH_FILTER = "!is_live & live_status!=is_upcoming"
+#: How many items a listing reads of a playlist, and of each tab of a channel
+#: when it is first listed (ADR-0031, decision 6): the 5,000 the core looks at
+#: in one listing, and one more, by which the core tells that there were more.
+LISTING_DEPTH = 5001
+#: How many items a later check of a channel reads of each tab (ADR-0031,
+#: decision 6): new items are at the top of a tab.
+LATER_CHANNEL_DEPTH = 100
 #: Right for a bare-metal install with the bgutil server on the same host. In a
 #: container 127.0.0.1 is the container itself: the compose stack's sidecar is
 #: ``COMPOSE_POT_BASE_URL``, which the Compose file sets as the install's default
@@ -816,22 +823,30 @@ def discover_argv(
     *,
     markers: StdoutMarkers,
     cookie_file: Path | None = None,
+    depth: int = LISTING_DEPTH,
 ) -> list[str]:
     """Arguments to list the items of a playlist or channel, one JSON line each.
 
     yt-dlp resolves the listing without visiting each video (``--flat-playlist``)
     and lazily (``--lazy-playlist``), so a caller that stops early stops the
-    run. Each entry is printed behind ``markers.entry`` with the fields in
+    run. It lists the first ``depth`` items (``--playlist-items``), which for a
+    channel's address without a tab is the first ``depth`` of each tab
+    (ADR-0031). Each entry is printed behind ``markers.entry`` with the fields in
     ``ENTRY_FIELDS``; nothing is downloaded and nothing is written but the
     subprocess's own ``HOME`` under ``workdir``. ``extra_args`` apply, except
-    their match filters, which are for downloads.
+    their match filters, which are for downloads; an operator's own
+    ``--playlist-items`` comes later, and so replaces this one.
     """
     _check_workdir(workdir)
+    if depth < 1:
+        raise ValueError("a listing reads at least one item")
     options = options or DownloadOptions()
     return [
         *_common_head(options),
         "--flat-playlist",
         "--lazy-playlist",
+        "--playlist-items",
+        f"1:{depth}",
         "--yes-playlist",
         "--skip-download",
         "--no-write-info-json",

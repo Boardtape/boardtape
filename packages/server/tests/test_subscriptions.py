@@ -7,8 +7,10 @@ The source is the SDK's ``FakeSource`` (``pipeline_harness``), whose channel
 gains recordings between runs as a real channel's uploads appear, and whose
 listing can be made to fail, as a service's does in an outage. A worker runs
 the discovery job only: the recordings a run queues stay queued, which is all
-these tests need to see. The scheduler is ticked with a fake clock. Nothing
-uses the network. Tests run on SQLite, and on PostgreSQL when
+these tests need to see. The scheduler is ticked with a fake clock.
+``AsListedSource`` is the same source listing in the order it is given and
+taking no notice of the cursor, as a playlist or a channel with several tabs
+is listed (ADR-0031, #504). Nothing uses the network. Tests run on SQLite, and on PostgreSQL when
 ``BOARDTAPE_TEST_DATABASE_URL`` names one. All data is synthetic.
 """
 
@@ -35,7 +37,7 @@ from pipeline_harness import (
     make_worker,
     make_world,
 )
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from boardtape.builtin.storage_local import LocalStorage
@@ -50,6 +52,7 @@ from boardtape.db.models import (
     Recording,
     Schedule,
     Subscription,
+    SubscriptionSeenItem,
 )
 from boardtape.jobs import Worker
 from boardtape.jobs.backend import JobRecord
@@ -68,7 +71,7 @@ from boardtape.pipeline.subscriptions import (
 from boardtape.plugins.instances import PluginInstances
 from boardtape.plugins.registry import LoadedPlugin
 from boardtape_sdk import JobContext, LiveStatus, ServiceUnavailableError, SourceKind, SourceRef
-from boardtape_sdk.testing import FakeSourceConfig
+from boardtape_sdk.testing import FakeRecording, FakeSourceConfig
 
 PG_URL = os.environ.get("BOARDTAPE_TEST_DATABASE_URL", "")
 CHANNEL = "synthetic-channel"
@@ -84,21 +87,36 @@ class ListingSource(ThumbnailSource):
     down: ClassVar[bool] = False
     #: The cursor each ``discover`` call was given, in order.
     asked: ClassVar[list[str | None]] = []
+    #: Whether it lists everything whatever the cursor, as the SDK allows.
+    blind: ClassVar[bool] = False
 
     async def discover(self, ref: SourceRef, ctx: JobContext, *, since=None, cursor=None):  # type: ignore[override]
         type(self).asked.append(cursor)
         if type(self).down:
             raise ServiceUnavailableError("The synthetic source cannot be reached.")
-        async for item in super().discover(ref, ctx, since=since, cursor=cursor):
+        passed = None if type(self).blind else cursor
+        async for item in super().discover(ref, ctx, since=since, cursor=passed):
             yield item
 
 
 class CursorBlindSource(ListingSource):
-    """A source that ignores the cursor, as the SDK allows: the run stops at the cursor's item."""
+    """A source that ignores the cursor, as the SDK allows: the run skips what it has seen."""
 
-    async def discover(self, ref: SourceRef, ctx: JobContext, *, since=None, cursor=None):  # type: ignore[override]
-        async for item in super().discover(ref, ctx, since=since, cursor=None):
-            yield item
+    blind: ClassVar[bool] = True
+
+
+class AsListedSource(CursorBlindSource):
+    """A source that lists in the order its recordings are given, whatever their dates.
+
+    A playlist lists in the order its owner chose, with new items at the top or
+    at the bottom, and a channel's address without a tab lists one tab after
+    the other: neither is newest first.
+    """
+
+    def _members(self, ref: SourceRef) -> list[FakeRecording]:
+        if ref.kind == SourceKind.CHANNEL and ref.id == self.config.channel_id:
+            return list(self.config.recordings)
+        return super()._members(ref)
 
 
 PLUGINS = [
@@ -260,6 +278,42 @@ async def publish(world: World, *recordings: dict[str, Any]) -> None:
         row.config = config
         await db.commit()
     await world.instances.forget(world.source_instance_id)
+
+
+async def set_listing(world: World, *recordings: dict[str, Any]) -> None:
+    """Make the fake channel hold exactly ``recordings``, in this order."""
+    async with AsyncSession(world.engine) as db:
+        row = await db.get(PluginInstance, world.source_instance_id)
+        assert row is not None
+        # No playlists: the default ones name the default recordings.
+        row.config = {**(row.config or {}), "recordings": list(recordings), "playlists": {}}
+        await db.commit()
+    await world.instances.forget(world.source_instance_id)
+
+
+async def seen(world: World, subscription_id: int) -> set[str]:
+    """The ids of the items the subscription has seen (ADR-0031)."""
+    async with AsyncSession(world.engine) as db:
+        rows = await db.scalars(
+            select(SubscriptionSeenItem.external_id).where(
+                SubscriptionSeenItem.subscription_id == subscription_id
+            )
+        )
+        return set(rows.all())
+
+
+async def as_an_older_version_left_it(world: World, subscription_id: int, cursor: str) -> None:
+    """Put the subscription as 0.1.0rc2 kept one: a cursor, and no list of seen items."""
+    async with AsyncSession(world.engine) as db:
+        await db.execute(
+            delete(SubscriptionSeenItem).where(
+                SubscriptionSeenItem.subscription_id == subscription_id
+            )
+        )
+        await db.execute(
+            update(Subscription).where(Subscription.id == subscription_id).values(cursor=cursor)
+        )
+        await db.commit()
 
 
 async def set_recording(world: World, item_id: str, **fields: Any) -> None:
@@ -523,7 +577,7 @@ BLIND = [LoadedPlugin("boardtape.sources", "fake", CursorBlindSource, "boardtape
 
 
 @pytest.mark.parametrize("plugins", [BLIND])
-async def test_a_source_that_ignores_the_cursor_is_stopped_at_its_item(
+async def test_a_source_that_ignores_the_cursor_has_what_was_seen_skipped(
     world: World, worker: Worker
 ):
     subscription_id, first = await subscribe(world)
@@ -531,6 +585,7 @@ async def test_a_source_that_ignores_the_cursor_is_stopped_at_its_item(
     await publish(world, recording("SyntheticJ1", 8))
     second = await run(world, subscription_id)
     assert counts(second)["found"] == 1
+    assert second.result is not None and second.result["listed"] == 4
     assert set(await in_library(world)) == {"SyntheticJ1"}
 
 
@@ -654,3 +709,235 @@ async def test_a_run_lists_a_playlist_too(world: World, worker: Worker):
     _, first = await subscribe(world, ref=ref, backfill="all")
     assert counts(await finished(world, first.id))["queued"] == 2
     assert set(await in_library(world)) == {OPENING, CLOSING}
+
+
+# ---------------------------------------------------------------- the items it has seen (ADR-0031)
+
+
+AS_LISTED = [LoadedPlugin("boardtape.sources", "fake", AsListedSource, "boardtape-sdk"), PLUGINS[1]]
+BOTH_ORDERS = pytest.mark.parametrize("plugins", [PLUGINS, AS_LISTED], ids=["newest", "as-listed"])
+
+A1, B2, C3 = recording("SyntheticA1", 1), recording("SyntheticB2", 2), recording("SyntheticC3", 3)
+D4, E5 = recording("SyntheticD4", 4), recording("SyntheticE5", 5)
+UPCOMING = recording("SyntheticP9", 9, live_status=LiveStatus.UPCOMING)
+
+NOTHING_NEW = {
+    "found": 0, "queued": 0, "skipped": 0, "in_library": 0,
+    "live_or_upcoming": 0, "filtered": 0, "before_backfill": 0,
+}  # fmt: skip
+
+
+def test_an_item_seen_before_is_never_decided_again() -> None:
+    """ADR-0031 decisions 4 and 7: wherever it is listed, in the library or removed from it."""
+    plan = plan_run(listed("D", "C", "B", "A"), seen={"C", "A"}, in_library={"A"}, first_run=False)
+    assert decided(plan) == [("D", "queue"), ("C", "seen"), ("B", "queue"), ("A", "seen")]
+    assert plan.new == 2
+    assert plan.next_cursor("old") == "D"
+
+
+@BOTH_ORDERS
+async def test_removing_the_newest_item_queues_nothing_old(world: World, worker: Worker):
+    """#504 case 1, PD-7: the item the old cursor named is deleted or made private."""
+    await set_listing(world, C3, B2, A1)
+    subscription_id, first = await subscribe(world)
+    assert counts(await finished(world, first.id))["before_backfill"] == 3
+    await set_listing(world, B2, A1)
+    assert counts(await run(world, subscription_id)) == NOTHING_NEW
+    assert await in_library(world) == {}
+
+
+@pytest.mark.parametrize("plugins", [AS_LISTED])
+async def test_an_item_added_at_the_bottom_of_a_playlist_is_found(world: World, worker: Worker):
+    """#504 case 2, SUB-3: the listing's top never changes."""
+    await set_listing(world, B2, A1)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await set_listing(world, B2, A1, D4)
+    second = await run(world, subscription_id)
+    assert counts(second)["found"] == 1 and counts(second)["queued"] == 1
+    assert await in_library(world) == {"SyntheticD4": subscription_id}
+    assert counts(await run(world, subscription_id)) == NOTHING_NEW
+
+
+@pytest.mark.parametrize("plugins", [AS_LISTED])
+async def test_an_item_new_in_a_later_tab_of_a_channel_is_found(world: World, worker: Worker):
+    """#504 case 3, SUB-3: videos are listed first, then streams, each newest first."""
+    videos, streams = [C3, B2], [A1]
+    await set_listing(world, *videos, *streams)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await set_listing(world, E5, *videos, D4, *streams)  # a new video, and a new stream
+    second = await run(world, subscription_id)
+    assert counts(second)["queued"] == 2
+    assert set(await in_library(world)) == {"SyntheticE5", "SyntheticD4"}
+
+
+@pytest.mark.parametrize("plugins", [AS_LISTED])
+async def test_an_upcoming_item_below_older_ones_queues_none_of_them(world: World, worker: Worker):
+    """#504 case 4, PD-7: the old cursor stayed below it, with older items above."""
+    await set_listing(world, C3, B2, UPCOMING, A1)
+    subscription_id, first = await subscribe(world)
+    assert counts(await finished(world, first.id))["live_or_upcoming"] == 1
+    second = await run(world, subscription_id)
+    assert counts(second)["queued"] == 0 and counts(second)["live_or_upcoming"] == 1
+    assert await in_library(world) == {}
+    # Once it has ended it is queued, and only it (ING-5).
+    await set_listing(world, C3, B2, {**UPCOMING, "live_status": LiveStatus.NONE}, A1)
+    assert counts(await run(world, subscription_id))["queued"] == 1
+    assert set(await in_library(world)) == {"SyntheticP9"}
+
+
+async def test_a_check_records_what_it_saw_except_live_and_upcoming_items(
+    world: World, worker: Worker
+):
+    """ADR-0031 decision 2: queued, in the library, filtered or before the backfill."""
+    await world.add(WARM_UP)
+    await publish(world, UPCOMING, recording("SyntheticS1", 8, title="Synthetic Studio Mix"))
+    subscription_id, first = await subscribe(
+        world,
+        backfill="recent",
+        backfill_count=2,
+        title_filter=TitleFilter("studio", FilterMode.EXCLUDE),
+    )
+    assert counts(await finished(world, first.id)) == {
+        "found": 5, "queued": 1, "skipped": 4, "in_library": 1,
+        "live_or_upcoming": 1, "filtered": 1, "before_backfill": 1,
+    }  # fmt: skip
+    assert await seen(world, subscription_id) == {"SyntheticS1", CLOSING, WARM_UP, OPENING}
+
+
+@BOTH_ORDERS
+async def test_an_older_version_s_subscription_queues_what_is_above_its_cursor(
+    world: World, worker: Worker
+):
+    """ADR-0031 decision 10: the first check after the upgrade, with the old cursor listed."""
+    await set_listing(world, C3, B2, A1)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await as_an_older_version_left_it(world, subscription_id, cursor="SyntheticC3")
+    await set_listing(world, D4, C3, B2, A1)
+    upgrade = await run(world, subscription_id)
+    assert counts(upgrade)["found"] == 1 and counts(upgrade)["queued"] == 1
+    assert ListingSource.asked[-1] is None  # it read as deep as a first check does
+    assert await in_library(world) == {"SyntheticD4": subscription_id}
+    assert await seen(world, subscription_id) == {
+        "SyntheticD4", "SyntheticC3", "SyntheticB2", "SyntheticA1"
+    }  # fmt: skip
+    # From then on it is a subscription like any other.
+    await set_listing(world, C3, B2, A1)
+    assert counts(await run(world, subscription_id)) == NOTHING_NEW
+    assert ListingSource.asked[-1] is not None
+
+
+@BOTH_ORDERS
+async def test_an_older_version_s_subscription_whose_cursor_is_gone_queues_nothing(
+    world: World, worker: Worker
+):
+    """ADR-0031 decisions 10 and 11: what the old version missed is not added by itself."""
+    await set_listing(world, C3, B2, A1)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await as_an_older_version_left_it(world, subscription_id, cursor="SyntheticC3")
+    await set_listing(world, UPCOMING, D4, B2, A1)  # C3 is gone; D4 was missed
+    upgrade = await run(world, subscription_id)
+    assert counts(upgrade) == {**NOTHING_NEW, "found": 1, "skipped": 1, "live_or_upcoming": 1}
+    assert await in_library(world) == {}
+    assert await seen(world, subscription_id) == {"SyntheticD4", "SyntheticB2", "SyntheticA1"}
+    # What appears afterwards is added, and so is the upcoming item once it has ended.
+    await set_listing(world, {**UPCOMING, "live_status": LiveStatus.NONE}, E5, D4, B2, A1)
+    assert counts(await run(world, subscription_id))["queued"] == 2
+    assert set(await in_library(world)) == {"SyntheticP9", "SyntheticE5"}
+
+
+def die_once_before_recording(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next check die where it would record what it did, as a killed server does."""
+    record = subs._record
+
+    async def dies(*args: Any, **kwargs: Any) -> bool:
+        monkeypatch.setattr(subs, "_record", record)
+        raise RuntimeError("The synthetic server was killed.")
+
+    monkeypatch.setattr(subs, "_record", dies)
+
+
+@BOTH_ORDERS
+async def test_a_later_check_killed_before_it_records_is_run_again(
+    world: World, worker: Worker, monkeypatch: pytest.MonkeyPatch
+):
+    """ADR-0031 decision 3: the ids are recorded last, and ``add_item`` finds what was added."""
+    await set_listing(world, C3, B2, A1)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await set_listing(world, E5, D4, C3, B2, A1)
+    die_once_before_recording(monkeypatch)
+    assert (await run(world, subscription_id)).status == JobStatus.FAILED
+    assert set(await in_library(world)) == {"SyntheticE5", "SyntheticD4"}
+    assert await seen(world, subscription_id) == {"SyntheticC3", "SyntheticB2", "SyntheticA1"}
+
+    again = await run(world, subscription_id)
+    assert counts(again)["queued"] == 0 and counts(again)["in_library"] == 2
+    assert len(await in_library(world)) == 2
+    assert len(await seen(world, subscription_id)) == 5
+    assert counts(await run(world, subscription_id)) == NOTHING_NEW
+
+
+async def test_a_first_check_killed_before_it_records_is_a_first_check_again(
+    world: World, worker: Worker, monkeypatch: pytest.MonkeyPatch
+):
+    """ADR-0031 decision 3, SUB-2: the backfill is applied once, by the check that records."""
+    die_once_before_recording(monkeypatch)
+    subscription_id, first = await subscribe(world, backfill="all")
+    assert (await finished(world, first.id)).status == JobStatus.FAILED
+    assert (await stored(world, subscription_id)).baseline_at is None
+    assert await seen(world, subscription_id) == set()
+    assert len(await in_library(world)) == 3
+
+    again = await run(world, subscription_id)
+    assert again.result is not None and again.result["first_run"] is True
+    assert counts(again)["queued"] == 0 and counts(again)["in_library"] == 3
+    assert await seen(world, subscription_id) == {CLOSING, WARM_UP, OPENING}
+
+
+@BOTH_ORDERS
+async def test_a_first_check_records_the_items_past_the_most_it_decides_on(
+    world: World, worker: Worker, monkeypatch: pytest.MonkeyPatch
+):
+    """ADR-0031 decision 5: they are seen, so no later check takes them for new."""
+    monkeypatch.setattr(subs, "MAX_LISTED", 2)
+    await set_listing(world, D4, C3, B2, A1)
+    subscription_id, first = await subscribe(world, backfill="all")
+    first = await finished(world, first.id)
+    assert counts(first)["queued"] == 2
+    assert first.result is not None and first.result["truncated"] is True
+    assert set(await in_library(world)) == {"SyntheticD4", "SyntheticC3"}
+    assert len(await seen(world, subscription_id)) == 4
+    assert counts(await run(world, subscription_id)) == NOTHING_NEW
+
+
+@BOTH_ORDERS
+async def test_a_later_check_leaves_what_is_past_its_limit_to_the_next(
+    world: World, worker: Worker, monkeypatch: pytest.MonkeyPatch
+):
+    """More new items than one check decides on: the rest are not seen yet."""
+    monkeypatch.setattr(subs, "MAX_LISTED", 2)
+    await set_listing(world, A1)
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    await set_listing(world, D4, C3, B2, A1)
+    second = await run(world, subscription_id)
+    assert counts(second)["queued"] == 2
+    assert second.result is not None and second.result["truncated"] is True
+    third = await run(world, subscription_id)
+    assert counts(third)["queued"] == 1
+    assert third.result is not None and third.result["truncated"] is False
+    assert set(await in_library(world)) == {"SyntheticD4", "SyntheticC3", "SyntheticB2"}
+
+
+async def test_deleting_a_subscription_forgets_what_it_saw(world: World, worker: Worker):
+    """ADR-0031 decision 1: the rows go with the subscription."""
+    subscription_id, first = await subscribe(world)
+    await finished(world, first.id)
+    assert len(await seen(world, subscription_id)) == 3
+    assert await delete_subscription(world, subscription_id) == []
+    async with AsyncSession(world.engine) as db:
+        assert (await db.scalars(select(SubscriptionSeenItem))).all() == []

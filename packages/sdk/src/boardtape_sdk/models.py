@@ -176,7 +176,8 @@ class SourceItem(_Model):
     """One item a source found, as ``discover`` yields it.
 
     ``cursor`` is an opaque marker the plugin may set: passed back to
-    ``discover`` as its ``cursor``, it asks for the items newer than this one.
+    ``discover`` as its ``cursor``, it asks for the items newer than this one,
+    and says that this is a later check.
     ``provider_data`` is the plugin's own: the core stores it and never reads it.
     """
 

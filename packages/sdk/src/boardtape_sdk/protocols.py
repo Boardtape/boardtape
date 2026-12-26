@@ -135,12 +135,18 @@ class SourcePlugin(PluginBase, Protocol):
         since: AwareDatetime | None = None,
         cursor: str | None = None,
     ) -> AsyncIterator[SourceItem]:
-        """The items under ``ref``, **newest first**, so the core can stop early.
+        """The items under ``ref``, newest first where the source can tell.
+
+        Newest first is preferred, and the core does not depend on it: it
+        decides on every item listed, and remembers the ones it has dealt with,
+        so an item is found wherever the list has it.
 
         With ``since``, only items published after it; with ``cursor`` (an item's
         ``cursor`` from an earlier run, which the core stores), only items newer
-        than that item. A source that can't filter may ignore both: the core
-        stops at the first item it already has.
+        than that item. A source that can't filter may ignore both. A cursor
+        also says that this is a later check of ``ref``, not the first: a
+        source may then read less deep, as long as it still lists every item
+        that is new since that check.
         """
         ...
 

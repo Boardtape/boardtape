@@ -99,7 +99,7 @@ test("a job runs", async ({ page, fakeJobs }) => {
 
 ### Inside a stand-in for Home Assistant, and measuring
 
-`openInHomeAssistant(page, path, theme)` (`harness/home-assistant.ts`) opens a screen in a frame of a stand-in page that carries a Home Assistant theme's variables, and returns the frame. `LIGHT` and `DARK` have the default theme's colours; the other two are synthetic themes with a secondary text colour below WCAG AA. `harness/measure.ts` measures what the browser drew: `smallTargets` lists the pointer targets under 44 by 44 pixels, by where a click lands, and `lowContrast` the texts below AA. `fillArchive` (`harness/archive.ts`) puts something on every screen first. `tests/ui3-ha7-targets-and-theme.spec.ts` uses all three; add a new screen to its list.
+`openInHomeAssistant(page, path, theme)` (`harness/home-assistant.ts`) opens a screen in a frame of a stand-in page that carries a Home Assistant theme's variables, and returns the frame. `LIGHT` and `DARK` have the default theme's colours; the other two are synthetic themes with a secondary text colour below WCAG AA. `harness/measure.ts` measures what the browser drew: `smallTargets` lists the pointer targets under 44 by 44 pixels, by where a click lands, and `lowContrast` the texts below AA. `fillArchive` (`harness/archive.ts`) puts something on every screen first. `zoomedFields` lists the fields an iPhone would zoom into, whose text is under 16 pixels. `screens` (`harness/screens.ts`) lists every screen of a filled archive; add a new screen there. `tests/ui3-ha7-targets-and-theme.spec.ts` uses most of these.
 
 ### Adding a fixture
 

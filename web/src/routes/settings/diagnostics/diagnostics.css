@@ -14,7 +14,7 @@
   width: 100%;
   resize: vertical;
   font-family: var(--bt-font-mono);
-  font-size: var(--bt-text-sm);
+  font-size: max(var(--bt-field-text-min), var(--bt-text-sm));
   white-space: pre;
   overflow-x: auto;
 }

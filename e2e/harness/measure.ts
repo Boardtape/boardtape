@@ -246,6 +246,19 @@ export async function lowHoverContrast(where: Page | Frame): Promise<string[]> {
   return found;
 }
 
+// Every visible field whose text is under 16 CSS pixels: Safari on an iPhone
+// zooms the page into one when it takes the focus. A checkbox, a radio and a file
+// field take no text, and it leaves those alone.
+export async function zoomedFields(where: Page | Frame): Promise<string[]> {
+  return where.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("select, textarea, input:not([type=hidden], [type=checkbox], [type=radio], [type=file])")]
+      .filter((field) => field.checkVisibility({ visibilityProperty: true }))
+      .map((field) => ({ field, size: parseFloat(getComputedStyle(field).fontSize) }))
+      .filter(({ size }) => size < 16)
+      .map(({ field, size }) => `${field.tagName.toLowerCase()} "${field.getAttribute("name") || field.getAttribute("aria-label") || field.id}" ${size}px`),
+  );
+}
+
 // How far a select's caret is from its right border, and how wide it is, in CSS
 // pixels, read from a picture of the field: the browser may draw the caret
 // itself, where no style can be read. Only the columns past the text are

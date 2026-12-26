@@ -119,6 +119,10 @@ const fetchFn: Fetch = async (input, init) => {
     hasPassword = true;
     return json(204, null);
   }
+  if (name === "POST /api/v1/auth/reset-password") {
+    audit = [entry(200 + audit.length, "account.reset_password", { details: { sessions_ended: 1 } }), ...audit];
+    return json(204, null);
+  }
   if (name === "GET /api/v1/auth/keys") return json(200, { items: keys, next_cursor: null });
   if (name === "POST /api/v1/auth/keys") {
     const made = key(10 + keys.length, String(body?.name), { created_at: "2026-12-21T09:00:00Z" });
@@ -272,6 +276,87 @@ test("inside Home Assistant a password is changed with the current one, signing 
   expect(said()).toContain(
     "Your password is changed. Every browser signed in as you on Boardtape's own port is signed out.",
   );
+});
+
+const RESET = "POST /api/v1/auth/reset-password";
+const resetForm = () => document.querySelector<HTMLFormElement>('form[aria-label="Reset the password without the current one"]');
+const resetField = (name: string) => resetForm()!.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+
+test("inside Home Assistant a lost password is reset without the current one, and the form says what that does", async () => {
+  homeAssistant.inside = true;
+  hasPassword = true;
+  await open();
+  // Said before the form is opened, let alone sent.
+  expect(page()).toContain("Resetting it signs out every browser signed in as you on Boardtape\u2019s own port.");
+  expect(page()).toContain("Your API keys keep working");
+  expect(resetForm()).toBeNull();
+  await click(button("Reset a lost password"));
+  expect(document.activeElement).toBe(resetField("new-password"));
+  expect(resetForm()!.querySelector('[autocomplete="current-password"]')).toBeNull();
+  // The change form stays beside it.
+  expect(button("Change password")).toBeDefined();
+  expect(await violations()).toEqual([]);
+
+  await type(resetField("new-password"), "synthetic-new-password");
+  await type(resetField("confirm-password"), "synthetic-new-password");
+  await click(button("Reset password"));
+  expect(asked(RESET).map((r) => r.body)).toEqual([{ new_password: "synthetic-new-password" }]);
+  expect(said()).toContain(
+    "Your password is reset. Every browser signed in as you on Boardtape's own port is signed out. Your API keys still work.",
+  );
+  expect(resetForm()).toBeNull();
+  expect(document.activeElement).toBe(button("Reset a lost password"));
+  expect(page()).toContain("Reset the password"); // the audit log, read again
+});
+
+test("the reset form checks the rule first, and puts the server's refusal beside its field", async () => {
+  homeAssistant.inside = true;
+  hasPassword = true;
+  await open();
+  await click(button("Reset a lost password"));
+  await type(resetField("new-password"), "short");
+  await click(button("Reset password"));
+  expect(resetForm()!.textContent).toContain("Use at least 12 characters.");
+  expect(document.activeElement).toBe(resetField("new-password"));
+  await type(resetField("new-password"), "synthetic-new-password");
+  await type(resetField("confirm-password"), "synthetic-other-password");
+  await click(button("Reset password"));
+  expect(resetForm()!.textContent).toContain("The two new passwords are not the same.");
+  expect(document.activeElement).toBe(resetField("confirm-password"));
+  expect(asked(RESET)).toEqual([]);
+
+  await type(resetField("confirm-password"), "synthetic-new-password");
+  refusals[RESET] = () => refusal(422, "auth.password_too_long", "Synthetic rule.", [["new_password", "Synthetic rule."]]);
+  await click(button("Reset password"));
+  expect(resetField("new-password").getAttribute("aria-invalid")).toBe("true");
+  expect(resetForm()!.textContent).toContain("Synthetic rule.");
+  refusals[RESET] = () => refusal(409, "auth.no_password", "You have no Boardtape password to change.");
+  await click(button("Reset password"));
+  expect(resetForm()!.querySelector('[role="alert"]')!.textContent).toContain("You have no Boardtape password to change.");
+});
+
+test("cancelling the reset puts its form away and returns the focus", async () => {
+  homeAssistant.inside = true;
+  hasPassword = true;
+  await open();
+  await click(button("Reset a lost password"));
+  await type(resetField("new-password"), "synthetic-new-password");
+  await click(button("Cancel"));
+  expect(resetForm()).toBeNull();
+  expect(document.activeElement).toBe(button("Reset a lost password"));
+  await click(button("Reset a lost password"));
+  expect(resetField("new-password").value).toBe("");
+  expect(asked(RESET)).toEqual([]);
+});
+
+test("a reset is offered only inside Home Assistant, to a user with a password", async () => {
+  await open();
+  expect(queryText("button", "Reset a lost password")).toBeUndefined();
+  unmount();
+  homeAssistant.inside = true;
+  await open();
+  expect(page()).toContain("You have no Boardtape password yet.");
+  expect(queryText("button", "Reset a lost password")).toBeUndefined();
 });
 
 test("a new key is shown once, and once put away it is nowhere on the page", async () => {

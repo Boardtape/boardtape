@@ -8,7 +8,8 @@ route under ``/boardtape/`` with Boardtape's own sign-in: identity headers are
 never honoured on it, whatever the peer; the host check is the full one; the
 session cookie's path is ``/boardtape/``. A user Home Assistant's sign-in made
 sets a first username and password from inside Home Assistant to sign in
-there. Every token, id, name and password below is synthetic.
+there, and resets a lost password there too (ADR-0032). Every token, id, name and
+password below is synthetic.
 
 The tests tell the two ports apart as the server does: by the port in the ASGI
 ``server``, which ``TestClient`` takes from its base URL and uvicorn from the
@@ -63,8 +64,10 @@ HA_HEADERS = {name.lower() for name in INGRESS_HEADERS}
 
 SESSION = "/api/v1/auth/session"
 SIGN_IN = "/api/v1/auth/sign-in"
+SIGN_OUT = "/api/v1/auth/sign-out"
 FIRST_PASSWORD = "/api/v1/auth/first-password"
 PASSWORD_ROUTE = "/api/v1/auth/password"
+RESET_PASSWORD = "/api/v1/auth/reset-password"
 HEALTH = "/api/v1/system/health"
 
 BUILT_INDEX = """<!doctype html>
@@ -530,6 +533,163 @@ def test_changing_a_password_there_is_none_of(app: FastAPI):
             json={"current_password": "", "new_password": NEW_PASSWORD},
         )
     assert_error(r, 409, "auth.no_password")
+
+
+# ---- Resetting a lost one through Home Assistant (ADR-0032) -------------------------------
+
+
+def reset_password(c: TestClient, password: str = NEW_PASSWORD):
+    return c.post(RESET_PASSWORD, headers=INGRESS_HEADERS, json={"new_password": password})
+
+
+def add_key(app: FastAPI, user_id: int) -> str:
+    async def work(db: AsyncSession) -> str:
+        key, _ = await create_key(db, user_id, "synthetic key")
+        return key
+
+    return in_db(app, work)
+
+
+def with_a_password_and_a_session(app: FastAPI) -> User:
+    """The Home Assistant user, with a password, signed in on the own port."""
+    with through_ingress(app) as c:
+        assert first_password(c).status_code == 204
+    with on_own_port(app) as c:
+        assert sign_in(c, "synthetic-port").status_code == 204
+    [user] = users(app)
+    assert len(sessions(app)) == 1
+    return user
+
+
+def assert_nothing_was_reset(app: FastAPI, user: User) -> None:
+    assert next(u for u in users(app) if u.id == user.id).password_hash == user.password_hash
+    assert len([s for s in sessions(app) if s.user_id == user.id]) == 1
+    assert "account.reset_password" not in [e.action for e in audit_actions(app)]
+
+
+def test_a_reset_through_home_assistant_needs_no_current_password(app: FastAPI):
+    before = with_a_password_and_a_session(app)
+    with through_ingress(app) as c:
+        r = reset_password(c)
+        assert r.status_code == 204, r.text
+        assert "set-cookie" not in r.headers
+    [user] = users(app)
+    assert user.username == before.username
+    with on_own_port(app) as c:
+        assert_error(sign_in(c, "synthetic-port", PASSWORD), 401, "auth.sign_in_refused")
+        assert sign_in(c, "synthetic-port", NEW_PASSWORD).status_code == 204
+        assert c.get(f"/boardtape{SESSION}").json()["user_id"] == user.id
+
+
+def test_a_reset_ends_every_session_of_that_user_and_no_one_elses(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    other = add_admin(app, username="synthetic-other")
+    with on_own_port(app) as c:
+        assert sign_in(c, "synthetic-other").status_code == 204
+    # A second browser of the user's, still open while the password is reset.
+    with on_own_port(app) as browser:
+        assert sign_in(browser, "synthetic-port").status_code == 204
+        with through_ingress(app) as c:
+            assert reset_password(c).status_code == 204
+        assert_error(browser.get(f"/boardtape{SESSION}"), 401, "auth.unauthenticated")
+    assert [s.user_id for s in sessions(app)] == [other]
+    assert user.id != other
+
+
+def test_a_reset_leaves_the_api_keys_working(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    bearer = {"Authorization": f"Bearer {add_key(app, user.id)}"}
+    with through_ingress(app) as c:
+        assert reset_password(c).status_code == 204
+    with on_own_port(app) as c:
+        r = c.get("/boardtape/api/v1/libraries", headers=bearer)
+        assert r.status_code == 200, r.text
+
+
+def test_a_reset_has_an_audit_entry_of_its_own(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    with through_ingress(app) as c:
+        assert reset_password(c).status_code == 204
+    entries = audit_actions(app)
+    [entry] = [e for e in entries if e.action == "account.reset_password"]
+    assert (entry.actor_kind, entry.actor_user_id) == ("user", user.id)
+    assert entry.actor_api_key_id is None
+    assert (entry.target_type, entry.target_id) == ("user", str(user.id))
+    assert entry.details == {"sessions_ended": 1}
+    assert "account.change_password" not in [e.action for e in entries]
+
+
+def test_a_reset_follows_the_password_rule(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    with through_ingress(app) as c:
+        for refused in ("too few", "x" * 1025):
+            r = reset_password(c, refused)
+            assert r.status_code == 422, r.text
+            assert r.json()["fields"][0]["field"] == "new_password"
+            assert refused not in r.text
+    assert_nothing_was_reset(app, user)
+
+
+def test_a_reset_is_refused_to_a_session_and_to_a_key(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    bearer = {"Authorization": f"Bearer {add_key(app, user.id)}"}
+    body = {"new_password": NEW_PASSWORD}
+    with on_own_port(app) as c:
+        r = c.post(f"/boardtape{RESET_PASSWORD}", json=body, headers=bearer)
+        assert_error(r, 403, "auth.home_assistant_required")
+        # Home Assistant's headers beside the key change nothing on this port.
+        r = c.post(f"/boardtape{RESET_PASSWORD}", json=body, headers={**INGRESS_HEADERS, **bearer})
+        assert_error(r, 403, "auth.home_assistant_required")
+    assert_nothing_was_reset(app, user)
+    with on_own_port(app) as c:
+        assert sign_in(c, "synthetic-port").status_code == 204
+        r = c.post(f"/boardtape{RESET_PASSWORD}", json=body)
+        assert_error(r, 403, "auth.home_assistant_required")
+        r = c.post(f"/boardtape{RESET_PASSWORD}", json=body, headers=INGRESS_HEADERS)
+        assert_error(r, 403, "auth.home_assistant_required")
+        assert c.get(f"/boardtape{SESSION}").status_code == 200
+        assert c.post(f"/boardtape{SIGN_OUT}").status_code == 204
+    assert_nothing_was_reset(app, user)
+
+
+def test_a_reset_needs_a_sign_in(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    with on_own_port(app, peer=SUPERVISOR_ADDRESS) as c:
+        r = c.post(
+            f"/boardtape{RESET_PASSWORD}",
+            json={"new_password": NEW_PASSWORD},
+            headers=INGRESS_HEADERS,
+        )
+    assert_error(r, 401, "auth.unauthenticated")
+    assert_nothing_was_reset(app, user)
+
+
+def test_a_reset_is_for_home_assistant_administrators(app: FastAPI):
+    user = with_a_password_and_a_session(app)
+    headers = {**INGRESS_HEADERS, "X-Remote-User-Groups": "system-users"}
+    with through_ingress(app) as c:
+        r = c.post(RESET_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=headers)
+    assert r.status_code == 403, r.text
+    assert_nothing_was_reset(app, user)
+
+
+def test_a_reset_is_not_for_a_user_without_a_password(app: FastAPI):
+    with through_ingress(app) as c:
+        assert_error(reset_password(c), 409, "auth.no_password")
+    assert users(app)[0].password_hash is None
+
+
+def test_after_a_reset_a_change_still_needs_the_current_password(app: FastAPI):
+    with_a_password_and_a_session(app)
+    body = {"current_password": PASSWORD, "new_password": "synthetic third password"}
+    with through_ingress(app) as c:
+        assert reset_password(c).status_code == 204
+        r = c.post(PASSWORD_ROUTE, headers=INGRESS_HEADERS, json=body)
+        assert_error(r, 422, "auth.current_password_incorrect")
+    with on_own_port(app) as c:
+        assert sign_in(c, "synthetic-port", NEW_PASSWORD).status_code == 204
+        r = c.post(f"/boardtape{PASSWORD_ROUTE}", json=body)
+        assert_error(r, 422, "auth.current_password_incorrect")
 
 
 def test_signing_in_and_out_inside_home_assistant_is_still_refused(app: FastAPI):

@@ -134,13 +134,15 @@ class Target:
 # ending other sessions (``account.end_other_sessions``), and creating and
 # revoking API keys (``api_keys.create``, ``api_keys.revoke``) that way, and
 # work package 7.18 a first password set inside Home Assistant
-# (``account.first_password``).
+# (``account.first_password``). A password reset through Home Assistant
+# (ADR-0032) is ``account.reset_password``, as from the command line below.
 
 #: A sign-in with a username and password (and setup's own, which signs the new administrator in).
 SIGN_IN: Final = "account.sign_in"
 #: A sign-in refused for a wrong username or password. Not one the throttle refused unchecked.
 SIGN_IN_FAILED: Final = "account.sign_in_failed"
-#: A password reset from the command line (CLI-5, work package 2.5).
+#: A password reset from the command line (CLI-5, work package 2.5). One through
+#: Home Assistant has the same action, with the user as its actor (ADR-0032).
 PASSWORD_RESET: Final = "account.reset_password"
 #: An administrator was created: by the setup wizard, ``boardtape create-admin``, or a Home
 #: Assistant administrator's first visit through Ingress (``details["via"]`` is ``home_assistant``).

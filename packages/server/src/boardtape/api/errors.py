@@ -241,6 +241,23 @@ class SessionRequired(ApiError):
     default_hint = "Sign in to Boardtape in a browser to do this."
 
 
+class HomeAssistantRequired(ApiError):
+    """A password reset asked with a Boardtape session or an API key (HA-10, ADR-0032).
+
+    It needs no current password because Home Assistant's sign-in is the
+    authority. Everywhere else a password is changed with the current one, or
+    reset on the server (CLI-5).
+    """
+
+    status_code = 403
+    code = "auth.home_assistant_required"
+    default_message = "A password can be reset only through Home Assistant."
+    default_hint = (
+        "In the Home Assistant app, open Boardtape from Home Assistant and use Settings, "
+        "Security. Elsewhere, run `boardtape reset-password` on the server."
+    )
+
+
 class ThroughHomeAssistant(ApiError):
     """Boardtape's own sign-in, asked through Home Assistant (ADR-0023 decisions 16 and 17).
 

@@ -205,6 +205,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Password
+         * @description Reset your own lost password through Home Assistant, without the current one (HA-10).
+         *
+         *     Home Assistant's sign-in is the authority (ADR-0032): a Boardtape session
+         *     and an API key are each refused with ``403 auth.home_assistant_required``.
+         *     AUTH-2's rule applies. Every session of yours ends, since they are all on
+         *     HA-10's own port; your API keys keep working. A user with no password sets
+         *     a first one instead (``409 auth.no_password``).
+         */
+        post: operations["auth_reset_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/end-other-sessions": {
         parameters: {
             query?: never;
@@ -3663,6 +3689,17 @@ export interface components {
             overwrite: number[];
         };
         /**
+         * ResetPassword
+         * @description The reset form, inside Home Assistant.
+         */
+        ResetPassword: {
+            /**
+             * New Password
+             * @description Checked against the password rule; the form confirms it before sending.
+             */
+            new_password: string;
+        };
+        /**
          * RunCounts
          * @description A run's counts (SUB-5).
          */
@@ -4443,6 +4480,7 @@ export type Recognition = components['schemas']['Recognition'];
 export type RecordingOut = components['schemas']['RecordingOut'];
 export type Republish = components['schemas']['Republish'];
 export type Republished = components['schemas']['Republished'];
+export type ResetPassword = components['schemas']['ResetPassword'];
 export type RunCounts = components['schemas']['RunCounts'];
 export type SamplePerformance = components['schemas']['SamplePerformance'];
 export type ScheduleChoice = components['schemas']['ScheduleChoice'];
@@ -4755,6 +4793,37 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FirstPassword"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_reset_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPassword"];
             };
         };
         responses: {

@@ -102,6 +102,7 @@ QUEUES_NOTHING: dict[str, str] = {
     "auth_sign_out": _ACCOUNT,
     "auth_change_password": _ACCOUNT,
     "auth_first_password": _ACCOUNT,
+    "auth_reset_password": _ACCOUNT,
     "auth_end_other_sessions": _ACCOUNT,
     "auth_create_key": _ACCOUNT,
     "auth_revoke_key": _ACCOUNT,

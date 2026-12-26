@@ -5,7 +5,7 @@
 // changing the password and ending the other sessions (AUTH-5), the API keys
 // (AUTH-7) and the audit log (AUTH-9); and work package 7.18's, for Boardtape's
 // own port inside Home Assistant: who you sign in there as, a first username and
-// password, and whether the port is on. Through the generated client with the
+// password, a reset of a lost one (ADR-0032), and whether the port is on. Through the generated client with the
 // page's fetch, so that the tests answer them.
 
 import type {
@@ -43,6 +43,11 @@ export function firstPassword(fetchFn: Fetch, username: string, password: string
   return done(() =>
     clientFor(fetchFn).POST("/api/v1/auth/first-password", { body: { username, new_password: password } }),
   );
+}
+
+// Without the current password: the server takes it through Home Assistant only.
+export function resetPassword(fetchFn: Fetch, next: string): Promise<Result<undefined>> {
+  return done(() => clientFor(fetchFn).POST("/api/v1/auth/reset-password", { body: { new_password: next } }));
 }
 
 export function account(fetchFn: Fetch): Promise<Result<SessionInfo>> {

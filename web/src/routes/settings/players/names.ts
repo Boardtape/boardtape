@@ -4,7 +4,7 @@
 // What the players that come with Boardtape are called and do. Another
 // plugin's is called by its id: a plugin declares no name of its own.
 
-import type { PluginInfo } from "../../../api/schema";
+import type { PluginInfo, PluginInstanceOut } from "../../../api/schema";
 
 type Named = Pick<PluginInfo, "id">;
 
@@ -21,6 +21,15 @@ const NAMES: Record<string, { name: string; does: string }> = {
 
 export function isMusicAssistant(plugin: Named): boolean {
   return plugin.id === "music_assistant";
+}
+
+// Music Assistant's setting that holds the chosen library source's id.
+export const LIBRARY_SOURCE = "library_source";
+
+// Whether it is a Music Assistant player that is still to be given its library
+// source (CFG-11): until then, nothing is rescanned.
+export function lacksLibrarySource(player: Pick<PluginInstanceOut, "plugin" | "config">): boolean {
+  return isMusicAssistant({ id: player.plugin }) && !player.config[LIBRARY_SOURCE];
 }
 
 export function playerKind(id: string): string {

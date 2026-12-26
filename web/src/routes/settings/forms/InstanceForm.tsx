@@ -10,7 +10,7 @@
 // A section shows it for the plugins it is about. Give it a `key` that names
 // the plugin and the instance: what is in the form belongs to one of them.
 // A section with a control of its own for one setting, or with more to save
-// than the instance, passes `omit`, `children`, `unsaved` and `onSaved`.
+// than the instance, passes `omit`, `first`, `children`, `unsaved` and `onSaved`.
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
@@ -46,6 +46,7 @@ export function InstanceForm({
   instance,
   offered,
   omit,
+  first,
   children,
   unsaved = false,
   onSaved,
@@ -56,8 +57,10 @@ export function InstanceForm({
   instance?: PluginInstanceOut;
   // What the form starts with when it creates one.
   offered?: { name?: string; config?: Offered };
-  // The settings that `children` has the controls of.
+  // The settings that `first` or `children` has the controls of.
   omit?: readonly string[];
+  // Fields before the name and the plugin's own, for what is left to be done.
+  first?: (form: ConfigForm) => ReactNode;
   // More fields, after the plugin's own.
   children?: (form: ConfigForm) => ReactNode;
   // Whether one of those holds an unsaved change that is not in `form`.
@@ -149,6 +152,7 @@ export function InstanceForm({
           {refused.hint && <p>{refused.hint}</p>}
         </ErrorSummary>
       )}
+      {first?.(form)}
       <FormField
         ref={nameInput}
         label="Name"

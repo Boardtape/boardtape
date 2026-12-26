@@ -16,9 +16,8 @@ import { useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import type { ConfigForm } from "../forms/config-form";
 import { listLibrarySources } from "./calls";
-
-// The player's setting that holds the chosen source's id.
-export const LIBRARY_SOURCE = "library_source";
+import { AddLocalFiles } from "./MusicAssistantSteps";
+import { LIBRARY_SOURCE } from "./names";
 
 type State =
   | { kind: "loading" }
@@ -97,17 +96,15 @@ export function LibrarySourcePicker({ player, form }: { player: PluginInstanceOu
       )}
       {state.kind === "loaded" && (
         <>
-          {sources.length === 0 && (
-            <p>
-              Music Assistant has no library source that reads files. In Music Assistant&apos;s settings, add a Local files
-              source for the folder Boardtape publishes to (a Filesystem provider in Music Assistant 2.10), then list the
-              sources again.
-            </p>
-          )}
+          {sources.length === 0 && <p>Music Assistant has no library source that reads files.</p>}
           {sources.map((s) => option(s.id, s.name, describe(s)))}
           {chosen !== "" && !sources.some((s) => s.id === chosen) &&
             option(chosen, chosen, "Music Assistant no longer has this source, so nothing is rescanned. Choose another.")}
           {option("", "None", "Until one is chosen, nothing is rescanned.")}
+          <p>
+            {sources.length > 0 && "If none of these reads the folder Boardtape publishes to, it is still to be added. "}
+            <AddLocalFiles /> Then list the sources again.
+          </p>
         </>
       )}
       {state.kind !== "loading" && (

@@ -121,7 +121,7 @@
 .ingest-drop input[type="file"] { min-height: var(--bt-target); }
 
 .ingest-paste { max-width: 48rem; }
-.ingest-paste textarea { width: 100%; font-family: var(--bt-font-mono); font-size: var(--bt-text-sm); }
+.ingest-paste textarea { width: 100%; font-family: var(--bt-font-mono); font-size: max(var(--bt-field-text-min), var(--bt-text-sm)); }
 .ingest-paste p { margin: 0; }
 
 .ingest-fell-back {

@@ -141,6 +141,7 @@ textarea {
   border-radius: var(--bt-field-radius);
   background: var(--bt-field-bg);
   padding: 0 var(--bt-field-padding);
+  font-size: max(var(--bt-field-text-min), 1em);
 }
 
 textarea { padding-block: var(--bt-space-2); }

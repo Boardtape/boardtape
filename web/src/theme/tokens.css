@@ -72,6 +72,8 @@
   --bt-field-invalid-width: var(--bt-rule-strong-width);
   --bt-field-radius: var(--bt-radius-control);
   --bt-field-muted: var(--bt-muted);
+  /* The smallest a field's text may be; on a touch screen, 16px (below). */
+  --bt-field-text-min: 0px;
 
   /* Tables and tabs. A row of one line is a whole pointer target high, so the
      links of two rows never share one (UI-3). */
@@ -178,6 +180,15 @@
 :root:not([data-theme]) { color-scheme: light dark; }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
+
+/* Safari on an iPhone zooms the page into a field whose text is under 16px when
+   the field takes the focus, and does not zoom back. So a field's text is at
+   least that on a touch screen, whatever stands around it. The page's zoom is
+   not locked instead: that would take pinch zoom from those who need it
+   (WCAG 1.4.4, UI-3). */
+@media (pointer: coarse) {
+  :root { --bt-field-text-min: 16px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   :root { --bt-duration: 0ms; }

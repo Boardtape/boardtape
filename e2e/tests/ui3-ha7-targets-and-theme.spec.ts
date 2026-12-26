@@ -8,7 +8,7 @@
 // surfaces, tables, tabs and fields have Home Assistant's measurements. Home
 // Assistant is a stand-in (harness/home-assistant.ts), not the real one.
 
-import type { Frame, Locator, Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { fillArchive, PUBLISHED_WITHIN_MS, type FilledArchive } from "../harness/archive";
 import { expect, FAKE_JOBS_ENV, test } from "../harness/fixtures";
@@ -21,6 +21,7 @@ import {
   type HomeAssistantTheme,
 } from "../harness/home-assistant";
 import { lowContrast, lowControlContrast, narrowCaptions, selectCaret, smallTargets, textContrast } from "../harness/measure";
+import { screens, settled, sideways } from "../harness/screens";
 import { openIngest } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
@@ -32,44 +33,6 @@ test.setTimeout(PUBLISHED_WITHIN_MS + 60_000);
 
 const DESKTOP = { width: 1184, height: 900 }; // 1440 less Home Assistant's sidebar
 const PHONE = { width: 360, height: 800 };
-
-type Screen = [path: `/${string}`, settled: string];
-
-// Each screen, and a text that is there once it has loaded.
-function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
-  return [
-    ["/ingest", "Or paste the tracklist"],
-    [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
-    ["/ingest/bookmarklet", "Or paste the tracklist"],
-    ["/activity", "Waits for"],
-    [`/activity/${waitingJobId}`, "Waits for"],
-    ["/archive", "Published"],
-    [`/archive/${performanceId}`, "Latest jobs"],
-    [`/archive/${performanceId}/editor`, "Chapter plan"],
-    ["/settings/subscriptions", "No subscriptions yet"],
-    ["/settings/libraries", "{performer}/{date}"],
-    ["/settings/libraries/new", "For example"],
-    [`/settings/libraries/${libraryId}`, "checked only when you ask"],
-    ["/settings/players", "Choose a library source"],
-    ["/settings/players/new/music_assistant", "Add Music Assistant"],
-    [`/settings/players/${playerId}`, "library sources could not be listed"],
-    ["/settings/diagnostics", "Copy the report"],
-    ["/settings/sources", "PO-token sidecar address"],
-    ["/settings/plugins", "Installed plugins"],
-    ["/settings/bookmarklet", "Make bookmarklet"],
-    ["/settings/security", "Audit log, newest first"],
-    ["/settings/plugins/new/player/webhook", "Set up webhook"],
-    ["/settings/plugins/new/source/youtube", "Set up youtube"],
-  ];
-}
-
-async function settled(where: Page | Frame, text: string): Promise<void> {
-  await where.getByText(text).first().waitFor();
-  await where.evaluate(() => document.fonts.ready.then(() => undefined));
-}
-
-const sideways = (where: Page | Frame) =>
-  where.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 test("standalone, every pointer target is at least 44 by 44 pixels", async ({ page, instance, fakeJobs }) => {
   const filled = await fillArchive(page.request, instance, fakeJobs);

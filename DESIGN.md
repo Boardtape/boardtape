@@ -202,6 +202,8 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 - **Figures** (Commit Mono 400, 0.875rem, tabular): durations, timecodes, counts, progress. The `.tc` class and numeric table cells.
 - **Stamp** (Commit Mono 700, 0.75rem, uppercase, 0.07em): table heads, field labels in fact lists, status words.
 
+On a touch screen a field's text is at least 16px, in both designs and wherever the field stands: Safari on an iPhone zooms the page into a smaller one (`--bt-field-text-min`). The page's own zoom is never locked.
+
 **The Fixed Steps Rule.** Operating screens use the fixed rem steps above, never the site's fluid display sizes.
 
 ## Layout

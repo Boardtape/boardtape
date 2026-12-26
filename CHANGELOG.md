@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - The README has a button that opens your Home Assistant and offers to add the Boardtape app's repository, with its address filled in.
+- Inside Home Assistant, a page with changes you have not saved says to save them before you leave through Home Assistant's sidebar ([#564](https://github.com/Boardtape/boardtape/issues/564)). Home Assistant then takes Boardtape's page away without asking, and Boardtape cannot stop it: the changes are lost, in the chapter editor, a set's details and the settings forms alike. The sentence stands at the foot of the window while there is something to save. Boardtape's own links still ask *Leave without saving?*, and outside Home Assistant nothing changes.
 
 ### Changed
 

@@ -7,9 +7,11 @@
 // of Sign out it says Signed in through Home Assistant, since Boardtape keeps no
 // session of its own there (ADR-0023 decisions 16 and 17). When Home
 // Assistant's session ends under a screen, the frame says so above the screen,
-// which stays as it is with whatever was typed in it (HA-8, #506).
+// which stays as it is with whatever was typed in it (HA-8, #506). While
+// something on the screen is unsaved, it says to save before leaving through
+// Home Assistant's sidebar, which Boardtape cannot ask about (#564).
 
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { ErrorResponse } from "../api";
 import { ErrorSummary } from "../components/FormField";
@@ -97,6 +99,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <main id="main" tabIndex={-1}>
         {homeAssistant && <SessionEnded />}
         {children}
+        {homeAssistant && <SaveBeforeLeaving />}
       </main>
     </div>
   );
@@ -118,6 +121,35 @@ function SessionEnded() {
       <button type="button" onClick={() => window.location.reload()}>
         Reload the page
       </button>
+    </div>
+  );
+}
+
+// Home Assistant's sidebar, and its Back to another panel, take this frame away
+// with what was typed in it, and a page in a frame can neither stop that nor
+// ask. So it is said while there is something to lose. It stands at the foot of
+// the window, where its coming and going moves nothing the user is typing in or
+// about to press. The element is always there, so that a screen reader hears
+// the sentence when it comes, once, with the focus where it was (UI-3).
+function SaveBeforeLeaving() {
+  const { unsaved } = useRouter();
+  // Nothing can be saved then, and SessionEnded says what to do instead.
+  const { ended } = useSession();
+  const shown = unsaved && !ended;
+  // A field at the foot of the window is brought above the sentence that has
+  // just covered it; one that is in view stays where it is.
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (shown && focused?.closest("#main .page")) focused.scrollIntoView?.({ block: "nearest" });
+  }, [shown]);
+  return (
+    <div className="save-before-leaving" role="status">
+      {shown && (
+        <p>
+          Save your changes before you leave through Home Assistant&apos;s sidebar: Home Assistant does not ask first, and
+          they would be lost.
+        </p>
+      )}
     </div>
   );
 }

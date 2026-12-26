@@ -123,6 +123,7 @@ The Home Assistant app gives you no shell, and the folders are not where a conta
 - **The library** is in `/media/boardtape`; there is no `/library` mount.
 - **To change or remove a file by hand,** such as a library's `.boardtape-library` marker or a linked folder, reach `/media` and `/share` with the Samba share app.
 - **For a host name Boardtape refuses** (`request.host_not_allowed`), there is no `server.base_url` or `server.allowed_hosts` to set. This happens on Boardtape's own port only: list the name under **Host names for the own port** on the app's **Configuration** tab, alone, with no port and no `http://`. An IP address needs no entry.
+- **Changes you had not saved are gone** after you left Boardtape through Home Assistant's sidebar, or its back button to another page. Home Assistant removes Boardtape's page without asking, and Boardtape cannot stop it or bring the changes back. Save before you leave that way: while a page has unsaved changes, it says so at the foot of the window. Boardtape's own links ask first.
 - **The import root** is the `share` folder, set by the app: there is no `imports.roots` to set, and `import.root_invalid` means the folder chosen is not in `share`.
 
 ## Before Boardtape is running

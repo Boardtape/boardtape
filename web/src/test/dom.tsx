@@ -90,6 +90,15 @@ export function field(label: string): HTMLInputElement {
   return input;
 }
 
+// The error a control is marked with and described by (UI-3), or null when it
+// is not marked as invalid.
+export function describedError(control: Element): string | null {
+  if (control.getAttribute("aria-invalid") !== "true") return null;
+  const ids = (control.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+  const errors = ids.map((id) => document.getElementById(id)).filter((el) => el?.classList.contains("field-error"));
+  return errors.map((el) => el?.textContent?.replace(/^Error: /, "")).join(" ");
+}
+
 export async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);

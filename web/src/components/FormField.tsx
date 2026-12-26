@@ -17,6 +17,9 @@ export interface ControlProps {
 }
 
 export interface FieldProps {
+  // The control's id, for a caller that needs to know it; one is made otherwise.
+  id?: string;
+  className?: string;
   label: string;
   hint?: ReactNode;
   error?: string;
@@ -32,13 +35,14 @@ export interface FormFieldProps extends Omit<InputHTMLAttributes<HTMLInputElemen
 
 // The label, hint and error around any one control: a select, a textarea, or
 // FormField's input.
-export function Field({ label, hint, error, children }: FieldProps) {
-  const id = useId();
+export function Field({ id: given, className, label, hint, error, children }: FieldProps) {
+  const made = useId();
+  const id = given ?? made;
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="field" data-invalid={error ? "" : undefined}>
+    <div className={className ? `field ${className}` : "field"} data-invalid={error ? "" : undefined}>
       <label htmlFor={id}>{label}</label>
       {hint && (
         <p id={hintId} className="field-hint">

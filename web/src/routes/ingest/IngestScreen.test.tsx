@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { LibraryOut } from "../../api/schema";
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
-import { byText, choose, click, field, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, describedError, field, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { DRAFT_KEY } from "./draft";
 import { POLL_MS, RECOGNISE_DELAY_MS } from "./IngestScreen";
@@ -257,9 +257,13 @@ test("with two libraries, one must be chosen, and the preview is for it (LIB-4)"
   await open({ libraries: [library(1), library(2)] });
   await paste(ITEM_URL);
   await click(button("Preview"));
-  expect(text()).toContain("Choose the library to add it to.");
+  // UI-3, #521: the message is the select's own, and the select has the focus.
+  const picker = document.querySelector<HTMLSelectElement>("#ingest-library")!;
+  expect(describedError(picker)).toBe("Choose the library to add it to.");
+  expect(document.activeElement).toBe(picker);
   expect(server.previews.size).toBe(0);
-  await choose(document.querySelector<HTMLSelectElement>("#ingest-library")!, "2");
+  await choose(picker, "2");
+  expect(describedError(picker)).toBeNull();
   await click(button("Preview"));
   await until(() => server.previews.size === 1);
   expect([...server.previews.values()][0].library_id).toBe(2);

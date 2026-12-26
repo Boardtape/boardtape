@@ -6,8 +6,9 @@
 // choice is made without asking and said in words. The libraries come from
 // useLibraries() (libraries.ts).
 
-import { useEffect } from "react";
+import { useEffect, type Ref } from "react";
 
+import { Field } from "../components/FormField";
 import { soleLibrary, type LibraryOut } from "./libraries";
 
 export interface LibraryPickerProps {
@@ -21,12 +22,16 @@ export interface LibraryPickerProps {
   // Without it, a library must be chosen, and the only one is chosen for the
   // user.
   any?: string;
+  // Why the form cannot go on, tied to the select as FormField ties one (UI-3).
+  error?: string;
+  // The select, for a form that gives it the focus; null while nothing asks.
+  ref?: Ref<HTMLSelectElement>;
 }
 
 // A choice of library. As a filter (`any`), it is not shown while there is
 // only one library. As a required choice, the only library is chosen without
 // asking and named; with none, nothing is shown, and the screen says why.
-export function LibraryPicker({ id, label, libraries, value, onChange, any }: LibraryPickerProps) {
+export function LibraryPicker({ id, label, libraries, value, onChange, any, error, ref }: LibraryPickerProps) {
   const sole = soleLibrary(libraries);
   const choose = any === undefined && sole !== null && value !== sole.id;
   useEffect(() => {
@@ -43,23 +48,29 @@ export function LibraryPicker({ id, label, libraries, value, onChange, any }: Li
     );
   }
   return (
-    <div className="field library-picker">
-      <label htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        value={value === null ? "" : String(value)}
-        onChange={(event) => {
-          const chosen = event.currentTarget.value;
-          onChange(chosen === "" ? null : Number(chosen));
-        }}
-      >
-        {any !== undefined ? <option value="">{any}</option> : value === null && <option value="">Choose a library</option>}
-        {libraries.map((library) => (
-          <option key={library.id} value={String(library.id)}>
-            {library.name}
-          </option>
-        ))}
-      </select>
-    </div>
+    <Field id={id} className="library-picker" label={label} error={error}>
+      {(control) => (
+        <select
+          {...control}
+          ref={ref}
+          value={value === null ? "" : String(value)}
+          onChange={(event) => {
+            const chosen = event.currentTarget.value;
+            onChange(chosen === "" ? null : Number(chosen));
+          }}
+        >
+          {any !== undefined ? (
+            <option value="">{any}</option>
+          ) : (
+            value === null && <option value="">Choose a library</option>
+          )}
+          {libraries.map((library) => (
+            <option key={library.id} value={String(library.id)}>
+              {library.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
   );
 }

@@ -104,6 +104,7 @@ export function IngestScreen() {
   const [subscribing, setSubscribing] = useState(false);
   const [subscribed, setSubscribed] = useState<{ subscription: SubscriptionOut; library: LibraryOut | null } | null>(null);
   const urlField = useRef<HTMLInputElement>(null);
+  const libraryField = useRef<HTMLSelectElement>(null);
 
   const list = libraries.kind === "loaded" ? libraries.libraries : [];
   // The library chosen: a stored one that no longer exists is no choice.
@@ -202,7 +203,10 @@ export function IngestScreen() {
       urlField.current?.focus();
       return;
     }
-    if (libraryId === null) return;
+    if (libraryId === null) {
+      libraryField.current?.focus();
+      return;
+    }
     setBusy("preview");
     const result = await createPreview(fetchFn, libraryId, address);
     setBusy(null);
@@ -284,12 +288,9 @@ export function IngestScreen() {
               libraries={list}
               value={libraryId}
               onChange={chooseLibrary}
+              error={libraryError}
+              ref={libraryField}
             />
-            {libraryError && (
-              <p className="field-error" role="alert">
-                {libraryError}
-              </p>
-            )}
             <p>
               <button type="submit" className="primary" disabled={busy === "preview" || libraries.kind !== "loaded"}>
                 {busy === "preview" ? "Asking the source" : "Preview"}

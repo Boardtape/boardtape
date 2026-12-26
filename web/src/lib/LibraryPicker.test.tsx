@@ -5,7 +5,7 @@ import { useState } from "react";
 import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { archiveServer, library } from "../routes/archive/test-support";
-import { choose, render, servePage, unmount, violations } from "../test/dom";
+import { choose, describedError, render, servePage, unmount, violations } from "../test/dom";
 import { mockServer } from "../test/mock-server";
 import type { LibraryOut } from "./libraries";
 import { allLibraries, soleLibrary } from "./libraries";
@@ -76,6 +76,23 @@ test("with several libraries the user chooses, and a required choice starts unch
   await choose(select, "2");
   expect(chosen).toEqual([2]);
   expect([...select.options].map((o) => o.textContent)).toEqual(["Synthetic Library 1", "Synthetic Library 2"]);
+  expect(await violations()).toEqual([]);
+});
+
+test("an error is tied to the select, as a form field's is (UI-3, #521)", async () => {
+  await render(
+    <main>
+      <LibraryPicker
+        id="picker"
+        label="Library"
+        libraries={[library(1), library(2)]}
+        value={null}
+        onChange={() => {}}
+        error="Choose the library."
+      />
+    </main>,
+  );
+  expect(describedError(document.querySelector("select")!)).toBe("Choose the library.");
   expect(await violations()).toEqual([]);
 });
 

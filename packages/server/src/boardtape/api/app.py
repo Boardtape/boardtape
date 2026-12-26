@@ -204,7 +204,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.home_assistant.enabled and settings.home_assistant.port is not None:
         app.add_middleware(OwnPortPrefixGuard)
     # Raises SettingsError for a base_url or allowed_hosts name IDNA refuses.
-    app.add_middleware(HostGuard, names=allowed_host_names(server.base_url, server.allowed_hosts))
+    app.add_middleware(
+        HostGuard,
+        names=allowed_host_names(server.base_url, server.allowed_hosts),
+        home_assistant=settings.home_assistant.enabled,
+    )
 
     app.include_router(v1.router, prefix="/api/v1", responses=ERROR_RESPONSES)
 

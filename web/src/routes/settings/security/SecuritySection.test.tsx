@@ -214,7 +214,10 @@ test("inside Home Assistant it says which port is on, and how to reach it", asyn
   portSetting = 8124;
   await open();
   expect(page()).toContain("It is on, at the app\u2019s port 8124.");
-  expect(page()).toContain("server.allowed_hosts");
+  // The names it answers to are set in the app, under the option's own name (#544).
+  expect(page()).toContain("a name listed under Host names for the own port");
+  expect(page()).toContain("on the Boardtape app\u2019s Configuration tab in Home Assistant");
+  expect(page()).not.toContain("server.allowed_hosts");
 });
 
 test("inside Home Assistant a first username and password need no current password", async () => {

@@ -429,13 +429,13 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
       key: "timecode",
       header: "Timecode",
       cell: (row) => (
+        // No inputMode: a phone's keypad for numbers may have no colon (#522).
         <RowInput
           id={`${id}-${row.key}-timecode`}
           label={`Timecode of row ${(indexOf.get(row.key) ?? 0) + 1}`}
           value={row.timecode}
           problem={problems.get(row.key)}
           className="tc"
-          inputMode="decimal"
           readOnly={busy}
           onChange={(value) => update(row.key, "timecode", value)}
         />
@@ -672,7 +672,6 @@ function RowInput({
   value,
   problem,
   className,
-  inputMode,
   readOnly,
   onChange,
 }: {
@@ -681,7 +680,6 @@ function RowInput({
   value: string;
   problem?: RowProblem;
   className?: string;
-  inputMode?: "decimal";
   readOnly?: boolean;
   onChange(value: string): void;
 }) {
@@ -695,7 +693,6 @@ function RowInput({
         id={id}
         className={className}
         value={value}
-        inputMode={inputMode}
         readOnly={readOnly}
         autoComplete="off"
         spellCheck={false}

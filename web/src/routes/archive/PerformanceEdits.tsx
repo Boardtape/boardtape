@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ErrorResponse, JobSummary, PerformanceDetail } from "../../api/schema";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorSummary, FormField } from "../../components/FormField";
+import { useUnsavedChanges } from "../../router/context";
 import { Link } from "../../router/router";
 import { activityJobPath } from "../../router/routes";
 import { fieldError, useFetch } from "../../session/http";
@@ -81,6 +82,14 @@ export function DetailsForm({
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<ErrorResponse | null>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+
+  // Typing that is not saved is asked about before a link, the browser's Back
+  // or closing the tab loses it, as the chapter editor asks (#511). Cancel is
+  // the operator's own choice, and a save takes the form away.
+  const was = valuesOf(p);
+  useUnsavedChanges(
+    values.title !== was.title || values.performer !== was.performer || values.performed_on !== was.performed_on,
+  );
 
   useEffect(() => {
     titleInput.current?.focus();

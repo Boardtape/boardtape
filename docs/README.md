@@ -52,6 +52,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
   | [0029](adr/0029-ingress-prefix-header.md) | The Ingress prefix comes from `X-Forwarded-Prefix` |
   | [0030](adr/0030-home-assistant-app-runtime.md) | How the Home Assistant app runs: a root start that prepares the folders, and the sidecar inside |
   | [0031](adr/0031-subscription-seen-items.md) | A subscription remembers the items it has seen |
+  | [0032](adr/0032-own-port-password-reset.md) | Resetting the own port's password through Home Assistant |
 
 ## Phase 0 spikes
 

@@ -205,9 +205,13 @@ export function waitingFor(job: JobSummary): Waiting | null {
 }
 
 // What a job works on (ACT-1), and the page of it: a performance's on the
-// Archive screen, a subscription's in Settings.
-export function targetText(job: Pick<JobSummary, "performance_id" | "subscription_id">): string {
-  if (job.performance_id !== null) return `Performance ${job.performance_id}`;
+// Archive screen, a subscription's in Settings. `titles` are the performances'
+// (names.ts); one that is not among them is called by its number.
+export function targetText(
+  job: Pick<JobSummary, "performance_id" | "subscription_id">,
+  titles: ReadonlyMap<number, string>,
+): string {
+  if (job.performance_id !== null) return titles.get(job.performance_id) ?? `Performance ${job.performance_id}`;
   if (job.subscription_id !== null) return `Subscription ${job.subscription_id}`;
   return "None";
 }
@@ -218,8 +222,23 @@ export function targetPath(job: Pick<JobSummary, "performance_id" | "subscriptio
   return null;
 }
 
-export function libraryText(job: Pick<JobSummary, "library_id">): string {
-  return job.library_id === null ? "None" : `Library ${job.library_id}`;
+// A library's name, or its number when it is not among `libraries`.
+export function libraryName(id: number, libraries: readonly { id: number; name: string }[]): string {
+  return libraries.find((l) => l.id === id)?.name ?? `Library ${id}`;
+}
+
+export function libraryText(
+  job: Pick<JobSummary, "library_id">,
+  libraries: readonly { id: number; name: string }[],
+): string {
+  return job.library_id === null ? "None" : libraryName(job.library_id, libraries);
+}
+
+// Whether a retry can help, in words, by what the error says of it.
+export function retryText(error: { retryable: boolean }): string {
+  return error.retryable
+    ? "A retry may help: the cause may have been temporary."
+    : "A retry is unlikely to help until the cause is dealt with.";
 }
 
 export function attemptsText(job: Pick<JobSummary, "attempts" | "max_attempts">): string {

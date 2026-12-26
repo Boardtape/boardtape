@@ -7,7 +7,7 @@
 // available. The screen's stream keeps it current: each `job` event for it
 // updates what is shown and fetches the log lines written since.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ErrorResponse, JobDetail, JobLogLine } from "../../api/schema";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -26,11 +26,13 @@ import {
   kindLabel,
   libraryText,
   progressMessage,
+  retryText,
   stageText,
   statusLabel,
   waitingFor,
   type JobSummary,
 } from "./jobs";
+import { useNames } from "./names";
 
 // The detail as shown: the last one fetched, with the newest summary over it.
 function merged(detail: JobDetail | null, summary: JobSummary | null): JobDetail | null {
@@ -160,7 +162,8 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
     setNote(action === "retry" ? "The job is queued again." : null);
   };
 
-  const job = merged(detail, summary);
+  const job = useMemo(() => merged(detail, summary), [detail, summary]);
+  const names = useNames(useMemo(() => (job ? [job] : []), [job]), feed.snapshots);
   if (error && !job) {
     return (
       <>
@@ -197,9 +200,9 @@ export function JobView({ id, feed }: { id: number; feed: Feed }) {
           </Fact>
           <Fact term="Attempts">{attemptsText(job)}</Fact>
           <Fact term="Target">
-            <JobTarget job={job} />
+            <JobTarget job={job} names={names} />
           </Fact>
-          <Fact term="Library">{libraryText(job)}</Fact>
+          <Fact term="Library">{libraryText(job, names.libraries)}</Fact>
           <Fact term="Queued">
             <Time value={job.created_at} />
           </Fact>
@@ -332,9 +335,7 @@ function Failure({ job }: { job: JobDetail }) {
         Code: <span className="tc">{error.code}</span>
       </p>
       <p>
-        {error.retryable
-          ? "A retry may help: the cause may have been temporary."
-          : "A retry is unlikely to help until the cause is dealt with."}
+        {retryText(error)}
       </p>
     </section>
   );

@@ -33,8 +33,13 @@ beforeEach(() => {
 
 afterEach(() => unmount());
 
-async function open(path: `/${string}`, jobs = [job(1, { status: "succeeded", finished_at: job(1).updated_at })]) {
+async function open(
+  path: `/${string}`,
+  jobs = [job(1, { status: "succeeded", finished_at: job(1).updated_at })],
+  titles: [number, string | null][] = [],
+) {
   server = jobServer(jobs, session.fetch, PREFIX);
+  server.titles = new Map(titles);
   window.history.replaceState(null, "", url(path));
   const environment = () => env;
   await render(
@@ -66,8 +71,11 @@ function notice(): string {
   return document.querySelector(".activity-notice")?.textContent ?? "";
 }
 
+// The count of failed jobs reads them with a request of its own.
+const COUNT = "GET /api/v1/jobs?limit=200&status=failed";
+
 function listRequests(): string[] {
-  return server.requests.filter((r) => r.startsWith("GET /api/v1/jobs?"));
+  return server.requests.filter((r) => r.startsWith("GET /api/v1/jobs?") && !r.startsWith(COUNT));
 }
 
 test("the list comes from the snapshot fetched after the stream is ready, newest first", async () => {
@@ -110,6 +118,114 @@ test("each job's target links to its performance or subscription, and its queued
 
   await click(byText("a", "Performance 7"));
   expect(window.location.pathname).toBe(url("/archive/7"));
+});
+
+// The cells of a job's row under Target and Library.
+function targetAndLibrary(id: number): string[] {
+  return rowOf(id).slice(2, 4);
+}
+
+test("a job's target and library are shown by name in the list, the filter and the job's page, and by number when gone", async () => {
+  session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username, libraries: ["Synthetic Sets", "Synthetic Shows"] });
+  await open(
+    "/activity",
+    [
+      job(1, { performance_id: 7, library_id: 1 }),
+      job(2, { performance_id: 8, library_id: 2 }),
+      job(3, { performance_id: 9, library_id: 5 }),
+    ],
+    [[7, "Synthetic Set"], [8, null]],
+  );
+  await ready();
+  expect(targetAndLibrary(1)).toEqual(["Synthetic Set", "Synthetic Sets"]);
+  expect(targetAndLibrary(2)).toEqual(["Untitled performance 8", "Synthetic Shows"]);
+  // Removed for good, both: the job still says which it was.
+  expect(targetAndLibrary(3)).toEqual(["Performance 9", "Library 5"]);
+  expect(byText<HTMLAnchorElement>("a", "Synthetic Set").getAttribute("href")).toBe(url("/archive/7"));
+  const options = [...document.querySelector<HTMLSelectElement>("#activity-library")!.options].map((o) => o.textContent);
+  expect(options).toEqual(["All libraries", "Synthetic Sets", "Synthetic Shows", "Library 5"]);
+  // Each title is read once, whatever its jobs report meanwhile.
+  expect(server.titleRequests).toHaveLength(3);
+  env.latest.job(server.change(1, { status: "running", progress: { fraction: 0.5 } }));
+  await settle();
+  expect(server.titleRequests).toHaveLength(3);
+
+  // A download gives a performance its title: it is read again when one ends.
+  server.titles.set(8, "Another Synthetic Set");
+  env.latest.job(server.change(2, { status: "succeeded", finished_at: at(5000) }));
+  await settle();
+  expect(targetAndLibrary(2)[0]).toBe("Another Synthetic Set");
+
+  await click(byText("a", "Job 1"));
+  const facts = document.querySelector(".activity-facts")!.textContent;
+  expect(facts).toContain("TargetSynthetic Set");
+  expect(facts).toContain("LibrarySynthetic Sets");
+});
+
+test("many targets are named from the Archive's newest page, and only the rest one by one", async () => {
+  const ids = [1, 2, 3, 4, 5, 6];
+  await open(
+    "/activity",
+    ids.map((id) => job(id, { performance_id: id })),
+    [1, 2, 3, 4, 5].map((id) => [id, `Synthetic Set ${id}`]),
+  );
+  await ready();
+  expect(ids.map((id) => targetAndLibrary(id)[0])).toEqual([1, 2, 3, 4, 5].map((id) => `Synthetic Set ${id}`).concat("Performance 6"));
+  expect(server.titleRequests).toEqual(["GET /api/v1/performances?limit=200", "GET /api/v1/performances/6"]);
+});
+
+test("a failed job shows its cause in the list, and whether a retry can help (ACT-1)", async () => {
+  const error = (message: string, retryable: boolean) => ({ code: "synthetic.failure", message, hint: "Look at the job.", retryable });
+  await open("/activity", [
+    job(1, { status: "failed", error: error("The synthetic recording is private.", false) }),
+    job(2, { status: "failed", error: error("The connection failed.", true) }),
+    job(3, { status: "cancelled", error: error("An earlier attempt failed.", true) }),
+  ]);
+  await ready();
+  const status = (id: number) => rowOf(id)[4];
+  expect(status(1)).toBe("FailedThe synthetic recording is private.A retry is unlikely to help until the cause is dealt with.");
+  expect(status(2)).toBe("FailedThe connection failed.A retry may help: the cause may have been temporary.");
+  // Not a failure: its page says why the last attempt failed.
+  expect(status(3)).toBe("Cancelled");
+  expect(await violations()).toEqual([]);
+});
+
+test("the failed jobs are counted above the list, live, and the count filters by them (ACT-1, ACT-2)", async () => {
+  await open("/activity", [job(1, { status: "failed", library_id: 1 }), job(2, { status: "running" }), job(3, { status: "succeeded" })]);
+  await ready();
+  const count = () => document.querySelector<HTMLButtonElement>(".activity-failed button");
+  expect(count()!.textContent).toBe("1 failed");
+  env.latest.job(server.change(2, { status: "failed" }));
+  await settle();
+  expect(count()!.textContent).toBe("2 failed");
+  // Newest first still: no failed job is moved above the rest.
+  expect(rows().map((r) => r[0])).toEqual(["Job 3", "Job 2", "Job 1"]);
+  expect(await violations()).toEqual([]);
+
+  await click(count()!);
+  expect(listRequests().at(-1)).toBe("GET /api/v1/jobs?limit=50&status=failed");
+  expect(rows().map((r) => r[0])).toEqual(["Job 2", "Job 1"]);
+  expect(byText<HTMLLabelElement>(".activity-check", "Failed").querySelector("input")!.checked).toBe(true);
+  expect(count()!.getAttribute("aria-pressed")).toBe("true");
+
+  // Pressed again, every status is shown.
+  await click(count()!);
+  expect(rows()).toHaveLength(3);
+  expect(count()!.getAttribute("aria-pressed")).toBe("false");
+
+  // A retry takes a job out of the count, and with none left it goes.
+  env.latest.job(server.change(1, { status: "queued" }));
+  await settle();
+  expect(count()!.textContent).toBe("1 failed");
+  env.latest.job(server.change(2, { status: "succeeded" }));
+  await settle();
+  expect(count()).toBeNull();
+});
+
+test("past one page of failed jobs, the count is a least", async () => {
+  await open("/activity", Array.from({ length: 201 }, (_, i) => job(i + 1, { status: "failed" })));
+  await ready();
+  expect(document.querySelector(".activity-failed")!.textContent).toBe("200 or more failed");
 });
 
 test("a queued job held by its source's rate limit says so, with the time of its next attempt (ACT-8)", async () => {
@@ -197,7 +313,7 @@ test("on reconnecting it fetches a fresh snapshot: missed changes appear and no 
   await ready();
   expect(notice()).toContain("Live");
   expect(rows().map((r) => r[0])).toEqual(["Job 3", "Job 2", "Job 1"]);
-  expect(rowOf(1)).toContain("Failed");
+  expect(rowOf(1)[4]).toMatch(/^Failed/);
   expect(rowOf(2)).toContain("Running");
 
   // The new stream repeats a state the snapshot already has: still one row each.

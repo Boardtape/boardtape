@@ -488,6 +488,8 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
           libraries={libraries}
           value={libraryId}
           onChange={chooseLibrary}
+          // Nothing is submitted here: a tracklist that was read waits for the choice.
+          error={draft.document && libraryId === null ? "Choose the library the tracklist is for." : undefined}
         />
       )}
 
@@ -539,7 +541,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
             {draft.document.filename ? `${draft.document.filename}, ` : "A tracklist "}
             {FROM[draft.document.from]}.
           </p>
-          {libraryId === null && <p>Choose the library it is for.</p>}
+          {libraryId === null && <p role="status">Choose the library it is for.</p>}
           {libraryId !== null && !shown && <p role="status">Reading the tracklist.</p>}
           {shown && "failed" in shown && (
             <ErrorSummary title="The tracklist could not be read just now.">

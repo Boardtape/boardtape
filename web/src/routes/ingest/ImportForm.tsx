@@ -10,7 +10,7 @@
 // accepted file (IMP-3), and importing the same folder again queues nothing
 // (IMP-5). Every path and title is shown as text.
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import type { ErrorResponse } from "../../api/schema";
 import { ErrorSummary, FormField } from "../../components/FormField";
@@ -40,6 +40,7 @@ export function ImportForm({ libraries }: { libraries: readonly LibraryOut[] }) 
   const [directory, setDirectory] = useState("");
   const [libraryId, setLibraryId] = useState<number | null>(soleLibrary(libraries)?.id ?? null);
   const [libraryError, setLibraryError] = useState<string | undefined>();
+  const libraryField = useRef<HTMLSelectElement>(null);
   const [directoryError, setDirectoryError] = useState<string | undefined>();
   const [report, setReport] = useState<ImportReport | null>(null);
   const [queued, setQueued] = useState<ImportQueued | null>(null);
@@ -74,6 +75,7 @@ export function ImportForm({ libraries }: { libraries: readonly LibraryOut[] }) 
     setQueued(null);
     if (library === null) {
       setLibraryError("Choose the library to import into.");
+      libraryField.current?.focus();
       return;
     }
     setBusy("scan");
@@ -181,12 +183,9 @@ export function ImportForm({ libraries }: { libraries: readonly LibraryOut[] }) 
               setLibraryError(undefined);
               setLibraryId(id);
             }}
+            error={libraryError}
+            ref={libraryField}
           />
-          {libraryError && (
-            <p className="field-error" role="alert">
-              {libraryError}
-            </p>
-          )}
           <p>
             <button type="submit" disabled={busy !== null}>
               {busy === "scan" ? "Scanning" : "Scan"}

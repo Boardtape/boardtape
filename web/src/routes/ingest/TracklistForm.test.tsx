@@ -8,7 +8,7 @@ import type { LibraryOut } from "../../api/schema";
 import { App } from "../../App";
 import { HANDOFF_KEY } from "../../lib/handoff";
 import { url } from "../../lib/prefix";
-import { byText, choose, click, field, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, describedError, field, queryText, render, servePage, settle, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { ingestServer, library } from "./test-support";
 import { TRACKLIST_DRAFT_KEY } from "./tracklist-draft";
@@ -452,8 +452,11 @@ test("with more than one library, the tracklist's library is chosen apart", asyn
   await open({ libraries: [library(1), library(2)] });
   await pasteText(JSON.stringify(exportOf()));
   expect(text()).toContain("Choose the library it is for.");
+  const picker = document.getElementById("ingest-tracklist-library") as HTMLSelectElement;
+  expect(describedError(picker)).toBe("Choose the library the tracklist is for.");
   expect(server.posted).toEqual([]);
-  await choose(document.getElementById("ingest-tracklist-library") as HTMLSelectElement, "1");
+  await choose(picker, "1");
+  expect(describedError(picker)).toBeNull();
   await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
 });
 

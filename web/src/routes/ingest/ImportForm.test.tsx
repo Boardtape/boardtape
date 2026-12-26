@@ -8,7 +8,7 @@ import type { ImportQueued, ImportReport, ImportRoots } from "../../api/schema";
 import { App } from "../../App";
 import { url } from "../../lib/prefix";
 import type { Fetch } from "../../session/http";
-import { byText, click, field, render, servePage, settle, type, unmount, violations } from "../../test/dom";
+import { byText, choose, click, describedError, field, render, servePage, settle, type, unmount, violations } from "../../test/dom";
 import { mockServer } from "../../test/mock-server";
 import { ingestServer, job, library } from "./test-support";
 
@@ -67,9 +67,9 @@ function report(queued: boolean, directory = "."): ImportReport {
 }
 
 // The import routes over the ingest routes' mock (test-support.ts).
-function importServer(roots: ImportRoots): ImportServer {
+function importServer(roots: ImportRoots, libraries = [library(1)]): ImportServer {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
-  const ingest = ingestServer({ libraries: [library(1)], fallback: session.fetch, prefix: PREFIX });
+  const ingest = ingestServer({ libraries, fallback: session.fetch, prefix: PREFIX });
   const server: ImportServer = {
     roots,
     requests: [],
@@ -149,8 +149,8 @@ function button(name: string): HTMLButtonElement {
   return byText<HTMLButtonElement>(".ingest-import button", name);
 }
 
-async function open(roots: ImportRoots = { roots: [{ path: ROOT }], hint: null }) {
-  server = importServer(roots);
+async function open(roots: ImportRoots = { roots: [{ path: ROOT }], hint: null }, libraries = [library(1)]) {
+  server = importServer(roots, libraries);
   window.history.replaceState(null, "", url("/ingest"));
   await render(<App fetch={server.fetch} />);
   await settle();
@@ -227,6 +227,21 @@ test("importing queues the files' jobs, and again queues nothing (IMP-3, IMP-5)"
   expect(again).toContain("No file would be imported.");
   expect(again).toContain("It is in the library already, and its jobs are still queued or running.");
   expect(again).toContain("Nothing to import.");
+});
+
+test("with two libraries, a scan asks for one on its field, and goes there (UI-3, #521)", async () => {
+  await open(undefined, [library(1), library(2)]);
+  await findRoots();
+  await click(button("Scan"));
+  const picker = document.querySelector<HTMLSelectElement>("#ingest-import-library")!;
+  expect(describedError(picker)).toBe("Choose the library to import into.");
+  expect(document.activeElement).toBe(picker);
+  expect(server.bodies).toEqual([]);
+  await choose(picker, "2");
+  expect(describedError(picker)).toBeNull();
+  await click(button("Scan"));
+  await settle();
+  expect(server.requests.at(-1)).toBe("POST /api/v1/libraries/2/ingest/imports/scan");
 });
 
 test("a folder outside the root is refused on its field", async () => {

@@ -414,6 +414,21 @@ def test_changing_the_password_needs_the_current_one(app: FastAPI, signed_in: Te
     assert verify_password(PASSWORD, the_user(app).password_hash).ok
 
 
+def test_a_password_is_not_reset_outside_home_assistant(app: FastAPI, signed_in: TestClient):
+    """The reset without the current password is Home Assistant's alone (HA-10, ADR-0032)."""
+    key = new_key(signed_in)["key"]
+    body = {"new_password": NEW_PASSWORD}
+    r = signed_in.post("/api/v1/auth/reset-password", json=body)
+    assert (r.status_code, r.json()["code"]) == (403, "auth.home_assistant_required")
+    with TestClient(app, base_url="http://localhost") as script:
+        r = script.post("/api/v1/auth/reset-password", json=body, headers=bearer(key))
+        assert (r.status_code, r.json()["code"]) == (403, "auth.home_assistant_required")
+        r = script.post("/api/v1/auth/reset-password", json=body)
+        assert (r.status_code, r.json()["code"]) == (401, "auth.unauthenticated")
+    assert verify_password(PASSWORD, the_user(app).password_hash).ok
+    assert len(sessions(app)) == 1
+
+
 def test_a_new_password_must_follow_the_rule(app: FastAPI, signed_in: TestClient):
     r = signed_in.post(
         "/api/v1/auth/password", json={"current_password": PASSWORD, "new_password": "short"}

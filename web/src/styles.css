@@ -281,9 +281,10 @@ input[type="radio"] { accent-color: var(--bt-accent); }
 
 @media (max-width: 40rem) {
   .masthead { padding-inline: var(--bt-space-2); }
-  .screen-nav { order: 3; width: 100%; border-top: var(--bt-rule-width) solid var(--bt-rule); }
-  .screen-nav ul { width: 100%; grid-template-columns: repeat(4, 1fr); gap: 0; }
-  .screen-nav a { padding: 0; }
+  /* The masthead's alone: its account stands above the screens. */
+  .masthead .screen-nav { order: 3; width: 100%; border-top: var(--bt-rule-width) solid var(--bt-rule); }
+  .masthead .screen-nav ul { width: 100%; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .masthead .screen-nav a { padding: 0; }
   .account { padding-block: var(--bt-space-1); }
   .account-user { display: none; }
 }
@@ -305,6 +306,7 @@ input[type="radio"] { accent-color: var(--bt-accent); }
   .switcher { padding-inline: 0; }
   .switcher .screen-nav { width: 100%; }
   .switcher .screen-nav ul { width: 100%; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .switcher .screen-nav a { padding: 0; }
   .switcher .account-note { padding-inline: var(--bt-space-2); padding-bottom: var(--bt-space-2); }
 }
 

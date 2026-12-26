@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
-import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import type {
   FoundMusicAssistant,
@@ -29,6 +29,14 @@ const FOUND_URL = "http://music-assistant.invalid:8095";
 
 beforeAll(() => servePage(PREFIX));
 afterEach(() => unmount());
+
+// Whether the page came through Home Assistant is read once from its address,
+// so it is answered here.
+const homeAssistant = vi.hoisted(() => ({ inside: false }));
+vi.mock("../../../lib/home-assistant", async (original) => ({
+  ...(await original<object>()),
+  insideHomeAssistant: () => homeAssistant.inside,
+}));
 
 let plugins: PluginInfo[];
 let players: PluginInstanceOut[];
@@ -105,6 +113,7 @@ const aFound = (fields: Partial<FoundMusicAssistant> = {}): FoundMusicAssistant 
 });
 
 beforeEach(() => {
+  homeAssistant.inside = false;
   plugins = [musicAssistant(), lampPlugin()];
   players = [];
   libraries = [library(1, "Synthetic Sets")];
@@ -194,8 +203,12 @@ const sent = (key: string) => requests.filter((r) => r.key === key).map((r) => r
 const testButton = (name: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="Send test notification to ${name}"]`)!;
 const address = () => window.location.pathname;
+const steps = () => [...document.querySelectorAll(".players-steps li")].map((li) => li.textContent);
+// Whether one element comes before another in the page.
+const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 test("inside Home Assistant, the Music Assistant found is offered, then its token, then its library sources (PLY-6)", async () => {
+  homeAssistant.inside = true;
   found = { searched: true, items: [aFound()] };
   await open();
   expect(text()).toContain("No players yet.");
@@ -206,7 +219,13 @@ test("inside Home Assistant, the Music Assistant found is offered, then its toke
   expect(field("Name").value).toBe("Music Assistant");
   // The only library is served without asking (LIB-4).
   expect(field("Synthetic Sets").checked).toBe(true);
-  expect(text()).toContain("Once this is saved, choose which of Music Assistant's library sources");
+  // The form begins with what connecting takes, in Music Assistant and here.
+  expect(steps()).toEqual([
+    "In Music Assistant's settings, under Music, add a Local files source for the folder Boardtape publishes to, which is /media/boardtape unless you chose another. Music Assistant 2.10 calls it a Filesystem provider.",
+    "In Music Assistant, create a token, as Token says below, and paste it there.",
+    "Create the player here. Boardtape then lists Music Assistant's library sources: choose the one from step 1.",
+  ]);
+  expect(before(document.querySelector(".players-steps")!, field("Name"))).toBe(true);
   expect(await violations()).toEqual([]);
 
   // Only the token is typed.
@@ -227,13 +246,20 @@ test("inside Home Assistant, the Music Assistant found is offered, then its toke
   // Saved, so its library sources are listed, on the player's own page.
   expect(address()).toBe(url("/settings/players/7"));
   expect(byText('[role="status"]', /Added Music Assistant\. Now choose its library source/)).toBeTruthy();
-  expect(text()).toContain("Nothing is rescanned until one is chosen.");
+  // They come first, before the settings that are filled in already.
+  const list = () => byText("fieldset", /^Library source/);
+  expect(before(list(), field("Name"))).toBe(true);
+  expect(before(list(), testButton("Music Assistant"))).toBe(true);
+  expect(text()).not.toContain("Ready");
   expect(field("None").checked).toBe(true);
   expect(text()).toContain("Content type: music. Folders in it: Synthetic Artist One, Synthetic Artist Two.");
   expect(text()).toContain("Not available in Music Assistant now. Content type: sound effects. No folders in it yet.");
   expect(await violations()).toEqual([]);
 
-  const picker = byText("fieldset", /^Library source/);
+  // How to add the folder is said although there are other sources.
+  expect(list().textContent).toContain("If none of these reads the folder Boardtape publishes to, it is still to be added.");
+  expect(list().textContent).toContain("add a Local files source for the folder Boardtape publishes to");
+  const picker = list();
   await click(byText("label", "Synthetic Sets").closest("div")!.querySelector("input")!);
   expect(picker.querySelectorAll("input:checked")).toHaveLength(1);
   await click(byText("button", "Save"));
@@ -245,7 +271,10 @@ test("inside Home Assistant, the Music Assistant found is offered, then its toke
       secrets: {},
     },
   ]);
-  expect(text()).not.toContain("Nothing is rescanned until one is chosen.");
+  // Once it is saved, the list is a setting among the others.
+  expect(before(field("Name"), list())).toBe(true);
+  expect(before(testButton("Music Assistant"), field("Name"))).toBe(true);
+  expect(text()).toContain("Ready");
   expect(text()).not.toContain(TOKEN);
 });
 
@@ -267,6 +296,7 @@ test("without a found Music Assistant, its address is entered", async () => {
   await open("/settings/players/new/music_assistant");
   // Outside Home Assistant nothing was looked for, and nothing is said of it.
   expect(text()).not.toContain("Home Assistant");
+  expect(steps()[0]).toContain("for the folder Boardtape publishes to. Music Assistant 2.10");
   expect(field("Address").value).toBe("");
   await type(field("Token"), TOKEN);
   await click(byText("button", "Create"));
@@ -309,6 +339,7 @@ test("library sources that cannot be listed say why, keep the chosen one, and ar
   sources = [];
   await click(byText("button", "List the sources again"));
   expect(text()).toContain("Music Assistant has no library source that reads files.");
+  expect(text()).toContain("add a Local files source for the folder Boardtape publishes to");
 });
 
 test("a test notification shows its result in place, and one that fails says why and what to do (PLY-7)", async () => {
@@ -343,7 +374,13 @@ test("the list says which libraries each player serves, and shows a player of a 
   await open();
   expect(document.querySelectorAll("tbody tr")).toHaveLength(3);
   expect(row("Synthetic Lamp").textContent).toContain("Synthetic Sets, Synthetic Shows");
-  expect(row("Music Assistant").textContent).toContain("No library source");
+  // CFG-11: what is missing is a link to where it is chosen, not "Ready".
+  const choose = byText<HTMLAnchorElement>("a", "Choose a library source for Music Assistant");
+  expect(row("Music Assistant").contains(choose)).toBe(true);
+  expect(choose.getAttribute("href")).toBe(url("/settings/players/7"));
+  expect(row("Music Assistant").textContent).toContain("Nothing is rescanned until one is chosen.");
+  expect(row("Music Assistant").textContent).not.toContain("Ready");
+  expect(row("Synthetic Lamp").textContent).toContain("Ready");
   expect(row("Music Assistant").textContent).toContain("None, so it is told of nothing");
   expect(row("Broken Lamp").textContent).toContain("Enable it.");
   expect(byText("a", "Add synthetic_lamp")).toBeTruthy();

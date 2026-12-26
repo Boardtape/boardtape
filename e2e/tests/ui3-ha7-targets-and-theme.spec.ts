@@ -50,7 +50,7 @@ function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArc
     ["/settings/libraries", "{performer}/{date}"],
     ["/settings/libraries/new", "For example"],
     [`/settings/libraries/${libraryId}`, "checked only when you ask"],
-    ["/settings/players", "No library source"],
+    ["/settings/players", "Choose a library source"],
     ["/settings/players/new/music_assistant", "Add Music Assistant"],
     [`/settings/players/${playerId}`, "library sources could not be listed"],
     ["/settings/diagnostics", "Copy as text"],

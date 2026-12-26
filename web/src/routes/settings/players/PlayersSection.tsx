@@ -27,8 +27,8 @@ import type { Refused } from "../forms/InstanceForm";
 import { InstanceState } from "../plugins/PluginsSection";
 import { LIST, newPlayerPath, placeOf, playerPath } from "./addresses";
 import { findMusicAssistant, readPlayers, type Players } from "./calls";
-import { LIBRARY_SOURCE } from "./LibrarySourcePicker";
-import { isMusicAssistant, playerKind, whatItDoes } from "./names";
+import { MusicAssistantSteps } from "./MusicAssistantSteps";
+import { isMusicAssistant, lacksLibrarySource, playerKind, whatItDoes } from "./names";
 import { PlayerForm } from "./PlayerForm";
 import { TestNotification } from "./TestNotification";
 
@@ -113,7 +113,7 @@ export function PlayersSection() {
               onCancel={leave}
               onSaved={(saved, changed, refused) => {
                 keep(saved, changed);
-                const next = isMusicAssistant(plugin) ? " Now choose its library source below, and save it." : "";
+                const next = isMusicAssistant(plugin) ? " Now choose its library source, then save it at the end of this form." : "";
                 setAdded({ id: saved.id, said: `Added ${saved.name}.${next}`, refused });
                 navigate(playerPath(saved.id), { saved: true });
               }}
@@ -133,6 +133,15 @@ export function PlayersSection() {
     const player = players.find((p) => p.id === place.id);
     const plugin = plugins.find((p) => p.id === player?.plugin);
     const news = added?.id === place.id ? added : null;
+    const test = player && (
+      <>
+        <TestNotification key={player.updated_at} player={player} />
+        <p className="settings-muted">A test notification is sent with the settings as they were last saved.</p>
+      </>
+    );
+    // While Music Assistant's library source is to be chosen, its list comes
+    // first, and a test, which needs one, after the form.
+    const chooseFirst = player !== undefined && lacksLibrarySource(player);
     return (
       <>
         <Back />
@@ -146,9 +155,8 @@ export function PlayersSection() {
                 {news.refused.rest?.map((text) => <p key={text}>{text}</p>)}
               </ErrorSummary>
             )}
-            <PlayerState player={player} />
-            <TestNotification key={player.updated_at} player={player} />
-            <p className="settings-muted">A test notification is sent with the settings as they were last saved.</p>
+            {!(chooseFirst && player.state === "ready") && <InstanceState instance={player} />}
+            {!chooseFirst && test}
             {plugin && (
               <PlayerForm
                 key={player.id}
@@ -162,6 +170,7 @@ export function PlayersSection() {
                 onCancel={leave}
               />
             )}
+            {chooseFirst && test}
             <DeleteInstance
               key={`delete-${player.id}`}
               instance={player}
@@ -221,18 +230,21 @@ function Back() {
   );
 }
 
-// Its state, and for Music Assistant the setting that is still missing
-// (CFG-11): without a library source, nothing is rescanned.
+// Its state in the list. Music Assistant without a library source is not said
+// to be ready: the setting that is still missing is a link to where it is
+// chosen (CFG-11).
 function PlayerState({ player }: { player: PluginInstanceOut }) {
-  const noSource = isMusicAssistant({ id: player.plugin }) && !player.config[LIBRARY_SOURCE];
+  if (player.state !== "ready" || !lacksLibrarySource(player)) return <InstanceState instance={player} />;
   return (
-    <div className="settings-cell">
-      <InstanceState instance={player} />
-      {player.state === "ready" && noSource && (
-        <span>
-          <StatusBadge tone="warning">No library source</StatusBadge> Nothing is rescanned until one is chosen.
-        </span>
-      )}
+    <div className="settings-cell players-to-do">
+      <span>
+        <StatusBadge tone="warning">
+          <Link to={playerPath(player.id)}>
+            Choose a library source<span className="visually-hidden"> for {player.name}</span>
+          </Link>
+        </StatusBadge>
+      </span>
+      <span className="settings-muted">Nothing is rescanned until one is chosen.</span>
     </div>
   );
 }
@@ -308,6 +320,7 @@ function NewPlayer({
   const name = players.some((p) => p.name === kind) ? undefined : kind;
   return (
     <>
+      <MusicAssistantSteps />
       {search.kind === "failed" && (
         <p>
           Boardtape could not look for Music Assistant in Home Assistant: {search.error.message} Enter its address below.

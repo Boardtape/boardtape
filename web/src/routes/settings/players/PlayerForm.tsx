@@ -4,7 +4,8 @@
 // The form that adds a player or changes one (work package 7.14): the
 // generated form of its plugin's settings, with the libraries it serves, and,
 // for Music Assistant, the picker of its library source in place of that
-// setting's field (PLY-6). Which players a library tells is the library's own
+// setting's field (PLY-6): first in the form while no source is saved, since
+// choosing one is then what is left to do. Which players a library tells is the library's own
 // setting, so those are saved after the player.
 
 import { useState } from "react";
@@ -17,11 +18,12 @@ import { settingsSectionPath } from "../../../router/routes";
 import { useFetch } from "../../../session/http";
 import { useOnDenied } from "../../archive/performances";
 import type { LoadedPlugin } from "../forms/calls";
+import type { ConfigForm } from "../forms/config-form";
 import { Check } from "../forms/ConfigFields";
 import { InstanceForm, type Refused } from "../forms/InstanceForm";
 import { serveLibraries } from "./calls";
-import { LIBRARY_SOURCE, LibrarySourcePicker } from "./LibrarySourcePicker";
-import { isMusicAssistant } from "./names";
+import { LibrarySourcePicker } from "./LibrarySourcePicker";
+import { isMusicAssistant, lacksLibrarySource, LIBRARY_SOURCE } from "./names";
 
 export function PlayerForm({
   plugin,
@@ -51,6 +53,9 @@ export function PlayerForm({
   const atFirst = (l: LibraryOut) => (player ? l.player_instance_ids.includes(player.id) : l === sole);
   const serves = (l: LibraryOut) => edits.get(l.id) ?? atFirst(l);
   const picker = isMusicAssistant(plugin);
+  const sources = (form: ConfigForm) =>
+    player && <LibrarySourcePicker key={player.updated_at} player={player} form={form} />;
+  const sourcesFirst = player !== undefined && lacksLibrarySource(player);
 
   const saveLibraries = async (saved: PluginInstanceOut): Promise<Refused | undefined> => {
     const chosen = new Set(libraries.filter(serves).map((l) => l.id));
@@ -75,21 +80,14 @@ export function PlayerForm({
       instance={player}
       offered={{ name: offered?.name, config: offered?.found && { url: offered.found.url } }}
       omit={picker ? [LIBRARY_SOURCE] : undefined}
+      first={sourcesFirst ? sources : undefined}
       unsaved={libraries.some((l) => serves(l) !== atFirst(l))}
       onSaved={saveLibraries}
       onCancel={onCancel}
     >
       {(form) => (
         <>
-          {picker &&
-            (player ? (
-              <LibrarySourcePicker key={player.updated_at} player={player} form={form} />
-            ) : (
-              <p>
-                Once this is saved, choose which of Music Assistant&apos;s library sources reads the folder Boardtape
-                publishes to.
-              </p>
-            ))}
+          {picker && !sourcesFirst && sources(form)}
           <fieldset className="settings-choices">
             <legend>Libraries it serves</legend>
             <p className="field-hint">The player is told when the files in these libraries change.</p>

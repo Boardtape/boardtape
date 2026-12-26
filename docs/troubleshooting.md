@@ -122,6 +122,7 @@ The Home Assistant app gives you no shell, and the folders are not where a conta
 - **For disk space** (`job.workdir_unavailable`, `youtube.not_enough_space`, `pipeline.not_enough_space`), the work directory is in the app's data on Home Assistant's own disk, and the library in its media folder. Home Assistant's **Settings**, **System**, **Storage** shows what is free. `work_dir` cannot be moved.
 - **The library** is in `/media/boardtape`; there is no `/library` mount.
 - **To change or remove a file by hand,** such as a library's `.boardtape-library` marker or a linked folder, reach `/media` and `/share` with the Samba share app.
+- **For a host name Boardtape refuses** (`request.host_not_allowed`), there is no `server.base_url` or `server.allowed_hosts` to set. This happens on Boardtape's own port only: list the name under **Host names for the own port** on the app's **Configuration** tab, alone, with no port and no `http://`. An IP address needs no entry.
 - **The import root** is the `share` folder, set by the app: there is no `imports.roots` to set, and `import.root_invalid` means the folder chosen is not in `share`.
 
 ## Before Boardtape is running

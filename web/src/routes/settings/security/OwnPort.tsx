@@ -118,7 +118,8 @@ function PortState({ port }: { port: Loaded<number | null> }) {
     <p>
       It is <strong>on</strong>, at the app&rsquo;s port {port.value}. Open Boardtape at the port of this computer that
       the app&rsquo;s network settings in Home Assistant give for it, followed by <code>/boardtape/</code>, using the
-      computer&rsquo;s IP address or a name in <code>server.allowed_hosts</code>: any other name is refused.
+      computer&rsquo;s IP address or a name listed under <strong>Host names for the own port</strong>, on the Boardtape
+      app&rsquo;s <strong>Configuration</strong> tab in Home Assistant: any other name is refused.
     </p>
   );
 }

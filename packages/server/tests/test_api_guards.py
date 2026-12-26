@@ -9,6 +9,7 @@ There are no write routes yet, so the tests add throwaway ones.
 """
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -233,6 +234,19 @@ def test_allowed_hosts_are_accepted(tmp_path: Path, host: str):
     with client(tmp_path, server={"allowed_hosts": ["nas.local", "music.home.arpa"]}) as c:
         assert c.get("/api/v1/system/health", headers={"host": host}).status_code == 200
         assert_json_error(c.get("/api/v1/system/health", headers={"host": "nas.lan"}), 400)
+
+
+def test_outside_home_assistant_a_refused_name_is_told_of_the_two_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    """#544: the Home Assistant app's wording is for the app only."""
+    with caplog.at_level(logging.WARNING, logger="boardtape.api.guards"), client(tmp_path) as c:
+        r = c.get("/api/v1/system/health", headers={"host": "nas.lan"})
+    assert r.status_code == 400 and r.json()["code"] == "request.host_not_allowed"
+    (line,) = [m for m in caplog.messages if "refused a request for Host" in m]
+    for said in (r.json()["hint"], line):
+        assert "server.base_url" in said and "server.allowed_hosts" in said
+        assert "Home Assistant" not in said and "own port" not in said
 
 
 def test_allowed_host_names_use_idna_2008():

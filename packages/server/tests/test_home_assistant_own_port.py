@@ -16,6 +16,7 @@ socket.
 """
 
 import asyncio
+import logging
 import socket
 from pathlib import Path
 
@@ -333,6 +334,28 @@ def test_the_own_port_keeps_the_full_host_check(app: FastAPI, peer: str):
         # Before the prefix: a refused name learns nothing of the paths.
         assert_error(c.get("/", follow_redirects=False), 400, "request.host_not_allowed")
         assert_error(c.get("/boardtape", follow_redirects=False), 400, "request.host_not_allowed")
+
+
+def test_a_refused_name_is_told_of_the_apps_option_not_of_settings_it_cannot_set(
+    app: FastAPI, caplog: pytest.LogCaptureFixture
+):
+    """HA-2, HA-10 (#544): the app's user has one place for these names, and it has a name."""
+    with (
+        caplog.at_level(logging.WARNING, logger="boardtape.api.guards"),
+        on_own_port(app, host="homeassistant.local") as c,
+    ):
+        r = c.get(f"/boardtape{HEALTH}")
+    assert_error(r, 400, "request.host_not_allowed")
+    hint = r.json()["hint"]
+    assert "Host names for the own port" in hint
+    assert "Configuration tab" in hint and "Home Assistant" in hint
+    (line,) = [m for m in caplog.messages if "refused a request for Host" in m]
+    assert "homeassistant.local" in line
+    assert "Host names for the own port" in line
+    # Neither can be set in the app, and neither is shown there under that name.
+    for said in (hint, line):
+        assert "server.allowed_hosts" not in said
+        assert "server.base_url" not in said
 
 
 def test_the_own_port_answers_an_allowed_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

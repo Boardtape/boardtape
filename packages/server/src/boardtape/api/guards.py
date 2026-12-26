@@ -185,12 +185,36 @@ def host_allowed(value: str, names: frozenset[str]) -> bool:
     return is_ip_literal(host) or is_loopback_name(host) or host in names
 
 
-class HostGuard:
-    """Refuse requests whose ``Host`` this instance doesn't answer to (DNS rebinding)."""
+#: Inside the Home Assistant app, what a refused name is told to do, and what
+#: the log says of it (HA-2, #544). The app's user lists these names in one
+#: place, the app's option, and the app shows it under this name. It has no
+#: ``server.base_url`` to set, and no ``server.allowed_hosts`` by that name.
+APP_HOST_HINT = (
+    "If this is the address of Boardtape's own port, add the name to "
+    "Host names for the own port, on the Boardtape app's Configuration tab in Home Assistant."
+)
+_REFUSED = (
+    "refused a request for Host %r: not a loopback name, an IP address, "
+    "server.base_url's host or in server.allowed_hosts"
+)
+_REFUSED_IN_THE_APP = (
+    "refused a request for Host %r: not a loopback name, an IP address "
+    "or one of the app's Host names for the own port"
+)
 
-    def __init__(self, app: ASGIApp, names: frozenset[str]) -> None:
+
+class HostGuard:
+    """Refuse requests whose ``Host`` this instance doesn't answer to (DNS rebinding).
+
+    ``home_assistant`` changes only what a refusal says, never what is refused.
+    """
+
+    def __init__(
+        self, app: ASGIApp, names: frozenset[str], *, home_assistant: bool = False
+    ) -> None:
         self.app = app
         self.names = names
+        self.home_assistant = home_assistant
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -209,11 +233,11 @@ class HostGuard:
             await self.app(scope, receive, send)
             return
         log.warning(
-            "refused a request for Host %r: not a loopback name, an IP address, "
-            "server.base_url's host or in server.allowed_hosts",
+            _REFUSED_IN_THE_APP if self.home_assistant else _REFUSED,
             hosts[0][:255] if len(hosts) == 1 else hosts[:2],
         )
-        await refuse(scope, receive, send, HostNotAllowed())
+        hint = APP_HOST_HINT if self.home_assistant else None
+        await refuse(scope, receive, send, HostNotAllowed(hint=hint))
 
 
 async def refuse(scope: Scope, receive: Receive, send: Send, error: ApiError) -> None:

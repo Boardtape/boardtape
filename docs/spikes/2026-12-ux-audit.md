@@ -29,7 +29,7 @@ Issue #499 asks three things of each screen, inside Home Assistant first and sta
 
 **Fit: the look fits; the words and the first run do not yet.** Inside Home Assistant the UI looks like part of it, in light and dark, and the checks in CI hold the contrast and the targets. What does not fit is vocabulary written for the Compose operator ("container", "sidecar", "import roots", "cron expression", `docker compose`), a first open that asks the user to find the first step, and three rows of tabs on a phone in Settings. Standalone, it follows the practice of an operating tool, with one exception: the masthead holds a fifth of a phone's screen (SH-1).
 
-**Defects:** five, each with a Bug issue in M8: [#520](https://github.com/Boardtape/boardtape/issues/520) (AL-1), [#521](https://github.com/Boardtape/boardtape/issues/521) (IN-2), [#522](https://github.com/Boardtape/boardtape/issues/522) (ED-1) [#523](https://github.com/Boardtape/boardtape/issues/523) (SD-2) and, by the product owner's ruling, [#530](https://github.com/Boardtape/boardtape/issues/530) (ED-2). No finding is P0.
+**Defects:** five, each with a Bug issue in M8: [#520](https://github.com/Boardtape/boardtape/issues/520) (AL-1), [#521](https://github.com/Boardtape/boardtape/issues/521) (IN-2), [#522](https://github.com/Boardtape/boardtape/issues/522) (ED-1), [#523](https://github.com/Boardtape/boardtape/issues/523) (SD-2) and, by the product owner's ruling, [#530](https://github.com/Boardtape/boardtape/issues/530) (ED-2). No finding is P0.
 
 ## The changes that would help most
 

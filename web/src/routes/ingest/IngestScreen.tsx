@@ -470,11 +470,12 @@ function confirmLabel(preview: IngestPreview, library: LibraryOut | null): strin
   return `Add${into}`;
 }
 
-function Row({ label, value }: { label: string; value: string | null }) {
+// `numeric` for a duration or a count: the figures face (UI-1).
+function Row({ label, value, numeric = false }: { label: string; value: string | null; numeric?: boolean }) {
   return (
     <div className="ingest-row">
       <dt>{label}</dt>
-      <dd>{value ?? "Not known"}</dd>
+      <dd className={numeric && value !== null ? "tc" : undefined}>{value ?? "Not known"}</dd>
     </div>
   );
 }
@@ -495,7 +496,7 @@ function ItemView({ preview, library }: { preview: IngestPreview; library: Libra
       <dl className="ingest-details">
         <Row label="Title" value={item.title} />
         <Row label="Uploader" value={item.uploader} />
-        <Row label="Duration" value={durationText(item.duration_ms)} />
+        <Row label="Duration" value={durationText(item.duration_ms)} numeric />
         <Row label="Published" value={dateText(item.upload_date)} />
         <Row label="Library" value={library?.name ?? null} />
         <div className="ingest-row">
@@ -521,10 +522,10 @@ function ListingView({ preview, library }: { preview: IngestPreview; library: Li
   return (
     <div className="ingest-listing">
       <dl className="ingest-details">
-        <Row label="Items listed" value={String(listing.total)} />
-        <Row label="Live or upcoming, left out" value={String(listing.live_or_upcoming)} />
-        <Row label="In this library already" value={String(listing.in_library)} />
-        <Row label="Adding it queues" value={String(listing.to_queue)} />
+        <Row label="Items listed" value={String(listing.total)} numeric />
+        <Row label="Live or upcoming, left out" value={String(listing.live_or_upcoming)} numeric />
+        <Row label="In this library already" value={String(listing.in_library)} numeric />
+        <Row label="Adding it queues" value={String(listing.to_queue)} numeric />
         <Row label="Library" value={library?.name ?? null} />
       </dl>
       {listing.truncated && <p>It holds more items than a preview lists: only the newest {listing.total} are counted.</p>}

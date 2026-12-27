@@ -7,7 +7,8 @@
   display: grid;
   gap: var(--bt-space-2);
   padding: var(--bt-space-3);
-  border: var(--bt-rule-width) solid var(--bt-frame);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
   border-radius: var(--bt-radius);
 }
 .security-new-key > h4,

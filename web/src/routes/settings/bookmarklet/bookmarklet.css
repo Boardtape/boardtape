@@ -8,7 +8,7 @@
 .bookmarklet-form + h3 { margin-block-start: var(--bt-space-4); }
 .bookmarklet-form textarea { width: 100%; resize: vertical; font-family: var(--bt-figures-font); overflow-wrap: anywhere; }
 
-.bookmarklet-warning { padding: var(--bt-space-2) var(--bt-space-3); border: var(--bt-rule-strong-width) solid var(--bt-warn); border-radius: var(--bt-radius); }
+.bookmarklet-warning { padding: var(--bt-space-2) var(--bt-space-3); background: var(--bt-sheet); border: var(--bt-rule-strong-width) solid var(--bt-warn); border-radius: var(--bt-radius); }
 
 /* Looks like what it is: a thing to pick up, not a page to open. */
 .bookmarklet-link {

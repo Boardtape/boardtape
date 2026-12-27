@@ -132,7 +132,7 @@ export function SubscriptionsSection() {
           <span className="settings-name">{nameOf(s)}</span>
           {s.id === named && <StatusBadge tone="active">The subscription linked to</StatusBadge>}
           {s.url && webAddress(s.url) && <span className="settings-url">{s.url}</span>}
-          {manyLibraries && <span>Library: {libraryNames.get(s.library_id) ?? `Library ${s.library_id}`}</span>}
+          {manyLibraries && <span className="data-table-name">Library: {libraryNames.get(s.library_id) ?? `Library ${s.library_id}`}</span>}
           <span className="settings-muted">
             {backfillText(s.backfill, s.backfill_count)} at first. {filterText(s.title_filter)}.
           </span>

@@ -268,7 +268,7 @@ function columns(libraries: LibraryOut[]): Column<PluginInstanceOut>[] {
       cell: (p) => {
         const served = libraries.filter((l) => l.player_instance_ids.includes(p.id));
         if (served.length === 0) return <span className="settings-muted">None, so it is told of nothing</span>;
-        return served.map((l) => l.name).join(", ");
+        return <span className="data-table-name">{served.map((l) => l.name).join(", ")}</span>;
       },
     },
     { key: "test", header: "Test", cell: (p) => <TestNotification key={p.updated_at} player={p} /> },

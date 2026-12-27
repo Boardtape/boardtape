@@ -45,7 +45,7 @@ a:hover { color: var(--bt-accent-text); }
 
 /* A word too long for its line breaks rather than running past the window (ARC-6, UI-2). */
 h1, h2, h3 { text-wrap: balance; overflow-wrap: anywhere; }
-p { text-wrap: pretty; }
+p { text-wrap: pretty; overflow-wrap: anywhere; }
 
 code { font-family: var(--bt-font-mono); font-size: 0.9375em; }
 
@@ -534,6 +534,9 @@ main { display: block; }
   vertical-align: var(--bt-cell-align);
 }
 .data-table td { font-size: var(--bt-cell-text); }
+/* A name a person chose, in a cell: a word too long for its column breaks, but
+   the column keeps room for a short one. */
+.data-table-name { display: block; min-width: 4.5rem; overflow-wrap: anywhere; }
 .data-table thead th {
   background: var(--bt-panel);
   color: var(--bt-ink-2);

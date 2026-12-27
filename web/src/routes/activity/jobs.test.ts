@@ -87,6 +87,11 @@ test("progress, stage and status in words", () => {
   expect(progressText(job(1, { progress: { fraction: 0.25, done: 1, total: 4, stage: "counting" } }))).toBe(
     "25%, 1 of 4",
   );
+  // A download's counts are bytes: grouped, and left out of the list.
+  const download = job(1, { progress: { fraction: 0.64, done: 60313600, total: 94240000 } });
+  expect(progressText(download)).toBe("64%, 60,313,600 of 94,240,000");
+  expect(progressText(download, true)).toBe("64%");
+  expect(progressText(job(1, { progress: { done: 22, total: 600 } }), true)).toBe("22 of 600");
   expect(progressText(job(1, { progress: { fraction: null, stage: null } }))).toBeNull();
   expect(stageText(job(1, { progress: { stage: "counting" } }))).toBe("counting");
   expect(statusLabel("cancelling")).toBe("Cancelling");

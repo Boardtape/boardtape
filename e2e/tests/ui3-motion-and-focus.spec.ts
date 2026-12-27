@@ -72,7 +72,7 @@ test("live job updates leave the focus where it was, and in view", async ({ page
   await page.goto("/activity");
   await expect(page.getByText(LIVE)).toBeVisible();
   const row = page.getByRole("row").filter({ has: page.getByRole("link", { name: `Job ${running.id}`, exact: true }) });
-  await expect(row).toContainText(/\d+%, \d+ of 600/);
+  await expect(row.getByRole("cell").nth(6)).toHaveText(/^Progress\d+%$/);
   // The keyboard's focus on a link further down, scrolled to.
   const link = page.getByRole("link", { name: "Job 3", exact: true });
   await link.focus();
@@ -84,7 +84,7 @@ test("live job updates leave the focus where it was, and in view", async ({ page
   await expect.poll(async () => row.getByRole("cell").nth(6).textContent()).not.toBe(progress);
   const added = await fakeJobs.queue({ steps: 600, step_seconds: 0.2 });
   await expect(page.getByRole("link", { name: `Job ${added.id}`, exact: true })).toBeAttached();
-  await expect(row).toContainText(/\d+%, \d+ of 600/);
+  await expect(row.getByRole("cell").nth(6)).toHaveText(/^Progress\d+%$/);
   await expect(link).toBeFocused();
   await expect(link).toBeInViewport();
 

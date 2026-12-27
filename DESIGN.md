@@ -212,6 +212,8 @@ On a touch screen a field's text is at least 16px, in both designs and wherever 
 
 Content sits in one column up to 72rem wide, padded by 1rem at the sides. The masthead is sticky and full width, with a 2px strong rule below it. Spacing follows five steps (0.25, 0.5, 1, 1.5 and 3rem). Every target is at least 44 by 44 pixels (UI-3), links included: a link in running text, a table or a fact is padded out to that without moving the text, table rows are at least one target high, and links one under the other in a list go in a `link-list`. Everything fits from 360px wide (UI-2): the navigation wraps under the wordmark, filter options wrap, and a data table whose container is 40rem wide or less becomes a stack of cards with the column name beside each value. That is a container query on the table's own space, not on the window.
 
+**The Wide Table Rule.** A table whose columns need more than 40rem is marked `wide` (`DataTable`), and becomes cards at 64rem of its container instead. Activity's, with eleven columns, is the only one.
+
 ## Elevation & Depth
 
 No shadows. A sheet (a framed region, a preview, a table, a dialog) is lifted by tone, from canvas to sheet, and framed by a 2px ink rule. A well (a table head) sinks to the panel tone. A dialog's backdrop is Terminal Well Deep at 60% opacity.

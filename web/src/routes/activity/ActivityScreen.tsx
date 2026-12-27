@@ -267,13 +267,17 @@ const columns = (names: Names): Column<JobSummary>[] => [
       </span>
     ),
   },
-  { key: "library", header: "Library", cell: (job) => libraryText(job, names.libraries) },
+  {
+    key: "library",
+    header: "Library",
+    cell: (job) => <span className="activity-library-name">{libraryText(job, names.libraries)}</span>,
+  },
   { key: "status", header: "Status", cell: (job) => <StatusCell job={job} /> },
   { key: "stage", header: "Stage", cell: (job) => stageText(job) ?? <span className="activity-none">None</span> },
   {
     key: "progress",
     header: "Progress",
-    cell: (job) => <Progress job={job} />,
+    cell: (job) => <Progress job={job} brief />,
     numeric: true,
   },
   { key: "attempts", header: "Attempts", cell: (job) => attemptsText(job), numeric: true },
@@ -298,7 +302,14 @@ function JobTable({ feed, names, filtered }: { feed: Feed; names: Names; filtere
   );
   return (
     <section className="activity-list" aria-label="Jobs">
-      <DataTable caption="Jobs, newest first" columns={columns(names)} rows={list.rows} rowKey={(job) => job.id} empty={empty} />
+      <DataTable
+        caption="Jobs, newest first"
+        columns={columns(names)}
+        rows={list.rows}
+        rowKey={(job) => job.id}
+        empty={empty}
+        wide
+      />
       {feed.moreError && <ErrorSummary title={`Could not load older jobs. ${feed.moreError.message}`} />}
       {list.nextCursor !== null && (
         <button

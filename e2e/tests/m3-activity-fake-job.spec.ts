@@ -41,7 +41,8 @@ test("a fake job is queued, watched live, cancelled, failed and retried", async 
   const longRow = row(page, long);
   await expect(longRow).toContainText("Fake job (development)");
   await expect(longRow).toContainText("Running");
-  await expect(longRow).toContainText(/\d+%, \d+ of 600/);
+  // The percentage alone: the counts are on the job's page (#575).
+  await expect(longRow.getByRole("cell").nth(6)).toHaveText(/^Progress\d+%$/);
   const firstProgress = await longRow.getByRole("cell").nth(6).textContent();
   await expect.poll(async () => longRow.getByRole("cell").nth(6).textContent()).not.toBe(firstProgress);
   await stillTheSamePage(page);

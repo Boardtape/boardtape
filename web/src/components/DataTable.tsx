@@ -3,9 +3,10 @@
 
 // A table that becomes stacked cards where it does not fit (UI-2: nothing
 // scrolls sideways). It is a real <table> at every width. Below 40rem of its
-// container, styles.css lays each row out as a card, with each cell's column
-// name beside its value; the explicit roles keep it a table for screen readers
-// once its display has changed, which some browsers otherwise drop.
+// container, or 64rem for a `wide` one, styles.css lays each row out as a card,
+// with each cell's column name beside its value; the explicit roles keep it a
+// table for screen readers once its display has changed, which some browsers
+// otherwise drop.
 
 import type { Key, ReactNode } from "react";
 
@@ -24,11 +25,13 @@ export interface DataTableProps<T> {
   rowKey(row: T): Key;
   // Shown in place of the rows when there are none.
   empty: ReactNode;
+  // For a table whose columns need more than 40rem: it becomes cards below 64rem.
+  wide?: boolean;
 }
 
-export function DataTable<T>({ caption, columns, rows, rowKey, empty }: DataTableProps<T>) {
+export function DataTable<T>({ caption, columns, rows, rowKey, empty, wide = false }: DataTableProps<T>) {
   return (
-    <div className="data-table">
+    <div className={wide ? "data-table data-table-wide" : "data-table"}>
       <table role="table">
         <caption>{caption}</caption>
         <thead role="rowgroup">

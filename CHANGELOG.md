@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Details of the UI that differed from its own design. In a settings form, a list or a text box with an error has the same thick red edge as any other field. The bookmarklet's warning and the box that shows a new API key stand on a sheet, as other framed notices do. Ingest's previews show durations and counts in the typeface used for figures elsewhere. Inside Home Assistant, a job's log no longer shows its levels in capitals.
 - A library whose name is one long word no longer makes Ingest, Archive, or the players and subscriptions in Settings scroll sideways: the name breaks where it does not fit. So does a performer's name in Archive (#579).
+- Activity no longer scrolls sideways on a tablet or in a window that is not maximised: its jobs are cards until all their columns fit. While a download runs, the list shows the percentage alone; the job's page also shows the counts, with their digits grouped (#575).
 
 ### Internal
 

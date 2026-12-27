@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Details of the UI that differed from its own design. In a settings form, a list or a text box with an error has the same thick red edge as any other field. The bookmarklet's warning and the box that shows a new API key stand on a sheet, as other framed notices do. Ingest's previews show durations and counts in the typeface used for figures elsewhere. Inside Home Assistant, a job's log no longer shows its levels in capitals.
 
+### Internal
+
+- `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
+
 ## [0.1.0rc3] - 2026-12-26
 
 This third release candidate fixes what a review of every screen and a second round of testing found in `0.1.0rc2`. Subscriptions no longer miss new recordings or queue old ones, what you type is no longer lost when a session ends or a save is slow, Activity says why a job failed, and a new install is led through its first steps. It is for testing on a network you trust: please try it, and report what you find.

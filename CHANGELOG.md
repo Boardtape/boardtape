@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The release workflow makes the GitHub Release as a draft, attaches its files, reads them back, and only then publishes it. A re-run finishes a draft, and never changes a published release: it only compares its files with the run's. This lets the repository turn on GitHub's immutable releases, which lock a published release's tag and files ([Releasing](docs/releasing.md#immutable-releases)).
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
 - `notify-changelog.yml` starts the `changelog-sync.yml` workflow of `Boardtape/boardtape.org` with a workflow dispatch, where it sent a `repository_dispatch` before. Its `BOARDTAPE_ORG_DISPATCH_TOKEN` secret now needs Actions: read and write on that repository, and no longer Contents: read and write, so the token cannot push to the site's repository.
 

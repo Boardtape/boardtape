@@ -46,8 +46,12 @@
 .activity-list .data-table { width: 100%; }
 .activity-list caption { white-space: nowrap; }
 .activity-list td:first-child a { white-space: nowrap; }
-/* A target is called by its title, which may be long: it wraps (ARC-6). */
-.activity-target { display: block; min-width: 5.25rem; overflow-wrap: anywhere; }
+/* A target is called by its title, and a library by its name, which may be
+   long: they wrap (ARC-6). */
+.activity-target,
+.activity-library-name { display: block; overflow-wrap: anywhere; }
+.activity-target { min-width: 5.25rem; }
+.activity-library-name { min-width: 4.5rem; }
 .activity-status-note a { white-space: nowrap; }
 
 .activity-status { display: inline-grid; gap: var(--bt-space-1); justify-items: start; }
@@ -97,7 +101,6 @@
 
 /* Progress: the brand's segmented meter beside the words (ProgressMeter). */
 .activity-progress { display: inline-grid; justify-items: start; gap: var(--bt-space-1); text-align: start; }
-.activity-progress .tc { white-space: nowrap; }
 .activity-log-hint { color: var(--bt-muted); }
 
 /* The count of failed jobs: a button that is held down while it filters. */

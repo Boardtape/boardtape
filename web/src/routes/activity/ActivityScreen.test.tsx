@@ -267,7 +267,7 @@ test("a job event updates its row live, and a new job appears at the top, each o
   env.latest.job(running); // repeated
   await settle();
   expect(rows()).toHaveLength(1);
-  expect(rowOf(1)).toEqual(expect.arrayContaining(["Running", "counting", "40%, 2 of 5", "1 of 5"]));
+  expect(rowOf(1)).toEqual(expect.arrayContaining(["Running", "counting", "40%", "1 of 5"]));
 
   server.jobs.set(2, job(2));
   env.latest.job(job(2));

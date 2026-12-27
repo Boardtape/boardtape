@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Activity no longer scrolls sideways on a tablet or in a window that is not maximised: its jobs are cards until all their columns fit. While a download runs, the list shows the percentage alone; the job's page also shows the counts, with their digits grouped (#575).
+
 ### Internal
 
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.

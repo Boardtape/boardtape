@@ -15,9 +15,9 @@ export function JobStatus({ status }: { status: string }) {
 }
 
 // How far along a job is: its words (ACT-1), with the meter when it has said
-// what fraction it has done.
-export function Progress({ job }: { job: Pick<JobSummary, "progress"> }) {
-  const text = progressText(job);
+// what fraction it has done. `brief` is for the list, whose columns are narrow.
+export function Progress({ job, brief = false }: { job: Pick<JobSummary, "progress">; brief?: boolean }) {
+  const text = progressText(job, brief);
   if (text === null) return <span className="activity-none">Not known</span>;
   const fraction = job.progress?.fraction;
   return (

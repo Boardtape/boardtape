@@ -515,6 +515,7 @@ main { display: block; }
 /* --- The table that stacks (UI-2) ---------------------------------------- */
 
 .data-table { container-type: inline-size; }
+.data-table-wide { --bt-table-stacks: wide; }
 .data-table table {
   width: 100%;
   border-collapse: collapse;
@@ -553,7 +554,10 @@ main { display: block; }
 .data-table-label { display: none; }
 .data-table-empty { color: var(--bt-muted); padding-block: var(--bt-space-4); }
 
-@container (max-width: 40rem) {
+/* A table becomes cards where it does not fit (UI-2): below 40rem, or below
+   64rem for a wide one. A browser without style() reads the second half as
+   false, and keeps to 40rem for both. */
+@container (max-width: 40rem) or ((max-width: 64rem) and style(--bt-table-stacks: wide)) {
   .data-table table { background: none; border: 0; }
   .data-table thead {
     position: absolute;

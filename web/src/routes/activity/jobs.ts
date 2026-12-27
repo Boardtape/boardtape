@@ -163,8 +163,9 @@ export function appendPage(list: JobList, page: readonly JobSummary[], nextCurso
 }
 
 // How far along a job is, in words, when it has said (ACT-1: progress when
-// known).
-export function progressText(job: Pick<JobSummary, "progress">): string | null {
+// known). `brief` leaves out the counts where there is a percentage: a download
+// counts bytes, eight digits of eight, which say little in a list (#575).
+export function progressText(job: Pick<JobSummary, "progress">, brief = false): string | null {
   const progress = job.progress;
   if (!progress) return null;
   const fraction = typeof progress.fraction === "number" ? progress.fraction : null;
@@ -172,7 +173,9 @@ export function progressText(job: Pick<JobSummary, "progress">): string | null {
   const total = typeof progress.total === "number" ? progress.total : null;
   const parts: string[] = [];
   if (fraction !== null) parts.push(`${Math.round(fraction * 100)}%`);
-  if (done !== null && total !== null) parts.push(`${done} of ${total}`);
+  if (done !== null && total !== null && !(brief && fraction !== null)) {
+    parts.push(`${done.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")}`);
+  }
   return parts.length > 0 ? parts.join(", ") : null;
 }
 

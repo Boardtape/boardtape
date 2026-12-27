@@ -316,10 +316,14 @@ const COLUMNS: Column<PerformanceSummary>[] = [
     header: "Title",
     cell: (row) => <Link to={archivePerformancePath(row.id)}>{performanceTitle(row)}</Link>,
   },
-  { key: "performer", header: "Performer", cell: (row) => row.performer ?? <None /> },
+  {
+    key: "performer",
+    header: "Performer",
+    cell: (row) => (row.performer === null ? <None /> : <span className="data-table-name">{row.performer}</span>),
+  },
   { key: "date", header: "Date", cell: (row) => dateText(row.performed_on) ?? <None /> },
   { key: "duration", header: "Duration", cell: (row) => durationText(row.duration_ms) ?? <None />, numeric: true },
   { key: "state", header: "State", cell: (row) => <StateCell row={row} /> },
-  { key: "library", header: "Library", cell: (row) => row.library.name },
+  { key: "library", header: "Library", cell: (row) => <span className="data-table-name">{row.library.name}</span> },
   { key: "added", header: "Added", cell: (row) => <Time value={row.created_at} /> },
 ];

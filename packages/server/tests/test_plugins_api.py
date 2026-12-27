@@ -391,7 +391,7 @@ def fields_of(response: httpx.Response) -> dict[str, str]:
 
 async def rows(engine: AsyncEngine, model: type[Any]) -> list[Any]:
     async with AsyncSession(engine) as db:
-        return list((await db.scalars(select(model))).all())
+        return list((await db.scalars(select(model).order_by(model.id))).all())
 
 
 # ---------------------------------------------------------------- the plugin list

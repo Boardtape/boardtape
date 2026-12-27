@@ -92,7 +92,7 @@
 .activity-log-lines li[data-level="warning"],
 .activity-log-lines li[data-level="error"] { background: var(--bt-sheet); padding-inline: var(--bt-space-2); }
 .activity-log-meta { color: var(--bt-muted); font-family: var(--bt-figures-font); font-variant-numeric: tabular-nums; }
-.activity-log-level { text-transform: uppercase; }
+.activity-log-level { text-transform: var(--bt-label-transform); }
 .activity-log-lines li[data-level="warning"] .activity-log-level,
 .activity-log-lines li[data-level="error"] .activity-log-level { color: var(--bt-ink); font-weight: var(--bt-weight-strong); }
 .activity-log-lines li[data-level="warning"] .activity-log-level::before,

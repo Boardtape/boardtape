@@ -9,7 +9,7 @@ colors:
   secondary-body-ink: "oklch(0.390 0.020 125)"
   timecode-muted-ink: "oklch(0.450 0.018 125)"
   hairline-rule: "oklch(0.695 0.022 118)"
-  broadcast-cobalt: "oklch(0.455 0.195 262)"
+  broadcast-cobalt: "oklch(0.470 0.190 262)"
   pressed-cobalt: "oklch(0.395 0.185 262)"
   cobalt-ink: "oklch(0.975 0.006 115)"
   cobalt-cue-highlight: "oklch(0.845 0.045 256)"
@@ -30,6 +30,7 @@ colors:
   ready-led-hardware: "oklch(0.770 0.145 148)"
   caution-led-hardware: "oklch(0.800 0.140 80)"
   fault-led-hardware: "oklch(0.700 0.170 28)"
+  lit-fault-on-hardware: "oklch(0.760 0.140 28)"
 typography:
   page-title:
     fontFamily: "Overused Grotesk, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif"
@@ -68,7 +69,7 @@ typography:
     fontFamily: "Commit Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", monospace"
     fontSize: "0.75rem"
     fontWeight: 700
-    lineHeight: 1.2
+    lineHeight: 1.5
     letterSpacing: "0.07em"
 rounded:
   none: "0px"
@@ -111,7 +112,7 @@ components:
     height: "2.75rem"
   data-table-head:
     backgroundColor: "{colors.recessed-lcd-panel}"
-    textColor: "{colors.timecode-muted-ink}"
+    textColor: "{colors.secondary-body-ink}"
     typography: "{typography.stamp}"
   status-badge:
     textColor: "{colors.graphite-olive-ink}"
@@ -133,9 +134,9 @@ The tokens live in three files, applied in this order:
 
 | File | Holds |
 |---|---|
-| `web/src/theme/brand/site-tokens.css` | A byte-for-byte copy of boardtape.org's tokens, pinned and checked by `scripts/sync_brand.py`. Never edit it here. |
+| `web/src/theme/brand/site-tokens.css` | A copy of boardtape.org's tokens, pinned and checked by `scripts/sync_brand.py`, which adds a licence header and makes the font URLs relative. Never edit it here. |
 | `web/src/theme/tokens.css` | The semantic `--bt-*` layer every component uses, in light and dark. |
-| `web/src/theme/home-assistant.css` | The same `--bt-*` names mapped onto Home Assistant's variables. |
+| `web/src/theme/home-assistant.css` | The same `--bt-*` names mapped onto Home Assistant's variables, and the few component rules that differ there. |
 
 ## Overview
 
@@ -155,8 +156,8 @@ The site's refusals hold: no pill buttons, no rounded cards, no shadows, no grad
 Warm olive-grey neutrals, one saturated cobalt, and three status colours tuned to sit in the same OKLCH lightness bands.
 
 ### Primary
-- **Broadcast Cobalt** (oklch(0.455 0.195 262)): primary buttons, the active navigation bar, links on hover, lit meter segments, the running status mark, focus rings, the brand mark. On dark, **Cobalt on Hardware** (oklch(0.720 0.155 258)).
-- **Cobalt Cue Highlight** (oklch(0.845 0.045 256)): a selected row or option. On dark, **Cobalt Bay Selected** (oklch(0.320 0.090 262)).
+- **Broadcast Cobalt** (oklch(0.470 0.190 262), #154FC3): primary buttons, the active navigation bar, links on hover, ticked boxes, the bookmarklet's dashed frame, lit meter segments, the running status mark, focus rings, the brand mark. On dark, **Cobalt on Hardware** (oklch(0.720 0.155 258)).
+- **Cobalt Cue Highlight** (oklch(0.845 0.045 256)): kept for a selected row or option, as `--bt-selected`. On dark, **Cobalt Bay Selected** (oklch(0.320 0.090 262)). No component uses it today.
 
 ### Status
 - **Ready Green** (oklch(0.440 0.125 148)): succeeded, published. On dark, **Ready LED** (oklch(0.770 0.145 148)).
@@ -165,7 +166,7 @@ Warm olive-grey neutrals, one saturated cobalt, and three status colours tuned t
 
 ### Neutral
 - **Dot-matrix Putty** (canvas), **Bright Index Sheet** (sheets, inputs, buttons), **Recessed LCD Panel** (table heads, wells). On dark: **Matte Rack Bay**, **Rack Sheet**, **Terminal Well Deep**.
-- **Graphite-olive Ink** (text, strong rules), **Secondary Body Ink**, **Timecode Muted Ink** (hints, captions, labels). On dark: **Hardware Silkscreen**, **Hardware Secondary**, **Hardware Metadata** ink.
+- **Graphite-olive Ink** (text, strong rules), **Secondary Body Ink**, **Timecode Muted Ink** (hints, notes, field labels in fact lists). On dark: **Hardware Silkscreen**, **Hardware Secondary**, **Hardware Metadata** ink.
 - **Hairline Rule** (internal dividers only; decorative at 2.05:1). Control borders use the strong rule, which is the ink.
 
 ### Contrast
@@ -178,8 +179,9 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 | Ink on selected | 11.48 | 10.15 |
 | Secondary ink on canvas | 7.22 | 11.14 |
 | Muted ink on canvas / sheet / panel | 5.59 / 6.31 / 4.55 | 7.56 / 6.97 / 7.94 |
-| Accent on canvas / sheet | 5.77 / 6.51 | 7.69 / 7.09 |
-| Text on accent / pressed accent | 7.10 / 9.18 | 7.69 / 10.21 |
+| Accent on canvas / sheet | 5.38 / 6.07 | 7.69 / 7.09 |
+| Accent on panel / selected (mark) | 4.38 / 4.44 | 8.09 / 5.09 |
+| Text on accent / pressed accent | 6.63 / 9.18 | 7.69 / 10.21 |
 | Fault red on canvas / sheet | 4.98 / 5.62 | 6.74 / 6.21 |
 | Text on fault red | 6.13 | 6.74 |
 | Ready green on canvas (mark) | 5.55 | 9.87 |
@@ -197,10 +199,10 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 - **Page title** (800, 1.75rem, 1.2, -0.02em): one per screen, the `h1`.
 - **Section title** (800, 1.375rem, 1.2): `h2`.
 - **Subsection title** (700, 1.125rem, 1.2): `h3`.
-- **Body** (400, 1rem, 1.5): prose, form text, buttons.
-- **Table cell** (400, 0.875rem, 1.5): table bodies; hints and captions also use 0.875rem.
-- **Figures** (Commit Mono 400, 0.875rem, tabular): durations, timecodes, counts, progress. The `.tc` class and numeric table cells.
-- **Stamp** (Commit Mono 700, 0.75rem, uppercase, 0.07em): table heads, field labels in fact lists, status words.
+- **Body** (400, 1rem, 1.5): prose and form text. Buttons, field labels and table captions are this size at 700.
+- **Table cell** (400, 0.875rem, 1.5): table bodies; hints and notes also use 0.875rem.
+- **Figures** (Commit Mono 400, 0.875rem, tabular): durations, timecodes, counts, progress. The `.tc` class and numeric table cells. Outside a table they take the size of the text around them.
+- **Stamp** (Commit Mono 700, 0.75rem, uppercase, 0.07em): table heads, field labels in fact lists, status words. The line height is 1.5, and 1.2 in a status badge.
 
 On a touch screen a field's text is at least 16px, in both designs and wherever the field stands: Safari on an iPhone zooms the page into a smaller one (`--bt-field-text-min`). The page's own zoom is never locked.
 
@@ -208,7 +210,7 @@ On a touch screen a field's text is at least 16px, in both designs and wherever 
 
 ## Layout
 
-Content sits in one column up to 72rem wide, padded by 1rem. The masthead is sticky and full width, with a 2px strong rule below it. Spacing follows five steps (0.25, 0.5, 1, 1.5 and 3rem). Every target is at least 44 by 44 pixels (UI-3), links included: a link in running text, a table or a fact is padded out to that without moving the text, table rows are at least one target high, and links one under the other in a list go in a `link-list`. Everything fits from 360px wide (UI-2): the navigation wraps under the wordmark, filter options wrap, and below 40rem every data table becomes a stack of cards with the column name beside each value.
+Content sits in one column up to 72rem wide, padded by 1rem at the sides. The masthead is sticky and full width, with a 2px strong rule below it. Spacing follows five steps (0.25, 0.5, 1, 1.5 and 3rem). Every target is at least 44 by 44 pixels (UI-3), links included: a link in running text, a table or a fact is padded out to that without moving the text, table rows are at least one target high, and links one under the other in a list go in a `link-list`. Everything fits from 360px wide (UI-2): the navigation wraps under the wordmark, filter options wrap, and a data table whose container is 40rem wide or less becomes a stack of cards with the column name beside each value. That is a container query on the table's own space, not on the window.
 
 **The Wide Table Rule.** A table whose columns need more than 40rem is marked `wide` (`DataTable`), and becomes cards at 64rem of its container instead. Activity's, with eleven columns, is the only one.
 
@@ -222,13 +224,13 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 ## Components
 
-**Buttons.** The default is a sheet-coloured rectangle with a 2px ink border that inverts to ink on hover. The primary is solid cobalt and the destructive one solid fault red, each with a darker pressed tone on hover. All are at least 44px high. Disabled buttons drop to 0.55 opacity. Focus is a 2px outline in the focus colour, offset 2px.
+**Buttons.** The default is a sheet-coloured rectangle with a 2px ink border that inverts to ink on hover. The primary is solid cobalt and the destructive one solid fault red, each with a second tone on hover: darker in light (Pressed Cobalt, Pressed Fault Red), lighter in dark (Lit Cobalt on Hardware, Lit Fault on Hardware). All are at least 44px high. Disabled buttons drop to 0.55 opacity. Focus is a 2px outline in the focus colour, offset 2px.
 
-**Inputs and selects.** A sheet-coloured field, 44px high, with a 1px strong border. A select's caret is a small solid triangle in the text's colour, as far from the edge as the text is. An invalid field takes a 2px fault-red border, and its message sits below in fault red after a small square mark. The error summary at the top of a form is a sheet with a full fault-red frame that lists every problem as a link.
+**Inputs and selects.** A sheet-coloured field, 44px high, with a 1px strong border. A select's caret is a small solid triangle in the text's colour, as far from the edge as the text is. An invalid field takes a 2px fault-red border, and its message sits below in fault red after a small square mark. The error summary is a sheet with a full fault-red frame, announced when it appears: a title in fault red that says what went wrong, then whatever helps. Most often that is the message and a hint, and sometimes only the title. The chapter editor lists its invalid rows there, each a link to its field. It stands in a form that was refused, and wherever something could not be loaded or done.
 
 **Navigation.** A wordmark (pixel mark, then "BOARDTAPE" in 800 uppercase), then the screen links. The current screen is bold, with a 3px cobalt bar on its lower edge.
 
-**Data table.** A sheet in a 2px frame. The head is the panel tone in stamp type. Rows are divided by hairlines and numeric columns align to the end in figures type. Below 40rem each row becomes a card.
+**Data table.** A sheet in a 2px frame. The head is the panel tone in stamp type. Rows are divided by hairlines and numeric columns align to the end in figures type. When the table's container is 40rem wide or less, each row becomes a card.
 
 **Status badge.** A mark and a stamp-type word. The tones are neutral (a hollow square), active (cobalt), success (green), warning (an amber diamond) and failure (a red square in a red frame). Under forced colours the mark keeps its shape in system colours.
 
@@ -236,16 +238,16 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 **Notices.** The live view's line is muted text after a small square, which lights green when live. A stale or ended view becomes a sheet in an amber frame with a diamond. A job's failure and an archive problem are sheets in a fault-red or amber frame.
 
-**Progress meter (signature).** Sixteen square segments in a row, unlit in the hairline colour and lit in cobalt, as the site's stepped LCD meter. Any progress lights one segment, and only a finished job lights all sixteen. It is hidden from assistive technology, because the percentage beside it says the same.
+**Progress meter (signature).** Sixteen square segments in a row, unlit in the hairline colour and lit in cobalt, as the site's stepped LCD meter. Any progress lights at least one segment, and only a finished job lights all sixteen. It is hidden from assistive technology, because the percentage beside it says the same.
 
 ## Home Assistant mode
 
-When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-host="home-assistant"` on `<html>` and copies a fixed list of Home Assistant's theme variables (`web/src/theme/home-assistant/variables.json`) from Home Assistant's page. `home-assistant.css` then maps every `--bt-*` token onto them, with Boardtape's own values as fallbacks. Components do not change; only tokens do.
+When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-host="home-assistant"` on `<html>` and copies a fixed list of Home Assistant's theme variables (`web/src/theme/home-assistant/variables.json`) from Home Assistant's page. `home-assistant.css` then maps the `--bt-*` tokens for colour, shape, type and space onto them. Where a variable cannot be read, a colour falls back to Boardtape's own, and a size, weight or typeface to Home Assistant's default. The screens and their components are the same; what tokens cannot say is a few rules in the same file (the label inside a field, the meter, the table's corners), and a compact screen switcher takes the masthead's place.
 
 - **Colour:** Home Assistant's backgrounds, text, dividers, primary, error, warning and success, from whichever theme the user has chosen, light or dark. Where a theme's pair falls short of WCAG AA, the colour keeps its hue and chroma and moves only in lightness, as far as AA needs (UI-3 wins, ADR-0026 decision 6). That includes its secondary text colour, and a lighter step of it for a label inside a dark field.
 - **Type:** Roboto (400, 500, 700), self-hosted from `roboto-fontface` 0.10.0 as Home Assistant does. Home Assistant's sizes and weights. Labels and figures are set in Roboto, because Home Assistant keeps monospace for code. Labels are not uppercased.
-- **Buttons:** Home Assistant's neutral outlined button, with no fill. Its quiet border is moved in lightness, keeping its hue, until it is 3:1 against the page, since nothing else marks the button's edge. Its hover text is moved the same way, far enough for 4.5:1 against any hover fill from #b6b6b6 up in a light theme and up to #363636 in a dark one; when Home Assistant's dark mode cannot be read, it is Home Assistant's primary text colour instead.
-- **Shape:** 12px cards and tables, pill buttons and a 24px dialog. Cards and tables are framed in the 1px divider colour (`--bt-frame`), and the dialog has no frame. Status marks are round.
+- **Buttons:** Home Assistant's neutral outlined button, with no fill. Its quiet border is moved in lightness, keeping its hue, until it is 3:1 against the page, since nothing else marks the button's edge. Its hover text is moved the same way, far enough for 4.5:1 against any hover fill from #b6b6b6 up in a light theme and up to #363636 in a dark one; when neither Home Assistant's dark mode nor its theme's background can be read, it is Home Assistant's primary text colour instead.
+- **Shape:** 12px cards and tables, pill buttons and a 24px dialog. Cards and tables are framed in the 1px divider colour (`--bt-frame`), and the dialog has no frame. Status marks are round, except the warning's diamond and the failure's square, which has 2px corners.
 - **Fields:** filled, 56px high, with 4px top corners and a 1px strong line along the bottom only, which gives the edge its 3:1. The label sits inside, above the value, and the hint below the field. A file field keeps its label above it.
 - **Tables and tabs:** a 56px head, rows of at least 52px with their content in the middle, 14px text and 16px at each side of a cell (8px in a table of nine columns or more), and 56px tabs.
 - **The meter** becomes a plain, continuous progress bar (a native `<progress>`), and the pixel mark is left out: Home Assistant shows the app's own icon in its sidebar.
@@ -266,5 +268,7 @@ When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-h
 - **Don't** edit `site-tokens.css`. Change the site, then run `scripts/sync_brand.py --update`.
 - **Don't** use a one-sided border bar, a shadow, a gradient or a rounded corner outside Home Assistant mode.
 - **Don't** use caution amber for text on the light canvas.
-- **Don't** set an inline style or load a font, image or stylesheet from anywhere but Boardtape's own origin (the Content Security Policy forbids both).
+- **Don't** set small text in cobalt on the panel or the selected colour, a hovered link included: in light it is 4.38:1 and 4.44:1, short of 4.5:1. Marks and rules, which need 3:1, may stand there.
+- **Don't** set an inline style: it goes around the tokens and the stylesheets. The Content Security Policy blocks `<style>` elements and `style` attributes in HTML, but not React's `style` prop, which goes through the CSSOM, so it does not catch this for you. The one exception is a position measured in the page, which no stylesheet can hold: the time zone hint's `top` and `left` (`Time.tsx`).
+- **Don't** load a font, image or stylesheet from anywhere but Boardtape's own origin (the Content Security Policy forbids it).
 - **Don't** add a second accent colour.

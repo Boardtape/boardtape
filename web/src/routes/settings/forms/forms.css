@@ -10,7 +10,7 @@
 .settings-form { max-width: 48rem; }
 
 .settings-form .field :is(select, textarea) { width: 100%; }
-.settings-form .field[data-invalid] :is(select, textarea) { border-color: var(--bt-fail); }
+.settings-form .field[data-invalid] :is(select, textarea) { border-color: var(--bt-fail); border-width: var(--bt-field-invalid-width); }
 .settings-form textarea { resize: vertical; }
 .settings-form .field-hint { overflow-wrap: anywhere; }
 .settings-form .field-hint strong { color: var(--bt-ink-2); font-weight: inherit; }

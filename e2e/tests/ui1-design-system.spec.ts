@@ -10,7 +10,11 @@
 // checks. All data is synthetic.
 
 import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import type { Locator } from "@playwright/test";
 
 import { fillArchive, PUBLISHED_WITHIN_MS, type FilledArchive } from "../harness/archive";
 import { expect, FAKE_JOBS_ENV, test } from "../harness/fixtures";
@@ -169,4 +173,39 @@ test("the focus ring is Broadcast Cobalt, and the accent marks the open screen",
       expect(same, `${scheme}: ${what} is ${cobalt}`).toBe(true);
     }
   }
+});
+
+test("a framed notice is a sheet with a full border, and an invalid list has the error's border", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  const sheet = async (element: Locator, what: string) => {
+    await expect(element, what).toHaveCSS("border-width", "2px");
+    const background = await element.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await sameColour(page, background, COLOURS["bright-index-sheet"]), `${what} is on a sheet`).toBe(true);
+  };
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/settings/bookmarklet");
+  await sheet(page.getByRole("paragraph").filter({ hasText: "Only this computer can use this address." }), "the warning");
+
+  await page.goto("/settings/security");
+  await page.getByLabel("Name of a new key").fill("Synthetic script");
+  await page.getByRole("button", { name: "Create key" }).click();
+  await sheet(page.getByRole("region", { name: "Copy the new key Synthetic script now" }), "the new key");
+
+  // The state a refused form puts a list's field in, whatever refused it.
+  // A storage that is set up already makes the new library's storage a choice.
+  const folder = join(instance.dataDir, "library");
+  await mkdir(folder);
+  const made = await page.request.post("/api/v1/plugins/instances", {
+    data: { kind: "storage", plugin: "local", name: "Synthetic Sets", config: { root: folder } },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  await page.goto("/settings/libraries/new");
+  const storage = page.getByLabel("Storage", { exact: true });
+  await expect(storage).toHaveCSS("border-width", "1px");
+  await storage.evaluate((el) => el.closest(".field")!.setAttribute("data-invalid", ""));
+  await expect(storage).toHaveCSS("border-width", "2px");
 });

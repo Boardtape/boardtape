@@ -100,7 +100,7 @@
     },
     {
       "customType": "regex",
-      "description": "Deno licence text ADDed in deploy/docker/Dockerfile: its version follows the denoland/deno bin-X.Y.Z stage (scripts/check_pins.py); the sha256 is updated by hand when the text changes",
+      "description": "URL of Deno's licence text, in a comment in deploy/docker/Dockerfile: its version follows the denoland/deno bin-X.Y.Z stage (scripts/check_pins.py); when the text changes, scripts/licence_texts.py is run by hand",
       "managerFilePatterns": [
         "/^deploy/docker/Dockerfile$/"
       ],
@@ -114,7 +114,7 @@
     },
     {
       "customType": "regex",
-      "description": "bgutil plugin licence text ADDed in deploy/docker/Dockerfile: its version follows the plugin's == pin (scripts/check_pins.py), in the bgutil PO-token provider group",
+      "description": "URL of the bgutil plugin's licence text, in a comment in deploy/docker/Dockerfile: its version follows the plugin's == pin (scripts/check_pins.py), in the bgutil PO-token provider group",
       "managerFilePatterns": [
         "/^deploy/docker/Dockerfile$/"
       ],

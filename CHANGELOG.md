@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
+- Building the image no longer downloads the licence texts of Deno and the bgutil plugin from GitHub, which failed a build when GitHub answered 503. The repository keeps both in `deploy/docker/licenses/`, and CI compares them with the pinned versions' on each pull request (`scripts/licence_texts.py`).
 
 ## [0.1.0rc3] - 2026-12-26
 

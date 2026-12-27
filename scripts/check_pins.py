@@ -22,12 +22,13 @@
   and runtime stages use the same python image (the venv and the ffmpeg
   libraries link against the runtime's libraries); the FFmpeg source is
   ``ADD --checksum=<40-hex commit> https://github.com/FFmpeg/FFmpeg.git#nX.Y[.Z]``,
-  the form Renovate's custom manager (renovate.json) can bump; Deno's licence is
-  ``ADD --chmod=644 --checksum=sha256:<hex> .../denoland/deno/vX.Y.Z/LICENSE.md``
-  with X.Y.Z == the denoland/deno:bin-X.Y.Z tag, and the bgutil plugin's licence
-  is ``ADD --chmod=644 --checksum=sha256:<hex> .../bgutil-ytdlp-pot-provider/X/LICENSE``
-  with X == its ``==`` pin (Renovate bumps each URL with its pin; a checksum, when
-  the text changes, is updated by hand)
+  the form Renovate's custom manager (renovate.json) can bump
+- deploy/docker/licenses/deno-LICENSE.md and bgutil-LICENSE: the Dockerfile copies
+  each under a ``# licence text: <URL> sha256:<hex>`` comment; the URL's version
+  is the denoland/deno:bin-X.Y.Z tag's and the bgutil plugin's ``==`` pin (Renovate
+  bumps each URL with its pin), and the file has that sha256. That the file is the
+  text at the URL is checked by scripts/licence_texts.py --check, which needs the
+  network; without --check it refreshes both
 - deploy/docker/licenses/deno-third-party-notices.txt was generated (its ``deno:``
   line) for the Dockerfile's Deno version, and the Dockerfile copies it to
   /opt/boardtape/licenses/deno/; after a Deno bump, run scripts/deno_notices.py
@@ -56,6 +57,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -116,11 +118,6 @@ FFMPEG_ADD = re.compile(
     r"ADD --checksum=[0-9a-f]{40} https://github\.com/FFmpeg/FFmpeg\.git#n\d+\.\d+(?:\.\d+)? \S+"
 )
 DENO_IMAGE = re.compile(r"^FROM denoland/deno:bin-(\d+\.\d+\.\d+)@", re.M)
-DENO_LICENSE = re.compile(
-    r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
-    r"https://raw\.githubusercontent\.com/denoland/deno/v(\d+\.\d+\.\d+)/LICENSE\.md "
-    r"/opt/boardtape/licenses/deno/\S*"
-)
 DENO_NOTICES = "deploy/docker/licenses/deno-third-party-notices.txt"
 DENO_NOTICES_COPY = (
     f"COPY --chmod=644 {DENO_NOTICES} /opt/boardtape/licenses/deno/THIRD_PARTY_NOTICES.txt"
@@ -132,10 +129,29 @@ WHEEL_NOTICES_COPY = (
     "/opt/boardtape/licenses/python-wheels/THIRD_PARTY_NOTICES.txt"
 )
 WHEEL_LINE = re.compile(r"^wheel: (\S+) (\S+)$", re.M)
-BGUTIL_LICENSE = re.compile(
-    r"ADD --chmod=644 --checksum=sha256:[0-9a-f]{64} "
-    r"https://raw\.githubusercontent\.com/Brainicism/bgutil-ytdlp-pot-provider/(\S+)/LICENSE "
-    r"/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/\S*"
+#: The comment above a COPY of an upstream licence text (scripts/licence_texts.py).
+LICENCE_TEXT = (
+    r"^# licence text: https://raw\.githubusercontent\.com/{url} sha256:([0-9a-f]{{64}})\n"
+    r"COPY --chmod=644 {path} /opt/boardtape/licenses/{to}$"
+)
+VERSION = r"(\d+\.\d+\.\d+)"
+DENO_LICENCE = "deploy/docker/licenses/deno-LICENSE.md"
+DENO_LICENCE_COPY = re.compile(
+    LICENCE_TEXT.format(
+        url=rf"denoland/deno/v{VERSION}/LICENSE\.md",
+        path=re.escape(DENO_LICENCE),
+        to=r"deno/LICENSE\.md",
+    ),
+    re.M,
+)
+BGUTIL_LICENCE = "deploy/docker/licenses/bgutil-LICENSE"
+BGUTIL_LICENCE_COPY = re.compile(
+    LICENCE_TEXT.format(
+        url=rf"Brainicism/bgutil-ytdlp-pot-provider/{VERSION}/LICENSE",
+        path=re.escape(BGUTIL_LICENCE),
+        to=r"bgutil-ytdlp-pot-provider/LICENSE",
+    ),
+    re.M,
 )
 # COPY --from=<x>, and from=<x> inside RUN --mount=<k=v,...>.
 COPY_FROM = re.compile(r"(?:^|\s)--from=(\S+)")
@@ -248,21 +264,8 @@ def dockerfile_pins(dockerfile: str) -> list[str]:
             f"https://github.com/FFmpeg/FFmpeg.git#nX.Y[.Z] <dir>, got {adds}"
         )
     deno = DENO_IMAGE.findall(dockerfile)
-    licences = re.findall(r"^ADD\s.*denoland/deno.*$", dockerfile, re.M | re.I)
-    licence = DENO_LICENSE.fullmatch(licences[0].strip()) if len(licences) == 1 else None
     if len(deno) != 1:
         errors.append("Dockerfile: expected one FROM denoland/deno:bin-X.Y.Z@sha256:... stage")
-    if not licence:
-        errors.append(
-            "Dockerfile: expected one ADD --chmod=644 --checksum=sha256:<hex> "
-            "https://raw.githubusercontent.com/denoland/deno/vX.Y.Z/LICENSE.md "
-            f"/opt/boardtape/licenses/deno/..., got {licences}"
-        )
-    if len(deno) == 1 and licence and licence.group(1) != deno[0]:
-        errors.append(
-            f"Dockerfile: Deno licence URL is for v{licence.group(1)}, the deno image is "
-            f"bin-{deno[0]}; set the URL to v{deno[0]} (and its --checksum, if the text changed)"
-        )
     return errors
 
 
@@ -487,6 +490,33 @@ def uv_build_ranges(uv: str) -> list[str]:
     return errors
 
 
+def licence_text(
+    dockerfile: str, copy: re.Pattern[str], rel: str, text: bytes | None, pinned: str | None
+) -> list[str]:
+    """The image copies the text; its comment names the pinned version and the file's sha256."""
+    found = copy.findall(dockerfile)
+    if len(found) != 1:
+        return [
+            f"Dockerfile: expected one COPY --chmod=644 {rel} under the comment "
+            '"# licence text: <the pinned version\'s URL> sha256:<hex>" '
+            f"(scripts/licence_texts.py), got {len(found)}"
+        ]
+    ((version, sha256),) = found
+    errors: list[str] = []
+    if pinned and version != pinned:
+        errors.append(
+            f"Dockerfile: the licence text URL of {rel} is for {version}, the pin is {pinned}; "
+            f"set the URL to {pinned} and run scripts/licence_texts.py"
+        )
+    if text is None:
+        errors.append(f"{rel} is missing; run scripts/licence_texts.py")
+    elif hashlib.sha256(text).hexdigest() != sha256:
+        errors.append(
+            f"{rel} does not have the sha256 the Dockerfile gives; run scripts/licence_texts.py"
+        )
+    return errors
+
+
 def deno_notices(dockerfile: str, notices: str | None) -> list[str]:
     """The generated Deno notices match the Deno pin, and the image ships them."""
     errors = []
@@ -621,19 +651,14 @@ def main() -> int:
     errors += package_managers_agree(
         web_package, (ROOT / "e2e/package.json").read_text(encoding="utf-8")
     )
-    adds = re.findall(r"^ADD\s.*bgutil-ytdlp-pot-provider.*$", dockerfile, re.M | re.I)
-    licence = BGUTIL_LICENSE.fullmatch(adds[0].strip()) if len(adds) == 1 else None
-    if not licence:
-        errors.append(
-            "Dockerfile: expected one ADD --chmod=644 --checksum=sha256:<hex> "
-            "https://raw.githubusercontent.com/Brainicism/bgutil-ytdlp-pot-provider/X/LICENSE "
-            f"/opt/boardtape/licenses/bgutil-ytdlp-pot-provider/..., got {adds}"
-        )
-    elif plugin_pin and licence.group(1) != plugin_pin:
-        errors.append(
-            f"Dockerfile: {PLUGIN} licence URL is for {licence.group(1)}, the plugin is pinned "
-            f"to {plugin_pin}; set the URL to {plugin_pin}"
-        )
+    deno_pin = DENO_IMAGE.search(dockerfile)
+    for copy, rel, pinned in (
+        (DENO_LICENCE_COPY, DENO_LICENCE, deno_pin and deno_pin.group(1)),
+        (BGUTIL_LICENCE_COPY, BGUTIL_LICENCE, plugin_pin),
+    ):
+        path = ROOT / rel
+        text = path.read_bytes() if path.is_file() else None
+        errors += licence_text(dockerfile, copy, rel, text, pinned)
 
     # The server wheel pins the SDK it was built and tested with.
     sdk_version = toml("packages/sdk/pyproject.toml")["project"]["version"]

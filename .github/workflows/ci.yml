@@ -122,6 +122,13 @@ jobs:
       # REUSE-IgnoreEnd
       - name: Tool pins
         run: python3 scripts/check_pins.py
+      # The two licence texts the image copies are still upstream's at the pinned
+      # versions. The step above ties each file to its version and sha256 without
+      # the network; this one reads GitHub, so it runs on pull requests only: an
+      # outage there must not put a pull request out of the merge queue.
+      - name: Licence texts match their upstream versions
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/licence_texts.py --check
       # Every requirement of PRD-0001 has an entry in docs/requirement-checks.md,
       # and every test, CI job, release check and work package it names exists
       # (work package 7.19). Here, so that prose-only changes run it too. A row

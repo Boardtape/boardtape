@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// UI-2 (PRD-0001) with a library whose name is one long word (#579): the name
-// breaks where it stands, so no screen scrolls sideways, standalone or in the
-// look it has inside Home Assistant, from a phone's width to a desktop's. The
-// list of Activity is left out: it is #575's, whose test has the same name in it.
-// All data is synthetic.
+// UI-2 (PRD-0001) with a library whose name is one long word, and a performer's
+// that is another (#579): the name breaks where it stands, so no screen scrolls
+// sideways, standalone or in the look it has inside Home Assistant, from a
+// phone's width to a desktop's. The list of Activity is left out: it is #575's,
+// whose test has the same library name in it. All data is synthetic.
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource 
 test.setTimeout(PUBLISHED_WITHIN_MS + 75_000);
 
 const LIBRARY = "SyntheticUnbrokenLibraryNameLongerThanItsColumn";
+const PERFORMER = "SyntheticUnbrokenPerformerNameLongerThanItsColumn";
 // 672 and 673 are on both sides of where tables become cards.
 const WIDTHS = [360, 672, 673, 768, 820, 940, 1024, 1184];
 const PLACES = ["standalone", "inside Home Assistant"] as const;
@@ -37,12 +38,18 @@ const TRACKLIST = {
   tracks: [{ number: "1", timestamp: "0:00", artist: "Synthetic One", title: "First Tune" }],
 };
 
-// Gives the archive's library the long name, and the player to tell.
-async function rename(request: APIRequestContext, { libraryId, playerId }: FilledArchive): Promise<void> {
+// Gives the archive's library its long name, and the player to tell, and the
+// performance its performer's.
+async function rename(
+  request: APIRequestContext,
+  { libraryId, performanceId, playerId }: FilledArchive,
+): Promise<void> {
   const renamed = await request.patch(`/api/v1/libraries/${libraryId}`, {
     data: { name: LIBRARY, player_instance_ids: [playerId] },
   });
   expect(renamed.status(), await renamed.text()).toBe(200);
+  const edited = await request.patch(`/api/v1/performances/${performanceId}`, { data: { performer: PERFORMER } });
+  expect(edited.status(), await edited.text()).toBe(200);
 }
 
 // With a second library, each screen that needs one asks for it.
@@ -75,14 +82,17 @@ async function fits(page: Page, ui: Page | Frame, what: string): Promise<void> {
   }
 }
 
-test("no screen scrolls sideways with a long library name", async ({ page, instance, fakeJobs }) => {
+test("no screen scrolls sideways with a long library name and a long performer name", async ({ page, instance, fakeJobs }) => {
   const filled = await fillArchive(page.request, instance, fakeJobs);
   await rename(page.request, filled);
   for (const place of PLACES) {
     for (const screen of screens(filled).filter(([path]) => path !== "/activity")) {
       const ui = await open(page, place, screen);
-      // The whole name is there, not a part of it (ARC-6).
-      if (screen[0] === "/archive") await expect(ui.getByRole("cell", { name: LIBRARY, exact: true })).toBeVisible();
+      // The whole names are there, not a part of them (ARC-6).
+      if (screen[0] === "/archive") {
+        await expect(ui.getByRole("cell", { name: LIBRARY, exact: true })).toBeVisible();
+        await expect(ui.getByRole("cell", { name: PERFORMER, exact: true })).toBeVisible();
+      }
       await fits(page, ui, `${screen[0]} ${place}`);
     }
   }

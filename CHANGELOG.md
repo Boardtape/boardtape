@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
 - Building the image no longer downloads the licence texts of Deno and the bgutil plugin from GitHub, which failed a build when GitHub answered 503. The repository keeps both in `deploy/docker/licenses/`, and CI compares them with the pinned versions' on each pull request (`scripts/licence_texts.py`).
+- `notify-changelog.yml` starts the `changelog-sync.yml` workflow of `Boardtape/boardtape.org` with a workflow dispatch, where it sent a `repository_dispatch` before. Its `BOARDTAPE_ORG_DISPATCH_TOKEN` secret now needs Actions: read and write on that repository, and no longer Contents: read and write, so the token cannot push to the site's repository.
 
 ## [0.1.0rc3] - 2026-12-26
 

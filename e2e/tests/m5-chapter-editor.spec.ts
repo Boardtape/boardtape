@@ -243,6 +243,17 @@ const LONG = {
   })),
 };
 
+// Presses Save as an operator does, with the button in the window. WebKit scrolls
+// to a focused element a moment after it has the focus. An answer that came
+// before that found the button out of the window, as if the operator had scrolled
+// away from it, and the editor then leaves the page where it is.
+async function pressSave(page: Page): Promise<void> {
+  const save = page.getByRole("button", { name: "Save the edit" });
+  await save.focus();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.press("Enter");
+}
+
 // The report is in the window together with the Save button, which has the focus.
 async function expectReportAtSave(page: Page, text: string): Promise<void> {
   const save = page.getByRole("button", { name: "Save the edit" });
@@ -260,11 +271,10 @@ test("what a save did, and why it failed, is shown at the Save button, which kee
   test.setTimeout(2 * PUBLISHED_WITHIN_MS + 30_000);
   const { performanceId } = await published(page.request, instance.dataDir, { data: LONG });
   await page.goto(`/archive/${performanceId}/editor`);
-  const save = page.getByRole("button", { name: "Save the edit" });
 
   // Refused: a row is wrong. The report leads to it.
   await page.getByLabel("Timecode of row 1", { exact: true }).fill("soon");
-  await save.press("Enter");
+  await pressSave(page);
   await expectReportAtSave(page, "The edit was not saved: correct the rows marked first.");
   await page.getByRole("link", { name: /^Row 1: This is not a timecode/ }).press("Enter");
   await expect(page.getByLabel("Timecode of row 1", { exact: true })).toBeFocused();
@@ -278,12 +288,12 @@ test("what a save did, and why it failed, is shown at the Save button, which kee
       json: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
     }),
   );
-  await save.press("Enter");
+  await pressSave(page);
   await expectReportAtSave(page, "The edit was not saved. Your changes are still here.");
   await page.unroute("**/edits");
 
   // Saved. The editor starts again from the edit, and the button is still where it was.
-  await save.press("Enter");
+  await pressSave(page);
   await expect(page.getByText(/^Editing the tracklist from .* \(Edited\)/)).toBeAttached();
   await expectReportAtSave(page, "Saved. Your edit is now the active tracklist, and the original is kept.");
 });
@@ -314,7 +324,7 @@ test("a refused save that marks every row still shows its report at the Save but
       },
     }),
   );
-  await page.getByRole("button", { name: "Save the edit" }).press("Enter");
+  await pressSave(page);
   // The report is taller than a narrow window here, with a line for each row: its first line.
   await expect(page.getByText("The edit was not saved: correct the rows marked first.")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Save the edit" })).toBeFocused();
@@ -365,7 +375,7 @@ for (const { when, saved, planFirst, away } of [
 
     await page.getByLabel("Timecode of row 1", { exact: true }).fill("0:00");
     const asked = page.waitForRequest("**/edits/preview");
-    await save.press("Enter");
+    await pressSave(page);
     await asked;
     const report = saved
       ? "Saved. Your edit is now the active tracklist, and the original is kept."

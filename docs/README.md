@@ -15,6 +15,7 @@ These docs are plain Markdown, read directly on GitHub. A docs site (Docusaurus 
 - **[Phase 1 implementation plan](plans/phase1-implementation-plan.md):** engineering's milestones for delivering PRD-0001, with the checks for each. Draft.
 - **[Troubleshooting](troubleshooting.md):** every error code a job can end with, its cause and its fix, and the problems met at startup.
 - **Design notes** (`design/`): [Downloading a missing working copy again by itself](design/download-again-by-itself.md), after a restore that leaves out the work directory ([#399](https://github.com/Boardtape/boardtape/issues/399)). Proposed.
+- **Spike reports** (`spikes/`): [What a macOS and Windows app would take](spikes/2026-12-desktop-app.md): what the documents say about a desktop app, how other open-source projects ship theirs, what it costs, and a staged strategy. Research only; it decides nothing.
 - **[Requirements and their checks](requirement-checks.md):** every requirement of PRD-0001 with the test, CI job or manual release check that proves it, or the work package that brings one. CI fails when it falls out of step.
 - **Installing, first run, subscriptions, the bookmarklet, players, backups and upgrades** are covered in the [project README](../README.md#install), and inside Home Assistant on the [app's own page](https://github.com/Boardtape/home-assistant-app/blob/main/boardtape/DOCS.md). So are [versioning and stability](../README.md#versioning-and-stability).
 - **[Architecture decision records](adr/):**

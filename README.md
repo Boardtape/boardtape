@@ -267,6 +267,11 @@ The `music_assistant` player tells [Music Assistant](https://www.music-assistant
 
 **Correct titles and other details in Boardtape, not in Music Assistant.** Music Assistant keeps its own edits to a track or an album only until the file changes, and Boardtape changes the file whenever it republishes a set, for a new tracklist or new artwork, for example. Edit the performance's details in Boardtape, and a track's title in the chapter editor on its page, and the change reaches Music Assistant with the next rescan. Music Assistant 2.11 can show an album you have already opened with its old track titles for up to 15 minutes: *Refresh item* in the album's menu updates it at once.
 
+**A set you rename can be listed twice in Music Assistant.** A new title, performer or date moves the set's files to a new folder. Music Assistant 2.11 adds the album at its new place but keeps the old one, with the same tracks, although the old folder is gone. Boardtape's library is correct: only Music Assistant's list is not. Another rescan and *Refresh item* do not remove the old album. Either of these does:
+
+- **Change the set's tracklist in Boardtape,** for example a track's title in the chapter editor. The old album goes with the next rescan, and the tracks keep their place among your favourites. You can then change the title back.
+- **Choose *Remove from library* in the old album's menu in Music Assistant,** then send a test notification from the player's page in Boardtape. Check the performer's name first, so that you remove the old album and not the new one. This also removes the tracks, because both albums share them, and the rescan adds them again as new ones: they are no longer among your favourites. No file is deleted.
+
 ### The webhook player
 
 The `webhook` player sends one HTTP request per batch of changes, as signed JSON or as a request you design.

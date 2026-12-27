@@ -824,9 +824,11 @@ function TracklistView({ tracklist: t, index, count }: { tracklist: DraftTrackli
         <Fact term="Set title">{t.title ?? "Not given"}</Fact>
         <Fact term="Performer">{t.performer ?? "Not given"}</Fact>
         <Fact term="Recording it names">{recordingText(t.recording)}</Fact>
-        <Fact term="Rows">{t.row_count}</Fact>
+        <Fact term="Rows">
+          <span className="tc">{t.row_count}</span>
+        </Fact>
         <Fact term="Chapters">
-          {plan.available ? plan.chapters.length : `None: ${plan.reason ?? "it gives no chapters"}`}
+          {plan.available ? <span className="tc">{plan.chapters.length}</span> : `None: ${plan.reason ?? "it gives no chapters"}`}
         </Fact>
       </dl>
       {plan.available && plan.duration_ms === null && (

@@ -285,4 +285,11 @@ test("inside Home Assistant, surfaces, tables, tabs and fields have its measurem
   const section = settings.getByRole("navigation", { name: "Settings sections" }).getByRole("link").first();
   expect.soft(await height(section)).toBe(56);
   await expect.soft(section).toHaveCSS("margin-left", "0px");
+
+  // Its labels are not in capitals, a log line's level included.
+  const logged = await fakeJobs.queue({ warn: true });
+  await expect.poll(async () => (await fakeJobs.get(logged.id)).status, { timeout: 30_000 }).toBe("succeeded");
+  const job = await openInHomeAssistant(page, `/activity/${logged.id}`, LIGHT);
+  const level = job.getByRole("region", { name: "Log" }).getByText("warning", { exact: true });
+  await expect.soft(level).toHaveCSS("text-transform", "none");
 });

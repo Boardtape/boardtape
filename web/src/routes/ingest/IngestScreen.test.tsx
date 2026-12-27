@@ -83,9 +83,17 @@ async function preview(address = ITEM_URL): Promise<number> {
   return [...server.previews.keys()].at(-1)!;
 }
 
-function detail(label: string): string | undefined {
+function detailValue(label: string): Element | null {
   const row = [...document.querySelectorAll(".ingest-row")].find((r) => r.querySelector("dt")?.textContent === label);
-  return row?.querySelector("dd")?.textContent ?? undefined;
+  return row?.querySelector("dd") ?? null;
+}
+
+function detail(label: string): string | undefined {
+  return detailValue(label)?.textContent ?? undefined;
+}
+
+function inFigures(label: string): boolean {
+  return detailValue(label)?.classList.contains("tc") ?? false;
 }
 
 test("the screen opens on an address field, with the only library chosen and named, and queues nothing", async () => {
@@ -138,6 +146,9 @@ test("the preview is a job with its progress and a link to it, and shows the ite
   expect(detail("Title")).toBe("Synthetic Artist - Closing Set");
   expect(detail("Uploader")).toBe("Synthetic Channel");
   expect(detail("Duration")).toBe("0:09");
+  // A duration is in the figures face, a name is not (UI-1).
+  expect(inFigures("Duration")).toBe(true);
+  expect(inFigures("Uploader")).toBe(false);
   expect(detail("Library")).toBe("Synthetic Library 1");
   expect(detail("In this library")).toBe("Not yet");
   const thumbnail = document.querySelector<HTMLImageElement>(".ingest-thumbnail")!;
@@ -246,6 +257,9 @@ test("a playlist says how many items adding it would queue (ING-4)", async () =>
   });
   await until(() => detail("Adding it queues") !== undefined, POLL_MS * 3);
   expect(detail("Items listed")).toBe("2");
+  for (const count of ["Items listed", "Live or upcoming, left out", "In this library already", "Adding it queues"]) {
+    expect(inFigures(count), count).toBe(true);
+  }
   expect(detail("In this library already")).toBe("1");
   expect(detail("Live or upcoming, left out")).toBe("0");
   expect(detail("Adding it queues")).toBe("1");

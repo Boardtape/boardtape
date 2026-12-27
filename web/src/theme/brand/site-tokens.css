@@ -1,6 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Boardtape Contributors */
 /* SPDX-License-Identifier: MIT */
-/* Copied by scripts/sync_brand.py from Boardtape/boardtape.org at decce8d02accf4276877204011726837a879da7d,
+/* Copied by scripts/sync_brand.py from Boardtape/boardtape.org at 0291308f9b08963fc0b0b038d202a38cb6603e04,
    public/assets/css/tokens.css, with relative font URLs.
    Do not edit here: change the site, then run scripts/sync_brand.py --update. */
 /* ==========================================================================
@@ -47,7 +47,7 @@
   --ink-on-hardware:     oklch(0.920 0.014 115);  /* Silkscreen on dark (#E4E6DB) */
   --ink-on-hw-muted:     oklch(0.710 0.016 118);  /* Hardware metadata (#A0A398) */
 
-  --accent:              oklch(0.455 0.195 262);  /* Broadcast Cobalt */
+  --accent:              oklch(0.470 0.190 262);  /* Broadcast Cobalt */
   --accent-hover:        oklch(0.395 0.185 262);  /* Pressed Cobalt */
   --accent-ink:          oklch(0.975 0.006 115);  /* Text on Cobalt CTA */
   --accent-subtle:       oklch(0.845 0.045 256);  /* Active row highlight */

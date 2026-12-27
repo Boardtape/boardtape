@@ -17,8 +17,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -151,6 +153,43 @@ def test_the_tracklist_is_timed_across_the_recording(measure: ModuleType) -> Non
     stamps = [t["timestamp"] for t in document["tracks"]]
     assert stamps[:2] == ["0:00:00", "0:04:00"]
     assert stamps[-1] == "1:56:00"
+
+
+def test_the_stand_in_download_keeps_little_in_memory(
+    measure: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # It runs inside the server, so what it holds counts towards PERF-4; and it
+    # waits for the disk as it goes, which CI's PERF-5 check relies on.
+    mib = 1024 * 1024
+    src, dst = tmp_path / "recording.m4a", tmp_path / "download.part"
+    with open(src, "wb") as file:
+        for n in range(40):
+            file.write(bytes([n]) * mib)
+        file.write(b"the end")
+    source: dict[str, Any] = {"__name__": measure.MODULE}
+    code = measure.PLUGIN.format(
+        audio=str(src), duration_ms=1000, recording_id="synthetic", source_id="synthetic"
+    )
+    exec(compile(code, "stand-in source", "exec"), source)
+    synced: list[int] = []
+    fsync = os.fsync
+
+    def record(fd: int) -> None:
+        fsync(fd)
+        synced.append(os.fstat(fd).st_size)
+
+    monkeypatch.setattr(os, "fsync", record)
+
+    tracemalloc.start()
+    try:
+        source["_download"](src, dst)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert dst.read_bytes() == src.read_bytes()
+    assert synced == [16 * mib, 32 * mib, src.stat().st_size]
+    assert peak < mib
 
 
 def test_it_measures_the_memory_of_a_process(measure: ModuleType) -> None:

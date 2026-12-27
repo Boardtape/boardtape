@@ -102,6 +102,8 @@ from boardtape_sdk.testing import FakeRecording, FakeSource, FakeSourceConfig
 
 AUDIO = Path({audio!r})
 DURATION_MS = {duration_ms!r}
+READ_BYTES = 64 * 1024
+FLUSH_BYTES = 16 * 1024 * 1024
 
 
 def _recordings() -> tuple[FakeRecording, ...]:
@@ -123,12 +125,21 @@ class MeasureConfig(FakeSourceConfig):
 def _download(src: Path, dst: Path) -> None:
     # A real download arrives at the network's pace, which a disk keeps up
     # with, and away from the event loop; a copy at memory speed would leave
-    # most of the recording waiting in memory to be written.
+    # most of the recording waiting in memory to be written. So it waits for the
+    # disk every FLUSH_BYTES. It reads small pieces, because it runs inside the
+    # server, where a real download runs in a process of its own: the allocator
+    # keeps large buffers, and PERF-4 would count them as the server's memory.
     with open(src, "rb") as fin, open(dst, "wb") as fout:
-        while chunk := fin.read(16 * 1024 * 1024):
+        waiting = 0
+        while chunk := fin.read(READ_BYTES):
             fout.write(chunk)
-            fout.flush()
-            os.fsync(fout.fileno())
+            waiting += len(chunk)
+            if waiting >= FLUSH_BYTES:
+                fout.flush()
+                os.fsync(fout.fileno())
+                waiting = 0
+        fout.flush()
+        os.fsync(fout.fileno())
 
 
 class MeasureSource(FakeSource):

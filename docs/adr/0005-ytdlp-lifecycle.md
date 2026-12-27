@@ -80,9 +80,9 @@ Each pin has one home, and every copy of it is checked:
 | Pin | Where | Value |
 |---|---|---|
 | yt-dlp | floor in `packages/server/pyproject.toml`, exact version in `uv.lock` | `yt-dlp[default]>=…` |
-| bgutil yt-dlp plugin | exact `==` pin in `packages/server/pyproject.toml`, and `uv.lock`; the version in the URL of its licence `ADD` in the Dockerfile | `2.0.2` |
+| bgutil yt-dlp plugin | exact `==` pin in `packages/server/pyproject.toml`, and `uv.lock`; the version in the URL of the `# licence text:` comment above its licence's `COPY` in the Dockerfile | `2.0.2` |
 | bgutil sidecar image | `BGUTIL_IMAGE_TAG` in `deploy/versions.env`; copies in `deploy/compose/.env.example` and the `compose.yaml` default | the exact `brainicism/bgutil-ytdlp-pot-provider` tag (the `-deno` flavour, see the spike below) and the digest of its multi-arch index: `2.0.2-deno@sha256:addc…` |
-| Deno | the `denoland/deno:bin-<version>@sha256:…` stage in `deploy/docker/Dockerfile`; the version in the URL of its licence `ADD` | `2.9.8` |
+| Deno | the `denoland/deno:bin-<version>@sha256:…` stage in `deploy/docker/Dockerfile`; the version in the URL of the `# licence text:` comment above its licence's `COPY` | `2.9.9` |
 | uv | the `ghcr.io/astral-sh/uv` stage in the Dockerfile, and `[tool.uv] required-version` in `pyproject.toml`; a copy in `constraints.uv` in `renovate.json`, the uv Renovate runs to update `uv.lock`; the packages' `[build-system]` `uv_build` range must admit it | `0.13.12` (`uv_build>=0.13.12,<0.14`) |
 | FFmpeg | the Dockerfile's `ADD --checksum=<commit> https://github.com/FFmpeg/FFmpeg.git#<tag>` line (built from source, see "Image size") | `n9.1` |
 | BuildKit | the Dockerfile's `# syntax=` line; `driver-opts` of every `docker/setup-buildx-action` step; the `sbom` generator in `image.yml` | `docker/dockerfile:1.29.0`, `moby/buildkit:v0.35.1`, `docker/buildkit-syft-scanner:1.13.0`, each with its digest |
@@ -95,7 +95,7 @@ Each pin has one home, and every copy of it is checked:
 - `required-version` equals the Dockerfile's uv tag and `constraints.uv` in `renovate.json`, and each package's `uv_build` range admits it;
 - every external image in the Dockerfile (`FROM`, `COPY --from=`, `RUN --mount=…,from=`) is `tag@sha256:` pinned, and the build, ffmpeg and runtime stages share one python image;
 - the FFmpeg `ADD` line has a full commit checksum and an `nX.Y[.Z]` tag (the form Renovate's custom manager bumps);
-- the Deno and bgutil plugin licence `ADD`s have sha256 checksums and name the pinned Deno and plugin versions.
+- the Deno and bgutil plugin licence texts, kept in `deploy/docker/licenses/`, have the sha256 the Dockerfile gives beside each one's URL, and the URLs name the pinned Deno and plugin versions.
 - the Dockerfile's `# syntax=` frontend, every workflow's `moby/buildkit` image and the SBOM scanner are pinned as `tag@sha256:`;
 - every `ubuntu-*` runner label in the workflows is the same.
 
@@ -106,7 +106,7 @@ Renovate bumps the plugin (pyproject pin, lockfile and licence URL) and the side
 - **PostgreSQL:** a new major of CI's Postgres also waits for Dashboard approval.
 - **Runner OS:** Renovate doesn't bump the `ubuntu-*` runner labels. They move by hand, all at once, and `check_pins.py` checks they agree.
 
-A custom regex manager bumps the FFmpeg source tag and its commit together, and another moves the Deno licence URL with the Deno image in one "Deno" PR. Renovate can't recompute the licence checksums: when upstream changes a text (Deno's copyright year, say; the plugin's is the verbatim GPL-3.0), the build fails on the checksum and a maintainer updates it by hand on the Renovate branch. A Deno bump also needs new third-party notices: `scripts/check_pins.py` fails on the Renovate branch until a maintainer runs `scripts/deno_notices.py` there and commits the result.
+A custom regex manager bumps the FFmpeg source tag and its commit together, and another moves the Deno licence URL with the Deno image in one "Deno" PR. Renovate can't refresh the licence texts: when upstream changes one (Deno's copyright year, say; the plugin's is the verbatim GPL-3.0), CI's lint job fails on the pull request (`scripts/licence_texts.py --check`) and a maintainer runs `scripts/licence_texts.py` on the Renovate branch and commits the result. A Deno bump also needs new third-party notices: `scripts/check_pins.py` fails on the Renovate branch until a maintainer runs `scripts/deno_notices.py` there and commits the result.
 
 **Image size.** The Dockerfile builds FFmpeg from the upstream release tag, with native codecs, formats and filters only (LGPL-2.1-or-later; see THIRD_PARTY_LICENSES.md). That covers what Boardtape and yt-dlp use: ffprobe JSON, the AAC encoder for Opus/WebM to m4a, the ipod muxer with ffmetadata chapters, and WebP to JPEG thumbnails. The smoke test checks these components. The build also strips debug symbols from the wheels' extension modules. Measured on linux/arm64, the unpacked image went from 861 MB (301 MB compressed) to 444 MB (147 MB compressed). Debian's `ffmpeg` package and its libraries were 399 MB. The FFmpeg build is 22 MB, and the venv went from 210 MB to 169 MB. Deno (86 MB) is unchanged. Rejected alternatives:
 

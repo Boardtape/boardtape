@@ -29,8 +29,8 @@ A publish that changed a file then queues the library's notify job,
 ``player.notify`` (``boardtape.pipeline.notify``). That job is not a step:
 it is about a library, not a performance, and is not in ``CHAIN`` or
 ``STATE_DURING``, so neither its failure nor its lease running out changes a
-performance's state (PIPE-2), and ``after_lease_expired``, ``after_retry``
-and ``retry_target`` leave it alone.
+performance's state (PIPE-2), and ``after_lease_expired`` leaves it alone, and
+``retry_step`` retries it as it is.
 
 Each job after the first waits on the one before it (``depends_on``), and
 carries ``performance_id``. Its dedupe key is ``<kind>:performance:<id>``, so
@@ -75,7 +75,7 @@ run, even when it succeeds.
 **Retry** (ACT-6). A cancel also cancels the queued jobs behind the step,
 each recording the step as the cancel that took it along
 (``jobs.cancelled_with_id``), and the job backend's retry queues only the job
-it is given. So the retry route calls ``after_retry``, which queues again the
+it is given. So the retry route calls ``retry_step``, which also queues again the
 steps after a retried step (bug #178), up to the first whose cancel holds
 (#232): a step still queued behind a failure is found again by its dedupe
 key, a step cancelled along with the retried one is queued anew, and a step
@@ -85,20 +85,26 @@ render or publish is queued again behind the publish, since their plan had
 read the performance before the change it carries; a retried plan reads the
 change itself. The performance then carries on to *published*, or stays
 *needs attention*, naming the held step.
-The route's two writes are two transactions, so a step that succeeds and was
-itself retried (``jobs.retried_at``, which the job backend's retry sets) also
-queues what ``after_retry`` would: a crash between the retry and
-``after_retry`` cannot leave the performance stopped behind it (the window
-accepted on #182). A step that was not retried queues nothing, so an
-operator's cancel of a later waiting step holds, whether made before the
-retry or after it (``held_by``).
+The steps after it are queued **before** the step itself is retried. The job
+backend queues and retries in transactions of their own, and the worker may
+run a step as soon as its transaction has committed. Were the step retried
+first, the worker could finish it and some of the steps after it before they
+were looked for: their dedupe keys would find no active job, and they would be
+queued, and run, a second time, which could leave a published performance
+*processing* for good. While the step is still failed or cancelled, nothing
+that waits on it can run. A crash between the two leaves the steps waiting
+behind it, as a failure does, until the operator retries it again.
+A step that succeeds and was itself retried (``jobs.retried_at``, which the
+job backend's retry sets) also makes sure that the steps after it are queued
+(``_carry_on``), however it was retried. A step that was not retried queues
+nothing, so an operator's cancel of a later waiting step holds, whether made
+before the retry or after it (``held_by``).
 A cancelled step that waits on a step that was cancelled or failed would wait
 for good once queued, as a job runs only once the job it waits on has
-succeeded. So the route first asks ``retry_target`` which job to retry: the
+succeeded. So ``retry_step`` first asks ``retry_target`` which job to retry: the
 earliest step before it that has not succeeded, and the route answers with
-that job (bug #184). It passes the job the operator retried to
-``after_retry`` as ``asked``: the operator's retry lifts that step's own
-cancel, and those of the steps before it, which it needs. A cancelled
+that job (bug #184). The operator's retry lifts the cancel of the step they
+retried, and those of the steps before it, which it needs. A cancelled
 ``pipeline.republish`` is retried the same way.
 
 **Restarts** (PIPE-5, S4). Every step can run again from its start, after a
@@ -161,12 +167,12 @@ __all__ = [
     "Services",
     "after_cancel",
     "after_lease_expired",
-    "after_retry",
     "dedupe_key",
     "enqueue_chain",
     "held_by",
     "load",
     "pipeline_step",
+    "retry_step",
     "retry_target",
     "source_item",
     "upstream_result",
@@ -427,6 +433,11 @@ async def _resume(
     chose an earlier one, lifts the cancel of every step up to its own, since
     it needs them to run.
 
+    Call it while ``job`` is still failed or cancelled, or from ``job``'s own
+    handler: the steps behind it cannot have run then, so none is queued
+    twice. ``retry_step`` says when it also calls it behind a newer job that
+    is already active, to lift a cancel.
+
     Then the performance's ``pipeline.republish`` (#232). One cancelled along
     with a step resumed here is queued again behind the publish when ``job``
     is a render or a publish: their plan read the performance before the
@@ -482,36 +493,66 @@ async def _resume(
     )
 
 
-async def after_retry(
-    backend: JobBackend,
-    engine: AsyncEngine,
-    job: JobRecord,
-    *,
-    asked: JobRecord | None = None,
-) -> None:
-    """Queue the steps after a pipeline step that an operator retried (ACT-6, #178, #232).
+async def _has_active_twin(engine: AsyncEngine, job: JobRecord) -> bool:
+    """Whether an active job has ``job``'s dedupe key: a retry of ``job`` answers with it."""
+    if job.dedupe_key is None:
+        return False
+    twin = select(Job.id).where(Job.dedupe_key == job.dedupe_key, Job.finished_at.is_(None))
+    async with AsyncSession(engine) as db:
+        return await db.scalar(twin.limit(1)) is not None
 
-    ``job`` is what ``JobBackend.retry`` answered: the job queued again, or the
-    active job already doing its work. ``asked`` is the job the operator
-    retried, when ``retry_target`` chose ``job`` instead; it may be a
-    ``pipeline.republish``. Each step after ``job`` is queued to wait on it, as
-    ``enqueue_chain`` queues them, up to the first whose cancel holds
-    (``_resume``): a step whose job is still queued or running (as after a
-    failure, which leaves them waiting) is found by its dedupe key and not
-    queued twice; a step that was cancelled along with ``job`` is queued anew,
-    and so is a republish cancelled with it behind a render or a publish; a
-    step the operator cancelled themselves stays cancelled until they retry
-    it (PIPE-1). Ingest queues the steps after it itself, when it succeeds.
 
-    Any other kind of job, and a job that is not active (one that succeeded,
-    which cannot be retried), are not the pipeline's to carry on. A deleted
-    performance's steps are queued all the same, and do nothing.
+async def _holds_a_cancelled_step(engine: AsyncEngine, job: JobRecord) -> bool:
+    """Whether the latest job of a step after ``job``'s, or of the republish, was cancelled."""
+    assert job.performance_id is not None
+    later = CHAIN[CHAIN.index(job.kind) + 1 :]
+    async with AsyncSession(engine) as db:
+        latest = await _latest_jobs(db, job.performance_id, (*later, REPUBLISH))
+    return any(row.status == JobStatus.CANCELLED for row in latest.values())
+
+
+async def retry_step(backend: JobBackend, engine: AsyncEngine, job: JobRecord) -> JobRecord | None:
+    """Retry ``job`` for an operator, and carry its performance on (ACT-6, #178, #184, #232).
+
+    ``job`` may be of any kind. The job retried is ``retry_target``'s, and the
+    answer is what ``JobBackend.retry`` answers for it: the job queued again,
+    an active job already doing its work, or a job that succeeded, which
+    cannot be retried. For a pipeline step, the steps after it are queued to
+    wait on it, up to the first whose cancel holds (``_resume``): a step still
+    queued, as after a failure, is found by its dedupe key and not queued
+    twice; one cancelled along with the retried step is queued anew, and so is
+    a republish cancelled with it behind a render or a publish; one the
+    operator cancelled themselves stays cancelled until they retry it (PIPE-1).
+    Ingest queues the steps after it itself, when it succeeds.
+
+    They are queued before the step is retried, while nothing that waits on it
+    can run: see *Retry* in the module docstring. A step that is already
+    active has its steps queued or needs none, so nothing is queued for it.
+    Where a newer job does the retried step's work, the steps after it were
+    queued with it: only the cancels that this retry lifts are looked at.
+
+    A deleted performance's steps are queued all the same, and do nothing.
     """
-    if job.kind not in CHAIN or job.kind == INGEST or job.performance_id is None:
-        return
-    if job.library_id is None or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
-        return
-    await _resume(backend, engine, job, asked)
+    target = await retry_target(backend, job)
+    if (
+        target.kind not in CHAIN
+        or target.kind == INGEST
+        or target.performance_id is None
+        or target.library_id is None
+        or target.status not in _UNFINISHED
+    ):
+        return await backend.retry(target.id)
+    if not await _has_active_twin(engine, target):
+        await _resume(backend, engine, target, job)
+        return await backend.retry(target.id)
+    twin = await backend.retry(target.id)
+    if (
+        twin is not None
+        and twin.status in (JobStatus.QUEUED, JobStatus.RUNNING)
+        and await _holds_a_cancelled_step(engine, twin)
+    ):
+        await _resume(backend, engine, twin, job)
+    return twin
 
 
 async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
@@ -520,12 +561,11 @@ async def retry_target(backend: JobBackend, job: JobRecord) -> JobRecord:
     A pipeline step that waits, directly or through queued steps, on a step
     that was cancelled or failed would never run: the earliest such step
     before it, in the same performance's chain, is retried instead, and
-    ``after_retry`` then queues the steps after that one, ``job``'s kind
-    included, behind it. The walk back stops at a step that succeeded or is
+    ``retry_step`` queues the steps after that one, ``job``'s kind included,
+    behind it. The walk back stops at a step that succeeded or is
     running. Any other job, and a step with nothing cancelled or failed before
     it, is retried itself. So is a ``pipeline.republish`` that waits on such a
-    step: the route then passes it to ``after_retry`` as ``asked``, which
-    queues a republish again behind the chain.
+    step: ``retry_step`` then queues a republish again behind the chain.
     """
     if (job.kind not in CHAIN and job.kind != REPUBLISH) or job.performance_id is None:
         return job
@@ -575,8 +615,8 @@ async def _carry_on(services: Services, job: JobRecord, kind: str) -> None:
     """What a step does once ``run`` has succeeded, before the worker records it.
 
     A step that was retried queues the steps after it, up to the first whose
-    cancel holds, and a republish cancelled with them, as ``after_retry``
-    does (``_resume``); ``after_retry`` has usually queued them already, and
+    cancel holds, and a republish cancelled with them, as ``retry_step``
+    does (``_resume``); ``retry_step`` has usually queued them already, and
     their dedupe keys find them. A step held by a later cancel leaves the
     performance *needs attention* (``held_by``).
     """

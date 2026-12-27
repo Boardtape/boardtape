@@ -150,7 +150,7 @@ QUEUEING_CALLS = frozenset(
         "download_again",
         "queue_trash_job",
         "after_delete",
-        "after_retry",
+        "retry_step",
         "import_files",
         "add_item",
         "run_now",

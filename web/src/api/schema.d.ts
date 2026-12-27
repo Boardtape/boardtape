@@ -393,7 +393,7 @@ export interface paths {
          *     cancelled or failed is retried from the earliest such step, and the answer
          *     is that job (``retry_target``). A pipeline step's followers, which a cancel
          *     cancelled with it, are queued again behind it, and the steps the operator
-         *     cancelled themselves stay cancelled (``after_retry``, PIPE-1).
+         *     cancelled themselves stay cancelled (``retry_step``, PIPE-1).
          */
         post: operations["jobs_retry"];
         delete?: never;

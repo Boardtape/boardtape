@@ -48,7 +48,7 @@ from boardtape.db.models import (
 )
 from boardtape.jobs import Backoff, DatabaseJobBackend, Worker, job_log_writer
 from boardtape.jobs.backend import JobRecord
-from boardtape.pipeline.core import after_cancel, after_lease_expired, after_retry, retry_target
+from boardtape.pipeline.core import after_cancel, after_lease_expired, retry_step
 from boardtape.pipeline.files import recording_dir, relative, sha256_file
 from boardtape.pipeline.layout import DEFAULT_LAYOUT
 from boardtape.pipeline.runner import Pipeline
@@ -367,10 +367,8 @@ async def retry_as_operator(world: World, job_id: int) -> int:
     """
     current = await world.backend.get(job_id)
     assert current is not None
-    target = await retry_target(world.backend, current)
-    job = await world.backend.retry(target.id)
+    job = await retry_step(world.backend, world.engine, current)
     assert job is not None
-    await after_retry(world.backend, world.engine, job, asked=current)
     return job.id
 
 

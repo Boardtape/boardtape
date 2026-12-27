@@ -23,7 +23,7 @@ result or lease token.
   job. ``409 job.not_retryable`` for a job that succeeded. A pipeline step
   carries on: the steps after it that a cancel took along with it are queued
   again behind it, and a step the operator cancelled themselves stays so
-  (``boardtape.pipeline.core.after_retry``, bugs #178 and #232). A step that
+  (``boardtape.pipeline.core.retry_step``, bugs #178 and #232). A step that
   waits on a step that was cancelled or failed is retried from the earliest
   such step, and the answer is that job (``retry_target``, bug #184).
 - ``POST /api/v1/jobs/{job_id}/cancel``: a queued job is cancelled, with the
@@ -69,7 +69,7 @@ from ...auth.authorize import (
 )
 from ...db.models import Job, JobLog, JobStatus
 from ...jobs.backend import JobRecord
-from ...pipeline.core import after_cancel, after_retry, retry_target
+from ...pipeline.core import after_cancel, retry_step
 from ..deps import DbSession, require
 from ..errors import JobNotCancellable, JobNotRetryable, NotFound
 from ..job_deps import JobBackendDep
@@ -334,19 +334,17 @@ async def retry_job(
     cancelled or failed is retried from the earliest such step, and the answer
     is that job (``retry_target``). A pipeline step's followers, which a cancel
     cancelled with it, are queued again behind it, and the steps the operator
-    cancelled themselves stay cancelled (``after_retry``, PIPE-1).
+    cancelled themselves stay cancelled (``retry_step``, PIPE-1).
     """
     await db.commit()  # end the read, so the detail below sees the backend's write
     current = await backend.get(job_id)
     if current is None:
         raise _no_job(job_id)
-    target = await retry_target(backend, current)
-    job = await backend.retry(target.id)
+    job = await retry_step(backend, request.app.state.engine, current)
     if job is None:
         raise _no_job(job_id)
-    if job.id == target.id and job.status == JobStatus.SUCCEEDED:
+    if job.status == JobStatus.SUCCEEDED:
         raise JobNotRetryable()
-    await after_retry(backend, request.app.state.engine, job, asked=current)
     return await _detail(db, job)
 
 

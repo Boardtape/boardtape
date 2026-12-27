@@ -51,7 +51,7 @@ step; once the chain has finished, the republish runs.
 **A cancel** cancels the queued republish behind it, as it cancels every step
 behind it, and the republish records which step's cancel took it along
 (``jobs.cancelled_with_id``). A retry of that step queues it again
-(``core.after_retry``, #232): retrying a cancelled render or publish
+(``core.retry_step``, #232): retrying a cancelled render or publish
 publishes what its plan read, then the republish publishes the change.
 Retrying a cancelled plan, or an earlier step, reads the change itself, so
 the republish is not queued again and the change is published once. A
@@ -96,9 +96,9 @@ from .core import (
     RENDER,
     REPUBLISH,
     Services,
-    after_retry,
     dedupe_key,
     enqueue_chain,
+    retry_step,
 )
 from .working_copy import source_audio
 
@@ -188,10 +188,8 @@ async def request_republish(
     if plan_status == JobStatus.QUEUED:
         return await backend.get(plan_id)
     if plan_status == JobStatus.FAILED:
-        retried = await backend.retry(plan_id)
-        if retried is not None:
-            await after_retry(backend, engine, retried)
-        return retried
+        failed = await backend.get(plan_id)
+        return None if failed is None else await retry_step(backend, engine, failed)
     if plan_status in (JobStatus.CANCELLED, JobStatus.CANCELLING):
         return None
 

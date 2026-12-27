@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A library whose name is one long word no longer makes Ingest, Archive, or the players and subscriptions in Settings scroll sideways: the name breaks where it does not fit. So does a performer's name in Archive (#579).
 - In the chapter editor, what a save did stays in the window under **Save the edit**. When the chapter plan for the last change arrived after the save's answer and had more chapters, it pushed *Saved. Your edit is now the active tracklist*, or the reason a save failed, down the window and partly or wholly out of it; a refusal that marked many rows did the same. The page now holds the button where it is, unless you have scrolled away from it.
 - Activity no longer scrolls sideways on a tablet or in a window that is not maximised: its jobs are cards until all their columns fit. While a download runs, the list shows the percentage alone; the job's page also shows the counts, with their digits grouped (#575).
+- **Retry** on a failed or cancelled job no longer runs some of the later steps twice. On a busy server the worker could finish them before Boardtape had looked for them, so they were queued again, and a set could stay *processing* for good although it was published.
 
 ### Internal
 

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- In the chapter editor, what a save did stays in the window under **Save the edit**. When the chapter plan for the last change arrived after the save's answer and had more chapters, it pushed *Saved. Your edit is now the active tracklist*, or the reason a save failed, down the window and partly or wholly out of it; a refusal that marked many rows did the same. The page now holds the button where it is, unless you have scrolled away from it.
+
 ### Internal
 
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.

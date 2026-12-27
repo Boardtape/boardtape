@@ -694,6 +694,56 @@ async def test_a_failed_step_needs_attention_and_its_retry_resumes_there(world: 
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
 
 
+def stall_after_the_retry(
+    world: World, monkeypatch: pytest.MonkeyPatch, performance_id: int, *, until: str
+) -> None:
+    """Make the worker finish the ``until`` step before ``JobBackend.retry``'s caller goes on.
+
+    As a busy server may: the job backend's retry has committed, so the worker
+    is free to run the step, and those after it, while the caller waits.
+    """
+    retry_alone = world.backend.retry
+
+    async def retry_then_stall(job_id: int) -> JobRecord | None:
+        job = await retry_alone(job_id)
+        GatedSource.gate.set()
+        deadline = asyncio.get_running_loop().time() + 60
+        while not any(
+            j.kind == until and j.status == JobStatus.SUCCEEDED
+            for j in await jobs_of(world.engine, performance_id)
+        ):
+            assert asyncio.get_running_loop().time() < deadline, f"{until} never succeeded"
+            await asyncio.sleep(0.01)
+        return job
+
+    monkeypatch.setattr(world.backend, "retry", retry_then_stall)
+
+
+@pytest.mark.parametrize("until", [PROBE, PLAN, PUBLISH])
+@pytest.mark.parametrize(
+    "plugins", [[LoadedPlugin("boardtape.sources", "fake", FlakySource, "x"), PLUGINS[1]]]
+)
+async def test_a_retry_queues_nothing_twice_when_the_worker_runs_ahead_of_it(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch, until: str
+):
+    """PIPE-2: steps that finish before the retry's caller goes on are not queued again.
+
+    Queued again, probe and plan ran after the publish, and left the published
+    performance *processing* for good.
+    """
+    FlakySource.failed = set()
+    GatedSource.reset()
+    performance_id = await world.add(WARM_UP)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    before = [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)]
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+
+    stall_after_the_retry(world, monkeypatch, performance_id, until=until)
+    assert await retry(world, download.id) == download.id
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED, within=20)
+    assert [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)] == before
+
+
 def failing_probe(monkeypatch: pytest.MonkeyPatch, fail: Any, *, times: int) -> list[str]:
     """Run ``fail(start)`` in place of the probe step's start, its first ``times`` attempts.
 
@@ -1018,12 +1068,11 @@ async def wait_for_status(engine: AsyncEngine, job_id: int, status: str, within:
 
 @pytest.mark.parametrize("plugins", [GATED])
 async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: World, worker):
-    """Work package 6.9 closes #182's window: the retry's second write never happened.
+    """Work package 6.9: a retried step makes sure that the steps after it are queued.
 
-    The retry queues the cancelled download again, but the steps cancelled
-    with it are not queued behind it, as after a crash between the two writes
-    of the retry route. The download, which was retried, queues them when it
-    succeeds.
+    The job backend's retry alone queues the cancelled download again, but not
+    the steps cancelled with it behind it. The download, which was retried,
+    queues them when it succeeds.
     """
     GatedSource.reset(stuck_first=True)
     performance_id = await world.add(WARM_UP)
@@ -1033,7 +1082,7 @@ async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: 
     await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
     cancelled = {j.kind: j for j in await jobs_of(world.engine, performance_id)}
 
-    retried = await world.backend.retry(download.id)  # and no after_retry
+    retried = await world.backend.retry(download.id)  # and no retry_step
     assert retried is not None and retried.retried_at is not None
     GatedSource.gate.set()
     await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED)
@@ -1047,6 +1096,70 @@ async def test_a_retried_step_queues_the_steps_after_it_when_it_succeeds(world: 
         assert new.status == JobStatus.SUCCEEDED and new.depends_on_id == previous
         previous = new.id
     assert sorted(library_files(world.root)) == sorted([WARM_UP_AUDIO, WARM_UP_COVER])
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_retry_of_a_cancelled_step_queues_each_step_after_it_once(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """PIPE-2: the steps cancelled with it are queued anew once, though the worker runs ahead."""
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, download.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+
+    stall_after_the_retry(world, monkeypatch, performance_id, until=PLAN)
+    assert await retry(world, download.id) == download.id
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED, within=20)
+    jobs = await jobs_of(world.engine, performance_id)
+    assert [j.kind for j in jobs] == [*CHAIN, *CHAIN[2:]]
+    assert {j.status for j in jobs[2:6]} == {JobStatus.CANCELLED}
+    assert {j.status for j in jobs[6:]} == {JobStatus.SUCCEEDED}
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_retry_of_a_running_step_queues_nothing_when_the_worker_runs_ahead_of_it(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """PIPE-2: a second *Retry*, on a step that already runs, queues nothing."""
+    GatedSource.reset()
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    before = [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)]
+    download = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    assert download.status == JobStatus.RUNNING
+
+    stall_after_the_retry(world, monkeypatch, performance_id, until=PLAN)
+    assert await retry(world, download.id) == download.id
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED, within=20)
+    assert [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)] == before
+
+
+@pytest.mark.parametrize("plugins", [GATED])
+async def test_a_retry_that_a_newer_job_stands_in_for_queues_nothing_twice(
+    world: World, worker, monkeypatch: pytest.MonkeyPatch
+):
+    """PIPE-2: retrying an old download while a newer one runs leaves the newer chain alone."""
+    GatedSource.reset(stuck_first=True)
+    performance_id = await world.add(WARM_UP)
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    old = {j.kind: j for j in await jobs_of(world.engine, performance_id)}[DOWNLOAD]
+    await cancel(world, old.id)
+    await wait_for(world.engine, performance_id, PerformanceState.NEEDS_ATTENTION)
+    GatedSource.started.clear()
+    chain = await enqueue_chain(
+        world.backend, performance_id=performance_id, library_id=world.library_id,
+        kinds=CHAIN[1:], after=None, created_by=None,
+    )  # fmt: skip
+    await asyncio.wait_for(GatedSource.started.wait(), 30)
+    before = [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)]
+
+    stall_after_the_retry(world, monkeypatch, performance_id, until=PLAN)
+    assert await retry(world, old.id) == chain[DOWNLOAD]
+    await wait_for(world.engine, performance_id, PerformanceState.PUBLISHED, within=20)
+    assert [(j.id, j.kind) for j in await jobs_of(world.engine, performance_id)] == before
 
 
 @pytest.mark.parametrize("plugins", [GATED])

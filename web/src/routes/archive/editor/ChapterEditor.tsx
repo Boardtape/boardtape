@@ -95,10 +95,17 @@ function saveTop(saveId: string): number | null {
 
 // Scrolls so that the Save button stands there again, after what is above it
 // grew or shrank. No browser does it by itself here: the button, and the report
-// under it, would move down the window and out of it.
+// under it, would move down the window and out of it. It measures twice: WebKit
+// on Linux moves the button by one more pixel in the layout after the first. What
+// is left is under a pixel, which WebKit and Chromium do not scroll by.
 function keepSaveAt(saveId: string, top: number): void {
-  const save = document.getElementById(saveId)?.getBoundingClientRect();
-  if (save && document.scrollingElement) document.scrollingElement.scrollTop += save.top - top;
+  const page = document.scrollingElement;
+  const save = document.getElementById(saveId);
+  if (!page || !save) return;
+  for (let pass = 0; pass < 2; pass++) {
+    const by = save.getBoundingClientRect().top - top;
+    if (Math.abs(by) >= 1) page.scrollTop += by;
+  }
 }
 
 export function ChapterEditor({ performanceId }: { performanceId: number }) {

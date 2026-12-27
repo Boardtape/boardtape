@@ -2,7 +2,7 @@
 
 # Boardtape
 
-**An open-source archive for live performances:** DJ sets, concerts, festival streams and radio sessions.
+**An open-source archiver for live performances:** DJ sets, concerts, festival streams and radio sessions.
 
 Boardtape pulls recordings in from pluggable sources and matches them with setlists and chapter timings. It then publishes them into a clean library: each recording gets embedded chapters, a `.cue` sidecar, tags and artwork, and your media server is told to refresh.
 

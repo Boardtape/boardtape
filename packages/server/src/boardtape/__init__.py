@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Boardtape: an open-source archive for live performances."""
+"""Boardtape: an open-source archiver for live performances."""
 
 from importlib.metadata import PackageNotFoundError, version
 

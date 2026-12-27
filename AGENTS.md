@@ -2,7 +2,7 @@
 
 This file is for automated coding and writing agents. People should start with [CONTRIBUTING.md](CONTRIBUTING.md); everything there applies to agents too.
 
-Boardtape is an open-source archive for live performances: it downloads recordings, attaches tracklists, and publishes chaptered files to a media library. It is a uv workspace with two Python packages (`packages/server`, `packages/sdk`), a React UI (`web/`) and a bookmarklet (`clients/bookmarklet`). The [README](README.md) describes it; [`docs/README.md`](docs/README.md) indexes every other document.
+Boardtape is an open-source archiver for live performances: it downloads recordings, attaches tracklists, and publishes chaptered files to a media library. It is a uv workspace with two Python packages (`packages/server`, `packages/sdk`), a React UI (`web/`) and a bookmarklet (`clients/bookmarklet`). The [README](README.md) describes it; [`docs/README.md`](docs/README.md) indexes every other document.
 
 ## Before you start
 

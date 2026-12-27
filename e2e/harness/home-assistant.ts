@@ -165,7 +165,11 @@ export async function serveHomeAssistant(
         await route.continue({ url: url.href });
         return;
       }
-      const response = await route.fetch({ url: url.href });
+      // Playwright may send this on a connection that has been idle for as long as
+      // the server keeps one (KEEP_ALIVE_TIMEOUT, cli/serve.py), just as the server
+      // closes it: ECONNRESET, the only error maxRetries repeats. The retry comes
+      // after the close, on a new connection. A page is a GET, safe to ask for twice.
+      const response = await route.fetch({ url: url.href, maxRetries: 1 });
       const body = (await response.text())
         .replace(/(\s(?:src|href)=")\//g, `$1${INGRESS}/`)
         .replace(/<meta name="boardtape-prefix" content="">/, `<meta name="boardtape-prefix" content="${INGRESS}">`);

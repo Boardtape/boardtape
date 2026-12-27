@@ -265,6 +265,6 @@ When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-h
 - **Don't** edit `site-tokens.css`. Change the site, then run `scripts/sync_brand.py --update`.
 - **Don't** use a one-sided border bar, a shadow, a gradient or a rounded corner outside Home Assistant mode.
 - **Don't** use caution amber for text on the light canvas.
-- **Don't** set an inline style: it goes around the tokens and the stylesheets. The Content Security Policy blocks `<style>` elements and `style` attributes in HTML, but not React's `style` prop, which goes through the CSSOM, so it does not catch this for you.
+- **Don't** set an inline style: it goes around the tokens and the stylesheets. The Content Security Policy blocks `<style>` elements and `style` attributes in HTML, but not React's `style` prop, which goes through the CSSOM, so it does not catch this for you. The one exception is a position measured in the page, which no stylesheet can hold: the time zone hint's `top` and `left` (`Time.tsx`).
 - **Don't** load a font, image or stylesheet from anywhere but Boardtape's own origin (the Content Security Policy forbids it).
 - **Don't** add a second accent colour.

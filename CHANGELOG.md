@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Internal
 
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
+- `notify-changelog.yml` starts the `changelog-sync.yml` workflow of `Boardtape/boardtape.org` with a workflow dispatch, where it sent a `repository_dispatch` before. Its `BOARDTAPE_ORG_DISPATCH_TOKEN` secret now needs Actions: read and write on that repository, and no longer Contents: read and write, so the token cannot push to the site's repository.
 
 ## [0.1.0rc3] - 2026-12-26
 

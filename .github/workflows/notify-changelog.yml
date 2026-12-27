@@ -3,27 +3,40 @@
 #
 # Tell Boardtape/boardtape.org that the public changelog may have changed, so
 # that it rebuilds https://boardtape.org/changelog/ from CHANGELOG.md (the
-# convention for what the site shows is in CLAUDE.md). A repository_dispatch:
-#   push to main touching CHANGELOG.md  boardtape-changelog-updated
-#                                       client_payload {ref, after}
-#   release published (not a draft)     boardtape-release-published
-#                                       client_payload {tag, release_url}
+# convention for what the site shows is in CLAUDE.md). On a push to main that
+# touches CHANGELOG.md, and when a release is published (not a draft), the job
+# starts that repository's changelog-sync.yml on its main branch, as a
+# workflow_dispatch:
+#   POST /repos/Boardtape/boardtape.org/actions/workflows/changelog-sync.yml/dispatches
+#   {"ref": "main"}
+# The call carries nothing else. changelog-sync.yml declares no inputs and
+# fetches CHANGELOG.md from this repository's main itself, so what it builds
+# does not depend on which event started it.
 #
 # The token is the BOARDTAPE_ORG_DISPATCH_TOKEN secret: a fine-grained personal
-# access token for Boardtape/boardtape.org alone, with Contents: read and
-# write (what POST /repos/{owner}/{repo}/dispatches needs). This repository's
+# access token for Boardtape/boardtape.org alone, with Actions: read and write
+# (what the call needs) and no other permission. Such a token can manage that
+# repository's workflow runs, but cannot push to it; a repository_dispatch
+# would need Contents: read and write, which can. This repository's
 # GITHUB_TOKEN cannot reach another repository. Without the secret (forks, or
-# before it is added) the job logs a notice and succeeds.
+# before it is added) the job logs a notice and succeeds. With a token that
+# lacks the Actions permission GitHub answers 403 and the job fails; the
+# site's own daily run of changelog-sync.yml still picks the change up.
+#
+# The request names REST API version 2022-11-28, in which GitHub answers 204 No
+# Content. From version 2026-03-10 the same call answers 200 with the run's
+# details, so the step takes either as success.
 #
 # No checkout and no actions: the step reads the event payload from
 # $GITHUB_EVENT_PATH with the Python standard library, so nothing from the
-# event is interpolated into the script.
+# event is interpolated into the script. The payload decides only whether to
+# call (a draft release is skipped) and what the log says.
 #
 # GitHub starts no workflow for events caused by GITHUB_TOKEN. release.yml
 # creates the GitHub Release with it, so that release does not trigger the
 # `release` event here; a release published by a person (or with another
-# token) does. The release commit's CHANGELOG.md change on main still sends
-# boardtape-changelog-updated.
+# token) does. The release commit's CHANGELOG.md change on main still starts
+# the sync.
 
 name: Notify boardtape.org Changelog
 
@@ -51,7 +64,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Send repository_dispatch to Boardtape/boardtape.org
+      - name: Start changelog-sync.yml in Boardtape/boardtape.org
         env:
           BOARDTAPE_ORG_DISPATCH_TOKEN: ${{ secrets.BOARDTAPE_ORG_DISPATCH_TOKEN }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -63,18 +76,22 @@ jobs:
           import urllib.error
           import urllib.request
 
-          URL = "https://api.github.com/repos/Boardtape/boardtape.org/dispatches"
+          WORKFLOW = "changelog-sync.yml"
+          URL = (
+              "https://api.github.com/repos/Boardtape/boardtape.org"
+              f"/actions/workflows/{WORKFLOW}/dispatches"
+          )
+          # The branch of Boardtape/boardtape.org whose copy of the workflow runs.
+          BODY = {"ref": "main"}
 
 
           def say(message):
               print(f"notify-changelog: {message}", file=sys.stderr)
 
 
-          def text(value, what):
-              if not isinstance(value, str) or not value:
-                  say(f"the event payload has no {what}")
-                  sys.exit(1)
-              return value
+          def shown(value):
+              # For the log alone: the call sends nothing from the event.
+              return value if isinstance(value, str) and value else "unknown"
 
 
           def main():
@@ -87,21 +104,12 @@ jobs:
                   if release.get("draft"):
                       say("the release is a draft; nothing to send")
                       return 0
-                  body = {
-                      "event_type": "boardtape-release-published",
-                      "client_payload": {
-                          "tag": text(release.get("tag_name"), "release.tag_name"),
-                          "release_url": text(release.get("html_url"), "release.html_url"),
-                      },
-                  }
+                  why = f"release {shown(release.get('tag_name'))!r} was published"
               elif name == "push":
-                  body = {
-                      "event_type": "boardtape-changelog-updated",
-                      "client_payload": {
-                          "ref": text(event.get("ref"), "ref"),
-                          "after": text(event.get("after"), "after"),
-                      },
-                  }
+                  why = (
+                      f"CHANGELOG.md changed on {shown(event.get('ref'))!r} "
+                      f"at {shown(event.get('after'))!r}"
+                  )
               else:
                   say(f"unexpected event {name!r}")
                   return 1
@@ -109,14 +117,15 @@ jobs:
               token = os.environ.get("BOARDTAPE_ORG_DISPATCH_TOKEN", "").strip()
               if not token:
                   say(
-                      "BOARDTAPE_ORG_DISPATCH_TOKEN is not set; not notifying "
-                      f"boardtape.org of {body['event_type']} (normal on a fork)"
+                      "BOARDTAPE_ORG_DISPATCH_TOKEN is not set; not starting "
+                      f"{WORKFLOW} in Boardtape/boardtape.org, although {why} "
+                      "(normal on a fork)"
                   )
                   return 0
 
               request = urllib.request.Request(
                   URL,
-                  data=json.dumps(body).encode("utf-8"),
+                  data=json.dumps(BODY).encode("utf-8"),
                   method="POST",
                   headers={
                       "Accept": "application/vnd.github+json",
@@ -136,10 +145,13 @@ jobs:
               except (urllib.error.URLError, TimeoutError) as exc:
                   say(f"could not reach the GitHub API: {exc}")
                   return 1
-              if status != 204:
-                  say(f"expected 204 No Content, GitHub answered {status}")
+              if status not in (200, 204):
+                  say(f"expected 204 No Content or 200 OK, GitHub answered {status}")
                   return 1
-              say(f"sent {body['event_type']} {json.dumps(body['client_payload'])}")
+              say(
+                  f"started {WORKFLOW} on {BODY['ref']} in Boardtape/boardtape.org: "
+                  f"{why}"
+              )
               return 0
 
 

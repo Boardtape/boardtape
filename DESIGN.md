@@ -9,7 +9,7 @@ colors:
   secondary-body-ink: "oklch(0.390 0.020 125)"
   timecode-muted-ink: "oklch(0.450 0.018 125)"
   hairline-rule: "oklch(0.695 0.022 118)"
-  broadcast-cobalt: "oklch(0.455 0.195 262)"
+  broadcast-cobalt: "oklch(0.470 0.190 262)"
   pressed-cobalt: "oklch(0.395 0.185 262)"
   cobalt-ink: "oklch(0.975 0.006 115)"
   cobalt-cue-highlight: "oklch(0.845 0.045 256)"
@@ -156,7 +156,7 @@ The site's refusals hold: no pill buttons, no rounded cards, no shadows, no grad
 Warm olive-grey neutrals, one saturated cobalt, and three status colours tuned to sit in the same OKLCH lightness bands.
 
 ### Primary
-- **Broadcast Cobalt** (oklch(0.455 0.195 262)): primary buttons, the active navigation bar, links on hover, ticked boxes, the bookmarklet's dashed frame, lit meter segments, the running status mark, focus rings, the brand mark. On dark, **Cobalt on Hardware** (oklch(0.720 0.155 258)).
+- **Broadcast Cobalt** (oklch(0.470 0.190 262), #154FC3): primary buttons, the active navigation bar, links on hover, ticked boxes, the bookmarklet's dashed frame, lit meter segments, the running status mark, focus rings, the brand mark. On dark, **Cobalt on Hardware** (oklch(0.720 0.155 258)).
 - **Cobalt Cue Highlight** (oklch(0.845 0.045 256)): kept for a selected row or option, as `--bt-selected`. On dark, **Cobalt Bay Selected** (oklch(0.320 0.090 262)). No component uses it today.
 
 ### Status
@@ -179,8 +179,9 @@ Measured from the OKLCH values (WCAG 2 ratios). Text needs 4.5:1, marks and bord
 | Ink on selected | 11.48 | 10.15 |
 | Secondary ink on canvas | 7.22 | 11.14 |
 | Muted ink on canvas / sheet / panel | 5.59 / 6.31 / 4.55 | 7.56 / 6.97 / 7.94 |
-| Accent on canvas / sheet | 5.77 / 6.51 | 7.69 / 7.09 |
-| Text on accent / pressed accent | 7.10 / 9.18 | 7.69 / 10.21 |
+| Accent on canvas / sheet | 5.38 / 6.07 | 7.69 / 7.09 |
+| Accent on panel / selected (mark) | 4.38 / 4.44 | 8.09 / 5.09 |
+| Text on accent / pressed accent | 6.63 / 9.18 | 7.69 / 10.21 |
 | Fault red on canvas / sheet | 4.98 / 5.62 | 6.74 / 6.21 |
 | Text on fault red | 6.13 | 6.74 |
 | Ready green on canvas (mark) | 5.55 | 9.87 |
@@ -265,6 +266,7 @@ When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-h
 - **Don't** edit `site-tokens.css`. Change the site, then run `scripts/sync_brand.py --update`.
 - **Don't** use a one-sided border bar, a shadow, a gradient or a rounded corner outside Home Assistant mode.
 - **Don't** use caution amber for text on the light canvas.
+- **Don't** set small text in cobalt on the panel or the selected colour, a hovered link included: in light it is 4.38:1 and 4.44:1, short of 4.5:1. Marks and rules, which need 3:1, may stand there.
 - **Don't** set an inline style: it goes around the tokens and the stylesheets. The Content Security Policy blocks `<style>` elements and `style` attributes in HTML, but not React's `style` prop, which goes through the CSSOM, so it does not catch this for you. The one exception is a position measured in the page, which no stylesheet can hold: the time zone hint's `top` and `left` (`Time.tsx`).
 - **Don't** load a font, image or stylesheet from anywhere but Boardtape's own origin (the Content Security Policy forbids it).
 - **Don't** add a second accent colour.

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The UI's blue is now exactly the blue of Boardtape's logo and favicon, `#154FC3`, a shade lighter than before in the light theme. The dark theme and the UI inside Home Assistant keep their colours.
+
 ### Fixed
 
 - Details of the UI that differed from its own design. In a settings form, a list or a text box with an error has the same thick red edge as any other field. The bookmarklet's warning and the box that shows a new API key stand on a sheet, as other framed notices do. Ingest's previews show durations and counts in the typeface used for figures elsewhere. Inside Home Assistant, a job's log no longer shows its levels in capitals.

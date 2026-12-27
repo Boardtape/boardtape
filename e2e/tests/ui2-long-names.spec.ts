@@ -4,8 +4,7 @@
 // UI-2 (PRD-0001) with a library whose name is one long word, and a performer's
 // that is another (#579): the name breaks where it stands, so no screen scrolls
 // sideways, standalone or in the look it has inside Home Assistant, from a
-// phone's width to a desktop's. The list of Activity is left out: it is #575's,
-// whose test has the same library name in it. All data is synthetic.
+// phone's width to a desktop's. All data is synthetic.
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -86,7 +85,7 @@ test("no screen scrolls sideways with a long library name and a long performer n
   const filled = await fillArchive(page.request, instance, fakeJobs);
   await rename(page.request, filled);
   for (const place of PLACES) {
-    for (const screen of screens(filled).filter(([path]) => path !== "/activity")) {
+    for (const screen of screens(filled)) {
       const ui = await open(page, place, screen);
       // The whole names are there, not a part of them (ARC-6).
       if (screen[0] === "/archive") {

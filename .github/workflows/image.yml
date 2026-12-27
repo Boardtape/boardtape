@@ -94,7 +94,7 @@ jobs:
             "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
             "org.opencontainers.image.licenses=AGPL-3.0-or-later"
             "org.opencontainers.image.title=Boardtape"
-            "org.opencontainers.image.description=Open-source archive for live performances: DJ sets, concerts, festival streams"
+            "org.opencontainers.image.description=Open-source archiver for live performances: DJ sets, concerts, festival streams"
           )
           {
             echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boardtape"

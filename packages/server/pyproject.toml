@@ -4,7 +4,7 @@
 [project]
 name = "boardtape"
 version = "0.1.0rc4.dev0"
-description = "Open-source archive for live performances: DJ sets, concerts, festival streams"
+description = "Open-source archiver for live performances: DJ sets, concerts, festival streams"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]  # PEP 639 forbids ".." paths: CI checks these copies match /LICENSE and /NOTICE

@@ -40,7 +40,7 @@ __all__ = [
 
 app = typer.Typer(
     name="boardtape",
-    help="Boardtape: an open-source archive for live performances.",
+    help="Boardtape: an open-source archiver for live performances.",
     no_args_is_help=True,
     add_completion=False,
 )

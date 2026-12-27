@@ -29,7 +29,7 @@ Success for v0.1 (PRD-0001 section 3): a pasted URL becomes a published, chapter
 
 ## Positioning
 
-A self-hosted, open-source archive for live sets that treats the tracklist as first-class: the set stays one gapless file, and its tracklist becomes chapters and a CUE sheet that Music Assistant and other players read. It never streams or plays audio itself, and it never writes a partial file into the library.
+A self-hosted, open-source archiver for live sets that treats the tracklist as first-class: the set stays one gapless file, and its tracklist becomes chapters and a CUE sheet that Music Assistant and other players read. It never streams or plays audio itself, and it never writes a partial file into the library.
 
 ## Operating Context
 

@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Boardtape describes itself as an *archiver* for live performances, in the command line's help, the README, and the package's and the image's descriptions. The archive is what it makes.
 - The UI's blue is now exactly the blue of Boardtape's logo and favicon, `#154FC3`, a shade lighter than before in the light theme. The dark theme and the UI inside Home Assistant keep their colours.
 
 ### Fixed

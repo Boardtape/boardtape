@@ -16,7 +16,7 @@ Each release is followed by a second pull request, in the Home Assistant app's r
 | `latest` | none (`packages: write`), environment **`ghcr`** | Stable releases only. Runs after `check` and `image`, beside the publish jobs, and calls `latest.yml`: it moves `:latest` to `:<version>`, but only if this is the highest *released* stable tag (see below), so a backport such as `v0.1.5` after `v0.2.0` doesn't move `:latest` back. Pre-releases never get `:latest`. |
 | `publish-sdk` | `id-token: write`, environment **`pypi-sdk`** | Runs after `dist` and `image`, then publishes `boardtape-sdk` with PyPI trusted publishing. |
 | `publish-server` | `id-token: write`, environment **`pypi`** | Runs after `publish-sdk`, then publishes `boardtape`. |
-| `github-release` | none (`contents: write`, the only job with it) | Runs last, after `publish-server`. Creates the GitHub Release for the tag with the notes from `check`, the wheels and sdists, and the FFmpeg source attached, marked as a pre-release for `a`, `b`, `rc` and `.dev` versions. A re-run updates the existing release. |
+| `github-release` | none (`contents: write`, the only job with it) | Runs last, after `publish-server`. Checks that the tag still names the commit the run built. Makes the GitHub Release for the tag as a draft, with the notes from `check`, marked as a pre-release for `a`, `b`, `rc` and `.dev` versions. Attaches the wheels, the sdists and the FFmpeg source, downloads them again, and compares them with the run's own files by name and SHA-256. Only then does it publish the release ([Immutable releases](#immutable-releases)). A re-run finishes a draft and changes nothing in a published release ([below](#if-a-release-fails-part-way)). |
 
 Every job checks out the tagged commit (`github.sha`), never a ref that could move meanwhile.
 
@@ -33,6 +33,24 @@ The publish jobs wait for `image` because it is the only job that builds and smo
 GitHub runs `release.yml` as it is in the tagged commit, and the environments' `v*` rule only looks at the tag's name. Anyone who can push a `v*` tag can therefore point it at any commit, including one whose `release.yml` skips every check, and still get the `ghcr` and PyPI environments. The "tagged commit must be on `main`" check only catches mistakes, such as tagging the wrong commit. The security boundary is who may create `v*` tags and who approves the `ghcr` and PyPI deployments; see the setup below.
 
 Because the tagged commit must be on `main`, releasing from a maintenance branch needs that check widened first.
+
+### Immutable releases
+
+GitHub's [immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases) are a repository setting; [Settings](#settings) says where it is. While it is on, publishing a release locks it:
+
+- Its tag cannot be moved, and cannot be deleted while the release exists.
+- Its files cannot be changed or removed, and none can be added.
+- GitHub makes a signed attestation of the tag, its commit and the files. `gh release verify <tag>` checks it, and `gh release verify-asset <tag> <file>` checks a downloaded file against it.
+
+That is why `github-release` keeps the release a draft until every file is attached and has been read back, and why it never changes a published release: a published release that lacks a file could not be completed.
+
+The setting does not protect:
+
+- **Releases published before it was turned on.** `v0.1.0a1` to `v0.1.0rc3` were. They stay as they are: only the tag ruleset guards their tags, and anyone who may write to the repository can still replace their files.
+- **A release's title and notes, and whether it is marked as a pre-release or as the latest release.** These can still be edited after it is published.
+- **A draft, or a tag whose release is not published yet.** Between the push of the tag and the end of `github-release`, only the tag ruleset guards the tag.
+- **The release against deletion.** Once an immutable release is deleted, its tag can be deleted too, but GitHub never accepts that tag name again. So a deleted release cannot be made again under its version.
+- **PyPI and GHCR.** The packages and the image are not part of the GitHub Release.
 
 ## One-time repository setup
 
@@ -53,6 +71,7 @@ Some of these settings can only be made once the repository exists, but all of t
 ### Settings
 
 - **Tag ruleset.** In **Settings → Rules → Rulesets**, add a tag ruleset that targets `v*` and restricts creations, updates and deletions, with only maintainers (a maintainers team or the Maintain/Admin roles) in its bypass list. Without it, anyone with write access can push a release tag.
+- **Immutable releases.** In **Settings → General**, under **Releases**, turn on **Enable release immutability**. The tag ruleset still lets its bypass list move or delete a released tag, and anyone with write access can replace a release's files; with this on, neither is possible for a release published from then on. It changes nothing for the releases published before ([Immutable releases](#immutable-releases)). `gh api repos/Boardtape/boardtape/immutable-releases` shows whether it is on.
 - **Release environments.** In **Settings → Environments**, create `ghcr`, `pypi` and `pypi-sdk`, and give each a deployment rule that allows only tags matching `v*` (*Deployment branches and tags → Selected branches and tags → add tag rule `v*`*). Without the rule, any branch's workflow could request the environments.
 - **Required reviewers.** On those three, add maintainers as required reviewers, and turn on *Prevent self-review* if there is more than one maintainer. This is required, not optional: the tag rule only checks the tag's name, so the reviewer is the last check that the run is a real release.
 - **Weekly environment.** Create `ghcr-weekly` with a deployment rule that allows only the branch `main`, and no reviewers, so the scheduled rebuild is never held up. Only the weekly rebuild's pushing jobs use it.
@@ -86,15 +105,24 @@ GitHub keeps at most one *pending* job per concurrency group. If a third `:lates
 
 What a failed run leaves behind depends on where it stopped:
 
-- **`check`, `web` or `dist` failed, or an `image` build leg failed:** nothing is on PyPI and no GHCR tag moved. A leg may have pushed its architecture's image by digest; untagged, it's harmless and can be deleted from the package's versions. If the cause was transient, use **Re-run failed jobs**. If the tagged commit is wrong, a maintainer may delete the tag and tag a fixed commit with the same version, because nothing under that version was published. GitHub runs `release.yml` as it is in the tagged commit, so a fix to the workflow itself also needs the new tag, not a re-run. The tag ruleset lets only its bypass list delete a `v*` tag, and GitHub answers a maintainer's delete with "Bypassed rule violations… Cannot delete this tag" followed by `[deleted]`: the tag is gone.
+- **`check`, `web` or `dist` failed, or an `image` build leg failed:** nothing is on PyPI and no GHCR tag moved. A leg may have pushed its architecture's image by digest; untagged, it's harmless and can be deleted from the package's versions. If the cause was transient, use **Re-run failed jobs**. If the tagged commit is wrong, a maintainer may delete the tag and tag a fixed commit with the same version, because nothing under that version was published. Immutable releases do not prevent this: the tag is locked only when `github-release`, the last job, publishes the release. GitHub runs `release.yml` as it is in the tagged commit, so a fix to the workflow itself also needs the new tag, not a re-run. The tag ruleset lets only its bypass list delete a `v*` tag, and GitHub answers a maintainer's delete with "Bypassed rule violations… Cannot delete this tag" followed by `[deleted]`: the tag is gone.
 - **`image` merge failed:** as above, but both architectures' images are on GHCR by digest, untagged. Fix the cause and use **Re-run failed jobs**; the publish jobs follow once `image` passes.
 - **`publish-sdk` or `publish-server` failed:** GHCR already has `:<version>` (and perhaps `:latest`), PyPI has nothing or only the SDK. Fix the cause and use **Re-run failed jobs**, not *Re-run all jobs*.
 - **`latest` failed or was cancelled:** `:<version>` and PyPI are unaffected. If GitHub cancelled the pending `latest` job (see above), the whole run shows as *cancelled* even though both publish jobs succeeded: check the jobs, not the run's status. Re-run the `latest` job, or wait for the next weekly rebuild.
-- **`github-release` failed:** the packages and the image are out; only the Releases page is missing or incomplete. Re-run the job: it updates the release if one was created. (A missing changelog section can't get this far: `check` refuses it.)
+- **`github-release` failed:** the packages and the image are out; only the Releases page is missing, or holds a draft, which only people with write access see. Re-run the job. What it does depends on what it finds for the tag:
+  - *No release:* it starts again, as the first run did.
+  - *A draft:* it finishes it. The draft gets this run's notes and files, files of the same name are replaced, and it is published once its files are exactly the run's. If its files are not exactly the run's after the upload, the job fails without publishing: re-run it, after deleting the draft if it holds a file the run did not build.
+  - *A published release:* it changes nothing. It downloads the release's files and compares them with the run's, by name and SHA-256. It succeeds if they are the same, and fails, showing the difference, if they are not.
+
+  It also fails, before it changes anything, if the tag no longer names the commit the run built, or if more than one release has the tag. (A missing changelog section can't get this far: `check` refuses it.)
+
+  If the job cannot finish a draft, a maintainer can: compare the draft's files with the run's `dist-sdk`, `dist-server` and `ffmpeg-source` artifacts, then publish it on the Releases page. A release that a person publishes also makes `notify-changelog.yml` notify boardtape.org, which a release published by the job does not; the site rebuilds its changelog from `CHANGELOG.md` either way.
+
+  A published release with wrong or missing files cannot be repaired while [immutable releases](#immutable-releases) are on: no file can be added or replaced, and deleting the release loses its tag name for good. Release a new version, as below. For a release published before the setting was turned on, a maintainer can still attach or replace a file by hand.
 
 PyPI never accepts the same file twice. A re-run of failed jobs reuses the run's `dist-*` artifacts, so the publish jobs upload the exact files that `dist` built and checked. `image` is different: it always rebuilds from the tagged commit, so a re-run builds the image again rather than reusing anything. Re-running everything would rebuild and then fail at `publish-sdk` if that version of `boardtape-sdk` is already on PyPI. We don't use `skip-existing`, because it would hide a re-tag that tries to publish different files under an existing version.
 
-If the published files themselves are wrong, don't re-tag. Yank the release on PyPI and release a new version. An image already pushed under that version stays; delete it from GHCR if it must not be pulled.
+If the published files themselves are wrong, don't re-tag. Yank the release on PyPI and release a new version. An image already pushed under that version stays; delete it from GHCR if it must not be pulled. Once the GitHub Release is published as an immutable release, its tag cannot be moved to another commit either.
 
 ## The Home Assistant app
 
@@ -169,7 +197,7 @@ It was 95% (95.45%), recorded in the plan's 8.5 row. Since 8.5, CI's `test (py3.
 
 ### Before you push the tag
 
-- [ ] The one-time setup above is done: the tag ruleset, the `ghcr`, `pypi` and `pypi-sdk` environments with their `v*` rule and required reviewers, and `ghcr-weekly`.
+- [ ] The one-time setup above is done: the tag ruleset, immutable releases, the `ghcr`, `pypi` and `pypi-sdk` environments with their `v*` rule and required reviewers, and `ghcr-weekly`.
 - [ ] You are tagging the merged commit on `main`: `git fetch origin && git merge-base --is-ancestor <commit> origin/main`.
 - [ ] The tag is the normalised version with a `v` in front (`v0.1.0a1`, not `v0.1.0-alpha1`), and it equals both package versions.
 - [ ] `CHANGELOG.md` at that commit has the `## [<version>] - <date>` section. `python3 .github/scripts/release-notes.py <version> CHANGELOG.md` prints it, or fails as `check` would.
@@ -188,7 +216,7 @@ It was 95% (95.45%), recorded in the plan's 8.5 row. Since 8.5, CI's `test (py3.
 
 ### Afterwards
 
-- Check the GitHub Release, both PyPI pages and the image on GHCR. After the very first release, make the GHCR package public (see above).
+- Check the GitHub Release, both PyPI pages and the image on GHCR. The release carries an *Immutable* label, the `github-release` job's notice says `immutable: true`, and `gh release verify <tag>` passes. After the very first release, make the GHCR package public (see above).
 - Open the app's release pull request in `Boardtape/home-assistant-app`: its image pin, its `version`, the sidecar's pin and its changelog ([The Home Assistant app](#the-home-assistant-app)). It needs the image on GHCR, so it comes after the release, never before. The product owner merges it once its CI is green. For `0.1.0b1`, it carries the [notice for the alpha app's data](#010b1-the-alpha-apps-data-is-not-kept).
 - For `0.1.0b1` only: measure and record [the coverage figure](#the-coverage-figure-at-010b1).
 - Add a new, empty `## [Unreleased]` section at the top of `CHANGELOG.md`.

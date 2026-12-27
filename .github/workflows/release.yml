@@ -24,8 +24,13 @@
 #   publish-server  environment pypi,     id-token: write -> boardtape
 #                   (needs publish-sdk: the server pins the SDK it was built with)
 #   github-release  contents: write (its only job): the GitHub Release for the
-#                   tag, notes from CHANGELOG.md, the wheels and sdists
-#                   attached, marked as a pre-release for a/b/rc/dev versions
+#                   tag, notes from CHANGELOG.md, the wheels, the sdists and
+#                   the FFmpeg source attached, marked as a pre-release for
+#                   a/b/rc/dev versions. Made as a draft and published only
+#                   once every file is attached, since publishing is what
+#                   GitHub's immutable releases lock (docs/releasing.md). A
+#                   re-run finishes a draft and never changes a published
+#                   release: it only compares its files with this run's
 #
 # GitHub runs this file from the tagged commit, so it is only as trustworthy as
 # whoever may push v* tags: the tag ruleset and the environments' deployment
@@ -263,8 +268,6 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
-  # Last, once everything it announces exists. A re-run updates the release
-  # (notes and files) rather than failing on it.
   # The LGPL-2.1 corresponding source of the FFmpeg in the image, attached to the
   # GitHub Release. The image job waits for it, so no image is pushed whose
   # source could not be produced.
@@ -285,6 +288,10 @@ jobs:
           path: ffmpeg-source/
           if-no-files-found: error
 
+  # Last, once everything it announces exists. With immutable releases on
+  # (docs/releasing.md), publishing locks the tag and the attached files, so the
+  # release stays a draft until every file is attached and has been read back.
+  # A re-run finishes a draft, and changes nothing in a published release.
   github-release:
     needs: [check, publish-server, ffmpeg-source]
     runs-on: ubuntu-24.04
@@ -305,23 +312,77 @@ jobs:
         with:
           name: ffmpeg-source
           path: dist/
-      - name: Create or update the GitHub Release
+      # packages/server/tests/test_release_job.py runs this script against a
+      # stand-in for gh.
+      - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
+          tag="$GITHUB_REF_NAME"
+          repo="$GITHUB_REPOSITORY"
+
+          # Publishing locks the tag to its commit, and without the tag GitHub
+          # would make one on the default branch. An annotated or signed tag
+          # is an object of its own, which names the commit.
+          tagged=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object | "\(.type) \(.sha)"') || tagged=
+          if [[ "$tagged" == "tag "* ]]; then
+            tagged=$(gh api "repos/$repo/git/tags/${tagged#tag }" --jq '.object | "\(.type) \(.sha)"') || tagged=
+          fi
+          if [[ "$tagged" != "commit $GITHUB_SHA" ]]; then
+            echo "::error::$tag must name the commit this run built, $GITHUB_SHA; found: ${tagged:-no such tag}. Nothing was changed"
+            exit 1
+          fi
+
+          # Drafts are listed too: this token may write contents.
+          found=$(gh api --paginate "repos/$repo/releases?per_page=100" |
+            jq -s --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          case "$(jq length <<<"$found")" in
+            0) state=missing ;;
+            1) state=$(jq -r 'if .[0].draft then "draft" else "published" end' <<<"$found") ;;
+            *)
+              echo "::error::more than one release, drafts included, has the tag $tag; delete all but one and re-run this job"
+              exit 1
+              ;;
+          esac
+
+          # The release's files as GitHub serves them, against this run's
+          # dist/: the same names and the same SHA-256.
+          attached_are_dist() {
+            rm -rf attached && mkdir attached &&
+              gh release download "$tag" --repo "$repo" --dir attached &&
+              diff <(cd dist && sha256sum -- *) <(cd attached && sha256sum -- *)
+          }
+
+          if [[ "$state" == published ]]; then
+            if ! attached_are_dist; then
+              echo "::error::the published release for $tag does not have this run's files (above: < built by this run, > attached to the release). This job never changes a published release: see docs/releasing.md, \"If a release fails part-way\""
+              exit 1
+            fi
+            echo "::notice::the release for $tag is already published with this run's files (immutable: $(jq -r '.[0].immutable' <<<"$found")); nothing was changed"
+            exit 0
+          fi
+
           # Stable releases leave "Latest" to GitHub (the highest version).
           prerelease="--prerelease=false"
           [[ "$PRERELEASE" != true ]] || prerelease="--prerelease"
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          if [[ "$state" == missing ]]; then
+            gh release create "$tag" --repo "$repo" --draft --verify-tag \
               --title "Boardtape $VERSION" --notes-file notes/notes.md "$prerelease"
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist/*
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Boardtape $VERSION" --notes-file notes/notes.md "$prerelease" dist/*
+            # A draft an earlier attempt left: it gets this run's notes and files.
+            gh release edit "$tag" --repo "$repo" \
+              --title "Boardtape $VERSION" --notes-file notes/notes.md "$prerelease"
           fi
+          gh release upload "$tag" --repo "$repo" --clobber dist/*
+          if ! attached_are_dist; then
+            echo "::error::the draft release for $tag does not have exactly this run's files (above: < built by this run, > attached to the draft); it was not published. Re-run this job, after deleting the draft if it holds a file this run did not build"
+            exit 1
+          fi
+          gh release edit "$tag" --repo "$repo" --draft=false
+          immutable=$(gh api "repos/$repo/releases/tags/$tag" --jq .immutable) || immutable=unknown
+          echo "::notice::published the release for $tag (immutable: $immutable)"
 
   # Not in the ghcr-latest concurrency group: only the latest job is.
   image:

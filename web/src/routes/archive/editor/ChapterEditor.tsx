@@ -86,6 +86,28 @@ function byRow(fields: readonly { field: string; message: string; code: string }
   return found;
 }
 
+// Where the Save button stands in the window, or null while it is out of it: the
+// operator has scrolled away from it.
+function saveTop(saveId: string): number | null {
+  const save = document.getElementById(saveId)?.getBoundingClientRect();
+  return !save || save.bottom < 0 || save.top > window.innerHeight ? null : save.top;
+}
+
+// Scrolls so that the Save button stands there again, after what is above it
+// grew or shrank. No browser does it by itself here: the button, and the report
+// under it, would move down the window and out of it. It measures twice: WebKit
+// on Linux moves the button by one more pixel in the layout after the first. What
+// is left is under a pixel, which WebKit and Chromium do not scroll by.
+function keepSaveAt(saveId: string, top: number): void {
+  const page = document.scrollingElement;
+  const save = document.getElementById(saveId);
+  if (!page || !save) return;
+  for (let pass = 0; pass < 2; pass++) {
+    const by = save.getBoundingClientRect().top - top;
+    if (Math.abs(by) >= 1) page.scrollTop += by;
+  }
+}
+
 export function ChapterEditor({ performanceId }: { performanceId: number }) {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
@@ -98,15 +120,18 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
   const [saved, setSaved] = useState<TracklistEdited | null>(null);
   // The editor is made again for the edit a save made. The new one stands where
   // the old one did: the page keeps its place, which WebKit loses while the old
-  // one goes, and the Save button takes the focus again if it had it.
+  // one goes, and the Save button takes the focus again if it had it. If the
+  // button was in the window it stays where it was there, also when the new
+  // editor's plan is longer than the one the old editor still showed.
   const saveId = useId();
-  const place = useRef<{ top: number; onSave: boolean } | null>(null);
+  const place = useRef<{ top: number; save: number | null; onSave: boolean } | null>(null);
   useLayoutEffect(() => {
     const before = place.current;
     if (!before) return;
     place.current = null;
     if (before.onSave) document.getElementById(saveId)?.focus({ preventScroll: true });
     if (document.scrollingElement) document.scrollingElement.scrollTop = before.top;
+    if (before.save !== null) keepSaveAt(saveId, before.save);
   }, [loaded, saveId]);
 
   useEffect(() => {
@@ -141,6 +166,7 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
       if (startFrom !== null) {
         place.current = {
           top: document.scrollingElement?.scrollTop ?? 0,
+          save: saveTop(saveId),
           onSave: document.activeElement?.id === saveId,
         };
       }
@@ -258,10 +284,21 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
   const report = useRef<HTMLDivElement>(null);
   const [answers, setAnswers] = useState(0);
   useEffect(() => {
-    const save = document.getElementById(saveId)?.getBoundingClientRect();
-    if (answers === 0 || !save || save.bottom < 0 || save.top > window.innerHeight) return;
+    if (answers === 0 || saveTop(saveId) === null) return;
     report.current?.scrollIntoView?.({ block: "nearest" });
   }, [answers, saveId]);
+  // The plan for the rows a save was pressed for may come after the save's
+  // answer, and a refused save may mark rows: both change the height of what is
+  // above the button. It then stays where it is in the window, and the report
+  // with it. Only for those rows: while the operator types in a row, that row is
+  // what must not move.
+  const pressedFor = useRef<string | null>(null);
+  const held = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const top = held.current;
+    held.current = null;
+    if (top !== null) keepSaveAt(saveId, top);
+  });
 
   const changed = !sameRows(rows, base.rows);
   // While an edit is saved, and until the editor has moved on to it, the rows
@@ -298,6 +335,7 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
     const timer = window.setTimeout(() => {
       void previewEdit(fetchFn, performanceId, base.tracklistId, editOf(rows)).then((result) => {
         if (request !== latestPreview.current) return;
+        if (pressedFor.current === wanted) held.current = saveTop(saveId);
         if (result.ok) {
           shownFor.current = wanted;
           setPreview({
@@ -316,7 +354,7 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
       });
     }, PREVIEW_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [rows, fetchFn, performanceId, base.tracklistId, onDenied]);
+  }, [rows, fetchFn, performanceId, base.tracklistId, onDenied, saveId]);
 
   // Focus follows a moved, added or deleted row.
   useEffect(() => {
@@ -373,6 +411,7 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
 
   async function save() {
     if (busy || !changed) return;
+    pressedFor.current = signature(rows);
     setRefused(true);
     setSaveError(null);
     if (problems.size > 0) {
@@ -395,6 +434,7 @@ function Editor({ saveId, performance, base, moving, rows, setRows, saved, setSa
       return;
     }
     // SET-5: the edits stay as they are.
+    held.current = saveTop(saveId);
     setSaveError(result.error);
     setAnswers((n) => n + 1);
     setServerProblems(byRow(result.error.fields, keys));

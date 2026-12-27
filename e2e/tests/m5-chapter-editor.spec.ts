@@ -287,3 +287,116 @@ test("what a save did, and why it failed, is shown at the Save button, which kee
   await expect(page.getByText(/^Editing the tracklist from .* \(Edited\)/)).toBeAttached();
   await expectReportAtSave(page, "Saved. Your edit is now the active tracklist, and the original is kept.");
 });
+
+test("a refused save that marks every row still shows its report at the Save button", async ({
+  page,
+  instance,
+  signedIn,
+}) => {
+  void signedIn;
+  test.setTimeout(PUBLISHED_WITHIN_MS + 30_000);
+  const { performanceId } = await published(page.request, instance.dataDir, { data: LONG });
+  await page.goto(`/archive/${performanceId}/editor`);
+  await page.getByLabel("Title of row 1", { exact: true }).fill("Tune 1 (edited)");
+  await page.route("**/edits", (route) =>
+    route.fulfill({
+      status: 422,
+      json: {
+        code: "synthetic.refused",
+        message: "The rows are refused.",
+        hint: null,
+        retryable: false,
+        fields: LONG.tracks.map((_, i) => ({
+          field: `rows.${i}.timecode`,
+          message: "Refused.",
+          code: "synthetic.row",
+        })),
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Save the edit" }).press("Enter");
+  // The report is taller than a narrow window here, with a line for each row: its first line.
+  await expect(page.getByText("The edit was not saved: correct the rows marked first.")).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Save the edit" })).toBeFocused();
+});
+
+// The plan for the last change is asked for once typing pauses, so it can come
+// after the save's answer. It is longer here by a chapter, above the button, which
+// pushed the report out of the window.
+for (const { when, saved, planFirst, away } of [
+  { when: "after a failed save", saved: false, planFirst: true, away: false },
+  { when: "after a save, before its edit is loaded", saved: true, planFirst: true, away: false },
+  { when: "with the edit that a save made", saved: true, planFirst: false, away: false },
+  { when: "after the operator has scrolled away", saved: true, planFirst: true, away: true },
+]) {
+  test(`a plan that grows ${when} does not move the page`, async ({ page, instance, signedIn }) => {
+    void signedIn;
+    test.setTimeout(PUBLISHED_WITHIN_MS + 30_000);
+    const { performanceId } = await published(page.request, instance.dataDir, { data: LONG });
+    await page.goto(`/archive/${performanceId}/editor`);
+    const save = page.getByRole("button", { name: "Save the edit" });
+    const chapters = (count: string) => page.getByRole("table", { name: count, exact: true });
+    await expect(chapters("2 chapters")).toBeAttached();
+    await page.getByLabel("Title of row 1", { exact: true }).fill("Tune 1 (edited)");
+    await page.getByLabel("Timecode of row 1", { exact: true }).fill("");
+    await expect(chapters("1 chapter")).toBeAttached();
+
+    // From here the plan, and the edit that the save makes, come when the test says.
+    let givePlan = () => {};
+    const plan = new Promise<void>((resolve) => (givePlan = resolve));
+    await page.route("**/edits/preview", async (route) => {
+      await plan;
+      await route.continue();
+    });
+    let giveEdit = () => {};
+    const edit = new Promise<void>((resolve) => (giveEdit = resolve));
+    await page.route(`**/api/v1/performances/${performanceId}`, async (route) => {
+      await edit;
+      await route.continue();
+    });
+    if (!saved) {
+      await page.route("**/edits", (route) =>
+        route.fulfill({
+          status: 503,
+          json: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+        }),
+      );
+    }
+
+    await page.getByLabel("Timecode of row 1", { exact: true }).fill("0:00");
+    const asked = page.waitForRequest("**/edits/preview");
+    await save.press("Enter");
+    await asked;
+    const report = saved
+      ? "Saved. Your edit is now the active tracklist, and the original is kept."
+      : "The edit was not saved. Your changes are still here.";
+    await expectReportAtSave(page, report);
+    await expect(chapters("1 chapter")).toBeAttached();
+    if (away) await page.evaluate(() => window.scrollTo(0, 0));
+    const top = async () => (await save.boundingBox())?.y ?? NaN;
+    const before = await top();
+    const stays = async () => {
+      if (away) {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      } else {
+        await expectReportAtSave(page, report);
+        expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+      }
+    };
+
+    if (planFirst) {
+      givePlan();
+      await expect(chapters("2 chapters")).toBeAttached();
+      await stays();
+    }
+    if (saved) {
+      giveEdit();
+      await expect(page.getByText(/^Editing the tracklist from .* \(Edited\)/)).toBeAttached();
+      await expect(chapters("2 chapters")).toBeAttached();
+      await stays();
+    }
+    givePlan();
+    giveEdit();
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}

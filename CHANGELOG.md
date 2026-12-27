@@ -2,7 +2,36 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0rc3] - 2026-12-26
+
+This third release candidate fixes what a review of every screen and a second round of testing found in `0.1.0rc2`. Subscriptions no longer miss new recordings or queue old ones, what you type is no longer lost when a session ends or a save is slow, Activity says why a job failed, and a new install is led through its first steps. It is for testing on a network you trust: please try it, and report what you find.
+
+### Highlights
+
+- A subscription remembers every recording it has seen, so a playlist that adds new items at the bottom gets them, and a deleted or private video no longer makes old recordings queue again.
+- What you type is kept: when a session ends, the screen comes back as it was after you sign in, and the chapter editor and a set's details no longer lose edits to a slow save or a stray link.
+- Activity shows why a job failed and which set and library it belongs to, with a count of the failed jobs; Settings, *Diagnostics*, begins with its verdict and what to do about it.
+- A new install shows the steps that fill the archive: create a library, add a recording, and connect Music Assistant, whose form now says how, step by step.
+- A lost password for the Home Assistant app's own port can be reset from Settings, inside Home Assistant. On a phone, a timecode can be typed in the chapter editor, and an iPhone no longer zooms into a field.
+
+### Upgrading from `0.1.0rc2`
+
+- **On PostgreSQL, run `boardtape migrate`** with the new version before `serve`, which does not start until then. This version has a database revision, `0013`; the `0.1.0rc2` notes said that there was nothing to do.
+- **On SQLite, nothing to do:** replace the image, or upgrade the packages, and start Boardtape. `serve` copies the database beside it and migrates at startup. Going back to `0.1.0rc2` needs that copy, or your own backup ([Going back to an older version](docs/database.md#going-back-to-an-older-version)).
+- **Subscriptions start again from what is listed now.** The first check after the upgrade reads each listing as deep as a first check does, adds what is listed above the item the older version had marked, as that version would have, and takes everything else it reads for seen. A recording that an older version missed is not added by itself: paste its address into Ingest. Subscriptions to a playlist that is not newest first, and to a channel by its address without a tab, are the ones to look at.
+- **A subscription's check asks YouTube for more:** about one request for every 100 items of a playlist, and about 11 for a channel with three tabs.
+- A tracklist from a CUE sheet that was edited with an earlier version keeps the times that edit was saved with: make the original tracklist active again on the set's page, and edit that. Track numbers are taken off the chapter lines of an upload that skips a number for sets added from this version on.
+
+### Known limitations
+
+- **The Home Assistant app is released separately, and is experimental.** It lives in [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), and Home Assistant offers its update once that repository moves to this release. It stays `stage: experimental` until its `0.1.0`.
+- **Inside Home Assistant, leaving a page through Home Assistant's sidebar loses changes you have not saved, without a question.** Boardtape cannot stop it, and says so at the foot of the window while there is something to save.
+- **A subscription can still miss items in two cases:** more than 100 new items in one tab of a channel between two checks, and new items at the bottom of a playlist of more than 5,000.
+- **On arm64, the Home Assistant app's PO-token sidecar runs without its `canvas` library**, which cannot load there, in upstream's image too. It still starts and makes tokens, and a YouTube download on arm64 worked with them in `0.1.0rc1`'s release checks ([#433](https://github.com/Boardtape/boardtape/issues/433)).
+- **Processing a long recording needs memory that grows with its length:** about 240 MiB for ten hours at 44.1 kHz with the image's ffmpeg, on top of the server. The README's *Memory* section has the figures, and a job that runs out says so.
+- **Imports are limited to what yt-dlp names.** Local import takes `.m4a` files named `Title [id].m4a`, and tracklists in CSV are not read yet.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Added
 
@@ -644,7 +673,8 @@ It contains the uv workspace, the plugin SDK's 0.x scaffolding, a server shell w
   - the BuildKit frontend, the BuildKit image and the SBOM scanner are pinned by digest;
   - the image uses Debian's `libpq5` through psycopg's pure-Python implementation instead of `psycopg-binary`, whose wheel vendors native libraries without their licence texts.
 
-[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc2...HEAD
+[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc3...HEAD
+[0.1.0rc3]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc2...v0.1.0rc3
 [0.1.0rc2]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc1...v0.1.0rc2
 [0.1.0rc1]: https://github.com/Boardtape/boardtape/compare/v0.1.0b1...v0.1.0rc1
 [0.1.0b1]: https://github.com/Boardtape/boardtape/compare/v0.1.0a3...v0.1.0b1

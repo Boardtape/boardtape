@@ -1,4 +1,4 @@
-![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live archive" between audio waveforms, above the tagline "Own your live sets. Not nameless MP3s."](docs/assets/readme-hero.png)
+![A pixel-art concert: three musicians on a stage in front of a big screen, with a crowd holding up phones. Below it: "Your favorite rendition was performed live."](docs/assets/concert.png)
 
 # Boardtape
 
@@ -16,6 +16,8 @@ Boardtape pulls recordings in from pluggable sources and matches them with setli
 > - See [Versioning and stability](#versioning-and-stability), the [roadmap](docs/roadmap.md) and the [ADRs](docs/adr/).
 
 ## What it does
+
+!["Every track becomes a chapter." The cover of Harbor Lights After-Hours Set beside a table that gives the start time, performer and title of its first seven tracks.](docs/assets/chapters.png)
 
 - **Ingest.** Add single recordings by their address, or subscribe to YouTube playlists and channels.
   - YouTube is the first source, and works cookie-free. A fresh install has a YouTube source instance already. Paste an address on the Ingest screen, look at its preview, and add it, or subscribe to a playlist or a channel from its preview. The Settings screen lists the subscriptions; each can be run now, paused, resumed or deleted.
@@ -82,6 +84,11 @@ Boardtape runs inside Home Assistant as the [Boardtape app](https://github.com/B
 [![Open your Home Assistant and add the Boardtape app repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FBoardtape%2Fhome-assistant-app)
 
 The button opens your own Home Assistant and offers to add the app's repository, with its address filled in.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-assistant-archive-dark.png">
+  <img src="docs/assets/home-assistant-archive-light.png" alt="Boardtape open inside Home Assistant: the sidebar on the left, and the Archive with three published live sets.">
+</picture>
 
 The app's own page, [Boardtape for Home Assistant](https://github.com/Boardtape/home-assistant-app/blob/main/boardtape/DOCS.md), is written for Home Assistant users, and Home Assistant shows it in the app's **Documentation** tab: the install, the first library in `/media/boardtape`, Music Assistant, the bookmarklet, imports, the app's options, backups and updates. (Home Assistant called its apps *add-ons* until 2026.)
 
@@ -188,6 +195,13 @@ Inside Home Assistant there is no setup: Home Assistant signs you in, and the fi
 
 Then add a recording. While the Archive is empty, it lists the steps that fill it, each a link: **Create a library** while there is none, **Add a recording**, and, as an option, **Connect Music Assistant**.
 
+Once your first sets are in, the Archive looks like this:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/archive-dark.png">
+  <img src="docs/assets/archive-light.png" alt="The Archive in Boardtape's own web UI, with three published live sets: title, performer, date, duration and state.">
+</picture>
+
 ## Adding a recording
 
 1. On the **Ingest** screen, paste the address of a recording, choose the library, and choose **Preview**. Boardtape asks the source and shows the recording's title, uploader, duration and thumbnail, and whether the library has it already.
@@ -246,6 +260,8 @@ A player reaches only the address its instance is configured with, which is chec
 The `music_assistant` player tells [Music Assistant](https://www.music-assistant.io/) to rescan the one library source that reads Boardtape's library folder, and no other. Music Assistant answers at once and scans in the background, skipping the files that did not change, so a new set shows up a moment after it is published. It needs Music Assistant 2.10 or later, and refuses an older version. It was run with 2.10.16 and 2.11.2, both as Home Assistant apps, and with 2.11.2 in containers too. The steps below are for 2.11.
 
 1. **Add the folder to Music Assistant** as a music source: in Music Assistant's settings, open *Music*, choose *Add a music source*, search for *Local files* and add it. Choose *Music* as what to add, open the folder Boardtape publishes the library to, as Music Assistant sees it, and choose *Finish*. With *Music*, a set with a tracklist appears as an album with one track per entry, from the CUE sheet Boardtape writes beside it: you can see what is playing, jump to a track and skip. A set without a tracklist is one track. If you would rather have each set as one item with a chapter list, choose *Audiobooks*: sets are then listed under Audiobooks, not with your music.
+
+   <img src="docs/assets/music-assistant-album.png" width="560" alt="Harbor Lights After-Hours Set as an album in Music Assistant: its cover, a Play button and ten tracks with their lengths. Tracks by other artists name them.">
 
    If Music Assistant runs on another machine, share the library folder over the network (SMB or NFS); read-only is enough. In Music Assistant's settings, open *System*, *Storage*, choose *Add network share*, and then pick the share's folder for *Local files* as above. Where Music Assistant runs in a container that may not mount shares, that page says so: mount the share on the host and map its folder into the container instead.
 

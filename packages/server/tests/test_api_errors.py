@@ -208,9 +208,12 @@ def test_unknown_paths_and_wrong_methods(tmp_path: Path):
     with client(tmp_path) as c:
         missing = c.get("/api/v1/no-such-thing")
         wrong = c.delete("/api/v1/system/health")
+        head = c.head("/api/v1/system/health")
     assert error_of(missing, 404).code == "http.not_found"
     assert error_of(wrong, 405).code == "http.method_not_allowed"
-    assert wrong.headers["allow"] == "GET"
+    # HEAD is answered wherever GET is (guards.HeadFallback); FastAPI lists it from 0.170.0.
+    assert head.status_code == 200
+    assert wrong.headers["allow"] in ("GET", "GET, HEAD")
 
 
 # ---- Validation ----------------------------------------------------------------

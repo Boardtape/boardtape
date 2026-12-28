@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
+## [Unreleased]
+
+### Internal
+
+- `main` carries the development version `0.1.0rc5.dev0` after the `0.1.0rc4` release. `BT_VERSION` in `.env.example` stays `0.1.0rc4`.
+
 ## [0.1.0rc4] - 2026-12-28
 
 This fourth release candidate fixes what testing found in `0.1.0rc3`. **Retry** no longer runs some of the later steps twice, what a save in the chapter editor did stays in view, and Activity and long names no longer make the page scroll sideways. It is for testing on a network you trust: please try it, and report what you find.

@@ -3,7 +3,7 @@
 
 """A test receiver for the webhook player's signed JSON (PLY-3).
 
-It verifies a delivery the way the README tells a receiver to, written here
+It verifies a delivery the way docs/webhook-player.md says to, written here
 from that description and not from the player's code, so a test that passes
 shows that the documented check accepts what the player sends:
 

@@ -59,7 +59,7 @@ Issues = "https://github.com/Boardtape/boardtape/issues"
 Changelog = "https://github.com/Boardtape/boardtape/blob/main/CHANGELOG.md"
 
 [project.scripts]
-boardtape = "boardtape.cli:app"  # the only script; the README documents `alias bt=boardtape`
+boardtape = "boardtape.cli:app"  # the only script
 
 # Only the first-party plugins that work (CFG-4): the others are Phase1Plugin
 # stubs, each registered here by the work package that implements it.

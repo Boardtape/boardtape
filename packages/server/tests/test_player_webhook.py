@@ -5,7 +5,7 @@
 
 The player runs the SDK's player contract suite in both its modes, and its
 signed deliveries are checked by the test receiver in ``webhook_receiver``,
-which verifies them as the README says a receiver should. Requests go to an
+which verifies them as docs/webhook-player.md says one should. Requests go to an
 ``httpx.MockTransport`` or, once, to that receiver on ``127.0.0.1``: nothing
 reaches beyond the machine. All data is synthetic.
 """
@@ -274,15 +274,15 @@ async def test_a_templated_request_fills_in_its_variables(tmp_path: Path):
     assert HEADER_SIGNATURE not in request.headers
 
 
-#: The README's templated examples (PLY-4), read from the README itself.
-README = Path(__file__).resolve().parents[3] / "README.md"
+#: The documented examples (PLY-3, PLY-4), read from the page itself.
+PAGE = Path(__file__).resolve().parents[3] / "docs" / "webhook-player.md"
 
 
-def readme_example(server: str) -> dict[str, Any]:
-    """The settings in the ```json block that follows the README's bullet for ``server``."""
-    text = README.read_text(encoding="utf-8")
+def documented_example(server: str) -> dict[str, Any]:
+    """The settings in the ```json block that follows the page's bullet for ``server``."""
+    text = PAGE.read_text(encoding="utf-8")
     found = re.search(rf"^- \*\*{server}\*\*.*?```json\n(.*?)```", text, re.M | re.S)
-    assert found, f"the README has no {server} example"
+    assert found, f"the page has no {server} example"
     return json.loads(found.group(1))
 
 
@@ -312,14 +312,14 @@ def readme_example(server: str) -> dict[str, Any]:
         ),
     ],
 )
-async def test_the_readme_s_media_server_examples_send_what_each_server_reads(
+async def test_the_documented_media_server_examples_send_what_each_server_reads(
     tmp_path: Path,
     server: str,
     method: str,
     path: str,
     check: Callable[[httpx.Request, str], bool],
 ):
-    """PLY-4: the README's Jellyfin, Plex and Navidrome settings, as written, are valid
+    """PLY-4: the page's Jellyfin, Plex and Navidrome settings, as written, are valid
     and send each server's refresh request with the secret where that server reads it."""
     seen: list[httpx.Request] = []
 
@@ -328,7 +328,7 @@ async def test_the_readme_s_media_server_examples_send_what_each_server_reads(
         return httpx.Response(200)
 
     secret = f"synthetic {server} key&x=1/2"  # characters that must not break the request
-    example = readme_example(server)
+    example = documented_example(server)
     assert example["mode"] == "template"
     webhook = make_webhook(secret, **example)
     result = await deliver(webhook, CHANGES, tmp_path, media_server)
@@ -513,18 +513,15 @@ def test_the_secret_is_a_secret_field():
     assert template.secret is None
 
 
-# ---------------------------------------------------------------- the README
+# ------------------------------------------------- the documented receiver
 
 
-README = Path(__file__).parents[3] / "README.md"
-
-
-async def test_the_readmes_receiver_accepts_a_delivery_and_refuses_a_replay(tmp_path: Path):
+async def test_the_documented_receiver_accepts_a_delivery_and_refuses_a_replay(tmp_path: Path):
     """PLY-3: the documentation says how to verify a delivery, and what it says works."""
-    blocks = re.findall(r"```python\n(.*?)```", README.read_text("utf-8"), re.S)
+    blocks = re.findall(r"```python\n(.*?)```", PAGE.read_text("utf-8"), re.S)
     (code,) = [block for block in blocks if "def accept(" in block]
     namespace: dict[str, Any] = {}
-    exec(compile(code, "README.md", "exec"), namespace)
+    exec(compile(code, PAGE.name, "exec"), namespace)
     accept = namespace["accept"]
 
     sent: list[httpx.Request] = []

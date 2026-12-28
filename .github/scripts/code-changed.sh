@@ -6,15 +6,15 @@
 # job. Writes two answers to $GITHUB_OUTPUT:
 #
 #   code   anything but prose changed: every job runs
-#   tests  code or README.md changed: the server tests run
+#   tests  code or docs/webhook-player.md changed: the server tests run
 #
-# So a README.md change with no code runs the server tests and skips the rest,
+# So a docs/webhook-player.md change with no code runs the server tests and skips the rest,
 # the browser tests included. A push to main is `false` for both: see below.
 # Otherwise any doubt counts as code: an unknown event, a missing base, a failed
 # diff or an empty one.
 #
 # The prose list is deliberately short. Files that a test, a build or a lint
-# step reads are not on it, even though they are Markdown: README.md (only
+# step reads are not on it, even though they are Markdown: docs/webhook-player.md (only
 # server tests read it: they run its webhook receiver and check its player
 # examples), DESIGN.md (scripts/sync_brand.py), the package READMEs (the
 # wheels), THIRD_PARTY_LICENSES.md (the image and a server test).
@@ -43,13 +43,13 @@ esac
 files=$(git diff --no-renames --name-only "$base" HEAD) || answer true true "the diff failed"
 [ -n "$files" ] || answer true true "the diff is empty"
 
-readme=false
+webhook=false
 while IFS= read -r file; do
   case "$file" in
-    docs/* | .github/ISSUE_TEMPLATE/* | AGENTS.md | CHANGELOG.md | CLAUDE.md | CODE_OF_CONDUCT.md | CONTRIBUTING.md | PRODUCT.md | SECURITY.md) ;;
-    README.md) readme=true ;;
+    docs/webhook-player.md) webhook=true ;; # before docs/*, which would match it
+    docs/* | .github/ISSUE_TEMPLATE/* | AGENTS.md | CHANGELOG.md | CLAUDE.md | CODE_OF_CONDUCT.md | CONTRIBUTING.md | PRODUCT.md | README.md | SECURITY.md) ;;
     *) answer true true "$file is not prose-only" ;;
   esac
 done <<< "$files"
-[ "$readme" = false ] || answer false true "only prose and README.md changed"
+[ "$webhook" = false ] || answer false true "only prose and docs/webhook-player.md changed"
 answer false false "only prose changed"

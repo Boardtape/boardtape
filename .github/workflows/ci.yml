@@ -25,7 +25,7 @@
 #
 # A change to prose only (docs/, the issue forms and a few top-level Markdown
 # files, as .github/scripts/code-changed.sh lists them) runs lint and clients and
-# skips the rest: the `changes` job decides. If README.md changes too, `test`
+# skips the rest: the `changes` job decides. If docs/webhook-player.md changes too, `test`
 # also runs, because server tests read it. A skipped job still satisfies a required
 # check. Matrix jobs skip their steps instead of the whole job, because a job
 # skipped before its matrix expands reports under the unexpanded name

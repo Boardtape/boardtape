@@ -4,8 +4,8 @@
 // A test receiver for the webhook player's signed JSON (PRD-0001 PLY-3), for
 // a test that goes on from a published file to the player's delivery (S2). It
 // listens on a free port of 127.0.0.1, where the test's server can reach it
-// and nothing else needs to, and checks each delivery as the README's
-// *Players* section tells a receiver to, written from that description and
+// and nothing else needs to, and checks each delivery as docs/webhook-player.md
+// tells a receiver to, written from that description and
 // not from the player's code:
 //
 // 1. Boardtape-Signature is "v1=" and the hex HMAC-SHA256, keyed with the

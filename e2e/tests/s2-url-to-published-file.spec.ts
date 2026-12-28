@@ -9,9 +9,9 @@
 // rest. The library is the one S1 creates, 'Synthetic Sets' in
 // <data_dir>/library, here made through the same routes the setup wizard
 // calls. Its player is a webhook player instance, created through the API as
-// the README says until the Settings screen has a section for players; it
+// docs/webhook-player.md shows; it
 // sends to a test receiver on 127.0.0.1 (harness/webhook-receiver.ts), which
-// checks each delivery's signature as the README tells a receiver to (PLY-3).
+// checks each delivery's signature as docs/webhook-player.md says to (PLY-3).
 // The notify job waits NOTIFY_DEBOUNCE (15 s) after the first published change
 // before it sends, so the test waits for the delivery rather than for a
 // fixed time (PLY-1). A fresh install has its YouTube source

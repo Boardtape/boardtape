@@ -82,7 +82,7 @@ class ChapterOutOfMemory(ChapterError):
 #: The chapter step's peak memory, measured for #432 with the image's ffmpeg
 #: (9.1, linux/arm64): about 16 to 18 MiB, plus 131 to 152 bytes for every AAC
 #: frame, most of it the MP4 demuxer's and muxer's index entries. ffprobe, which
-#: checks the result, needs less. Rounded up; the README quotes this line.
+#: checks the result, needs less. Rounded up; docs.boardtape.org quotes it.
 #: Another build's start can be higher (Ubuntu 24.04's ffmpeg 6.1: 58 to 71
 #: MiB), with about 105 bytes a frame.
 MEMORY_BASE: Final = 20 * 1024 * 1024

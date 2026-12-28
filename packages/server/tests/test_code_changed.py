@@ -74,9 +74,10 @@ def repo(tmp_path: Path) -> Path:
     [
         (["docs/a.md", "CHANGELOG.md"], NOTHING),
         ([".github/ISSUE_TEMPLATE/bug.yml"], NOTHING),
-        (["README.md"], SERVER_TESTS),
-        (["README.md", "docs/a.md", ".github/ISSUE_TEMPLATE/bug.yml"], SERVER_TESTS),
-        (["README.md", "web/src/a.tsx"], EVERYTHING),
+        (["README.md"], NOTHING),
+        (["docs/webhook-player.md"], SERVER_TESTS),
+        (["docs/webhook-player.md", "docs/a.md", "README.md"], SERVER_TESTS),
+        (["docs/webhook-player.md", "web/src/a.tsx"], EVERYTHING),
         (["docs/a.md", "web/src/a.tsx"], EVERYTHING),
         (["packages/server/README.md"], EVERYTHING),
         (["DESIGN.md"], EVERYTHING),

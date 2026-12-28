@@ -5,7 +5,7 @@
 
 ffmpeg's MP4 demuxer and muxer keep an entry for every AAC frame, so the step's
 peak grows with a recording's length. ``memory_needed`` is the measured line,
-and the README and the troubleshooting page quote it. This check runs the step
+and the documentation site quotes it. This check runs the step
 in a process of its own on two synthetic recordings, one minute and three
 hours long, and fails if the tools it starts need much more for each frame
 than the line says: a change to ffmpeg, or to the command, that makes the step

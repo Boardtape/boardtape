@@ -7,7 +7,7 @@ This is the plugin SDK for [Boardtape](https://github.com/Boardtape/boardtape).
 > **Pre-release: don't build plugins against it yet.**
 > - `0.1.0rc4` is a release candidate. The server loads third-party plugins from its plugin directory, and the parts of the contract that `0.1.0a3` lacked, the library marker and the hosts a plugin declares, are now in it.
 > - The SDK is 0.x and unstable: any release, pre-releases included, may change or remove any part of it without notice.
-> - The interface decisions it was waiting on are now made (ADR-0007 to ADR-0013) and applied, but nothing outside this repository builds against them yet. See [Versioning and stability](https://github.com/Boardtape/boardtape/blob/main/README.md#versioning-and-stability).
+> - The interface decisions it was waiting on are now made (ADR-0007 to ADR-0013) and applied, but nothing outside this repository builds against them yet. See [Versions and platforms](https://docs.boardtape.org/users/reference/versions-and-platforms/).
 
 Import everything from `boardtape_sdk` itself: it re-exports the public surface. Every other module, except the test helpers in `boardtape_sdk.testing`, is private and may change without notice.
 

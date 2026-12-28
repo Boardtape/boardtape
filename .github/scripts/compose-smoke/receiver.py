@@ -5,8 +5,8 @@
 
 It runs in a container of its own on the Compose network, from the Boardtape
 image, so the smoke test pulls no other image. The webhook player sends to
-``http://receiver:8080/hooks/boardtape``. Each delivery is checked as the
-README's *Players* section tells a receiver to, written from that description
+``http://receiver:8080/hooks/boardtape``. Each delivery is checked as
+docs/webhook-player.md tells a receiver to, written from that description
 and not from the player's code:
 
 1. ``Boardtape-Signature`` is ``v1=`` and the hex HMAC-SHA256, keyed with the

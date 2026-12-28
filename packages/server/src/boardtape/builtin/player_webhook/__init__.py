@@ -26,7 +26,8 @@ received and compares the two in constant time: a match means this instance
 sent it and nothing altered it. It rejects a timestamp more than five minutes
 from its own clock, and a delivery id it has already accepted in that time,
 so a delivery that is captured and sent again is refused. Every delivery,
-retries included, has a new id and timestamp. The README shows a receiver.
+retries included, has a new id and timestamp. docs/webhook-player.md shows
+a receiver.
 
 **Templated request** (``mode: template``; PLY-4). For a media server with a
 refresh endpoint of its own: ``method``, ``url``, ``headers`` and ``body`` are

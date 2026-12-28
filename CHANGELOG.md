@@ -2,7 +2,35 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) as interpreted by [PEP 440](https://peps.python.org/pep-0440/). For now it is updated by hand with each release; generating entries from Conventional Commits with release-please is deferred to Phase 1 (see [Releasing](docs/releasing.md)). Each version's section becomes the notes of its GitHub Release.
 
-## [Unreleased]
+## [0.1.0rc4] - 2026-12-28
+
+This fourth release candidate fixes what testing found in `0.1.0rc3`. **Retry** no longer runs some of the later steps twice, what a save in the chapter editor did stays in view, and Activity and long names no longer make the page scroll sideways. It is for testing on a network you trust: please try it, and report what you find.
+
+### Highlights
+
+- **Retry** on a failed or cancelled job no longer runs some of the later steps twice, which could leave a set on *processing* for good although it was published.
+- In the chapter editor, *Saved*, or the reason a save failed, stays in the window under **Save the edit**, even in a long tracklist.
+- Activity no longer scrolls sideways on a tablet or in a smaller window, and shows a download's progress as a plain percentage.
+- A library or a performer with a long name no longer makes Archive, Ingest or Settings scroll sideways.
+- The blue in the light theme is now exactly the blue of Boardtape's logo.
+
+### Upgrading from `0.1.0rc3`
+
+- **Nothing to do,** on SQLite or PostgreSQL: replace the image, or upgrade the packages, and start Boardtape. This version has no new database revision, and no setting changed.
+- **From `0.1.0rc2` or older,** follow the steps in the [`0.1.0rc3` notes](CHANGELOG.md#upgrading-from-010rc2) as well. On PostgreSQL that means `boardtape migrate` before `serve`.
+
+### Known limitations
+
+- **The Home Assistant app is released separately, and is experimental.** It lives in [Boardtape/home-assistant-app](https://github.com/Boardtape/home-assistant-app), and Home Assistant offers its update once that repository moves to this release. It stays `stage: experimental` until its `0.1.0`.
+- **Inside Home Assistant, leaving a page through Home Assistant's sidebar loses changes you have not saved, without a question.** Boardtape cannot stop it, and says so at the foot of the window while there is something to save.
+- **Music Assistant 2.11 can list a set twice after you change its title, performer or date.** It keeps the album at its old place beside the new one. Boardtape's library is correct, and the README has [two ways to clear the old album](README.md#the-music-assistant-player).
+- **A Retry can still queue later steps twice in two rare cases:** two Retry requests for the same step at the same moment, and a Retry of a cancelled step while a newer job for it is running. Both were found by reading the code, and neither has been seen in a running Boardtape ([#591](https://github.com/Boardtape/boardtape/issues/591)).
+- **A subscription can still miss items in two cases:** more than 100 new items in one tab of a channel between two checks, and new items at the bottom of a playlist of more than 5,000.
+- **On arm64, the Home Assistant app's PO-token sidecar runs without its `canvas` library**, which cannot load there, in upstream's image too. It still starts and makes tokens, and a YouTube download on arm64 worked with them in `0.1.0rc1`'s release checks ([#433](https://github.com/Boardtape/boardtape/issues/433)).
+- **Processing a long recording needs memory that grows with its length:** about 240 MiB for ten hours at 44.1 kHz with the image's ffmpeg, on top of the server. The README's *Memory* section has the figures, and a job that runs out says so.
+- **Imports are limited to what yt-dlp names.** Local import takes `.m4a` files named `Title [id].m4a`, and tracklists in CSV are not read yet.
+- **The plugin SDK is 0.x and unstable.** Don't build plugins against it yet.
+- **There is no `:latest` image** until the first stable release. Pin `BT_VERSION` in `.env`, as `.env.example` does.
 
 ### Changed
 
@@ -24,6 +52,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `main` carries the development version `0.1.0rc4.dev0` after the `0.1.0rc3` release. `BT_VERSION` in `.env.example` stays `0.1.0rc3`.
 - Building the image no longer downloads the licence texts of Deno and the bgutil plugin from GitHub, which failed a build when GitHub answered 503. The repository keeps both in `deploy/docker/licenses/`, and CI compares them with the pinned versions' on each pull request (`scripts/licence_texts.py`).
 - `notify-changelog.yml` starts the `changelog-sync.yml` workflow of `Boardtape/boardtape.org` with a workflow dispatch, where it sent a `repository_dispatch` before. Its `BOARDTAPE_ORG_DISPATCH_TOKEN` secret now needs Actions: read and write on that repository, and no longer Contents: read and write, so the token cannot push to the site's repository.
+- Dependencies: the image carries Deno 2.9.10, where `0.1.0rc3` had 2.9.9, with its licence texts. The web UI is built with Vite 8.4.6 and its React plugin 6.4.0, and linted with ESLint 10.17.0, `globals` 17.15.1 and typescript-eslint 8.77.0. CI builds images with BuildKit 0.35.2, a security release, and tests against a newer build of PostgreSQL 17.
 
 ## [0.1.0rc3] - 2026-12-26
 
@@ -696,7 +725,8 @@ It contains the uv workspace, the plugin SDK's 0.x scaffolding, a server shell w
   - the BuildKit frontend, the BuildKit image and the SBOM scanner are pinned by digest;
   - the image uses Debian's `libpq5` through psycopg's pure-Python implementation instead of `psycopg-binary`, whose wheel vendors native libraries without their licence texts.
 
-[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc3...HEAD
+[Unreleased]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc4...HEAD
+[0.1.0rc4]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc3...v0.1.0rc4
 [0.1.0rc3]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc2...v0.1.0rc3
 [0.1.0rc2]: https://github.com/Boardtape/boardtape/compare/v0.1.0rc1...v0.1.0rc2
 [0.1.0rc1]: https://github.com/Boardtape/boardtape/compare/v0.1.0b1...v0.1.0rc1

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Measuring performance: PERF-3 and PERF-4
 
-This page is for testers of the release candidate `0.1.0rc3` who have a Raspberry Pi 5 or other arm64 hardware. Two of Boardtape's targets have not yet been measured on a Raspberry Pi ([PRD-0001](prd/0001-phase1-v0.1.md#103-performance-and-reliability), section 11.2, check 4):
+This page is for testers of the release candidate `0.1.0rc4` who have a Raspberry Pi 5 or other arm64 hardware. Two of Boardtape's targets have not yet been measured on a Raspberry Pi ([PRD-0001](prd/0001-phase1-v0.1.md#103-performance-and-reliability), section 11.2, check 4):
 
 - **PERF-3:** on a Raspberry Pi 5 with the library on a USB disk, processing a two-hour recording, from finished download to published files, takes under one minute.
 - **PERF-4:** an idle instance uses under 300 MiB of memory.
@@ -35,7 +35,7 @@ On a Raspberry Pi 5 running Raspberry Pi OS (64-bit), or any other Linux machine
 2. Download the script from the release you are testing:
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc3/scripts/measure_performance.py
+   curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc4/scripts/measure_performance.py
    ```
 
 3. Run it in that release's image, which has the Python, Boardtape and `ffmpeg` it needs.
@@ -46,7 +46,7 @@ On a Raspberry Pi 5 running Raspberry Pi OS (64-bit), or any other Linux machine
    docker run --rm --init --user "$(id -u):$(id -g)" \
      -v "$PWD/measure_performance.py:/measure.py:ro" \
      -v /mnt/usb/boardtape-measure:/library \
-     --entrypoint python ghcr.io/boardtape/boardtape:0.1.0rc3 /measure.py --library /library
+     --entrypoint python ghcr.io/boardtape/boardtape:0.1.0rc4 /measure.py --library /library
    ```
 
 The instance's data directory and the generated recording are in the container's own temporary folder, which is wherever Docker keeps its data: usually the SD card or the SSD the system runs from. That is where an installed Boardtape keeps its data directory too.
@@ -67,7 +67,7 @@ Steps 2 to 7 were tried on 2026-12-26, with `0.1.0rc2` and version 24.2.1 of tha
    ```bash
    mkdir -p /media/usb/boardtape-measure
    cd /media/usb/boardtape-measure
-   curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc3/scripts/measure_performance.py
+   curl -fsSLO https://raw.githubusercontent.com/Boardtape/boardtape/v0.1.0rc4/scripts/measure_performance.py
    ```
 
 5. Run the script. Docker looks for folders on the system itself, not in the terminal app, and there `/media` is `/mnt/data/supervisor/media`. With the command for other Linux machines above, it stops at `read-only file system`.
@@ -77,14 +77,14 @@ Steps 2 to 7 were tried on 2026-12-26, with `0.1.0rc2` and version 24.2.1 of tha
    docker run --rm --init --user "$(id -u):$(id -g)" \
      -v "$HOST_FOLDER/measure_performance.py:/measure.py:ro" \
      -v "$HOST_FOLDER:/library" \
-     --entrypoint python ghcr.io/boardtape/boardtape:0.1.0rc3 /measure.py --library /library
+     --entrypoint python ghcr.io/boardtape/boardtape:0.1.0rc4 /measure.py --library /library
    ```
 
 6. When the script has finished, copy its report. Then remove the folder and the image:
 
    ```bash
    cd && rm -r /media/usb/boardtape-measure
-   docker rmi ghcr.io/boardtape/boardtape:0.1.0rc3
+   docker rmi ghcr.io/boardtape/boardtape:0.1.0rc4
    ```
 
 7. On the app's **Info** tab, turn **Protection mode** on again and restart the app, or uninstall it if you installed it only for this.
@@ -111,7 +111,7 @@ The script ends with a block like this one; the figures here are made up:
 
 ```text
 Boardtape performance measurement (PRD-0001 PERF-3, PERF-4)
-  Boardtape 0.1.0rc3, Python 3.12.13, Linux aarch64
+  Boardtape 0.1.0rc4, Python 3.12.13, Linux aarch64
   Machine: Raspberry Pi 5 Model B Rev 1.0, 4 CPUs, 7.9 GiB memory
   Library: /library (ext4 on /dev/sda1)
   Work directory: /tmp/boardtape-measure-0a1b2c3d (overlay on overlay)

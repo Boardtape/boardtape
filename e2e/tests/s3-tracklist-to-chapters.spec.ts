@@ -192,7 +192,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   // The one confirmation.
   await preview.getByRole("button", { name: `Attach to ${STAND_IN.closingSet.title}` }).click();
   const sent = page.getByRole("region", { name: "Tracklist sent" });
-  await expect(sent.getByText("Its import is queued:")).toBeVisible();
+  await expect(sent.getByText("Its job:")).toBeVisible();
   await expect(sent.getByText("Its chapters are being published again.")).toBeVisible({ timeout: PUBLISHED_WITHIN_MS });
 
   // The republish: chapters in the .m4a, and the CUE sidecar beside it.

@@ -9,6 +9,13 @@ Boardtape downloads a recording, turns its tracklist into chapters, and publishe
 > [!WARNING]
 > **`0.1.0rc4` is a release candidate: for testing, not yet for real use.** Any 0.x release may change the database, the configuration, the API or the plugin SDK. Keep it on a trusted network. See [Versions and platforms](https://docs.boardtape.org/users/reference/versions-and-platforms/).
 
+<p align="center">
+  <a href="https://youtu.be/6CjENpQk2gA"><img src="docs/assets/watch-video.jpg" width="640" alt="Watch the video on YouTube. The words &quot;One live set. Individual tracks.&quot; beside a pixel-art band on stage, below a screen that lists the set's first three tracks."></a>
+</p>
+<p align="center">
+  <a href="https://youtu.be/6CjENpQk2gA">Watch the one-minute video on YouTube</a>
+</p>
+
 ## Two ways to run it
 
 | Home Assistant app | Standalone |

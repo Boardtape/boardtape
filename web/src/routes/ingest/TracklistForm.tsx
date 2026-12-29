@@ -1013,7 +1013,9 @@ function Chooser({
 }
 
 // What confirming did: the import job, and the performance (ING-12); and,
-// when the operator kept the active tracklist (SET-2), that it stays.
+// when the operator kept the active tracklist (SET-2), that it stays. The
+// words before the job name no state: the status beside it is live, and they
+// are written once.
 // `unread`: the import's state could not be read just now, and is asked for again.
 function SubmittedView({
   submitted,
@@ -1035,7 +1037,7 @@ function SubmittedView({
       <h3 id="ingest-tracklist-submitted-heading">Tracklist sent</h3>
       <div role="status">
         <p>
-          {submitted.queued ? "Its import is queued: " : "It was sent before: "}
+          {submitted.queued ? "Its job: " : "It was sent before: "}
           <Link to={activityJobPath(current.id)}>{kindLabel(current.kind)}</Link> <JobStatus status={current.status} />
         </p>
         {unread && (

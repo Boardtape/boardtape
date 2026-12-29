@@ -160,6 +160,9 @@ test("the hand-off is read from the address, cleared from it, and previewed; not
   // ING-12: its import job and the performance.
   await until(() => text().includes("Its chapters are being published again."));
   expect(byText("a", "Import tracklist").getAttribute("href")).toBe(`${PREFIX}/activity/${IMPORT_JOB}`);
+  // The words before the job name no state, so they still hold beside "Succeeded".
+  expect(text()).toContain("Its job: ");
+  expect(text()).not.toContain("is queued");
   expect(byText("a", "Synthetic Artist - Closing Set").getAttribute("href")).toBe(`${PREFIX}/archive/7`);
   // The draft is done with, and a reload cannot bring it back or send it again.
   expect(window.sessionStorage.getItem(TRACKLIST_DRAFT_KEY)).toBeNull();

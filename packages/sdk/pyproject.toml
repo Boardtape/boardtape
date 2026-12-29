@@ -35,7 +35,8 @@ dependencies = [
 testing = ["pytest>=8", "pytest-asyncio>=1.0"]
 
 [project.urls]
-Homepage = "https://github.com/Boardtape/boardtape"
+Homepage = "https://boardtape.org"
+Documentation = "https://docs.boardtape.org"
 Source = "https://github.com/Boardtape/boardtape"
 Issues = "https://github.com/Boardtape/boardtape/issues"
 Changelog = "https://github.com/Boardtape/boardtape/blob/main/CHANGELOG.md"

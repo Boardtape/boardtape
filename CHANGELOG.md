@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The README is a short front page: what Boardtape does, the two ways to run it, and how to install it. Everything else that it held is on [docs.boardtape.org](https://docs.boardtape.org), and the webhook player's settings and signature are in [`docs/webhook-player.md`](docs/webhook-player.md). A link to a section that has moved opens the top of the README.
+- The picture on the PyPI pages of `boardtape` and `boardtape-sdk` calls Boardtape an archiver, and its cassette reads "Live set".
 
 ### Internal
 

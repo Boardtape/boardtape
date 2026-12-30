@@ -469,8 +469,9 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
     <section className="ingest-tracklist" aria-labelledby="ingest-tracklist-heading">
       <h2 id="ingest-tracklist-heading">Attach a tracklist</h2>
       <p className="ingest-lead">
-        A tracklist from the Boardtape bookmarklet, or a CUE sheet. Boardtape shows what it found before anything is
-        stored.
+        A tracklist from the Boardtape bookmarklet, or a CUE sheet. It can go to a recording in the library, or bring a
+        new one: give the recording&apos;s address, and Boardtape adds it with the tracklist. You see what was found before
+        anything is stored.
       </p>
 
       {fellBack && <FellBack reason={fellBack} />}
@@ -831,6 +832,13 @@ function TracklistView({ tracklist: t, index, count }: { tracklist: DraftTrackli
           {plan.available ? <span className="tc">{plan.chapters.length}</span> : `None: ${plan.reason ?? "it gives no chapters"}`}
         </Fact>
       </dl>
+      {/* The first is the one made active, whose performer is credited (PUB-5, #617). */}
+      {index === 0 && t.performer === null && (
+        <p className="ingest-note">
+          This tracklist names no performer. Unless you have set one yourself, the set is credited to the recording&apos;s
+          uploader, often a channel&apos;s name. You can change that on the performance&apos;s page.
+        </p>
+      )}
       {plan.available && plan.duration_ms === null && (
         <p className="ingest-note">
           The recording's length is not known yet, so rows past its end are found only once it is.
@@ -898,7 +906,8 @@ function TargetView({ target, asks, named, draft, chosen, library, onChoose, onA
       )}
       {target.reason && (
         <p className="ingest-refusal" role="alert">
-          {target.reason} Choose the performance it is for, or enter the address of its recording.
+          {target.reason} Choose the performance it is for, or enter the address of its recording, such as a
+          YouTube video&apos;s.
         </p>
       )}
       {picked && (
@@ -999,7 +1008,7 @@ function Chooser({
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
-          hint="If the recording is not in the library yet, attaching the tracklist adds it."
+          hint="The page the recording plays on, such as a YouTube video's address. If it is not in the library yet, attaching the tracklist adds it."
           value={address}
           error={addressError}
           onChange={(e) => setAddress(e.currentTarget.value)}

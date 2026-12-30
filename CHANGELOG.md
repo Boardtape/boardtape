@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The UI's lint tooling takes `minimatch` 11.0.28 in place of 11.0.10, for a security advisory (GHSA-p9q2-3w37-w9wr: a crafted pattern can keep it busy for seconds). `minimatch` is used when the UI is linted and is not in what Boardtape ships.
 - A change to `docs/webhook-player.md` runs the server tests, which read its examples. A change to `README.md` alone no longer does: no test reads it now.
 - The browser tests for the trash and for a performance's metadata wait until the performance is published before they read the library's files. They went on as soon as one file was there, while the server was still writing the ones after it, so the trash test failed now and then with the cover as one file too many.
 - `main` carries the development version `0.1.0rc5.dev0` after the `0.1.0rc4` release. `BT_VERSION` in `.env.example` stays `0.1.0rc4`.

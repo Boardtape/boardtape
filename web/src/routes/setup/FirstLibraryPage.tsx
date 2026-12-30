@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { ErrorResponse } from "../../api";
 import { ErrorSummary, FormField } from "../../components/FormField";
+import { ComposeLibraryFolder } from "../../components/ComposeLibraryFolder";
 import { CONTAINER_LIBRARY_FOLDER } from "../../lib/server-paths";
 import { useRouter } from "../../router/context";
 import { Redirect } from "../../router/router";
@@ -174,8 +175,8 @@ export function FirstLibraryPage() {
             hint={
               <>
                 The full path of a folder that already exists, as the server sees it. If Boardtape runs in a container,
-                this is the path inside the container: the Docker image mounts the library at {DEFAULT_ROOT}. Boardtape
-                must be able to write there, and keeps a <code>{MARKER_NAME}</code> file in it.
+                this is the path inside the container: the Docker image mounts the library at {DEFAULT_ROOT}.{" "}
+                <ComposeLibraryFolder /> Boardtape must be able to write there, and keeps a <code>{MARKER_NAME}</code> file in it.
               </>
             }
             value={values.root}

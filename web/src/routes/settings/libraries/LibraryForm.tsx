@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { ErrorResponse, PluginInstanceOut } from "../../../api/schema";
 import { ErrorSummary, Field, FormField } from "../../../components/FormField";
+import { ComposeLibraryFolder } from "../../../components/ComposeLibraryFolder";
 import { insideHomeAssistant } from "../../../lib/home-assistant";
 import type { LibraryOut } from "../../../lib/libraries";
 import { HOME_ASSISTANT_LIBRARY_FOLDER } from "../../../lib/server-paths";
@@ -390,6 +391,11 @@ export function NewLibrary({
             <p>
               The folder has to exist, and Boardtape has to be able to write in it. Boardtape keeps a{" "}
               <code>.boardtape-library</code> file there, which marks it as this library.
+            </p>
+          )}
+          {plugin.id === LOCAL && !insideHomeAssistant() && (
+            <p>
+              <ComposeLibraryFolder />
             </p>
           )}
         </>

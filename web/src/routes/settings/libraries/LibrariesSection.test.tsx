@@ -215,6 +215,7 @@ test("the first library is made from a name, a folder and the server's defaults 
   expect(field("Folder").value).toBe(CONTAINER_LIBRARY_FOLDER);
   // Outside Home Assistant nothing is said of its app's folder.
   expect(text()).not.toContain("The Boardtape app makes");
+  expect(text()).toContain("/library is the library folder beside compose.yaml"); // #618
   expect(queryText("label", "Storage")).toBeUndefined();
   await previewed();
   expect(text()).toContain("Sample DJ/2026-05-01 Sample Set/Sample DJ - Sample Set.cue");
@@ -250,6 +251,7 @@ test("inside Home Assistant the first library starts from the folder the app mak
   expect(field("Name").value).toBe("Library");
   expect(field("Folder").value).toBe(HOME_ASSISTANT_LIBRARY_FOLDER);
   expect(text()).toContain("The Boardtape app makes /media/boardtape each time it starts.");
+  expect(text()).not.toContain("compose.yaml");
   expect(text()).toContain("media folder, where Music Assistant and Home Assistant's media browser can read it.");
   await previewed();
   expect(await violations()).toEqual([]);

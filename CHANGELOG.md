@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The Ingest screen says that a preview comes first and nothing is added until you confirm, that a tracklist can bring a recording that is not in the library yet, and what kind of address each field takes. It also says where a new set's performer and date come from, and when a tracklist names no performer.
 - The README is a short front page: what Boardtape does, the two ways to run it, and how to install it. Everything else that it held is on [docs.boardtape.org](https://docs.boardtape.org), and the webhook player's settings and signature are in [`docs/webhook-player.md`](docs/webhook-player.md). A link to a section that has moved opens the top of the README.
 - The picture on the PyPI pages of `boardtape` and `boardtape-sdk` calls Boardtape an archiver, and its cassette reads "Live set".
+- The forms that create a library say which folder on the server `/library` is with Boardtape's Docker Compose file: `library` beside `compose.yaml`, unless `BT_LIBRARY` names another.
 - The PyPI pages of `boardtape` and `boardtape-sdk` link to [boardtape.org](https://boardtape.org) as the homepage and to [docs.boardtape.org](https://docs.boardtape.org) as the documentation. The source link still goes to GitHub.
 
 ### Fixed

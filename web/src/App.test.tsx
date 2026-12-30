@@ -222,6 +222,10 @@ test("the first library is created in the folder offered, through the plugin and
   const hint = document.getElementById(field("Folder").getAttribute("aria-describedby")!.split(" ")[0]);
   expect(hint?.textContent).toContain("If Boardtape runs in a container, this is the path inside the container");
   expect(hint?.textContent).toContain(".boardtape-library");
+  // And which folder on the server that is, with the Compose file (#618).
+  expect(hint?.textContent).toContain(
+    "With Boardtape's Docker Compose file, /library is the library folder beside compose.yaml, unless BT_LIBRARY names another.",
+  );
 
   await type(field("Name"), "Synthetic Sets");
   await click(byText("button", "Create the library"));

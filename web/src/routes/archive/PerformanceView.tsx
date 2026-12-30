@@ -15,7 +15,7 @@
 // republishes it, each repair beside the problem it repairs (ARC-4, work
 // package 6.5, PerformanceRepairs.tsx).
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { ErrorResponse, JobSummary, PerformanceDetail, Problem } from "../../api/schema";
 import { DataTable, type Column } from "../../components/DataTable";
@@ -139,6 +139,18 @@ function Summary({ performance: p, onChanged }: { performance: PerformanceDetail
   const state = stateName(p.state);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<{ changed: boolean; republish: JobSummary | null } | null>(null);
+  // The form gives the focus back to the button that opened it, as a dialog does (UI-3).
+  const edit = useRef<HTMLButtonElement>(null);
+  const closed = useRef(false);
+  useEffect(() => {
+    if (editing || !closed.current) return;
+    closed.current = false;
+    edit.current?.focus();
+  }, [editing]);
+  const close = () => {
+    closed.current = true;
+    setEditing(false);
+  };
   return (
     <section className="archive-section" aria-labelledby="archive-details">
       <h2 id="archive-details">Details</h2>
@@ -151,9 +163,9 @@ function Summary({ performance: p, onChanged }: { performance: PerformanceDetail
       {editing && (
         <DetailsForm
           performance={p}
-          onCancel={() => setEditing(false)}
+          onCancel={close}
           onSaved={(result) => {
-            setEditing(false);
+            close();
             setSaved(result);
             if (result.changed) onChanged();
           }}
@@ -162,6 +174,7 @@ function Summary({ performance: p, onChanged }: { performance: PerformanceDetail
       {!editing && editable(p) && (
         <p className="archive-edit">
           <button
+            ref={edit}
             type="button"
             onClick={() => {
               setSaved(null);

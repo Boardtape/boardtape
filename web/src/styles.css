@@ -120,17 +120,19 @@ button {
     border-color var(--bt-duration) var(--bt-ease);
 }
 
-button:hover:not(:disabled) { background: var(--bt-button-hover-bg); color: var(--bt-button-hover-ink); }
-button:disabled { cursor: not-allowed; opacity: 0.55; }
+button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bt-button-hover-bg); color: var(--bt-button-hover-ink); }
+/* Marked as disabled, not disabled: a button that is doing what it was pressed
+   for keeps the focus, which a disabled one loses (UI-3). */
+button:disabled, button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
 button[aria-busy="true"] { cursor: progress; }
 
 /* The one action a form or page is for. */
 button.primary { background: var(--bt-accent-fill); border-color: var(--bt-accent-fill); color: var(--bt-on-accent); }
-button.primary:hover:not(:disabled) { background: var(--bt-accent-fill-hover); border-color: var(--bt-accent-fill-hover); color: var(--bt-on-accent); }
+button.primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bt-accent-fill-hover); border-color: var(--bt-accent-fill-hover); color: var(--bt-on-accent); }
 
 /* Destructive: its own colour, and its words say what it does (UI-6). */
 button.danger { background: var(--bt-fail-fill); border-color: var(--bt-fail-fill); color: var(--bt-on-fail); }
-button.danger:hover:not(:disabled) { background: var(--bt-fail-fill-hover); border-color: var(--bt-fail-fill-hover); color: var(--bt-on-fail); }
+button.danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bt-fail-fill-hover); border-color: var(--bt-fail-fill-hover); color: var(--bt-on-fail); }
 
 select,
 input:not([type="checkbox"], [type="radio"]),

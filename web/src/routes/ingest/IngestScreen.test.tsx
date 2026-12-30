@@ -221,6 +221,52 @@ test("the preview can be cancelled while it is fetched (ING-3)", async () => {
   expect(button("Fetch the preview again")).toBeTruthy();
 });
 
+// What a screen reader is told when the preview's job ends.
+function said(): string {
+  return document.querySelector('.ingest-preview > [role="status"]')?.textContent ?? "";
+}
+
+test("the button pressed keeps the focus while the source is asked, and the preview's arrival is said (UI-3)", async () => {
+  await open();
+  await paste(ITEM_URL);
+  const pressed = button("Preview");
+  pressed.focus();
+  await click(pressed);
+  await until(() => text().includes("Queued"));
+  // Marked as disabled while it asked, never disabled: a disabled button loses the focus.
+  expect(pressed.disabled).toBe(false);
+  expect(document.activeElement).toBe(pressed);
+  expect(said()).toBe("");
+
+  const id = [...server.previews.keys()].at(-1)!;
+  server.finish(id, { job: succeeded(id), item: item(), can_confirm: true, reason: null });
+  await until(() => said() !== "", POLL_MS * 3);
+  expect(said()).toBe("The preview is ready: Synthetic Artist - Closing Set.");
+  // Said, not shown twice, and the focus is where the user left it.
+  expect(document.querySelector('.ingest-preview > [role="status"]')?.className).toBe("visually-hidden");
+  expect(document.activeElement).toBe(pressed);
+  expect(await violations()).toEqual([]);
+});
+
+test("a playlist's preview says how many recordings adding it queues (UI-3)", async () => {
+  await open();
+  const id = await preview(PLAYLIST_URL);
+  server.finish(id, { job: succeeded(id), listing: listing(), can_confirm: true, reason: null });
+  await until(() => said() !== "", POLL_MS * 3);
+  expect(said()).toBe("The preview is ready: adding it queues 1 recording.");
+});
+
+test("when Cancel goes away with the focus, the preview's heading takes it (UI-3)", async () => {
+  await open();
+  await preview();
+  button("Cancel").focus();
+  await click(button("Cancel"));
+  await until(() => text().includes("The preview was cancelled."));
+  expect(queryText("button", "Cancel")).toBeUndefined();
+  await until(() => document.activeElement === byText("h2", "Preview"));
+  expect(said()).toBe("The preview was cancelled.");
+});
+
 test("a failed preview is explained as a job's failure is, and can be fetched again (ING-3)", async () => {
   await open();
   const id = await preview();

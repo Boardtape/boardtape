@@ -439,7 +439,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
   };
 
   const submit = async (choice: FewerChoice | null = null) => {
-    if (libraryId === null || !draft.document) return;
+    if (libraryId === null || !draft.document || submitting) return;
     const question = preview?.fewer_chapters ?? null;
     const answered: Answered = choice !== null && question !== null ? { choice, question } : null;
     setFailure(null);
@@ -597,7 +597,9 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
                 type="button"
                 className="primary"
                 onClick={() => void submit()}
-                disabled={!preview || !canSubmit(preview.target) || submitting}
+                disabled={!preview || !canSubmit(preview.target)}
+                // Marked as disabled while it is sent, so that it keeps the focus (UI-3).
+                aria-disabled={submitting || undefined}
               >
                 {submitting ? "Attaching" : submitLabel(preview?.target ?? null)}
               </button>
@@ -657,10 +659,10 @@ function FewerChaptersView({
         set's page can switch later.
       </p>
       <p className="ingest-actions">
-        <button type="button" className="primary" onClick={() => onChoose("keep_active")} disabled={submitting}>
+        <button type="button" className="primary" onClick={() => onChoose("keep_active")} aria-disabled={submitting || undefined}>
           {submitting ? "Attaching" : active.keep}
         </button>
-        <button type="button" onClick={() => onChoose("use_import")} disabled={submitting}>
+        <button type="button" onClick={() => onChoose("use_import")} aria-disabled={submitting || undefined}>
           Use this tracklist
         </button>
         <button type="button" onClick={onDiscard}>

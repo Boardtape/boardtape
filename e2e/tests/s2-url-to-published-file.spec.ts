@@ -132,7 +132,8 @@ test("a pasted URL becomes a published .m4a with tags and artwork, and the playe
   // ING-3: the preview is a job; once fetched, the item's details.
   await page.getByRole("button", { name: "Preview" }).click();
   const preview = page.getByRole("region", { name: "Preview" });
-  await expect(preview.getByText(STAND_IN.closingSet.title)).toBeVisible();
+  // Exactly the title: the section also says it to a screen reader when the preview arrives.
+  await expect(preview.getByText(STAND_IN.closingSet.title, { exact: true })).toBeVisible();
   await expect(preview.getByText(STAND_IN.closingSet.uploader)).toBeVisible();
   await expect(preview.getByText(STAND_IN.closingSet.duration)).toBeVisible();
   await expect(preview.getByText("Not yet")).toBeVisible();
@@ -310,7 +311,7 @@ test.describe("the default YouTube source, with yt-dlp updated now", () => {
     await expect(page.getByText("YouTube (youtube) recognises a single recording.")).toBeVisible();
     await page.getByRole("button", { name: "Preview" }).click();
     const preview = page.getByRole("region", { name: "Preview" });
-    await expect(preview.getByText(STAND_IN_YTDLP.title)).toBeVisible({ timeout: 20_000 });
+    await expect(preview.getByText(STAND_IN_YTDLP.title, { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(preview.getByText(STAND_IN_YTDLP.uploader)).toBeVisible();
     await expect(preview.getByText(STAND_IN_YTDLP.duration)).toBeVisible();
 

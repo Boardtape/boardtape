@@ -97,6 +97,7 @@ export function DetailsForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     const result = await editPerformance(fetchFn, p.id, {
       title: blankToNull(values.title),
@@ -157,7 +158,8 @@ export function DetailsForm({
         first, when it names one.
       </p>
       <div className="form-actions">
-        <button type="submit" className="primary" disabled={busy} aria-busy={busy || undefined}>
+        {/* Marked as disabled while it saves, so that it keeps the focus (UI-3). */}
+        <button type="submit" className="primary" aria-disabled={busy || undefined} aria-busy={busy || undefined}>
           Save the details
         </button>
         <button type="button" disabled={busy} onClick={onCancel}>

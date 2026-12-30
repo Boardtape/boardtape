@@ -191,8 +191,12 @@ export function IngestScreen() {
     setLibraryError(undefined);
   }, []);
 
+  // The buttons below are marked as disabled while their request is under way,
+  // not disabled, so that the one pressed keeps the focus (UI-3). A second press
+  // does nothing.
   const fetchPreview = async (event?: FormEvent) => {
     event?.preventDefault();
+    if (busy !== null) return;
     setFailure(null);
     const recognisedNow = recognised && "result" in recognised && recognised.url === address ? recognised.result : null;
     const noUrl = address === "" ? "Paste the address of a recording, a playlist or a channel." : undefined;
@@ -225,7 +229,7 @@ export function IngestScreen() {
   };
 
   const cancel = async () => {
-    if (!shown) return;
+    if (!shown || busy !== null) return;
     setBusy("cancel");
     const result = await cancelPreview(fetchFn, shown.id);
     setBusy(null);
@@ -235,7 +239,7 @@ export function IngestScreen() {
   };
 
   const confirm = async () => {
-    if (!shown || libraryId === null) return;
+    if (!shown || libraryId === null || busy !== null) return;
     setFailure(null);
     setBusy("confirm");
     const result = await confirmPreview(fetchFn, libraryId, shown.id);
@@ -292,7 +296,12 @@ export function IngestScreen() {
               ref={libraryField}
             />
             <p>
-              <button type="submit" className="primary" disabled={busy === "preview" || libraries.kind !== "loaded"}>
+              <button
+                type="submit"
+                className="primary"
+                disabled={libraries.kind !== "loaded"}
+                aria-disabled={busy === "preview" || undefined}
+              >
                 {busy === "preview" ? "Asking the source" : "Preview"}
               </button>
             </p>
@@ -410,13 +419,21 @@ function PreviewView({
   return (
     <section className="ingest-preview" aria-labelledby="ingest-preview-heading" aria-busy={active || undefined}>
       <h2 id="ingest-preview-heading">Preview</h2>
+      {/* Said when the preview arrives: the focus is still where it was asked for (UI-3). */}
+      <p className="visually-hidden" role="status">
+        {arrived(preview)}
+      </p>
       <p className="ingest-job">
         <JobStatus status={job.status} /> {progressMessage(job) ?? (active ? "Asking the source." : null)}{" "}
         <Link to={activityJobPath(job.id)}>The preview in Activity</Link>
       </p>
       {active && (
         <p>
-          <button type="button" onClick={onCancel} disabled={busy === "cancel" || job.status === "cancelling"}>
+          <button
+            type="button"
+            onClick={job.status === "cancelling" ? undefined : onCancel}
+            aria-disabled={busy === "cancel" || job.status === "cancelling" || undefined}
+          >
             Cancel
           </button>
         </p>
@@ -430,7 +447,7 @@ function PreviewView({
       {(job.status === "failed" || job.status === "cancelled") && (
         <p>
           {job.status === "cancelled" && "The preview was cancelled. "}
-          <button type="button" onClick={onRetry} disabled={busy === "preview"}>
+          <button type="button" onClick={onRetry} aria-disabled={busy === "preview" || undefined}>
             Fetch the preview again
           </button>
         </p>
@@ -444,7 +461,13 @@ function PreviewView({
       )}
       {job.status === "succeeded" && (
         <p className="ingest-actions">
-          <button type="button" className="primary" onClick={onConfirm} disabled={!preview.can_confirm || busy === "confirm"}>
+          <button
+            type="button"
+            className="primary"
+            onClick={onConfirm}
+            disabled={!preview.can_confirm}
+            aria-disabled={busy === "confirm" || undefined}
+          >
             {confirmLabel(preview, library)}
           </button>
           {preview.listing && !subscribing && (
@@ -459,6 +482,23 @@ function PreviewView({
       )}
     </section>
   );
+}
+
+// What a screen reader says once the preview's job has ended. A failure has
+// its own alert, and so has a preview that cannot be added.
+function arrived(preview: IngestPreview): string {
+  switch (preview.job.status) {
+    case "succeeded":
+      if (preview.listing) {
+        const n = preview.listing.to_queue;
+        return `The preview is ready: adding it queues ${n} ${n === 1 ? "recording" : "recordings"}.`;
+      }
+      return preview.item?.title ? `The preview is ready: ${preview.item.title}.` : "The preview is ready.";
+    case "cancelled":
+      return "The preview was cancelled.";
+    default:
+      return "";
+  }
 }
 
 function confirmLabel(preview: IngestPreview, library: LibraryOut | null): string {

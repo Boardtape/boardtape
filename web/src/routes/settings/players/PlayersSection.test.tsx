@@ -439,6 +439,17 @@ test("a library that cannot be changed is named, and stays to be saved again", a
   expect(alerts()).toContain("Music Assistant was saved, but not every library it serves.");
 });
 
+test("the webhook's form leads to the settings for each media server, and another player's does not (PLY-4, #619)", async () => {
+  plugins = [{ ...lampPlugin(), id: "webhook" }, lampPlugin()];
+  await open("/settings/players/new/webhook");
+  const guide = byText("a", "Notify Jellyfin, Plex or Navidrome");
+  expect(guide.getAttribute("href")).toBe("https://docs.boardtape.org/users/how-to/notify-a-media-server/");
+  expect(guide.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(await violations()).toEqual([]);
+  await open("/settings/players/new/synthetic_lamp");
+  expect(text()).not.toContain("Notify Jellyfin");
+});
+
 test("with no library, no plugin or no player, the section says so", async () => {
   libraries = [];
   await open("/settings/players/new/synthetic_lamp");

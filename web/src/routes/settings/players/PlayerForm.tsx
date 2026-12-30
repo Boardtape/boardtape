@@ -23,6 +23,7 @@ import { Check } from "../forms/ConfigFields";
 import { InstanceForm, type Refused } from "../forms/InstanceForm";
 import { serveLibraries } from "./calls";
 import { LibrarySourcePicker } from "./LibrarySourcePicker";
+import { guideOf } from "./MediaServerGuide";
 import { isMusicAssistant, lacksLibrarySource, LIBRARY_SOURCE } from "./names";
 
 export function PlayerForm({
@@ -80,7 +81,7 @@ export function PlayerForm({
       instance={player}
       offered={{ name: offered?.name, config: offered?.found && { url: offered.found.url } }}
       omit={picker ? [LIBRARY_SOURCE] : undefined}
-      first={sourcesFirst ? sources : undefined}
+      first={sourcesFirst ? sources : guideOf(plugin)}
       unsaved={libraries.some((l) => serves(l) !== atFirst(l))}
       onSaved={saveLibraries}
       onCancel={onCancel}

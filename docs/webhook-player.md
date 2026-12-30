@@ -65,6 +65,8 @@ Answer with any `2xx` status. A timeout, a failed connection, `408`, `425`, `429
    "headers": {"Authorization": "MediaBrowser Token=\"${secret}\""}}
   ```
 
+  Do not use `?api_key=` in the address, as older guides show. Jellyfin 12 refuses it unless its legacy authorization is turned on, and a key in the address is not stored encrypted.
+
 - **Plex**, with your Plex token and the number of the library section that Boardtape publishes to (from `/library/sections`):
 
   ```json

@@ -253,6 +253,17 @@ test("an instance whose plugin did not load says so, and has no form", async () 
   expect(text()).toContain("There is no plugin instance 6.");
 });
 
+test("a webhook's forms here lead to the settings for each media server too (PLY-4, #619)", async () => {
+  plugins = [{ ...lampPlugin(), id: "webhook" }, lampPlugin()];
+  instances = [lampInstance({ plugin: "webhook" })];
+  for (const path of ["/settings/plugins/new/player/webhook", "/settings/plugins/5"] as const) {
+    await open(path);
+    expect(byText("a", "Notify Jellyfin, Plex or Navidrome").getAttribute("rel")).toBe("noopener noreferrer");
+  }
+  await open("/settings/plugins/new/player/synthetic_lamp");
+  expect(text()).not.toContain("Notify Jellyfin");
+});
+
 test("a list that cannot be read says why", async () => {
   failing = "GET /api/v1/plugins";
   await open();

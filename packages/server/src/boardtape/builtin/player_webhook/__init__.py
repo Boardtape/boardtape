@@ -208,7 +208,8 @@ class WebhookConfig(BaseModel):
         title="Address",
         description=(
             "Where requests go: an http or https URL. In template mode, ${name} variables "
-            "may appear in its path and query, never in its host."
+            "may appear in its path and query, never in its host. Put a key, token or "
+            "password in Secret, not here, and write ${secret} where it belongs."
         ),
         max_length=2048,
     )
@@ -403,6 +404,13 @@ class Webhook(BuiltinPlugin):
         }
         return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
+    def _sends_secret(self) -> bool:
+        """Whether a request carries the secret, or a signature made with it."""
+        settings = self.settings
+        return settings.mode == "signed_json" or _uses_secret(
+            settings.url, settings.body, *settings.headers.values()
+        )
+
     def _secret(self) -> str | None:
         return self.context.secrets.get("secret") or None
 
@@ -512,6 +520,12 @@ class Webhook(BuiltinPlugin):
                 retryable=True,
                 retry_after_ms=_retry_after_ms(retry_after, self.clock()),
                 detail=f"{answered}.",
+            )
+        if status in (401, 403) and not self._sends_secret():
+            return NotifyResult(
+                delivered=False,
+                detail=f"{answered}, and the request uses no secret: put the server's key, token "
+                "or password in Secret, and write ${secret} where it belongs.",
             )
         if status in (401, 403):
             return NotifyResult(delivered=False, detail=f"{answered}: check the secret.")

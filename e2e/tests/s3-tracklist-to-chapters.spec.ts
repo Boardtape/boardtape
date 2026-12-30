@@ -32,6 +32,7 @@ import { gzipSync } from "node:zlib";
 
 import type { APIRequestContext } from "@playwright/test";
 
+import { untilPublished } from "../harness/archive";
 import { expect, test } from "../harness/fixtures";
 import { smallTargets } from "../harness/measure";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
@@ -100,11 +101,6 @@ function payloadOf(doc: unknown): string {
   return gzipSync(Buffer.from(JSON.stringify(doc))).toString("base64url");
 }
 
-async function performanceState(request: APIRequestContext, id: number): Promise<string> {
-  const response = await request.get(`/api/v1/performances/${id}`);
-  return ((await response.json()) as { state: string }).state;
-}
-
 test("S3: a bookmarklet export for a published recording gives it chapters and a CUE sidecar after one confirmation, and its cover is not rewritten", async ({
   page,
   instance,
@@ -150,9 +146,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   expect(confirmed.ok(), await confirmed.text()).toBe(true);
   const performanceId = ((await confirmed.json()) as { performances: { performance_id: number }[] }).performances[0]
     .performance_id;
-  await expect
-    .poll(() => performanceState(page.request, performanceId), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
-    .toBe("published");
+  await untilPublished(page.request, performanceId);
 
   const before = await filesBelow(folder);
   const audio = before.filter((f) => f.endsWith(".m4a"));
@@ -205,9 +199,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
       intervals: [500],
     })
     .toEqual(["Synthetic One - First Tune", "Synthetic Two - Second Tune"]);
-  await expect
-    .poll(() => performanceState(page.request, performanceId), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
-    .toBe("published");
+  await untilPublished(page.request, performanceId);
   const cue = await readFile(join(folder, sidecar), "utf-8");
   expect(cue).toContain('TITLE "First Tune"');
   expect(cue).toContain('TITLE "Second Tune"');

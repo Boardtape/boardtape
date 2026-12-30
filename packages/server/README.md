@@ -1,4 +1,4 @@
-![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live set" between audio waveforms, above the tagline "Own your live sets. Not nameless MP3s."](https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png)
+![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live set" between audio waveforms, above the tagline "Bring the show home." and the line "Boardtape is the open-source, self-hosted archiver for DJ sets, concerts, festival streams, and radio sessions."](https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png)
 
 # boardtape
 

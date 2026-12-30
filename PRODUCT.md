@@ -55,6 +55,8 @@ A self-hosted, open-source archiver for live sets that treats the tracklist as f
 ## Brand Commitments
 
 - The name is **Boardtape**: one word, capital B only, never plural.
+- The tagline is **Bring the show home.**, spelled exactly so: capital B, everything else lowercase, ending with a period, also inside a title such as `Boardtape: Bring the show home.`. It never stands alone: a plain line close to it says that Boardtape is a free, open-source, self-hosted audio archiver for DJ sets, concerts, festival streams and radio sessions. Boardtape does not sell tickets, stream concerts or save video. See the Tagline section of [DESIGN.md](DESIGN.md#tagline).
+- Boardtape, the software, is an **archiver**, never "an archive". The **archive** is what it creates: the user's collection of recordings.
 - The brand is defined by the [boardtape.org](https://github.com/Boardtape/boardtape.org) design system (its `DESIGN.md`): the 16 by 20 pixel "B" mark, Overused Grotesk and Commit Mono, Broadcast Cobalt on putty neutrals, square geometry and no shadows. The app's standalone UI derives from it; see this repository's `DESIGN.md`.
 - Inside Home Assistant, Boardtape sets its own tokens aside and takes Home Assistant's design: its theme, typeface, shapes, spacing and type on Boardtape's own components, and it keeps matching as they change (HA-7, HA-13).
 - Voice: plain, exact and calm. British spelling. No emojis anywhere.

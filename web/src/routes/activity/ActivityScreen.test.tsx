@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { App } from "../../App";
@@ -484,6 +485,19 @@ test("cancel asks first, then shows cancelling until the job has stopped", async
   await settle();
   expect(document.querySelector(".activity-job")!.textContent).toContain("Cancelled");
   expect(document.querySelector(".activity-actions")!.textContent).toContain("Retry");
+});
+
+test("when a job's Cancel goes away with the focus, the heading above it takes it (UI-3)", async () => {
+  await open("/activity/1", [job(1, { status: "running", attempts: 1 })]);
+  await ready();
+  // As a keyboard user has it: the focus is on the button that opens the dialog.
+  byText<HTMLButtonElement>("button", "Cancel").focus();
+  await click(byText("button", "Cancel"));
+  await click(byText("dialog button", "Cancel the job"));
+  expect(document.querySelector(".activity-actions")!.textContent).toContain("Cancel is not available.");
+  // The dialog would give the focus back to its opener, which is gone.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 120)));
+  expect(document.activeElement).toBe(byText("h2", "Actions"));
 });
 
 // The stream drops and comes back, and the screen fetches a fresh snapshot.

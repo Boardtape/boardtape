@@ -11,7 +11,7 @@
 // something on the screen is unsaved, it says to save before leaving through
 // Home Assistant's sidebar, which Boardtape cannot ask about (#564).
 
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { ErrorResponse } from "../api";
 import { ErrorSummary } from "../components/FormField";
@@ -21,6 +21,7 @@ import { Link } from "../router/router";
 import { HOME, SCREENS } from "../router/routes";
 import { useSession } from "../session/context";
 import { ThemeSelect } from "../theme/theme";
+import { keepFocus } from "./focus";
 import { HiddenContext } from "./hidden";
 
 function ScreenNav() {
@@ -76,6 +77,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const homeAssistant = insideHomeAssistant();
   // Kept out of sight while the user signs in again (App.tsx).
   const hidden = useContext(HiddenContext);
+  // A control that goes away while it has the focus hands it to its section's heading (focus.ts).
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => (main.current ? keepFocus(main.current) : undefined), []);
   return (
     <div className={homeAssistant ? "app app-home-assistant" : "app"} hidden={hidden}>
       <a className="skip-link" href="#main">
@@ -96,7 +100,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <Account />
         </header>
       )}
-      <main id="main" tabIndex={-1}>
+      <main id="main" ref={main} tabIndex={-1}>
         {homeAssistant && <SessionEnded />}
         {children}
         {homeAssistant && <SaveBeforeLeaving />}

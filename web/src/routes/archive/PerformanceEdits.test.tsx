@@ -107,6 +107,35 @@ test("cancelling the edit sends nothing and keeps the values", async () => {
   await click(button("Cancel"));
   expect(server.edits).toEqual([]);
   expect(fact("Title")).toBe("Synthetic Set 3");
+  // The form gives the focus back to the button that opened it (UI-3).
+  expect(document.activeElement).toBe(button("Edit the details"));
+});
+
+test("saving the details gives the focus back to the button that opened the form (UI-3)", async () => {
+  await open(detail(3));
+  await click(button("Edit the details"));
+  await type(field("Title"), "Synthetic Sunrise Set");
+  const save = button("Save the details");
+  save.focus();
+  await click(save);
+  await settle();
+  expect(document.querySelector("form.archive-details-form")).toBeNull();
+  expect(document.activeElement).toBe(button("Edit the details"));
+});
+
+test("a save that is refused leaves the focus on the button pressed (UI-3)", async () => {
+  await open(detail(3));
+  await click(button("Edit the details"));
+  server.refuseEdit = {
+    status: 503,
+    body: { code: "synthetic.down", message: "The server is busy.", hint: "Try again.", retryable: true, fields: [] },
+  };
+  const save = button("Save the details");
+  save.focus();
+  await click(save);
+  await settle();
+  expect(save.disabled).toBe(false);
+  expect(document.activeElement).toBe(save);
 });
 
 // Whether closing or reloading the tab now would ask first: a listener that

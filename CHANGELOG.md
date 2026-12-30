@@ -20,6 +20,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- The keyboard's focus is no longer left on the page as a whole when the control that had it goes away: after the details of a set are saved or cancelled, after a preview is cancelled, after a job is cancelled or retried, after a new API key's panel is closed, and after a key is revoked. The details form gives the focus back to **Edit the details**; there and wherever else a control goes away with the focus, the nearest heading above it takes it, so a screen reader keeps its place and the next Tab goes on from there. Found in the keyboard pass on `0.1.0rc4`.
+- A button that is doing what it was pressed for keeps the focus. **Preview**, **Add**, **Save the details**, **Retry**, **Cancel** and the buttons that attach a tracklist were disabled while their request ran, and a disabled button loses the focus. They are now marked as disabled for that time, look the same, and ignore a second press.
+- A screen reader says when the preview of an address has arrived on the Ingest screen, with the recording's title or how many recordings a playlist would queue, and when a preview was cancelled. The preview appeared without a word while the focus was still on **Preview**.
 - After a tracklist is attached on the Ingest screen, the line that links to its import no longer says "Its import is queued" beside a job that is running or has finished. It reads "Its job:", and the status beside it says where the job is.
 - When a webhook's receiver answers 401 or 403 and the request used no secret, the message says so and where to put the key. It said to check the secret, even when none was set.
 

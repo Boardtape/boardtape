@@ -354,7 +354,9 @@ function Action({
 }) {
   if (available.available) {
     return (
-      <button type="button" onClick={onClick} disabled={busy} aria-busy={busy || undefined}>
+      // Marked as disabled while the request is under way, so that the button
+      // pressed keeps the focus (UI-3). A second press does nothing.
+      <button type="button" onClick={busy ? undefined : onClick} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
         {label}
       </button>
     );

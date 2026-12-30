@@ -1,4 +1,6 @@
-![Boardtape: a pixel-art cassette labelled "Boardtape, side A, C-90, live set" between audio waveforms, above the tagline "Bring the show home." and the line "Boardtape is the open-source, self-hosted archiver for DJ sets, concerts, festival streams, and radio sessions."](https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Boardtape/boardtape/main/docs/assets/readme-hero.png" alt="Boardtape: a pixel-art cassette labelled &quot;Boardtape, side A, C-90, live set&quot; between audio waveforms, above the tagline &quot;Bring the show home.&quot; and the line &quot;Boardtape is the open-source, self-hosted archiver for DJ sets, concerts, festival streams, and radio sessions.&quot;">
+</p>
 
 # boardtape-sdk
 

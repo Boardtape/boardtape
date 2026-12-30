@@ -10,17 +10,17 @@ Boardtape downloads a recording, turns its tracklist into chapters, and publishe
 > **`0.1.0rc4` is a release candidate: for testing, not yet for real use.** Any 0.x release may change the database, the configuration, the API or the plugin SDK. Keep it on a trusted network. See [Versions and platforms](https://docs.boardtape.org/users/reference/versions-and-platforms/).
 
 <p align="center">
-  <a href="https://youtu.be/6CjENpQk2gA"><img src="docs/assets/watch-video.jpg" width="640" alt="Watch the video on YouTube. The words &quot;One live set. Individual tracks.&quot; beside a pixel-art band on stage, below a screen that lists the set's first three tracks."></a>
+  <a href="https://youtu.be/icELIpZcgYU"><img src="docs/assets/watch-video.jpg" width="640" alt="Watch the trailer on YouTube. The words &quot;The live version lives on.&quot; beside a pixel-art band on stage, below a screen that shows a ship and a full moon."></a>
 </p>
 <p align="center">
-  <a href="https://youtu.be/6CjENpQk2gA">Watch the one-minute video on YouTube</a>
+  <a href="https://youtu.be/icELIpZcgYU">Watch the 37-second trailer on YouTube</a>
 </p>
 
 ## Two ways to run it
 
 | Home Assistant app | Standalone |
 |---|---|
-| [![Live sets in Home Assistant. A pixel-art living room with a turntable, below a screen that shows Boardtape in the Home Assistant sidebar.](docs/assets/run-in-home-assistant.jpg)](https://docs.boardtape.org/users/how-to/install-home-assistant/) | [![Your live sets. Your server. A pixel-art concert on a screen above a rack of servers.](docs/assets/run-standalone.jpg)](https://docs.boardtape.org/users/how-to/install-docker-compose/) |
+| [![Best seat in the house. A pixel-art living room with a turntable, below a screen that shows a concert.](docs/assets/run-in-home-assistant.jpg)](https://docs.boardtape.org/users/how-to/install-home-assistant/) | [![Your live sets. Your server. A pixel-art concert on a screen above a rack of servers.](docs/assets/run-standalone.jpg)](https://docs.boardtape.org/users/how-to/install-docker-compose/) |
 | Opens from the Home Assistant sidebar, with no second sign-in, and follows your theme. | Runs on your home server or NAS, with Docker or Python, and opens in your browser. No Home Assistant needed. |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-assistant-archive-dark.png"><img src="docs/assets/home-assistant-archive-light.png" alt="The Archive inside Home Assistant, with three published live sets."></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/archive-dark.png"><img src="docs/assets/archive-light.png" alt="The Archive in a browser of its own, with three published live sets."></picture> |
 
@@ -28,7 +28,9 @@ Both work with Music Assistant, and both can notify other media servers.
 
 ## What it does
 
-!["Every track becomes a chapter." The cover of Harbor Lights After-Hours Set beside a table that gives the start time, performer and title of its first seven tracks.](docs/assets/chapters.png)
+<p align="center">
+  <img src="docs/assets/chapters.png" alt="&quot;Every track becomes a chapter.&quot; The cover of Harbor Lights After-Hours Set beside a table that gives the start time, performer and title of its first seven tracks.">
+</p>
 
 - **Collects.** Paste a YouTube address, subscribe to a playlist or a channel, or import files you already have.
 - **Adds chapters.** Tracklists come from the recording itself, a CUE file, or 1001tracklists through a bookmarklet. Correct them in the chapter editor.
@@ -67,7 +69,9 @@ Hexagons are plugins and cylinders are storage. [Architecture](https://docs.boar
 
 This button adds the [app's repository](https://github.com/Boardtape/home-assistant-app) to your own Home Assistant. Then install **Boardtape** from there, as the [guide](https://docs.boardtape.org/users/how-to/install-home-assistant/) shows.
 
-[![Open your Home Assistant and add the Boardtape app repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FBoardtape%2Fhome-assistant-app)
+<p align="center">
+  <a href="https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FBoardtape%2Fhome-assistant-app"><img src="https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg" alt="Open your Home Assistant and add the Boardtape app repository"></a>
+</p>
 
 ### Standalone
 

@@ -16,6 +16,7 @@ import { join } from "node:path";
 
 import type { APIRequestContext } from "@playwright/test";
 
+import { untilPublished } from "../harness/archive";
 import { expect, test } from "../harness/fixtures";
 import { libraryFiles } from "../harness/library-files";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
@@ -82,9 +83,11 @@ test("the operator deletes a performance to the trash, then restores it", async 
       intervals: [500],
     })
     .toBe(1);
-  const published = await libraryFiles(folder);
   const listed = (await (await page.request.get("/api/v1/performances")).json()) as { items: { id: number }[] };
   const performanceId = listed.items[0].id;
+  // The cover is written after the CUE sheet.
+  await untilPublished(page.request, performanceId);
+  const published = await libraryFiles(folder);
 
   // REC-7: Delete asks first, then the files leave the library.
   await page.goto(`/archive/${performanceId}`);

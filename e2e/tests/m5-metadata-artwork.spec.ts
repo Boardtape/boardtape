@@ -19,6 +19,7 @@ import { join } from "node:path";
 
 import type { APIRequestContext } from "@playwright/test";
 
+import { untilPublished } from "../harness/archive";
 import { expect, test } from "../harness/fixtures";
 import { libraryFiles } from "../harness/library-files";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
@@ -89,6 +90,8 @@ test("the operator edits the title and replaces the artwork, and each is publish
     .toBe(1);
   const listed = (await (await page.request.get("/api/v1/performances")).json()) as { items: { id: number }[] };
   const performanceId = listed.items[0].id;
+  // The cover is written after the CUE sheet.
+  await untilPublished(page.request, performanceId);
   expect(only(await libraryFiles(folder), ".jpg")).toHaveLength(1); // from the source's thumbnail
 
   // PUB-5: the title, edited from the page; the files move to the path it gives.
@@ -112,6 +115,8 @@ test("the operator edits the title and replaces the artwork, and each is publish
     .poll(async () => only(await libraryFiles(folder), ".m4a").join(), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
     .toContain("Synthetic Encore");
   await expect.poll(async () => only(await libraryFiles(folder), ".m4a").length).toBe(1);
+  // The CUE sheet, which names the title, is written after the audio.
+  await untilPublished(page.request, performanceId);
 
   // PUB-3: an uploaded image becomes the cover. The audio embeds the cover (#448),
   // so it is rewritten too, and the CUE sheet is not (PIPE-4).

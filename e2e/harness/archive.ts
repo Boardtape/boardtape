@@ -38,6 +38,22 @@ async function posted<T>(request: APIRequestContext, path: string, data: unknown
   return (await response.json()) as T;
 }
 
+async function performanceState(request: APIRequestContext, id: number): Promise<string> {
+  const response = await request.get(`/api/v1/performances/${id}`);
+  return ((await response.json()) as { state: string }).state;
+}
+
+// Waits until the performance is published, before a test reads what its
+// library holds. A publish writes the audio, then the CUE sheet, then the
+// cover, and only then sets this state, so one of the files says nothing of
+// those after it. Before a republish, wait first for something it changes: the
+// performance is still published until its jobs start.
+export async function untilPublished(request: APIRequestContext, performanceId: number): Promise<void> {
+  await expect
+    .poll(() => performanceState(request, performanceId), { timeout: PUBLISHED_WITHIN_MS, intervals: [500] })
+    .toBe("published");
+}
+
 export interface PublishedSet {
   libraryId: number;
   performanceId: number;

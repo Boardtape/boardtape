@@ -273,7 +273,7 @@ export function IngestScreen() {
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
-              hint="The address of a recording, a playlist or a channel."
+              hint="The address of a recording, a playlist or a channel, such as a YouTube video's. Preview it first: nothing is added until you confirm."
               value={draft.url}
               error={urlError}
               onChange={(e) => {
@@ -512,6 +512,13 @@ function ItemView({ preview, library }: { preview: IngestPreview; library: Libra
           </dd>
         </div>
       </dl>
+      {/* Where PUB-5's performer and date come from, before anything is published (#617). */}
+      {!existing && preview.can_confirm && (
+        <p className="ingest-note">
+          The set takes its performer from the uploader and its date from the day it was published. A tracklist that names a
+          performer replaces the uploader, and you can edit both on the performance&apos;s page.
+        </p>
+      )}
     </div>
   );
 }
@@ -583,6 +590,7 @@ function SingleAdded({ added, into, title }: { added: IngestAdded; into: string;
           <JobLine key={job.id} job={job} />
         ))}
       </ul>
+      <p>To give it chapters from a tracklist of your own, use Attach a tracklist, below.</p>
       <p>
         <Link to="activity">Follow them in Activity</Link>
       </p>

@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- The README links to a one-minute video that shows what Boardtape does.
+- The README links to a 37-second trailer that shows what Boardtape does.
 
 ### Changed
 

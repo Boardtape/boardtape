@@ -151,6 +151,14 @@ The site's refusals hold: no pill buttons, no rounded cards, no shadows, no grad
 - The 16-segment LCD meter as the signature component, for job progress.
 - Light and dark from one set of names: `light-dark()` picks the value, following the system or the user's choice (UI-1).
 
+## Tagline
+
+**Bring the show home.**
+
+- **Exact spelling:** capital `B`, everything else lowercase, ending with a period. It stays the same inside a longer title, such as `Boardtape: Bring the show home.`.
+- **Never stands alone:** wherever the tagline appears, a plain line close to it says that Boardtape is a free, open-source, self-hosted audio archiver for DJ sets, concerts, festival streams and radio sessions. Boardtape keeps audio recordings. It does not sell tickets, stream concerts or save video, and the tagline alone could suggest any of these.
+- **History:** it replaced `"Own your live sets."` and its longer forms, `"Not a folder of nameless MP3s."` and `"Not nameless MP3s."`.
+
 ## Colors
 
 Warm olive-grey neutrals, one saturated cobalt, and three status colours tuned to sit in the same OKLCH lightness bands.

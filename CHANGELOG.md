@@ -13,10 +13,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - The README is a short front page: what Boardtape does, the two ways to run it, and how to install it. Everything else that it held is on [docs.boardtape.org](https://docs.boardtape.org), and the webhook player's settings and signature are in [`docs/webhook-player.md`](docs/webhook-player.md). A link to a section that has moved opens the top of the README.
 - The picture on the PyPI pages of `boardtape` and `boardtape-sdk` calls Boardtape an archiver, and its cassette reads "Live set".
 - The PyPI pages of `boardtape` and `boardtape-sdk` link to [boardtape.org](https://boardtape.org) as the homepage and to [docs.boardtape.org](https://docs.boardtape.org) as the documentation. The source link still goes to GitHub.
+- The webhook player's form links to the settings for Jellyfin, Plex and Navidrome, and says to put a key, token or password in **Secret**, not in the address.
 
 ### Fixed
 
 - After a tracklist is attached on the Ingest screen, the line that links to its import no longer says "Its import is queued" beside a job that is running or has finished. It reads "Its job:", and the status beside it says where the job is.
+- When a webhook's receiver answers 401 or 403 and the request used no secret, the message says so and where to put the key. It said to check the secret, even when none was set.
 
 ### Internal
 

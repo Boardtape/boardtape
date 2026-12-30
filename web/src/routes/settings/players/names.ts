@@ -23,6 +23,10 @@ export function isMusicAssistant(plugin: Named): boolean {
   return plugin.id === "music_assistant";
 }
 
+export function isWebhook(plugin: Named): boolean {
+  return plugin.id === "webhook";
+}
+
 // Music Assistant's setting that holds the chosen library source's id.
 export const LIBRARY_SOURCE = "library_source";
 

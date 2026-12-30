@@ -23,6 +23,7 @@ import { useOnDenied } from "../../archive/performances";
 import type { LoadedPlugin } from "../forms/calls";
 import { DeleteInstance } from "../forms/DeleteInstance";
 import { InstanceForm } from "../forms/InstanceForm";
+import { guideOf } from "../players/MediaServerGuide";
 import { instancePath, LISTS, newInstancePath, placeOf } from "./addresses";
 import { checkHealth, readInstalled, type Installed } from "./calls";
 
@@ -143,6 +144,7 @@ export function PluginsSection() {
             <InstanceForm
               key={`${plugin.kind}/${plugin.id}`}
               plugin={plugin}
+              first={guideOf(plugin)}
               onSaved={(saved) => {
                 setFailure(null);
                 setSaid(`Added ${saved.name}.`);
@@ -177,7 +179,14 @@ export function PluginsSection() {
             {status}
             {health(instance)}
             {plugin ? (
-              <InstanceForm key={instance.id} plugin={plugin} instance={instance} onSaved={reload} onCancel={leave} />
+              <InstanceForm
+                key={instance.id}
+                plugin={plugin}
+                instance={instance}
+                first={guideOf(plugin)}
+                onSaved={reload}
+                onCancel={leave}
+              />
             ) : (
               <InstanceState instance={instance} />
             )}

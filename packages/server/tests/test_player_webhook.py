@@ -408,6 +408,40 @@ async def test_each_answer_is_reported(
     assert f"HTTP {status}" in (result.detail or "")
 
 
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    ("secret", "config", "says"),
+    [
+        (SECRET, {}, "check the secret."),
+        (
+            SECRET,
+            {"mode": "template", "headers": {"X-Token": "${secret}"}},
+            "check the secret.",
+        ),
+        (
+            None,
+            {"mode": "template", "url": f"{URL}?key=synthetic-key"},
+            "the request uses no secret",
+        ),
+        # One is set, but nothing sends it.
+        (SECRET, {"mode": "template"}, "the request uses no secret"),
+    ],
+    # SECRET is random, and a test's name must be the same in every process.
+    ids=["signed", "template-sends-it", "template-without-one", "template-does-not-send-it"],
+)
+async def test_a_refused_request_blames_the_secret_only_if_it_sent_one(
+    tmp_path: Path, status: int, secret: str | None, config: dict[str, Any], says: str
+):
+    """CFG-11, #619: an unset or unused secret is not something to check."""
+    result = await deliver(
+        make_webhook(secret, **config), CHANGES, tmp_path, lambda _: httpx.Response(status)
+    )
+    assert not result.delivered and not result.retryable
+    assert f"answered HTTP {status}" in (result.detail or "")
+    assert says in (result.detail or "")
+    assert "synthetic-key" not in (result.detail or "")
+
+
 async def test_a_timeout_is_retryable(tmp_path: Path):
     def server(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("timed out", request=request)

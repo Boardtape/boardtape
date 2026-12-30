@@ -329,12 +329,37 @@ test("a CUE sheet that names no recording asks for the performance, and a picked
   expect(server.posted.at(-1)).toMatchObject({ route: "submit", body: { performance_id: 8, filename: "hand-sheet.cue" } });
 });
 
+const NO_PERFORMER = "This tracklist names no performer. Unless you have set one yourself, the set is credited to the recording's uploader";
+
+test("a tracklist that names no performer says who the set is credited to, and one that names one does not (PUB-5, #617)", async () => {
+  await open();
+  await pasteText(JSON.stringify(exportOf({ dj: null })));
+  await until(() => text().includes("The rows"));
+  expect(section().textContent).toContain("PerformerNot given");
+  expect(text()).toContain(NO_PERFORMER);
+  expect(await violations()).toEqual([]);
+
+  await click(button("Discard"));
+  await pasteText(JSON.stringify(exportOf({ dj: "Synthetic Artist" })));
+  await until(() => text().includes("The rows"));
+  expect(section().textContent).toContain("PerformerSynthetic Artist");
+  expect(text()).not.toContain(NO_PERFORMER);
+});
+
+test("the section says before a tracklist is read that it can bring its recording (#616)", async () => {
+  await open();
+  expect(section().textContent).toContain("give the recording's address, and Boardtape adds it with the tracklist");
+});
+
 test("pasted text with an address for its recording adds the recording (ING-9)", async () => {
   await open();
   await pasteText(JSON.stringify(exportOf({ media: [] })));
   await until(() => text().includes("The tracklist does not say which recording it is for."));
   expect(text()).toContain("A tracklist pasted.");
-  await type(field("Or the address of its recording"), "https://fake.invalid/item/SyntheticN9");
+  // What kind of address, with an example (#616).
+  const address = field("Or the address of its recording");
+  expect(document.getElementById(address.getAttribute("aria-describedby")!)?.textContent).toContain("such as a YouTube video's address");
+  await type(address, "https://fake.invalid/item/SyntheticN9");
   await click(button("Use this address"));
   await until(() => text().includes("Attaching the tracklist adds it"));
   expect(server.posted.at(-1)?.body).toMatchObject({ performance_id: null, url: "https://fake.invalid/item/SyntheticN9" });

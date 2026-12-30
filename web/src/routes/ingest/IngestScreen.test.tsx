@@ -134,6 +134,15 @@ test("an empty address is refused on its field", async () => {
   expect(server.requests).toEqual([]);
 });
 
+test("the address field says that the preview comes first, before anything is typed (#616)", async () => {
+  await open();
+  const hint = document.getElementById(field("Address").getAttribute("aria-describedby")!.split(" ")[0]);
+  expect(hint?.textContent).toContain("such as a YouTube video's");
+  expect(hint?.textContent).toContain("Preview it first: nothing is added until you confirm.");
+});
+
+const CREDIT = "The set takes its performer from the uploader and its date from the day it was published.";
+
 test("the preview is a job with its progress and a link to it, and shows the item once fetched (ING-3)", async () => {
   await open();
   const id = await preview();
@@ -151,6 +160,8 @@ test("the preview is a job with its progress and a link to it, and shows the ite
   expect(inFigures("Uploader")).toBe(false);
   expect(detail("Library")).toBe("Synthetic Library 1");
   expect(detail("In this library")).toBe("Not yet");
+  // Where its performer and date will come from (PUB-5, #617).
+  expect(text()).toContain(CREDIT);
   const thumbnail = document.querySelector<HTMLImageElement>(".ingest-thumbnail")!;
   expect(thumbnail.getAttribute("src")).toBe(`${PREFIX}/api/v1/libraries/1/ingest/previews/${id}/thumbnail`);
   expect(thumbnail.alt).toBe("Thumbnail of Synthetic Artist - Closing Set");
@@ -170,6 +181,8 @@ test("confirming shows the performance and its jobs, with links (ING-12)", async
   expect(byText("a", "Synthetic Artist - Closing Set").getAttribute("href")).toBe(`${PREFIX}/archive/41`);
   expect(byText("a", "Add recording").getAttribute("href")).toBe(`${PREFIX}/activity/900`);
   expect(byText("a", "Follow them in Activity").getAttribute("href")).toBe(`${PREFIX}/activity`);
+  // A tracklist is attached apart (#616).
+  expect(text()).toContain("To give it chapters from a tracklist of your own, use Attach a tracklist, below.");
   // The draft is done with: the address is cleared, for the next one.
   expect(field("Address").value).toBe("");
   expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
@@ -192,6 +205,8 @@ test("an item already in the library says so, and adding it again returns it", a
   });
   await until(() => detail("In this library") !== undefined, POLL_MS * 3);
   expect(detail("In this library")).toBe("Already, as Synthetic Artist - Closing Set");
+  // It has its performer and date already.
+  expect(text()).not.toContain(CREDIT);
   await click(button("Add to Synthetic Library 1"));
   await until(() => text().includes("Already in Synthetic Library 1"));
 });

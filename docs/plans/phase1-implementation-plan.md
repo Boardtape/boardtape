@@ -320,6 +320,8 @@ The re-plan after M4 also adds rules 11 to 13 to [How the work is organised](#ho
 
 **Goal.** The exit criteria of PRD section 11.3.
 
+**Waiting for the redesign.** On 2026-12-31 the product owner decided that `0.1.0` waits for a redesign of the UX and UI ([decision](https://github.com/Boardtape/boardtape/issues/393#issuecomment-8257442122)). No release candidate of the current UI follows `0.1.0rc4`; the next one is the first that carries the redesign. The manual checks of 8.2 that were run on `0.1.0rc1` to `0.1.0rc4` stand as records and do not count toward `0.1.0`: they are run again on that release candidate. A spike audits the UI and proposes the redesign first. Its work packages are added to this plan once the spike has reported and the product owner has decided what `0.1.0` must contain.
+
 | # | Work package | Verify |
 |---|---|---|
 | 8.1 | Finish the end-to-end tests: the main failure paths of each screen, at 360 pixels wide and at desktop width, in the three browser engines. The browser tests fail when the UI makes a request to another origin (SEC-2). And the tests that [the requirement list](../requirement-checks.md) gives to 8.1, among them a download larger than memory (PERF-5) and every command run natively and in the container (CLI-8), which the product owner put here on 2026-12-21 ([comment](https://github.com/Boardtape/boardtape/pull/355#issuecomment-7926680892)). | The CI job passes on all three; each of those rows names its tests in place of 8.1. |

@@ -5,7 +5,7 @@
 
 **Launch audience.** Boardtape launches through the Home Assistant and Music Assistant community. Phase 1 therefore ships as a Home Assistant app (formerly called an add-on) as well as an image and a Python package, and Music Assistant is a supported player from the first release.
 
-**Changes since the move.** 2026-12-16, by the product owner: the Home Assistant app and Music Assistant support were added to Phase 1.
+**Changes since the move.** 2026-12-16, by the product owner: the Home Assistant app and Music Assistant support were added to Phase 1. 2026-12-31, by the product owner: v0.1 waits for a redesign of the UX and UI, with a step-by-step onboarding flow and step-by-step flows for the tasks that take more than one step ([decision](https://github.com/Boardtape/boardtape/issues/393#issuecomment-8257442122)). A spike audits the UI and proposes the redesign first; what v0.1 must contain of it is decided when the spike reports, and the requirements it changes come as change requests.
 
 Each phase is defined in detail by its PRD. This page says what each phase is for and which PRD covers it. Dates and progress are kept in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project's Roadmap view, not here ([Backlog and roadmap](process.md#backlog-and-roadmap)).
 
@@ -21,7 +21,7 @@ Each phase is defined in detail by its PRD. This page says what each phase is fo
 | Phase | State | Defined by |
 |---|---|---|
 | **Phase 0** | Done. The bootstrap was released as `0.1.0a1`. All six spikes are done, the last, [Music Assistant](adr/0001-architecture.md#phase-0-spike-music-assistant-musicsync), on 2026-12-16, and the interface decisions in ADR-0007 to ADR-0022 were accepted on 2026-12-16. | [ADR-0001](adr/0001-architecture.md) |
-| **Phase 1** | In progress. `0.1.0rc4`, the fourth release candidate for v0.1, was released on 2026-12-28; `0.1.0` follows once the M8 release checks pass. Milestones and dates are in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project. | [PRD-0001](prd/0001-phase1-v0.1.md) (accepted) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
+| **Phase 1** | In progress. `0.1.0rc4`, the fourth release candidate for v0.1, was released on 2026-12-28. `0.1.0` waits for a redesign of the UX and UI: no further release candidate of the current UI is planned, the next one is the first that carries the redesign, and the manual release checks are run again on it ([the product owner's decision](https://github.com/Boardtape/boardtape/issues/393#issuecomment-8257442122), 2026-12-31). Milestones and dates are in the [Boardtape Planning](https://github.com/orgs/Boardtape/projects/1) project. | [PRD-0001](prd/0001-phase1-v0.1.md) (accepted) and its [implementation plan](plans/phase1-implementation-plan.md) (draft) |
 | **Phase 2** | Not started. No brief yet. | — |
 | **Phase 3** | Not started. No brief yet. | — |
 

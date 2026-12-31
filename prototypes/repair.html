@@ -1,0 +1,316 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Boardtape</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-look="ha">
+
+<div class="proto">
+  <strong>Prototype</strong>
+  <span>Fixing something that failed. Nothing is saved or sent.</span>
+  <a href="index.html">All prototypes</a>
+  <details>
+    <summary>Prototype options</summary>
+    <div class="opts">
+      <fieldset><legend>The new token is</legend>
+        <label><input type="radio" name="token" value="ok" checked> accepted</label>
+        <label><input type="radio" name="token" value="refused"> refused</label>
+      </fieldset>
+      <fieldset><legend>The download failed because</legend>
+        <label><input type="radio" name="cause" value="wait" checked> the site asked Boardtape to wait</label>
+        <label><input type="radio" name="cause" value="removed"> the video was removed</label>
+      </fieldset>
+      <fieldset><legend>Look</legend>
+        <label><input type="radio" name="look" value="ha" checked> inside Home Assistant</label>
+        <label><input type="radio" name="look" value="boardtape"> standalone</label>
+      </fieldset>
+      <fieldset><legend>Colors</legend>
+        <label>Scheme <select id="proto-scheme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </fieldset>
+    </div>
+  </details>
+</div>
+
+<div class="ha-bar" aria-hidden="true">
+  <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  <span>Boardtape</span>
+</div>
+
+<header class="masthead has-nav">
+  <div class="wordmark"><span>Boardtape</span></div>
+  <nav aria-label="Boardtape"><ul>
+    <li><a href="#/archive" data-go="archive" aria-current="page">Archive</a></li>
+    <li><a href="index.html">Add</a></li>
+    <li><a href="index.html">Activity</a></li>
+    <li><a href="index.html">Settings</a></li>
+  </ul></nav>
+</header>
+
+<main>
+<div class="flow" id="flow">
+  <nav class="steps" aria-label="Steps"><ol></ol><p class="now"></p></nav>
+
+  <div>
+    <section class="step" id="archive" data-step data-nolist>
+      <h1>Archive</h1>
+      <div class="alert" id="attention">
+        <p class="tag">Needs attention</p>
+        <h2 id="att-title">2 things need attention</h2>
+        <ul class="tasks">
+          <li id="att-a" class="sheet">
+            <p><b>Music Assistant is not accepting Boardtape's token</b></p>
+            <p class="small">3 recordings are saved, but Music Assistant does not show them.</p>
+            <p><button class="btn primary" id="fix-a">Fix<span class="vh">: Music Assistant is not accepting Boardtape's token</span></button></p>
+          </li>
+          <li id="att-b" class="sheet">
+            <p><b>A recording could not be downloaded</b></p>
+            <p class="small">Morning Broadcast, Episode 12.</p>
+            <p><button class="btn" id="fix-b">Fix<span class="vh">: a recording could not be downloaded</span></button></p>
+          </li>
+        </ul>
+      </div>
+      <div class="result ok" id="att-none" hidden><p><b>Nothing needs attention.</b></p></div>
+
+      <h2>Recordings</h2>
+      <ul class="rows" id="rows"></ul>
+    </section>
+
+    <!-- Repair A: the media server refuses the token -->
+    <section class="step" id="a1" data-step data-list="What happened" data-flow="a" hidden>
+      <h1>Music Assistant is not accepting Boardtape's token</h1>
+      <p class="lead">Since yesterday at 9:14 PM, Music Assistant has refused when Boardtape asked it to rescan.</p>
+      <dl class="kv sheet">
+        <dt>Affected</dt><dd>3 recordings are saved in your library, but Music Assistant does not show them yet.</dd>
+        <dt>Not affected</dt><dd>Your files. Boardtape keeps saving new recordings.</dd>
+      </dl>
+      <details class="more">
+        <summary>Details</summary>
+        <div><p class="small">Music Assistant answered <code>401 Unauthorized</code>. Boardtape last tried today at 8:02 AM.</p></div>
+      </details>
+      <div class="actions">
+        <button class="btn" data-go="archive">Back</button>
+        <button class="btn primary" data-go="a2">Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="a2" data-step data-list="Fix it" data-flow="a" hidden>
+      <h1>Give Boardtape a new token</h1>
+      <p class="lead">A token stops working when it is revoked or when Music Assistant is set up again.</p>
+      <div class="sheet">
+        <p>In Music Assistant: Settings &gt; Profile &gt; Security &gt; Long-lived access tokens &gt; Create new token. Name it Boardtape and copy it.</p>
+        <p><button class="btn" id="a-open">Open Music Assistant</button></p>
+        <p class="small" id="a-open-note" hidden>Prototype: this opens Music Assistant in a new tab.</p>
+      </div>
+      <form id="a-form" novalidate>
+        <div class="field">
+          <label for="a-token">Music Assistant token</label>
+          <input id="a-token" class="mono" autocomplete="off" spellcheck="false" aria-describedby="a-token-error" enterkeyhint="go">
+          <p class="error" id="a-token-error" hidden></p>
+        </div>
+        <p style="margin-top:0.75rem"><button class="btn primary" id="a-connect">Connect</button>
+        <button type="button" class="btn quiet" id="a-sample">Prototype: fill in a token</button></p>
+      </form>
+      <div id="a-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="a2-next" data-go="a3" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="a3" data-step data-list="Catch up" data-flow="a" hidden>
+      <h1>Show Music Assistant what it missed</h1>
+      <p class="lead">These 3 recordings were saved while Music Assistant refused the token.</p>
+      <ul class="rows" id="a-missed"></ul>
+      <div id="a3-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="a-rescan">Ask Music Assistant to rescan</button>
+        <button class="btn primary" id="a3-next" data-go="a4" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="a4" data-step data-list="Done" data-flow="a" hidden>
+      <h1>Music Assistant is up to date</h1>
+      <div class="result ok"><p><b>3 recordings delivered.</b></p><p>Music Assistant accepted the new token and has rescanned your library.</p></div>
+      <p id="a4-left">1 more thing needs attention: a recording could not be downloaded.</p>
+      <div class="actions">
+        <button class="btn primary" id="a4-fix">Fix the next one</button>
+        <button class="btn" data-go="archive">Back to your archive</button>
+      </div>
+    </section>
+
+    <!-- Repair B: a download failed -->
+    <section class="step" id="b1" data-step data-list="What happened" data-flow="b" data-off="1" hidden>
+      <h1>A recording could not be downloaded</h1>
+      <p class="lead">Morning Broadcast, Episode 12, from your subscription Harbor Lights Sessions.</p>
+      <dl class="kv sheet">
+        <dt>Why</dt><dd id="b-why"></dd>
+        <dt>What Boardtape did</dt><dd id="b-did"></dd>
+        <dt>Not affected</dt><dd>Your other recordings, and the subscription: it keeps looking for new ones.</dd>
+      </dl>
+      <details class="more">
+        <summary>Details</summary>
+        <div><p class="small" id="b-detail"></p></div>
+      </details>
+      <div class="actions">
+        <button class="btn" data-go="archive">Back</button>
+        <button class="btn primary" data-go="b2">Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="b2" data-step data-list="Fix it" data-flow="b" data-off="1" hidden>
+      <h1 id="b2-title">Try the download again</h1>
+      <div id="b-wait">
+        <p class="lead">It has been 3 hours since the site asked Boardtape to wait. That is usually long enough.</p>
+        <div class="sheet" id="b-progress" hidden>
+          <p><b>Morning Broadcast, Episode 12</b></p>
+          <ol class="rec-steps" id="b-steps" aria-label="Progress">
+            <li><span>Downloading</span><span class="state">Waiting</span></li>
+            <li><span>Making the file</span><span class="state">Waiting</span></li>
+            <li><span>Saved to your library</span><span class="state">Waiting</span></li>
+            <li><span>Music Assistant asked to rescan</span><span class="state">Waiting</span></li>
+          </ol>
+        </div>
+      </div>
+      <div id="b-removed" hidden>
+        <p class="lead">There is nothing to try again: the site no longer has this video. Choose what to do with its entry in your archive.</p>
+        <div class="tasks">
+          <button class="task" id="b-remove"><b>Remove it from your archive</b><span>Nothing was downloaded, so no file is deleted.</span></button>
+          <button class="task" id="b-other"><b>Use another link</b><span>If the same set is somewhere else.</span></button>
+        </div>
+      </div>
+      <div id="b-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="b-retry">Try again</button>
+        <button class="btn primary" id="b2-next" data-go="b3" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="b3" data-step data-list="Done" data-flow="b" data-off="1" hidden>
+      <h1 id="b3-title">Morning Broadcast, Episode 12 is saved</h1>
+      <div class="result ok"><p id="b3-text"><b>It is in your library, and Music Assistant has been asked to rescan.</b></p></div>
+      <div class="actions">
+        <button class="btn primary" data-go="archive">Back to your archive</button>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+
+<script src="proto.js"></script>
+<script>
+(() => {
+  const { $, $$, go, done, check, say, scenario, fieldError, runSteps, renderList } = Proto;
+  $$('input[name="look"]').forEach((r) => r.addEventListener("change", () => { document.body.dataset.look = r.value; }));
+
+  const state = { a: false, b: false, bRemoved: false };
+  const COVER = '<svg class="cover" viewBox="0 0 88 88" aria-hidden="true"><g fill="currentColor" opacity="0.35"><rect x="14" y="52" width="6" height="22"/><rect x="24" y="40" width="6" height="34"/><rect x="34" y="30" width="6" height="44"/><rect x="44" y="44" width="6" height="30"/><rect x="54" y="22" width="6" height="52"/><rect x="64" y="48" width="6" height="26"/></g></svg>';
+  const RECS = [
+    { t: "Morning Broadcast, Episode 12", m: "Harbor Lights Sessions", failed: true },
+    { t: "Rooftop Session, Part 3", m: "Synthetic Artist · 58 min · 14 chapters", missed: true },
+    { t: "Morning Broadcast, Episode 11", m: "Harbor Lights Sessions · 2 h 2 min · 1 chapter", missed: true },
+    { t: "Warehouse Tape 04", m: "Example Collective · 1 h 31 min · 22 chapters", missed: true },
+    { t: "Closing Set at Harbor Lights", m: "Synthetic Artist · 1 h 20 min · 19 chapters" },
+  ];
+  const rowHtml = (r, status) => `<li>${COVER}<div><p class="t">${r.t}</p><p class="m">${r.m}</p><p>${status}</p></div></li>`;
+  function statusOf(r) {
+    if (r.failed) return state.bRemoved ? "" : state.b ? '<span class="status ok">Saved, delivered to Music Assistant</span>' : '<span class="status fail">Not downloaded</span>';
+    if (r.missed && !state.a) return '<span class="status warn">Saved, not delivered to Music Assistant</span>';
+    return '<span class="status ok">Saved, delivered to Music Assistant</span>';
+  }
+  function renderArchive() {
+    $("#rows").innerHTML = RECS.filter((r) => !(r.failed && state.bRemoved)).map((r) => rowHtml(r, statusOf(r))).join("");
+    const left = [!state.a, !state.b].filter(Boolean).length;
+    $("#attention").hidden = left === 0; $("#att-none").hidden = left !== 0;
+    $("#att-a").hidden = state.a; $("#att-b").hidden = state.b;
+    $("#att-title").textContent = left === 2 ? "2 things need attention" : "1 thing needs attention";
+    $("#fix-b").className = state.a ? "btn primary" : "btn";
+  }
+  $("#archive").addEventListener("step:enter", renderArchive);
+  renderArchive();
+
+  function start(flow) {
+    $$("[data-flow]").forEach((s) => { if (s.dataset.flow === flow) delete s.dataset.off; else s.dataset.off = "1"; delete s.dataset.done; delete s.dataset.recap; });
+    go(flow + "1");
+  }
+  $("#fix-a").addEventListener("click", () => start("a"));
+  $("#fix-b").addEventListener("click", () => start("b"));
+  $("#a4-fix").addEventListener("click", () => start("b"));
+
+  // Repair A
+  $("#a1").addEventListener("step:enter", () => done("a1"));
+  $("#a-open").addEventListener("click", () => { $("#a-open-note").hidden = false; });
+  $("#a-sample").addEventListener("click", () => { $("#a-token").value = "prototype-token-not-real"; fieldError($("#a-token"), ""); $("#a-connect").focus(); });
+  $("#a-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#a-token");
+    if (fieldError(input, input.value.trim() ? "" : "Paste the token from Music Assistant.")) { input.focus(); return; }
+    check($("#a-connect"), $("#a-result"), "Connecting to Music Assistant…", 1100, () => {
+      if (scenario("token") === "refused") {
+        say($("#a-result"), "fail", "<p><b>Music Assistant did not accept this token either.</b></p><p>Copy it again: Music Assistant shows a token only once. If you no longer have it, create a new one.</p>");
+        fieldError(input, "This token was not accepted."); input.focus(); return;
+      }
+      say($("#a-result"), "ok", "<p><b>Connected to Music Assistant 2.11.2.</b></p><p>It reads this library through its folder Local files [boardtape].</p>");
+      done("a2", "Connected");
+      $("#a2-next").hidden = false; $("#a2-next").focus();
+    });
+  });
+  $("#a3").addEventListener("step:enter", () => {
+    $("#a-missed").innerHTML = RECS.filter((r) => r.missed).map((r) => rowHtml(r, '<span class="status warn">Not delivered</span>')).join("");
+  });
+  $("#a-rescan").addEventListener("click", (e) => {
+    check(e.currentTarget, $("#a3-result"), "Asking Music Assistant to rescan…", 1200, () => {
+      $$("#a-missed .status").forEach((s) => { s.className = "status ok"; s.textContent = "Delivered"; });
+      say($("#a3-result"), "ok", "<p><b>Music Assistant answered and is rescanning.</b></p>");
+      state.a = true; done("a3", "3 delivered");
+      $("#a-rescan").hidden = true; $("#a3-next").hidden = false; $("#a3-next").focus();
+    });
+  });
+  $("#a4").addEventListener("step:enter", () => {
+    done("a4");
+    $("#a4-left").hidden = state.b; $("#a4-fix").hidden = state.b;
+  });
+
+  // Repair B
+  $("#b1").addEventListener("step:enter", () => {
+    const removed = scenario("cause") === "removed";
+    $("#b-why").textContent = removed ? "The video was removed from the site. Boardtape cannot download it anymore." : "The site asked Boardtape to slow down. This usually passes within an hour.";
+    $("#b-did").textContent = removed ? "Tried once today at 7:40 AM, then stopped: trying again would not help." : "Tried 5 times, the last today at 7:40 AM, then stopped.";
+    $("#b-detail").innerHTML = removed ? "The site answered: <code>Video unavailable. This video has been removed by the uploader.</code>" : "The site answered: <code>429 Too Many Requests</code>.";
+    done("b1");
+  });
+  $("#b2").addEventListener("step:enter", () => {
+    const removed = scenario("cause") === "removed";
+    $("#b-wait").hidden = removed; $("#b-removed").hidden = !removed; $("#b-retry").hidden = removed || state.b;
+    $("#b2-title").textContent = removed ? "This recording cannot be downloaded" : "Try the download again";
+    document.title = `${$("#b2-title").textContent} | Boardtape`;
+  });
+  $("#b-retry").addEventListener("click", async () => {
+    $("#b-retry").hidden = true; $("#b-progress").hidden = false;
+    await runSteps($("#b-steps"), ["Done", "Done", "Done", "Delivered"]);
+    state.b = true; done("b2", "Downloaded");
+    $("#b3-title").textContent = "Morning Broadcast, Episode 12 is saved";
+    $("#b3-text").innerHTML = "<b>It is in your library, and Music Assistant has been asked to rescan.</b>";
+    $("#b2-next").hidden = false; $("#b2-next").focus();
+  });
+  $("#b-remove").addEventListener("click", () => {
+    state.b = true; state.bRemoved = true; done("b2", "Removed");
+    $("#b3-title").textContent = "Removed from your archive";
+    $("#b3-text").innerHTML = "<b>Morning Broadcast, Episode 12 is no longer in your archive.</b> The subscription will not add it again.";
+    go("b3");
+  });
+  $("#b-other").addEventListener("click", () => { say($("#b-result"), "warn", "Prototype: this would open Add with this recording's details kept."); });
+  $("#b3").addEventListener("step:enter", () => done("b3"));
+})();
+</script>
+</body>
+</html>

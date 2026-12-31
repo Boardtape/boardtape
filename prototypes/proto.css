@@ -1,0 +1,356 @@
+/*
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+*/
+/* Prototype stylesheet for the UX redesign spike. Not product code.
+   Two looks, as the product has: Boardtape's own (data-look="boardtape")
+   and the one it wears inside Home Assistant (data-look="ha").
+   Values are copied from web/src/theme at 9d67b0b; nothing here is loaded
+   from anywhere but this folder. */
+
+@font-face { font-family: "Overused Grotesk"; src: url("fonts/OverusedGroteskRoman-VF.woff2") format("woff2"); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("fonts/CommitMono-400-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Commit Mono"; src: url("fonts/CommitMono-700-Regular.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Roboto"; src: url("fonts/Roboto-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Roboto"; src: url("fonts/Roboto-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Roboto"; src: url("fonts/Roboto-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --s1: 0.25rem; --s2: 0.5rem; --s3: 1rem; --s4: 1.5rem; --s5: 3rem;
+}
+:root[data-scheme="light"] { color-scheme: light; }
+:root[data-scheme="dark"] { color-scheme: dark; }
+
+/* Boardtape's own look: the liner sheet (light) and the rack bay (dark). */
+[data-look="boardtape"] {
+  --canvas: light-dark(oklch(0.905 0.018 115), oklch(0.160 0.015 125));
+  --sheet: light-dark(oklch(0.945 0.012 114), oklch(0.205 0.016 125));
+  --panel: light-dark(oklch(0.840 0.024 118), oklch(0.115 0.012 125));
+  --ink: light-dark(oklch(0.190 0.020 125), oklch(0.920 0.014 115));
+  --ink-2: light-dark(oklch(0.390 0.020 125), oklch(0.820 0.015 118));
+  --muted: light-dark(oklch(0.450 0.018 125), oklch(0.710 0.016 118));
+  --rule: light-dark(oklch(0.695 0.022 118), oklch(0.420 0.016 125));
+  --rule-strong: light-dark(oklch(0.190 0.020 125), oklch(0.920 0.014 115));
+  --accent-fill: light-dark(oklch(0.470 0.190 262), oklch(0.720 0.155 258));
+  --accent-fill-hover: light-dark(oklch(0.395 0.185 262), oklch(0.800 0.120 258));
+  --on-accent: light-dark(oklch(0.975 0.006 115), oklch(0.160 0.015 125));
+  --accent-text: light-dark(oklch(0.470 0.190 262), oklch(0.720 0.155 258));
+  --selected: light-dark(oklch(0.845 0.045 256), oklch(0.320 0.090 262));
+  --ok: light-dark(oklch(0.440 0.125 148), oklch(0.770 0.145 148));
+  --warn: light-dark(oklch(0.560 0.140 70), oklch(0.800 0.140 80));
+  --fail: light-dark(oklch(0.500 0.180 28), oklch(0.700 0.170 28));
+  --fail-fill: light-dark(oklch(0.500 0.180 28), oklch(0.700 0.170 28));
+  --on-fail: light-dark(oklch(0.975 0.006 115), oklch(0.160 0.015 125));
+  --field-bg: var(--sheet);
+  --radius: 0px; --radius-control: 0px; --radius-button: 0px; --radius-mark: 0px;
+  --frame: var(--rule-strong);
+  --field-border: 1px solid var(--rule-strong);
+  --field-radius: 0px;
+  --font: "Overused Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --title-weight: 650;
+  --measure: 44rem;
+}
+
+/* Inside Home Assistant: its default theme's values, lightness held to AA
+   as web/src/theme/home-assistant.css does. */
+[data-look="ha"] {
+  --canvas: light-dark(#fafafa, #111111);
+  --sheet: light-dark(#ffffff, #1c1c1c);
+  --panel: light-dark(#f0f0f0, #262626);
+  --ink: light-dark(#212121, #e1e1e1);
+  --ink-2: light-dark(#5e5e5e, #a6a6a6);
+  --muted: light-dark(#666666, #9b9b9b);
+  --rule: light-dark(#dcdcdc, #333333);
+  --rule-strong: light-dark(#8a8a8a, #7a7a7a);
+  --accent-fill: oklch(0.52 0.15 233);
+  --accent-fill-hover: oklch(0.45 0.14 233);
+  --on-accent: #ffffff;
+  --accent-text: light-dark(oklch(0.52 0.15 233), oklch(0.74 0.13 233));
+  --selected: light-dark(oklch(0.94 0.035 233), oklch(0.30 0.06 233));
+  --ok: light-dark(oklch(0.50 0.14 148), oklch(0.77 0.145 148));
+  --warn: light-dark(oklch(0.56 0.14 70), oklch(0.80 0.14 80));
+  --fail: light-dark(oklch(0.52 0.19 28), oklch(0.70 0.17 28));
+  --fail-fill: oklch(0.52 0.19 28);
+  --on-fail: #ffffff;
+  --field-bg: light-dark(#f0f0f0, #262626);
+  --radius: 12px; --radius-control: 8px; --radius-button: 9999px; --radius-mark: 50%;
+  --frame: var(--rule);
+  --field-border: 0 solid var(--rule-strong);
+  --field-radius: 4px 4px 0 0;
+  --font: "Roboto", ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --title-weight: 400;
+  --measure: 45rem; /* Home Assistant's 720 px content width */
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: var(--s3); }
+body {
+  margin: 0; background: var(--canvas); color: var(--ink);
+  font: 400 1rem/1.5 var(--font); min-height: 100dvh;
+  accent-color: var(--accent-fill); caret-color: var(--accent-text);
+}
+::selection { background: var(--selected); color: var(--ink); }
+h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+a { color: var(--accent-text); text-underline-offset: 0.18em; }
+:focus-visible { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+code, .fig { font-family: var(--mono); font-size: 0.875em; font-variant-numeric: tabular-nums; }
+code { background: var(--panel); padding: 0.1em 0.3em; border-radius: var(--radius-control); overflow-wrap: anywhere; }
+
+/* The prototype's own bar. Not part of the design. */
+.proto {
+  background: #1d1d1b; color: #e9e9e4; font: 400 0.8125rem/1.3 ui-sans-serif, system-ui, sans-serif;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; padding: 0.375rem 0.75rem;
+}
+.proto strong { font-weight: 600; }
+.proto a { color: #b9cdfa; }
+.proto details { margin-inline-start: auto; }
+.proto summary { cursor: pointer; padding: 0.375rem 0.5rem; }
+.proto .opts { display: grid; gap: 0.75rem; padding: 0.5rem 0 0.75rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); width: 100%; }
+.proto details[open] { flex-basis: 100%; margin: 0; }
+.proto fieldset { border: 1px solid #55554f; margin: 0; padding: 0.375rem 0.625rem 0.5rem; }
+.proto legend { padding: 0 0.25rem; color: #bdbdb4; }
+.proto label { display: flex; gap: 0.375rem; align-items: center; min-height: 1.75rem; }
+.proto button { font: inherit; color: inherit; background: none; border: 1px solid #77776f; padding: 0.375rem 0.625rem; cursor: pointer; }
+
+/* Home Assistant's own top bar, which it draws above the app on a phone. */
+.ha-bar { display: none; }
+@media (width < 54rem) {
+  [data-look="ha"] .ha-bar {
+    display: flex; align-items: center; gap: var(--s3); height: 56px; padding: 0 var(--s3);
+    background: var(--sheet); border-bottom: 1px solid var(--rule); font-size: 1.25rem;
+  }
+}
+.ha-bar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; }
+
+/* Masthead: one row at every width, and it scrolls with the page. */
+.masthead {
+  display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3);
+  border-bottom: 2px solid var(--rule-strong); background: var(--canvas);
+}
+[data-look="ha"] .masthead { border-bottom: 1px solid var(--rule); background: var(--sheet); }
+.wordmark { display: flex; align-items: center; gap: var(--s2); font-weight: 700; font-size: 1.0625rem; letter-spacing: 0.01em; }
+.wordmark svg { width: 0.9rem; height: 1.125rem; fill: currentColor; }
+[data-look="ha"] .wordmark { font-weight: 500; }
+.masthead nav { margin-inline-start: auto; }
+.masthead nav ul { display: flex; }
+.masthead nav a {
+  display: flex; align-items: center; min-height: 44px; padding: 0 0.625rem; color: var(--ink-2);
+  text-decoration: none; font-size: 0.9375rem; border-bottom: 3px solid transparent;
+}
+.masthead nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent-fill); font-weight: 600; }
+.masthead .skip { margin-inline-start: auto; }
+@media (width < 30rem) {
+  .masthead { padding-inline: var(--s2); gap: var(--s2); }
+  .masthead.has-nav .wordmark span { display: none; }
+  .masthead nav a { padding: 0 0.5rem; }
+}
+
+main { padding: var(--s4) var(--s3) var(--s5); }
+@media (width >= 54rem) { main { padding: var(--s5) var(--s4); } }
+
+/* Step flow */
+/* The body is always centered on the page at the content width, with or
+   without a step list. Where there is room the list hangs in the left margin;
+   where there is not, it folds to one line above the body. The body never moves. */
+.flow { display: grid; gap: var(--s4); max-width: var(--measure); margin-inline: auto; }
+@media (width >= 80rem) {
+  .flow { max-width: none; grid-template-columns: 1fr minmax(0, var(--measure)) 1fr; gap: 0 var(--s5); }
+  .flow > .steps { grid-column: 1; justify-self: end; width: 13rem; }
+  .flow > div { grid-column: 2; }
+}
+
+.steps ol { display: flex; gap: var(--s1); align-items: center; }
+.steps li { display: contents; }
+.steps .mark { flex: 1; height: 0.375rem; background: var(--rule); border-radius: var(--radius-mark); }
+[data-look="ha"] .steps .mark { border-radius: 9999px; }
+.steps li.done .mark, .steps li[aria-current] .mark { background: var(--accent-fill); }
+.steps .text { display: none; }
+.steps .now { font: 400 0.8125rem/1.4 var(--mono); color: var(--ink-2); margin-top: var(--s2); }
+[data-look="ha"] .steps .now { font-family: var(--font); }
+@media (width >= 80rem) {
+  .steps .now { display: none; }
+  .steps ol { display: block; }
+  .steps li { display: grid; grid-template-columns: 1rem 1fr; gap: 0 var(--s2); padding: 0.625rem 0; border-top: 1px solid var(--rule); align-items: start; }
+  .steps li:first-child { border-top: 2px solid var(--rule-strong); }
+  [data-look="ha"] .steps li:first-child { border-top: 0; }
+  .steps .mark { flex: none; width: 0.625rem; height: 0.625rem; margin-top: 0.45rem; background: none; border: 1.5px solid var(--muted); }
+  [data-look="ha"] .steps .mark { border-radius: 50%; }
+  .steps li.done .mark { background: var(--ok); border-color: var(--ok); }
+  .steps li[aria-current] .mark { background: var(--accent-fill); border-color: var(--accent-fill); }
+  .steps .text { display: block; color: var(--ink-2); }
+  .steps li[aria-current] .text { color: var(--ink); font-weight: 600; }
+  .steps .recap { display: block; font-weight: 400; font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+  .steps .state { font-size: 0.8125rem; color: var(--muted); font-weight: 400; }
+}
+
+.step h1 { font-size: 1.75rem; line-height: 1.15; font-weight: var(--title-weight); letter-spacing: -0.01em; text-wrap: balance; }
+.step h1:focus { outline: none; }
+.step > * + * { margin-top: var(--s3); }
+.step .lead { font-size: 1.0625rem; color: var(--ink-2); max-width: 38rem; text-wrap: pretty; }
+.step h2 { font-size: 1.125rem; line-height: 1.3; font-weight: 600; margin-top: var(--s4); }
+p { max-width: 42rem; text-wrap: pretty; }
+.small { font-size: 0.875rem; color: var(--ink-2); }
+
+.sheet { background: var(--sheet); border: 1px solid var(--frame); border-radius: var(--radius); padding: var(--s3); }
+.sheet > * + * { margin-top: var(--s3); }
+@media (width >= 40rem) { .sheet { padding: var(--s4); } }
+
+.todo-list { counter-reset: n; display: grid; gap: var(--s3); }
+.todo-list li { counter-increment: n; display: grid; grid-template-columns: 1.75rem 1fr; gap: var(--s2); }
+.todo-list li::before { content: counter(n); font: 700 0.875rem/1.7 var(--mono); color: var(--ink-2); }
+.todo-list b { font-weight: 600; }
+.path { display: block; margin-top: var(--s1); color: var(--ink-2); font-size: 0.9375rem; }
+
+/* Check result: one line that states what a check found. */
+.result { display: grid; grid-template-columns: 0.625rem 1fr; gap: 0 0.625rem; align-items: start; padding: 0.75rem var(--s3); background: var(--panel); border-radius: var(--radius-control); }
+.result > * { grid-column: 2; }
+.result::before { grid-column: 1; grid-row: 1; content: ""; width: 0.625rem; height: 0.625rem; margin-top: 0.45rem; border-radius: var(--radius-mark); background: var(--muted); }
+.result.ok::before { background: var(--ok); }
+.result.fail::before { background: var(--fail); }
+.result.warn::before { background: var(--warn); }
+.result.busy::before { background: none; border: 2px solid var(--accent-text); animation: pulse 0.9s ease-in-out infinite alternate; }
+.result b { font-weight: 600; }
+.result p + p { margin-top: var(--s1); color: var(--ink-2); font-size: 0.9375rem; }
+@keyframes pulse { to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .result.busy::before { animation: none; } }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: 44px; padding: 0 1.125rem;
+  font: 600 1rem/1.2 var(--font); color: var(--ink); background: transparent; border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-button); cursor: pointer; text-decoration: none; transition: background-color 150ms, color 150ms;
+}
+[data-look="ha"] .btn { font-weight: 500; }
+.btn:hover { background: var(--panel); }
+.btn.primary { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill); }
+.btn.primary:hover { background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
+.btn.danger { background: var(--fail-fill); color: var(--on-fail); border-color: var(--fail-fill); }
+.btn.quiet { border-color: transparent; color: var(--accent-text); padding-inline: var(--s2); font-weight: 500; }
+.btn[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; margin-top: var(--s4); }
+.actions .spacer { flex: 1; }
+@media (width < 30rem) {
+  .actions { flex-direction: column-reverse; align-items: stretch; }
+  .actions .spacer { display: none; }
+}
+
+/* Fields */
+.field { display: grid; gap: var(--s1); max-width: 30rem; }
+.field label, .legend { font-weight: 600; font-size: 0.9375rem; }
+.field .hint { font-size: 0.875rem; color: var(--ink-2); }
+.field input, .field textarea, .field select {
+  font: 400 1rem/1.4 var(--font); color: var(--ink); background: var(--field-bg); width: 100%;
+  min-height: 48px; padding: 0.625rem 0.75rem; border: var(--field-border); border-radius: var(--field-radius);
+}
+[data-look="ha"] .field input, [data-look="ha"] .field textarea, [data-look="ha"] .field select { border-bottom-width: 1px; min-height: 56px; }
+.field textarea { min-height: 9rem; font-family: var(--mono); font-size: 0.875rem; }
+.field input.mono { font-family: var(--mono); font-size: 0.9375rem; }
+.field .error { color: var(--fail); font-size: 0.875rem; font-weight: 500; }
+.field input[aria-invalid="true"] { border-color: var(--fail); outline: 1px solid var(--fail); }
+.inline { display: flex; gap: var(--s2); align-items: end; flex-wrap: wrap; }
+.inline .field { flex: 1 1 16rem; }
+
+details.more { border-top: 1px solid var(--rule); padding-top: var(--s2); }
+details.more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 500; color: var(--accent-text); }
+details.more > div { display: grid; gap: var(--s3); padding: var(--s2) 0 var(--s3); }
+
+/* Task rows: a choice that starts something */
+.tasks { display: grid; gap: var(--s2); }
+.task {
+  display: grid; gap: 0.125rem; text-align: start; width: 100%; padding: 0.875rem var(--s3); min-height: 64px;
+  background: var(--sheet); color: var(--ink); border: 1px solid var(--frame); border-radius: var(--radius);
+  font: inherit; cursor: pointer; text-decoration: none; transition: background-color 150ms;
+}
+.task:hover { background: var(--selected); }
+.task b { font-weight: 600; }
+.task span { color: var(--ink-2); font-size: 0.9375rem; }
+.task[aria-pressed="true"], .task.chosen { background: var(--selected); border-color: var(--accent-fill); outline: 1px solid var(--accent-fill); }
+
+/* A recording: preview and its steps */
+.rec { display: grid; grid-template-columns: 5.5rem 1fr; gap: var(--s3); align-items: start; }
+.cover { width: 5.5rem; aspect-ratio: 1; background: var(--panel); border: 1px solid var(--frame); border-radius: var(--radius-control); display: block; }
+.rec .rec-title { font-size: 1.125rem; line-height: 1.3; font-weight: 600; margin: 0; }
+.rec .meta { color: var(--ink-2); font-size: 0.9375rem; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s3); font-size: 0.9375rem; }
+.kv dt { color: var(--ink-2); }
+.kv dd { overflow-wrap: anywhere; }
+
+.rec-steps { display: grid; }
+.rec-steps li { display: grid; grid-template-columns: 0.625rem 1fr auto; gap: 0 0.625rem; align-items: baseline; padding: 0.5rem 0; border-top: 1px solid var(--rule); color: var(--muted); }
+.rec-steps li:first-child { border-top: 0; }
+.rec-steps li::before { content: ""; width: 0.625rem; height: 0.625rem; border: 1.5px solid var(--muted); border-radius: var(--radius-mark); align-self: center; }
+.rec-steps li.doing { color: var(--ink); font-weight: 600; }
+.rec-steps li.doing::before { border-color: var(--accent-text); animation: pulse 0.9s ease-in-out infinite alternate; }
+.rec-steps li.done { color: var(--ink); }
+.rec-steps li.done::before { background: var(--ok); border-color: var(--ok); }
+.rec-steps li.failed { color: var(--ink); }
+.rec-steps li.failed::before { background: var(--fail); border-color: var(--fail); }
+.rec-steps .state { font: 400 0.8125rem/1.4 var(--mono); color: var(--ink-2); }
+[data-look="ha"] .rec-steps .state { font-family: var(--font); }
+
+/* Problem alert */
+.alert { border: 1px solid var(--fail); border-radius: var(--radius); background: var(--sheet); padding: var(--s3); display: grid; gap: var(--s2); }
+.alert h2, .alert h3 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.alert .tag { font: 700 0.75rem/1.4 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fail); }
+[data-look="ha"] .alert .tag { font-family: var(--font); letter-spacing: 0; text-transform: none; font-size: 0.875rem; }
+.alert.warn { border-color: var(--warn); }
+
+/* Lists of recordings */
+.rows { border-top: 2px solid var(--rule-strong); }
+[data-look="ha"] .rows { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); overflow: hidden; }
+.rows li { display: grid; grid-template-columns: 3rem 1fr; gap: var(--s1) var(--s3); padding: 0.75rem var(--s2); border-bottom: 1px solid var(--rule); align-items: center; }
+.rows .cover { width: 3rem; }
+.rows .t { font-weight: 600; }
+.rows .m { font-size: 0.875rem; color: var(--ink-2); }
+.status { display: inline-flex; align-items: baseline; gap: 0.4rem; font-size: 0.875rem; }
+.status::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: var(--radius-mark); background: var(--muted); flex: none; transform: translateY(-0.05rem); }
+.status.ok::before { background: var(--ok); }
+.status.fail::before { background: var(--fail); }
+.status.warn::before { background: var(--warn); }
+
+/* Chapters */
+.tracks { border-top: 2px solid var(--rule-strong); }
+[data-look="ha"] .tracks { border-top: 1px solid var(--rule); }
+.tracks li { display: grid; grid-template-columns: 2rem 4.5rem 1fr auto; gap: 0 var(--s2); align-items: center; padding: 0.375rem 0; border-bottom: 1px solid var(--rule); min-height: 52px; }
+.tracks .n { font: 400 0.8125rem var(--mono); color: var(--muted); text-align: end; }
+.tracks .time { font: 400 0.875rem var(--mono); font-variant-numeric: tabular-nums; }
+.tracks .time.none { color: var(--fail); font-family: var(--font); font-size: 0.8125rem; }
+.tracks .title { min-width: 0; }
+.tracks .title span { display: block; font-size: 0.875rem; color: var(--ink-2); }
+.tracks li.current { background: var(--selected); }
+.tracks .btn { min-height: 44px; padding: 0 0.75rem; font-size: 0.875rem; }
+@media (width < 30rem) {
+  .tracks li { grid-template-columns: 1.5rem 3.75rem 1fr; }
+  .tracks li .btn { grid-column: 2 / -1; justify-self: start; margin-bottom: var(--s2); }
+}
+.player { position: sticky; bottom: 0; background: var(--sheet); border: 1px solid var(--frame); border-radius: var(--radius); padding: var(--s2) var(--s3); display: grid; gap: var(--s2); }
+.player .row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.player input[type="range"] { flex: 1 1 12rem; min-height: 44px; }
+.player .pos { font: 700 1.0625rem var(--mono); font-variant-numeric: tabular-nums; min-width: 5.5rem; }
+.count { font: 700 0.875rem/1.4 var(--mono); }
+[data-look="ha"] .count { font-family: var(--font); }
+
+.page-title { font-size: 1.75rem; line-height: 1.15; font-weight: var(--title-weight); }
+.stack > * + * { margin-top: var(--s3); }
+.page { max-width: var(--measure); margin-inline: auto; }
+.cards { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); }
+.cards .task { align-content: start; min-height: 8.5rem; }
+.cards .task b { font-size: 1.125rem; }
+.note { border-top: 1px solid var(--rule); padding-top: var(--s3); font-size: 0.9375rem; color: var(--ink-2); }
+.note ul { list-style: disc; padding-inline-start: 1.25rem; display: grid; gap: var(--s1); margin-top: var(--s2); }
+
+/* Adjustments after the first look in the browser */
+@media (width < 40rem) { .proto > span { display: none; } }
+.tasks.grid { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+.tasks.grid .task { min-height: 56px; align-content: center; }
+@media (width < 30rem) {
+  .player { padding: var(--s2); gap: var(--s1); }
+  .player .pos { min-width: 0; font-size: 1rem; }
+}
+.flow > div > .step > .alert .tasks { margin-top: var(--s1); }

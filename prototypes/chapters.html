@@ -1,0 +1,356 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Add chapters</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-look="ha">
+
+<div class="proto">
+  <strong>Prototype</strong>
+  <span>Giving a recording its chapters. Nothing is saved or sent.</span>
+  <a href="index.html">All prototypes</a>
+  <details>
+    <summary>Prototype options</summary>
+    <div class="opts">
+      <fieldset><legend>The tracklist from 1001tracklists has</legend>
+        <label><input type="radio" name="times" value="none" checked> a start time for 1 of 19 tracks</label>
+        <label><input type="radio" name="times" value="all"> a start time for every track</label>
+      </fieldset>
+      <fieldset><legend>The bookmarklet is</legend>
+        <label><input type="radio" name="bm" value="new" checked> not in this browser yet</label>
+        <label><input type="radio" name="bm" value="have"> already in this browser</label>
+      </fieldset>
+      <fieldset><legend>Look</legend>
+        <label><input type="radio" name="look" value="ha" checked> inside Home Assistant</label>
+        <label><input type="radio" name="look" value="boardtape"> standalone</label>
+      </fieldset>
+      <fieldset><legend>Colors</legend>
+        <label>Scheme <select id="proto-scheme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </fieldset>
+    </div>
+  </details>
+</div>
+
+<div class="ha-bar" aria-hidden="true">
+  <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  <span>Boardtape</span>
+</div>
+
+<header class="masthead has-nav">
+  <div class="wordmark"><span>Boardtape</span></div>
+  <nav aria-label="Boardtape"><ul>
+    <li><a href="index.html" aria-current="page">Archive</a></li>
+    <li><a href="index.html">Add</a></li>
+    <li><a href="index.html">Activity</a></li>
+    <li><a href="index.html">Settings</a></li>
+  </ul></nav>
+</header>
+
+<main>
+<div class="flow">
+  <nav class="steps" aria-label="Steps"><ol></ol><p class="now"></p></nav>
+
+  <div>
+    <p class="small" style="margin-bottom:1rem">Chapters for <b>Closing Set at Harbor Lights</b>, Synthetic Artist &middot; 1 h 20 min &middot; <a href="index.html">Cancel</a></p>
+
+    <section class="step" id="source" data-step data-list="Tracklist">
+      <h1>Add chapters</h1>
+      <p class="lead">Chapters come from a tracklist: the tracks in the set, and when each one starts. Where will yours come from?</p>
+      <div class="tasks">
+        <button class="task" data-go="bm"><b>A page on 1001tracklists</b><span>Send it with the bookmarklet. Needs a computer, not a phone.</span></button>
+        <button class="task" data-go="paste"><b>Paste a list</b><span>Times and titles as text, one track per line.</span></button>
+        <button class="task" data-go="cue"><b>A CUE file</b><span>A .cue file you already have.</span></button>
+        <button class="task" id="src-mark"><b>Mark the times while you listen</b><span>No tracklist needed. You name the tracks as you go.</span></button>
+      </div>
+    </section>
+
+    <section class="step" id="bm" data-step data-as="source" hidden>
+      <h1>Send the tracklist from 1001tracklists</h1>
+      <div class="sheet" id="bm-install">
+        <h2 style="margin-top:0">First, once in this browser</h2>
+        <p>The bookmarklet is a bookmark that sends the tracklist on the page you are looking at to Boardtape.</p>
+        <ol class="todo-list">
+          <li><div><b>Show your bookmarks bar.</b> <span class="path">In most browsers: View &gt; Show bookmarks bar.</span></div></li>
+          <li><div><b>Drag this button onto it.</b> <span class="path"><span class="btn" style="cursor:grab" aria-label="Send to Boardtape, a button to drag to your bookmarks bar">Send to Boardtape</span></span></div></li>
+        </ol>
+      </div>
+      <div class="sheet">
+        <h2 style="margin-top:0" id="bm-now">Then, for this recording</h2>
+        <p>Open the set's page on 1001tracklists and press <b>Send to Boardtape</b> in your bookmarks bar. Keep this page open: the tracklist shows up here.</p>
+      </div>
+      <div id="bm-result" class="result busy" role="status"><p>Waiting for a tracklist…</p></div>
+      <p><button class="btn quiet" id="bm-arrive">Prototype: a tracklist arrives</button></p>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="bm-next" data-go="check" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="paste" data-step data-as="source" hidden>
+      <h1>Paste the tracklist</h1>
+      <form id="paste-form" novalidate class="stack">
+        <div class="field" style="max-width:none">
+          <label for="paste-text">Tracks</label>
+          <textarea id="paste-text" spellcheck="false" aria-describedby="paste-hint paste-text-error"></textarea>
+          <p class="hint" id="paste-hint">One track per line: the start time, then the artist and the title. For example <code>12:40 Artist 03 - Glass Harbor</code>. Lines without a time are kept; you can add their times in the next step.</p>
+          <p class="error" id="paste-text-error" hidden></p>
+        </div>
+        <p><button type="button" class="btn quiet" id="paste-sample">Prototype: paste an example</button></p>
+        <div id="paste-result" role="status" hidden></div>
+        <div class="actions">
+          <button type="button" class="btn" data-back>Back</button>
+          <button class="btn primary">Read it</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="step" id="cue" data-step data-as="source" hidden>
+      <h1>Choose the CUE file</h1>
+      <div class="field">
+        <label for="cue-file">CUE file</label>
+        <input id="cue-file" type="file" accept=".cue,text/plain">
+      </div>
+      <p><button class="btn quiet" id="cue-sample">Prototype: use an example file</button></p>
+      <div id="cue-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="cue-next" data-go="check" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="check" data-step data-list="Check" hidden>
+      <h1>Check the chapters</h1>
+      <div id="check-ok" class="result ok" hidden><p><b id="check-ok-text"></b></p></div>
+      <div id="check-warn" class="alert warn" hidden>
+        <h2 id="check-warn-title"></h2>
+        <p id="check-warn-text"></p>
+        <div class="tasks">
+          <button class="task chosen" data-go="mark"><b>Mark the times while you listen</b><span>Play the recording and press a button when each track starts.</span></button>
+          <button class="task" id="check-paste"><b>Paste the times</b><span>If you have them somewhere as text.</span></button>
+          <button class="task" id="check-as-is"><b id="check-as-is-text">Save with 1 chapter</b><span>You can add the times later.</span></button>
+        </div>
+      </div>
+      <h2 id="check-list-title">Tracks</h2>
+      <ol class="tracks" id="check-tracks" aria-labelledby="check-list-title"></ol>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="check-next" data-go="review" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="mark" data-step data-list="Times" data-off="1" hidden>
+      <h1>Mark where each track starts</h1>
+      <p class="lead">Play the recording. When a track begins, press <b>Starts here</b>.</p>
+      <p class="count" id="mark-count" role="status"></p>
+      <ol class="tracks" id="mark-tracks" aria-label="Tracks"></ol>
+      <div class="player" role="group" aria-label="Player">
+        <div class="row">
+          <button class="btn" id="pl-play" aria-pressed="false">Play</button>
+          <button class="btn" id="pl-back" aria-label="Back 5 seconds">&minus;5 s</button>
+          <button class="btn" id="pl-fwd" aria-label="Forward 5 seconds">+5 s</button>
+          <span class="pos" id="pl-pos">0:00:00</span>
+          <label class="vh" for="pl-range">Position</label>
+          <input type="range" id="pl-range" min="0" max="4800" value="0" step="1">
+        </div>
+        <div class="row">
+          <button class="btn primary" id="pl-here">Starts here</button>
+          <span class="small" id="pl-next"></span>
+        </div>
+        <p class="small" id="pl-msg" role="status">Prototype: there is no sound, and time runs 40 times faster.</p>
+      </div>
+      <p><button class="btn quiet" id="mark-rest">Prototype: mark the rest for me</button></p>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" data-go="review">Next</button>
+      </div>
+      <p class="small">You can stop before you reach the end. Tracks without a time are left out of the chapters, and you can come back to add them.</p>
+    </section>
+
+    <section class="step" id="review" data-step data-list="Save" hidden>
+      <h1>Review and save</h1>
+      <dl class="kv sheet">
+        <dt>Chapters now</dt><dd>1</dd>
+        <dt>Chapters after</dt><dd id="rev-after"></dd>
+        <dt>Tracks left out</dt><dd id="rev-out"></dd>
+        <dt>What happens</dt><dd>The file is written again, and Music Assistant is asked to rescan. This takes about a minute.</dd>
+      </dl>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="rev-save">Save chapters</button>
+      </div>
+    </section>
+
+    <section class="step" id="done" data-step data-as="review" hidden>
+      <h1 id="done-title">Saving the chapters</h1>
+      <div class="sheet">
+        <ol class="rec-steps" id="done-steps" aria-label="Progress">
+          <li><span>Writing the file</span><span class="state">Waiting</span></li>
+          <li><span>Saved to your library</span><span class="state">Waiting</span></li>
+          <li><span>Music Assistant asked to rescan</span><span class="state">Waiting</span></li>
+        </ol>
+      </div>
+      <div id="done-result" role="status" hidden></div>
+      <div class="actions">
+        <a class="btn primary" href="index.html" id="done-back" hidden>Back to the recording</a>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+
+<script src="proto.js"></script>
+<script>
+(() => {
+  const { $, $$, go, done, check, say, scenario, fieldError, runSteps } = Proto;
+
+  $$('input[name="look"]').forEach((r) => r.addEventListener("change", () => { document.body.dataset.look = r.value; }));
+
+  const TITLES = ["First Light", "Glass Harbor", "Northbound", "Low Tide", "Signal Fire", "Paper Lanterns", "Quiet Engines", "Salt and Static", "Night Ferry", "Copper Sky", "Second Wind", "Open Water", "Blue Hour", "Slow Current", "Field Notes", "Lighthouse", "After Rain", "Last Train Home", "Closing Time"];
+  const FULL = [0, 262, 498, 771, 1010, 1284, 1522, 1790, 2031, 2296, 2540, 2812, 3058, 3301, 3566, 3810, 4072, 4318, 4560];
+  const DURATION = 4800;
+  let tracks = [];
+  const load = (withTimes) => { tracks = TITLES.map((t, i) => ({ artist: `Artist ${String(i + 1).padStart(2, "0")}`, title: t, time: withTimes || i === 0 ? FULL[i] : null })); };
+  const fmt = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(Math.floor(s) % 60).padStart(2, "0")}`;
+  const timed = () => tracks.filter((t) => t.time !== null).length;
+
+  function row(t, i, withButton) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="n">${i + 1}</span>` +
+      (t.time === null ? `<span class="time none">No time</span>` : `<span class="time">${fmt(t.time)}</span>`) +
+      `<span class="title">${t.title}<span>${t.artist}</span></span>`;
+    if (withButton) {
+      const b = document.createElement("button");
+      b.className = "btn"; b.textContent = t.time === null ? "Starts here" : "Set again";
+      b.setAttribute("aria-label", `${b.textContent}: ${t.title}`);
+      b.addEventListener("click", () => setTime(i));
+      li.append(b);
+    }
+    return li;
+  }
+
+  // Source
+  $("#src-mark").addEventListener("click", () => { load(false); tracks.forEach((t, i) => { if (i) t.time = null; }); done("source", "Marked by ear"); enableMark(); go("mark"); });
+  $("#bm").addEventListener("step:enter", () => {
+    const have = scenario("bm") === "have";
+    $("#bm-install").hidden = have; $("#bm-now").textContent = have ? "For this recording" : "Then, for this recording";
+  });
+  $("#bm-arrive").addEventListener("click", () => {
+    load(scenario("times") === "all");
+    say($("#bm-result"), "ok", `<p><b>Tracklist received.</b></p><p>Closing Set at Harbor Lights, 19 tracks, from 1001tracklists.</p>`);
+    done("source", "From 1001tracklists");
+    $("#bm-next").hidden = false; $("#bm-next").focus();
+  });
+  $("#paste-sample").addEventListener("click", () => {
+    $("#paste-text").value = TITLES.map((t, i) => `${fmt(FULL[i])} Artist ${String(i + 1).padStart(2, "0")} - ${t}`).join("\n");
+    fieldError($("#paste-text"), "");
+  });
+  $("#paste-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const ta = $("#paste-text");
+    const lines = ta.value.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (fieldError(ta, lines.length ? "" : "Paste at least one track.")) { ta.focus(); return; }
+    tracks = lines.map((l) => {
+      const m = l.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})\s+(.*)$/);
+      const rest = m ? m[4] : l;
+      const [artist, ...title] = rest.split(" - ");
+      return { artist: title.length ? artist : "", title: title.length ? title.join(" - ") : rest, time: m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) : null };
+    });
+    done("source", "Pasted");
+    go("check");
+  });
+  $("#cue-sample").addEventListener("click", () => {
+    load(true);
+    say($("#cue-result"), "ok", "<p><b>closing-set.cue read.</b> 19 tracks, all with a start time.</p>");
+    done("source", "From a CUE file");
+    $("#cue-next").hidden = false; $("#cue-next").focus();
+  });
+
+  // Check
+  function enableMark() { delete $("#mark").dataset.off; }
+  $("#check").addEventListener("step:enter", () => {
+    const n = tracks.length, k = timed();
+    const list = $("#check-tracks"); list.textContent = "";
+    tracks.forEach((t, i) => list.append(row(t, i, false)));
+    const all = k === n;
+    $("#check-ok").hidden = !all; $("#check-warn").hidden = all; $("#check-next").hidden = !all;
+    if (all) {
+      $("#check-ok-text").textContent = `${n} tracks, all with a start time. The file will get ${n} chapters.`;
+      $("#mark").dataset.off = "1";
+    } else {
+      $("#check-warn-title").textContent = `${n - k} of ${n} tracks have no start time`;
+      $("#check-warn-text").textContent = `As it is, the file would get ${k} ${k === 1 ? "chapter" : "chapters"}. A track without a start time cannot become a chapter.`;
+      $("#check-as-is-text").textContent = `Save with ${k} ${k === 1 ? "chapter" : "chapters"}`;
+      enableMark();
+    }
+    Proto.renderList();
+    done("check", all ? `${n} tracks, all timed` : `${k} of ${n} timed`);
+  });
+  $("#check-paste").addEventListener("click", () => go("paste"));
+  $("#check-as-is").addEventListener("click", () => { $("#mark").dataset.off = "1"; go("review"); });
+
+  // Mark the times
+  let pos = 0, timer = null;
+  const nextUntimed = () => tracks.findIndex((t) => t.time === null);
+  function renderMark() {
+    const list = $("#mark-tracks"); list.textContent = "";
+    const nx = nextUntimed();
+    tracks.forEach((t, i) => { const li = row(t, i, true); if (i === nx) li.className = "current"; list.append(li); });
+    const left = tracks.length - timed();
+    $("#mark-count").textContent = left ? `${left} ${left === 1 ? "track" : "tracks"} left` : `All ${tracks.length} tracks have a start time.`;
+    $("#pl-next").textContent = nx >= 0 ? `Track ${nx + 1}: ${tracks[nx].title}` : "Every track is marked.";
+    $("#pl-here").hidden = nx < 0;
+    done("mark", left ? `${left} left` : "All marked");
+  }
+  function setPos(p) { pos = Math.max(0, Math.min(DURATION, p)); $("#pl-pos").textContent = fmt(pos); $("#pl-range").value = String(Math.floor(pos)); }
+  function setTime(i) {
+    const before = tracks.slice(0, i).reverse().find((t) => t.time !== null);
+    const after = tracks.slice(i + 1).find((t) => t.time !== null);
+    const p = Math.floor(pos);
+    if (before && p <= before.time) { $("#pl-msg").textContent = `That is before the track above, which starts at ${fmt(before.time)}. Play further, then press again.`; return; }
+    if (after && p >= after.time) { $("#pl-msg").textContent = `That is after the next marked track, which starts at ${fmt(after.time)}.`; return; }
+    tracks[i].time = p;
+    $("#pl-msg").textContent = `Track ${i + 1} starts at ${fmt(p)}.`;
+    renderMark();
+  }
+  $("#mark").addEventListener("step:enter", renderMark);
+  $("#pl-play").addEventListener("click", (e) => {
+    const playing = e.currentTarget.getAttribute("aria-pressed") === "true";
+    e.currentTarget.setAttribute("aria-pressed", String(!playing));
+    e.currentTarget.textContent = playing ? "Play" : "Pause";
+    clearInterval(timer);
+    if (!playing) timer = setInterval(() => { setPos(pos + 4); if (pos >= DURATION) $("#pl-play").click(); }, 100);
+  });
+  $("#pl-back").addEventListener("click", () => setPos(pos - 5));
+  $("#pl-fwd").addEventListener("click", () => setPos(pos + 5));
+  $("#pl-range").addEventListener("input", (e) => setPos(+e.target.value));
+  $("#pl-here").addEventListener("click", () => { const i = nextUntimed(); if (i >= 0) setTime(i); });
+  $("#mark-rest").addEventListener("click", () => { tracks.forEach((t, i) => { if (t.time === null) t.time = FULL[i]; }); renderMark(); });
+
+  // Review and save
+  $("#review").addEventListener("step:enter", () => {
+    const k = timed(), n = tracks.length;
+    $("#rev-after").textContent = String(k);
+    $("#rev-out").textContent = n - k ? `${n - k}, because they have no start time` : "None";
+  });
+  $("#rev-save").addEventListener("click", async () => {
+    const k = timed();
+    go("done");
+    await runSteps($("#done-steps"), ["Done", "Done", "Delivered"]);
+    $("#done-title").textContent = `This recording now has ${k} ${k === 1 ? "chapter" : "chapters"}`;
+    document.title = `${$("#done-title").textContent} | Add chapters`;
+    say($("#done-result"), "ok", "<p><b>The file is saved, and Music Assistant has been asked to rescan.</b></p>");
+    done("review", `${k} chapters`);
+    $("#done-back").hidden = false; $("#done-back").focus();
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Boardtape redesign prototypes</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-look="boardtape">
+<div class="proto">
+  <strong>Prototype</strong>
+  <span>UX redesign spike. Not the product; nothing is saved or sent.</span>
+  <details>
+    <summary>Prototype options</summary>
+    <div class="opts">
+      <fieldset><legend>Colors</legend>
+        <label>Scheme <select id="proto-scheme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </fieldset>
+    </div>
+  </details>
+</div>
+<header class="masthead"><div class="wordmark"><span>Boardtape</span></div></header>
+<main>
+<div class="page stack">
+  <h1 class="page-title">Redesign prototypes</h1>
+  <p class="lead">Four flows from the redesign proposal, to click through. Each has a Prototype options panel at the top that chooses how its checks turn out, and the color scheme.</p>
+  <div class="cards">
+    <a class="task" href="ha-first-run.html"><b>First run inside Home Assistant</b><span>From a new installation to the first recording listed in Music Assistant. Library, Music Assistant, first recording, listen.</span></a>
+    <a class="task" href="standalone-first-run.html"><b>First run, standalone</b><span>Administrator, library, media server, first recording. With the check of the address before any form.</span></a>
+    <a class="task" href="chapters.html"><b>Give a recording its chapters</b><span>From 1001tracklists, a pasted list or a CUE file, with the case the audit found: a tracklist without start times.</span></a>
+    <a class="task" href="repair.html"><b>Fix something that failed</b><span>From Needs attention on the Archive: Music Assistant refuses the token; a download failed.</span></a>
+  </div>
+  <div class="note">
+    <p><b>What these are, and are not.</b></p>
+    <ul>
+      <li>Static pages with simulated checks. No server, no account, no real recording.</li>
+      <li>The first two wear the look they would have: Home Assistant's inside Home Assistant, Boardtape's own standalone. The other two start in Home Assistant's look and can be switched in the options.</li>
+      <li>Words and structure are the proposal. Spacing and finish are not final.</li>
+      <li>Buttons marked "Prototype:" fill in a value or stand in for something outside the page. They would not exist in the product.</li>
+      <li>Capabilities shown here that Boardtape does not have today: media server presets (Jellyfin, Plex, Navidrome); pasting a list of times and titles; marking times while the recording plays; one button to tell a media server about everything it missed. Each is a candidate change request.</li>
+      <li>Names, links and tracks are made up.</li>
+    </ul>
+  </div>
+</div>
+</main>
+<script src="proto.js"></script>
+</body>
+</html>

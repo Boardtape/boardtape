@@ -1,0 +1,363 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Set up Boardtape</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-look="ha">
+
+<div class="proto">
+  <strong>Prototype</strong>
+  <span>First run inside Home Assistant. Nothing is saved or sent.</span>
+  <a href="index.html">All prototypes</a>
+  <details>
+    <summary>Prototype options</summary>
+    <div class="opts">
+      <fieldset><legend>Music Assistant is</legend>
+        <label><input type="radio" name="ma" value="installed" checked> installed</label>
+        <label><input type="radio" name="ma" value="missing"> not installed</label>
+      </fieldset>
+      <fieldset><legend>The token is</legend>
+        <label><input type="radio" name="token" value="ok" checked> accepted</label>
+        <label><input type="radio" name="token" value="refused"> refused</label>
+      </fieldset>
+      <fieldset><legend>The folder in Music Assistant is</legend>
+        <label><input type="radio" name="folder" value="found" checked> found</label>
+        <label><input type="radio" name="folder" value="none"> not added yet</label>
+      </fieldset>
+      <fieldset><legend>The download</legend>
+        <label><input type="radio" name="download" value="ok" checked> works</label>
+        <label><input type="radio" name="download" value="private"> fails: the video is private</label>
+      </fieldset>
+      <fieldset><legend>Colors</legend>
+        <label>Scheme <select id="proto-scheme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </fieldset>
+    </div>
+  </details>
+</div>
+
+<div class="ha-bar" aria-hidden="true">
+  <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  <span>Boardtape</span>
+</div>
+
+<header class="masthead">
+  <div class="wordmark"><span>Boardtape</span></div>
+  <a class="btn quiet skip" href="#/skipped" data-go="skipped" id="skip">Skip setup</a>
+</header>
+
+<main>
+<div class="flow">
+  <nav class="steps" aria-label="Setup steps"><ol></ol><p class="now"></p></nav>
+
+  <div>
+    <section class="step" id="welcome" data-step data-nolist>
+      <h1>Set up Boardtape</h1>
+      <p class="lead">Boardtape saves live sets from the web as audio files with chapters, in a folder Music Assistant can play.</p>
+      <div class="sheet">
+        <p>Setup does three things. It takes about five minutes.</p>
+        <ol class="todo-list">
+          <li><div><b>Makes a library.</b> <span class="path">The folder your recordings go in.</span></div></li>
+          <li><div><b>Connects Music Assistant.</b> <span class="path">So it shows your recordings and notices new ones.</span></div></li>
+          <li><div><b>Adds your first recording.</b> <span class="path">Have a link to a live set ready, for example from YouTube.</span></div></li>
+        </ol>
+      </div>
+      <div class="actions">
+        <button class="btn primary" data-go="library">Start setup</button>
+      </div>
+      <p class="small">You can leave at any step and continue later in Settings.</p>
+    </section>
+
+    <section class="step" id="library" data-step data-list="Library" hidden>
+      <h1>Where your recordings go</h1>
+      <p class="lead">Boardtape will save finished recordings in <code>/media/boardtape</code>. Music Assistant can read this folder.</p>
+      <details class="more">
+        <summary>More options</summary>
+        <div>
+          <div class="field">
+            <label for="lib-name">Name</label>
+            <input id="lib-name" value="Library" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="lib-naming">File naming</label>
+            <select id="lib-naming">
+              <option>Performer / Date Title</option>
+              <option>Year / Performer - Title</option>
+            </select>
+            <p class="hint">A recording would be saved as <code id="lib-example">Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a</code></p>
+          </div>
+          <div class="field">
+            <label for="lib-genre">Genre tag</label>
+            <input id="lib-genre" autocomplete="off" aria-describedby="lib-genre-hint">
+            <p class="hint" id="lib-genre-hint">Written into each file. Leave it empty for none.</p>
+          </div>
+        </div>
+      </details>
+      <div id="lib-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="lib-create">Create library</button>
+        <button class="btn primary" id="lib-next" data-go="ma" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="ma" data-step data-list="Music Assistant" hidden>
+      <h1>Connect Music Assistant</h1>
+      <p class="lead">So your recordings show up there, and Music Assistant rescans when Boardtape saves a new one.</p>
+
+      <div id="ma-installed">
+        <div class="result ok"><p><b>Music Assistant 2.11.2 is installed.</b></p></div>
+        <div class="sheet" style="margin-top:1rem">
+          <p>Do two things in Music Assistant, in one visit:</p>
+          <ol class="todo-list">
+            <li><div><b>Add the folder.</b> <span class="path">Settings &gt; Music &gt; Add a music source &gt; Local files, then choose <code>/media/boardtape</code>.</span></div></li>
+            <li><div><b>Create a token.</b> <span class="path">Settings &gt; Profile &gt; Security &gt; Long-lived access tokens &gt; Create new token. Name it Boardtape and copy it.</span></div></li>
+          </ol>
+          <p><button class="btn" id="ma-open">Open Music Assistant</button></p>
+          <p class="small" id="ma-open-note" hidden>Prototype: this opens Music Assistant in a new tab, so this page keeps its place.</p>
+        </div>
+        <form id="ma-form" novalidate style="margin-top:1.5rem">
+          <div class="inline">
+            <div class="field">
+              <label for="ma-token">Music Assistant token</label>
+              <input id="ma-token" class="mono" autocomplete="off" spellcheck="false" aria-describedby="ma-token-hint ma-token-error" enterkeyhint="go">
+              <p class="hint" id="ma-token-hint">Paste the token you copied. Boardtape keeps it and does not show it again.</p>
+              <p class="error" id="ma-token-error" hidden></p>
+            </div>
+          </div>
+          <p style="margin-top:0.75rem"><button class="btn primary" id="ma-connect">Connect</button>
+          <button type="button" class="btn quiet" id="ma-sample">Prototype: fill in a token</button></p>
+        </form>
+      </div>
+
+      <div id="ma-missing" hidden>
+        <div class="result warn"><p><b>Music Assistant is not installed in this Home Assistant.</b></p><p>Install it from the app store, then come back to this page.</p></div>
+        <p style="margin-top:1rem"><button class="btn" id="ma-recheck">Check again</button></p>
+      </div>
+
+      <div id="ma-result" role="status" hidden></div>
+
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="ma-next" data-go="first" hidden>Next</button>
+      </div>
+
+      <h2>Not now, or not Music Assistant?</h2>
+      <p class="small">Without a media server connected, recordings are still saved in <code>/media/boardtape</code>. Music Assistant will not show them until you add that folder there. You can connect one later in Settings &gt; Media servers.</p>
+      <p>
+        <button class="btn" id="ma-later">Set this up later</button>
+        <a class="btn quiet" href="standalone-first-run.html#/server" target="_blank" rel="noopener">I use another media server</a>
+      </p>
+    </section>
+
+    <section class="step" id="first" data-step data-list="First recording" hidden>
+      <h1>Add your first recording</h1>
+      <p class="lead">Paste a link to a live set, for example from YouTube.</p>
+      <form id="first-form" novalidate>
+        <div class="inline">
+          <div class="field">
+            <label for="first-link">Link</label>
+            <input id="first-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="first-link-error" enterkeyhint="search">
+            <p class="error" id="first-link-error" hidden></p>
+          </div>
+          <button class="btn primary" id="first-find">Find it</button>
+        </div>
+        <p><button type="button" class="btn quiet" id="first-sample">Prototype: fill in an example link</button></p>
+      </form>
+      <div id="first-status" role="status" hidden></div>
+
+      <div class="sheet" id="first-preview" hidden>
+        <div class="rec">
+          <svg class="cover" viewBox="0 0 88 88" role="img" aria-label="Cover picture"><rect width="88" height="88" fill="none"/><g fill="currentColor" opacity="0.35"><rect x="14" y="52" width="6" height="22"/><rect x="24" y="40" width="6" height="34"/><rect x="34" y="30" width="6" height="44"/><rect x="44" y="44" width="6" height="30"/><rect x="54" y="22" width="6" height="52"/><rect x="64" y="48" width="6" height="26"/></g></svg>
+          <div>
+            <h2 class="rec-title" id="first-title">Closing Set at Harbor Lights</h2>
+            <p class="meta">Synthetic Artist</p>
+            <p class="meta">November 20, 2026 &middot; 1 h 20 min</p>
+          </div>
+        </div>
+        <dl class="kv">
+          <dt>Saved as</dt><dd><code>/media/boardtape/Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a</code></dd>
+          <dt>Size</dt><dd>About 78 MB</dd>
+        </dl>
+        <details class="more">
+          <summary>Correct the title, performer or date</summary>
+          <div>
+            <div class="field"><label for="first-t">Title</label><input id="first-t" value="Closing Set at Harbor Lights" autocomplete="off"></div>
+            <div class="field"><label for="first-p">Performer</label><input id="first-p" value="Synthetic Artist" autocomplete="off"></div>
+            <div class="field"><label for="first-d">Date</label><input id="first-d" type="date" value="2026-11-20" aria-describedby="first-d-hint">
+              <p class="hint" id="first-d-hint">The site gives the day this was uploaded. If you know the day it was played, use that: the date is part of the folder's name.</p></div>
+          </div>
+        </details>
+        <p><button class="btn primary" id="first-add">Add to library</button></p>
+      </div>
+
+      <div class="sheet" id="first-progress" hidden>
+        <p><b>Closing Set at Harbor Lights</b></p>
+        <ol class="rec-steps" id="first-steps" aria-label="Progress">
+          <li><span>Downloading</span><span class="state">Waiting</span></li>
+          <li><span>Making the file</span><span class="state">Waiting</span></li>
+          <li><span>Saved to your library</span><span class="state">Waiting</span></li>
+          <li id="first-step-ma"><span>Music Assistant asked to rescan</span><span class="state">Waiting</span></li>
+        </ol>
+        <p class="small">For a set of an hour or so this takes about a minute. You can leave this page; it goes on without you.</p>
+      </div>
+      <div id="first-result" role="status" hidden></div>
+      <div class="alert" id="first-fail" hidden>
+        <p class="tag">Not downloaded</p>
+        <h2>This video is private</h2>
+        <p>The site does not let Boardtape download it. Nothing was saved.</p>
+        <p><button class="btn" id="first-again">Use another link</button></p>
+      </div>
+
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="first-next" data-go="done" hidden>Next</button>
+        <span class="spacer"></span>
+        <button class="btn quiet" id="first-none">I do not have a link at hand</button>
+      </div>
+    </section>
+
+    <section class="step" id="done" data-step data-list="Listen" hidden>
+      <h1 id="done-title">Your recording is in Music Assistant</h1>
+      <p class="lead" id="done-lead">Find it there under Albums: Closing Set at Harbor Lights, by Synthetic Artist.</p>
+      <p id="done-open"><button class="btn" id="done-ma">Open Music Assistant</button></p>
+
+      <div class="sheet" id="done-chapters">
+        <h2 style="margin-top:0">It plays as one long track</h2>
+        <p>Add chapters, and you can skip from track to track.</p>
+        <p><a class="btn primary" href="chapters.html">Add chapters</a></p>
+      </div>
+
+      <h2>When you are ready</h2>
+      <ul class="tasks">
+        <li><a class="task" href="index.html"><b>Follow a playlist or channel</b><span>Boardtape adds new recordings by itself.</span></a></li>
+        <li><a class="task" href="index.html"><b>Add the bookmarklet</b><span>Send a tracklist from 1001tracklists to Boardtape with one press. Needs a computer.</span></a></li>
+        <li><a class="task" href="index.html"><b>Back up Boardtape</b><span>What a Home Assistant backup must include.</span></a></li>
+      </ul>
+      <div class="actions">
+        <a class="btn" href="index.html">Go to your archive</a>
+      </div>
+    </section>
+
+    <section class="step" id="skipped" data-step data-nolist hidden>
+      <h1>Setup skipped</h1>
+      <p class="lead">You can continue it at any time in Settings &gt; Setup. Your archive shows what is left to do.</p>
+      <div class="actions">
+        <button class="btn primary" data-back>Continue setup</button>
+        <a class="btn" href="index.html">Go to your archive</a>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+
+<script src="proto.js"></script>
+<script>
+(() => {
+  const { $, go, done, check, say, scenario, fieldError, runSteps } = Proto;
+  let connected = false, added = false;
+
+  // Library
+  $("#lib-naming").addEventListener("change", (e) => {
+    $("#lib-example").textContent = e.target.selectedIndex === 0
+      ? "Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a"
+      : "2026/Synthetic Artist - Closing Set at Harbor Lights.m4a";
+  });
+  $("#lib-create").addEventListener("click", (e) => {
+    check(e.currentTarget, $("#lib-result"), "Creating the library and checking the folder…", 900, () => {
+      say($("#lib-result"), "ok", "<p><b>Library created.</b> The folder <code>/media/boardtape</code> is ready.</p>");
+      $("#lib-create").hidden = true; $("#lib-next").hidden = false; $("#lib-next").focus();
+      done("library", "/media/boardtape");
+    });
+  });
+
+  // Music Assistant
+  const showMa = () => {
+    const missing = scenario("ma") === "missing";
+    $("#ma-installed").hidden = missing; $("#ma-missing").hidden = !missing;
+  };
+  $("#ma").addEventListener("step:enter", showMa);
+  document.querySelectorAll('input[name="ma"]').forEach((r) => r.addEventListener("change", showMa));
+  $("#ma-recheck").addEventListener("click", (e) => {
+    check(e.currentTarget, $("#ma-result"), "Looking for Music Assistant…", 800, () => {
+      $("#ma-result").hidden = true; showMa();
+      if (scenario("ma") === "missing") say($("#ma-result"), "warn", "Still not installed.");
+    });
+  });
+  $("#ma-open").addEventListener("click", () => { $("#ma-open-note").hidden = false; });
+  $("#ma-sample").addEventListener("click", () => { $("#ma-token").value = "prototype-token-not-real"; fieldError($("#ma-token"), ""); $("#ma-connect").focus(); });
+  $("#ma-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#ma-token");
+    if (fieldError(input, input.value.trim() ? "" : "Paste the token from Music Assistant.")) { input.focus(); return; }
+    check($("#ma-connect"), $("#ma-result"), "Connecting to Music Assistant…", 1100, () => {
+      if (scenario("token") === "refused") {
+        say($("#ma-result"), "fail", "<p><b>Music Assistant did not accept this token.</b></p><p>Copy it again from Settings &gt; Profile &gt; Security in Music Assistant. It shows a token only once; if you no longer have it, create a new one.</p>");
+        fieldError(input, "This token was not accepted."); input.focus(); return;
+      }
+      if (scenario("folder") === "none") {
+        say($("#ma-result"), "warn", "<p><b>The token works, but no folder in Music Assistant reads <code>/media/boardtape</code>.</b></p><p>Add it there (step 1 above), then press Connect again.</p>");
+        return;
+      }
+      say($("#ma-result"), "ok", "<p><b>Connected to Music Assistant 2.11.2.</b></p><p>It reads this library through its folder Local files [boardtape]. Boardtape asked it to rescan, and it answered.</p>");
+      connected = true; done("ma", "Connected, 2.11.2");
+      $("#ma-next").hidden = false; $("#ma-next").focus();
+    });
+  });
+  $("#ma-later").addEventListener("click", () => { connected = false; done("ma", "Not connected"); go("first"); });
+
+  // First recording
+  $("#first").addEventListener("step:enter", () => { $("#first-step-ma").hidden = !connected; });
+  $("#first-sample").addEventListener("click", () => { $("#first-link").value = "https://video.example/watch?v=harbor-lights-07"; fieldError($("#first-link"), ""); $("#first-find").focus(); });
+  $("#first-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#first-link");
+    const v = input.value.trim();
+    if (fieldError(input, !v ? "Paste a link first." : !/^https?:\/\/\S+\.\S+/.test(v) ? "This does not look like a link. It should start with https://" : "")) { input.focus(); return; }
+    $("#first-preview").hidden = true; $("#first-fail").hidden = true;
+    check($("#first-find"), $("#first-status"), "Looking it up…", 1000, () => {
+      $("#first-status").hidden = true;
+      $("#first-preview").hidden = false;
+      $("#first-add").focus();
+    });
+  });
+  $("#first-add").addEventListener("click", async () => {
+    const title = $("#first-t").value.trim() || "Closing Set at Harbor Lights";
+    $("#first-preview").hidden = true; $("#first-form").hidden = true; $("#first-none").hidden = true;
+    $("#first-progress").hidden = false; $("#first-progress b").textContent = title;
+    const fails = scenario("download") === "private";
+    const texts = ["Done", "Done", "Done", "Delivered"];
+    const ok = await runSteps($("#first-steps"), texts, fails ? { failAt: 0, failText: "Failed" } : {});
+    if (!ok) { $("#first-fail").hidden = false; $("#first-again").focus(); return; }
+    added = true;
+    say($("#first-result"), "ok", connected ? "<p><b>Saved, and Music Assistant has been asked to rescan.</b></p>" : "<p><b>Saved to your library.</b></p>");
+    done("first", title);
+    $("#first-next").hidden = false; $("#first-next").focus();
+  });
+  $("#first-again").addEventListener("click", () => {
+    $("#first-fail").hidden = true; $("#first-progress").hidden = true; $("#first-form").hidden = false; $("#first-none").hidden = false;
+    $("#first-link").value = ""; $("#first-link").focus();
+  });
+  $("#first-none").addEventListener("click", () => { added = false; go("done"); });
+
+  // Done
+  $("#done").addEventListener("step:enter", () => {
+    const t = $("#done-title"), l = $("#done-lead");
+    $("#done-open").hidden = !connected; $("#done-chapters").hidden = !added;
+    if (added && connected) { t.textContent = "Your recording is in Music Assistant"; l.textContent = "Find it there under Albums: Closing Set at Harbor Lights, by Synthetic Artist."; }
+    else if (added) { t.textContent = "Your recording is saved"; l.innerHTML = "It is in <code>/media/boardtape</code>. Music Assistant will show it once you connect it in Settings > Media servers."; }
+    else { t.textContent = "Boardtape is set up"; l.textContent = "Add your first recording when you have a link. Your archive has the button."; }
+    $("#skip").hidden = true;
+    done("done");
+  });
+})();
+</script>
+</body>
+</html>

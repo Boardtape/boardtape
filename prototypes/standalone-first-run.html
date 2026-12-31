@@ -1,0 +1,426 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 The Boardtape contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Set up Boardtape</title>
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-look="boardtape">
+
+<div class="proto">
+  <strong>Prototype</strong>
+  <span>First run, standalone. Nothing is saved or sent.</span>
+  <a href="index.html">All prototypes</a>
+  <details>
+    <summary>Prototype options</summary>
+    <div class="opts">
+      <fieldset><legend>This page was opened from</legend>
+        <label><input type="radio" name="reach" value="local" checked> the computer Boardtape runs on</label>
+        <label><input type="radio" name="reach" value="other"> another address</label>
+      </fieldset>
+      <fieldset><legend>The media server</legend>
+        <label><input type="radio" name="server" value="ok" checked> answers</label>
+        <label><input type="radio" name="server" value="refused"> refuses the key</label>
+        <label><input type="radio" name="server" value="down"> cannot be reached</label>
+      </fieldset>
+      <fieldset><legend>YouTube downloads are</legend>
+        <label><input type="radio" name="yt" value="ready" checked> ready</label>
+        <label><input type="radio" name="yt" value="off"> not ready</label>
+      </fieldset>
+      <fieldset><legend>Colors</legend>
+        <label>Scheme <select id="proto-scheme"><option value="auto">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </fieldset>
+    </div>
+  </details>
+</div>
+
+<header class="masthead">
+  <div class="wordmark"><span>Boardtape</span></div>
+  <a class="btn quiet skip" href="#/skipped" data-go="skipped" id="skip" hidden>Skip setup</a>
+</header>
+
+<main>
+<div class="flow">
+  <nav class="steps" aria-label="Setup steps"><ol></ol><p class="now"></p></nav>
+
+  <div>
+    <section class="step" id="welcome" data-step data-nolist>
+      <h1>Set up Boardtape</h1>
+      <p class="lead">Boardtape saves live sets from the web as audio files with chapters, in a folder your media server can play.</p>
+
+      <div id="reach-ok">
+        <div class="sheet">
+          <p>Setup does four things. It takes about five minutes.</p>
+          <ol class="todo-list">
+            <li><div><b>Creates the administrator.</b> <span class="path">Have the setup token from the server's log ready.</span></div></li>
+            <li><div><b>Makes a library.</b> <span class="path">The folder your recordings go in.</span></div></li>
+            <li><div><b>Connects your media server.</b> <span class="path">Jellyfin, Plex, Navidrome, Music Assistant or another.</span></div></li>
+            <li><div><b>Adds your first recording.</b> <span class="path">Have a link to a live set ready.</span></div></li>
+          </ol>
+        </div>
+        <div class="actions"><button class="btn primary" data-go="account">Start setup</button></div>
+      </div>
+
+      <div id="reach-no" hidden>
+        <div class="alert warn">
+          <p class="tag" style="color:var(--ink)">Before you start</p>
+          <h2>Setup is not open at this address</h2>
+          <p>You opened Boardtape at <code>http://nas.example:8000</code>. Until an administrator exists, setup is open only from the computer Boardtape runs on, or at the address Boardtape was told is its own.</p>
+          <p>Do one of these:</p>
+          <ul class="tasks">
+            <li class="sheet"><b>Open it on that computer</b><p class="small">Go to <code>http://localhost:8000</code> there.</p></li>
+            <li class="sheet"><b>Tell Boardtape this address</b><p class="small">With Docker Compose: in <code>.env</code>, set <code>BT_BASE_URL=http://nas.example:8000</code>, then run <code>docker compose up -d</code>.</p></li>
+          </ul>
+          <p><button class="btn" id="reach-again">Check again</button></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" id="account" data-step data-list="Administrator" hidden>
+      <h1>Create the administrator</h1>
+      <p class="lead">The account you will sign in with.</p>
+      <form id="account-form" novalidate class="stack">
+        <div class="field">
+          <label for="acc-token">Setup token</label>
+          <input id="acc-token" class="mono" autocomplete="off" spellcheck="false" aria-describedby="acc-token-hint acc-token-error" required>
+          <p class="hint" id="acc-token-hint">It is in the server's log and works once. With Docker Compose: <code>docker compose logs</code></p>
+          <p class="error" id="acc-token-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="acc-user">Username</label>
+          <input id="acc-user" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="acc-user-error" required>
+          <p class="error" id="acc-user-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="acc-pass">Password</label>
+          <input id="acc-pass" type="password" autocomplete="new-password" aria-describedby="acc-pass-hint acc-pass-error" required minlength="12">
+          <p class="hint" id="acc-pass-hint">At least 12 characters. A lost password is reset from the command line, not from this page.</p>
+          <p class="error" id="acc-pass-error" hidden></p>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" data-back>Back</button>
+          <button class="btn primary" id="acc-create">Create account</button>
+          <button type="button" class="btn quiet" id="acc-sample">Prototype: fill in the form</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="step" id="library" data-step data-list="Library" hidden>
+      <h1>Where your recordings go</h1>
+      <p class="lead">Boardtape will save finished recordings in the folder you gave it, <code>/library</code>.</p>
+      <div class="result ok"><p><b>The folder is ready.</b> Boardtape can write to it.</p><p>On your computer this is <code>./library</code>, as set in <code>.env</code>. Your media server has to read the same folder.</p></div>
+      <details class="more">
+        <summary>More options</summary>
+        <div>
+          <div class="field"><label for="lib-name">Name</label><input id="lib-name" value="Library" autocomplete="off"></div>
+          <div class="field">
+            <label for="lib-naming">File naming</label>
+            <select id="lib-naming"><option>Performer / Date Title</option><option>Year / Performer - Title</option></select>
+            <p class="hint">A recording would be saved as <code id="lib-example">Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a</code></p>
+          </div>
+          <div class="field"><label for="lib-genre">Genre tag</label><input id="lib-genre" autocomplete="off" aria-describedby="lib-genre-hint"><p class="hint" id="lib-genre-hint">Written into each file. Leave it empty for none.</p></div>
+        </div>
+      </details>
+      <div id="lib-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="lib-create">Create library</button>
+        <button class="btn primary" id="lib-next" data-go="server" hidden>Next</button>
+      </div>
+    </section>
+
+    <section class="step" id="server" data-step data-list="Media server" hidden>
+      <h1>Connect your media server</h1>
+      <p class="lead">So it rescans when Boardtape saves a new recording. Which one reads your library's folder?</p>
+      <div class="tasks grid" role="group" aria-label="Media server" id="srv-choices">
+        <button class="task" aria-pressed="false" data-srv="Jellyfin"><b>Jellyfin</b></button>
+        <button class="task" aria-pressed="false" data-srv="Plex"><b>Plex</b></button>
+        <button class="task" aria-pressed="false" data-srv="Navidrome"><b>Navidrome</b></button>
+        <button class="task" aria-pressed="false" data-srv="Music Assistant"><b>Music Assistant</b></button>
+        <button class="task" aria-pressed="false" data-srv="other"><b>Something else</b></button>
+      </div>
+
+      <form id="srv-form" novalidate class="sheet" hidden>
+        <h2 style="margin-top:0" id="srv-title" tabindex="-1">Jellyfin</h2>
+        <div class="field">
+          <label for="srv-addr">Address</label>
+          <input id="srv-addr" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://jellyfin.example:8096" aria-describedby="srv-addr-hint srv-addr-error" required>
+          <p class="hint" id="srv-addr-hint">As Boardtape reaches it, not as your browser does.</p>
+          <p class="error" id="srv-addr-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="srv-key" id="srv-key-label">API key</label>
+          <input id="srv-key" class="mono" autocomplete="off" spellcheck="false" aria-describedby="srv-key-hint srv-key-error" required>
+          <p class="hint" id="srv-key-hint">Made in Jellyfin for Boardtape.</p>
+          <p class="error" id="srv-key-error" hidden></p>
+        </div>
+        <p><button class="btn primary" id="srv-connect">Connect</button>
+        <button type="button" class="btn quiet" id="srv-sample">Prototype: fill in the form</button></p>
+      </form>
+
+      <div id="srv-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="srv-next" hidden>Next</button>
+      </div>
+      <h2>None yet?</h2>
+      <p class="small">Without a media server connected, recordings are still saved in your library's folder. Your media server will show them at its own next scan. You can connect one later in Settings &gt; Media servers.</p>
+      <p><button class="btn" id="srv-later">Set this up later</button></p>
+    </section>
+
+    <section class="step" id="sites" data-step data-list="YouTube" data-off="1" hidden>
+      <h1>YouTube downloads need one more part</h1>
+      <p class="lead">Boardtape can look up YouTube links, but downloads from it will fail until its helper is running.</p>
+      <div class="result warn"><p><b>The YouTube helper does not answer.</b></p><p>With Docker Compose, start it with <code>docker compose --profile youtube up -d</code>.</p></div>
+      <div id="sites-result" role="status" hidden></div>
+      <p><button class="btn" id="sites-again">Check again</button></p>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" data-go="first" id="sites-next">Next</button>
+      </div>
+      <p class="small">Other sites work without it. You can do this later; Settings &gt; Sites shows whether it is ready.</p>
+    </section>
+
+    <section class="step" id="first" data-step data-list="First recording" hidden>
+      <h1>Add your first recording</h1>
+      <p class="lead">Paste a link to a live set, for example from YouTube.</p>
+      <form id="first-form" novalidate>
+        <div class="inline">
+          <div class="field">
+            <label for="first-link">Link</label>
+            <input id="first-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="first-link-error" enterkeyhint="search">
+            <p class="error" id="first-link-error" hidden></p>
+          </div>
+          <button class="btn primary" id="first-find">Find it</button>
+        </div>
+        <p><button type="button" class="btn quiet" id="first-sample">Prototype: fill in an example link</button></p>
+      </form>
+      <div id="first-status" role="status" hidden></div>
+      <div class="sheet" id="first-preview" hidden>
+        <div class="rec">
+          <svg class="cover" viewBox="0 0 88 88" role="img" aria-label="Cover picture"><g fill="currentColor" opacity="0.35"><rect x="14" y="52" width="6" height="22"/><rect x="24" y="40" width="6" height="34"/><rect x="34" y="30" width="6" height="44"/><rect x="44" y="44" width="6" height="30"/><rect x="54" y="22" width="6" height="52"/><rect x="64" y="48" width="6" height="26"/></g></svg>
+          <div>
+            <h2 class="rec-title">Closing Set at Harbor Lights</h2>
+            <p class="meta">Synthetic Artist</p>
+            <p class="meta">November 20, 2026 &middot; 1 h 20 min</p>
+          </div>
+        </div>
+        <dl class="kv">
+          <dt>Saved as</dt><dd><code>/library/Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a</code></dd>
+          <dt>Size</dt><dd>About 78 MB</dd>
+        </dl>
+        <details class="more">
+          <summary>Correct the title, performer or date</summary>
+          <div>
+            <div class="field"><label for="first-t">Title</label><input id="first-t" value="Closing Set at Harbor Lights" autocomplete="off"></div>
+            <div class="field"><label for="first-p">Performer</label><input id="first-p" value="Synthetic Artist" autocomplete="off"></div>
+            <div class="field"><label for="first-d">Date</label><input id="first-d" type="date" value="2026-11-20" aria-describedby="first-d-hint">
+              <p class="hint" id="first-d-hint">The site gives the day this was uploaded. If you know the day it was played, use that: the date is part of the folder's name.</p></div>
+          </div>
+        </details>
+        <p><button class="btn primary" id="first-add">Add to library</button></p>
+      </div>
+      <div class="sheet" id="first-progress" hidden>
+        <p><b>Closing Set at Harbor Lights</b></p>
+        <ol class="rec-steps" id="first-steps" aria-label="Progress">
+          <li><span>Downloading</span><span class="state">Waiting</span></li>
+          <li><span>Making the file</span><span class="state">Waiting</span></li>
+          <li><span>Saved to your library</span><span class="state">Waiting</span></li>
+          <li id="first-step-srv"><span id="first-step-srv-text">Jellyfin notified</span><span class="state">Waiting</span></li>
+        </ol>
+        <p class="small">For a set of an hour or so this takes about a minute. You can leave this page; it goes on without you.</p>
+      </div>
+      <div id="first-result" role="status" hidden></div>
+      <div class="actions">
+        <button class="btn" data-back>Back</button>
+        <button class="btn primary" id="first-next" data-go="done" hidden>Next</button>
+        <span class="spacer"></span>
+        <button class="btn quiet" id="first-none">I do not have a link at hand</button>
+      </div>
+    </section>
+
+    <section class="step" id="done" data-step data-list="Done" hidden>
+      <h1 id="done-title">Your recording is saved</h1>
+      <p class="lead" id="done-lead"></p>
+      <dl class="kv sheet" id="done-kv">
+        <dt>File</dt><dd><code>/library/Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a</code></dd>
+        <dt>Media server</dt><dd id="done-srv"></dd>
+      </dl>
+      <div class="sheet" id="done-chapters">
+        <h2 style="margin-top:0">It plays as one long track</h2>
+        <p>Add chapters, and you can skip from track to track.</p>
+        <p><a class="btn primary" href="chapters.html">Add chapters</a></p>
+      </div>
+      <h2>When you are ready</h2>
+      <ul class="tasks">
+        <li><a class="task" href="index.html"><b>Follow a playlist or channel</b><span>Boardtape adds new recordings by itself.</span></a></li>
+        <li><a class="task" href="index.html"><b>Add the bookmarklet</b><span>Send a tracklist from 1001tracklists to Boardtape with one press.</span></a></li>
+        <li><a class="task" href="index.html"><b>Back up Boardtape</b><span>The two folders to keep.</span></a></li>
+      </ul>
+      <div class="actions"><a class="btn" href="index.html">Go to your archive</a></div>
+    </section>
+
+    <section class="step" id="skipped" data-step data-nolist hidden>
+      <h1>Setup skipped</h1>
+      <p class="lead">You can continue it at any time in Settings &gt; Setup. Your archive shows what is left to do.</p>
+      <div class="actions">
+        <button class="btn primary" data-back>Continue setup</button>
+        <a class="btn" href="index.html">Go to your archive</a>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+
+<script src="proto.js"></script>
+<script>
+(() => {
+  const { $, $$, go, done, check, say, scenario, fieldError, runSteps, renderList } = Proto;
+  let server = null, added = false;
+
+  // Reach
+  const showReach = () => {
+    const other = scenario("reach") === "other";
+    $("#reach-ok").hidden = other; $("#reach-no").hidden = !other;
+  };
+  showReach();
+  $$('input[name="reach"]').forEach((r) => r.addEventListener("change", showReach));
+  $("#reach-again").addEventListener("click", showReach);
+
+  // Administrator
+  $("#acc-sample").addEventListener("click", () => {
+    $("#acc-token").value = "prototype-setup-token"; $("#acc-user").value = "alex"; $("#acc-pass").value = "prototype-only-pass";
+    ["#acc-token", "#acc-user", "#acc-pass"].forEach((s) => fieldError($(s), ""));
+    $("#acc-create").focus();
+  });
+  $("#account-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const t = $("#acc-token"), u = $("#acc-user"), p = $("#acc-pass");
+    const errs = [
+      fieldError(t, t.value.trim() ? "" : "Enter the setup token from the server's log."),
+      fieldError(u, u.value.trim() ? "" : "Choose a username."),
+      fieldError(p, p.value.length >= 12 ? "" : "Use at least 12 characters."),
+    ];
+    const first = [t, u, p][errs.indexOf(true)];
+    if (first) { first.focus(); return; }
+    done("account", u.value.trim());
+    $("#skip").hidden = false;
+    go("library");
+  });
+
+  // Library
+  $("#lib-naming").addEventListener("change", (e) => {
+    $("#lib-example").textContent = e.target.selectedIndex === 0
+      ? "Synthetic Artist/2026-11-20 Closing Set at Harbor Lights.m4a"
+      : "2026/Synthetic Artist - Closing Set at Harbor Lights.m4a";
+  });
+  $("#lib-create").addEventListener("click", (e) => {
+    check(e.currentTarget, $("#lib-result"), "Creating the library…", 800, () => {
+      say($("#lib-result"), "ok", "<p><b>Library created.</b></p>");
+      $("#lib-create").hidden = true; $("#lib-next").hidden = false; $("#lib-next").focus();
+      done("library", "/library");
+    });
+  });
+
+  // Media server
+  // Prototype: presets for these servers do not exist yet, so the field each one needs,
+  // and where a person finds its value, are placeholders to be settled with the preset.
+  const HINTS = {
+    "Jellyfin": ["API key", "Made in Jellyfin for Boardtape.", "http://jellyfin.example:8096"],
+    "Plex": ["Plex token", "Your Plex server's token.", "http://plex.example:32400"],
+    "Navidrome": ["Password", "Of a Navidrome user that may start a scan.", "http://navidrome.example:4533"],
+    "Music Assistant": ["Music Assistant token", "In Music Assistant: Settings > Profile > Security > Long-lived access tokens > Create new token.", "http://music-assistant.example:8095"],
+    "other": ["Secret", "Boardtape signs each request with it, so your server can tell it is from Boardtape.", "https://server.example/hooks/boardtape"],
+  };
+  $$("#srv-choices .task").forEach((b) => b.addEventListener("click", () => {
+    $$("#srv-choices .task").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    server = b.dataset.srv;
+    const [label, hint, ph] = HINTS[server];
+    $("#srv-title").textContent = server === "other" ? "A webhook" : server;
+    $("#srv-key-label").textContent = label; $("#srv-key-hint").textContent = hint; $("#srv-addr").placeholder = ph;
+    $("#srv-form").hidden = false; $("#srv-result").hidden = true; $("#srv-next").hidden = true;
+    $("#srv-title").focus();
+  }));
+  $("#srv-sample").addEventListener("click", () => {
+    $("#srv-addr").value = $("#srv-addr").placeholder; $("#srv-key").value = "prototype-key-not-real";
+    fieldError($("#srv-addr"), ""); fieldError($("#srv-key"), ""); $("#srv-connect").focus();
+  });
+  $("#srv-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const a = $("#srv-addr"), k = $("#srv-key");
+    const errs = [
+      fieldError(a, /^https?:\/\/\S+/.test(a.value.trim()) ? "" : "Enter the server's address, starting with http:// or https://"),
+      fieldError(k, k.value.trim() ? "" : `Enter the ${$("#srv-key-label").textContent.toLowerCase()}.`),
+    ];
+    const first = [a, k][errs.indexOf(true)];
+    if (first) { first.focus(); return; }
+    const name = server === "other" ? "Your server" : server;
+    check($("#srv-connect"), $("#srv-result"), `Asking ${name} to rescan…`, 1100, () => {
+      const s = scenario("server");
+      if (s === "down") { say($("#srv-result"), "fail", `<p><b>${name} could not be reached at this address.</b></p><p>Boardtape got no answer. Check the address, and that Boardtape can reach it from where it runs.</p>`); a.focus(); return; }
+      if (s === "refused") { say($("#srv-result"), "fail", `<p><b>${name} answered, but refused the ${$("#srv-key-label").textContent.toLowerCase()}.</b></p><p>It said: 401 Unauthorized.</p>`); fieldError(k, "This was refused."); k.focus(); return; }
+      say($("#srv-result"), "ok", server === "other"
+        ? "<p><b>Your server accepted the request.</b></p><p>It answered 200 OK. Boardtape cannot tell what it did with it.</p>"
+        : `<p><b>Connected to ${name}.</b></p><p>Boardtape asked it to rescan, and it answered that the scan has started.</p>`);
+      done("server", name === "Your server" ? "Webhook" : name);
+      $("#srv-next").hidden = false; $("#srv-next").focus();
+    });
+  });
+  const afterServer = () => {
+    const off = scenario("yt") === "off";
+    if (off) delete $("#sites").dataset.off; else $("#sites").dataset.off = "1";
+    go(off ? "sites" : "first");
+  };
+  $("#srv-next").addEventListener("click", afterServer);
+  $("#srv-later").addEventListener("click", () => { server = null; done("server", "Not connected"); afterServer(); });
+
+  // Sites
+  $("#sites-again").addEventListener("click", (e) => {
+    check(e.currentTarget, $("#sites-result"), "Checking…", 800, () => {
+      if (scenario("yt") === "off") say($("#sites-result"), "warn", "Still no answer.");
+      else { say($("#sites-result"), "ok", "<p><b>The YouTube helper answers.</b> Downloads from YouTube are ready.</p>"); done("sites", "Ready"); }
+    });
+  });
+
+  // First recording
+  $("#first").addEventListener("step:enter", () => {
+    $("#first-step-srv").hidden = !server;
+    $("#first-step-srv-text").textContent = server === "other" ? "Your server notified" : `${server} notified`;
+  });
+  $("#first-sample").addEventListener("click", () => { $("#first-link").value = "https://video.example/watch?v=harbor-lights-07"; fieldError($("#first-link"), ""); $("#first-find").focus(); });
+  $("#first-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#first-link"); const v = input.value.trim();
+    if (fieldError(input, !v ? "Paste a link first." : !/^https?:\/\/\S+\.\S+/.test(v) ? "This does not look like a link. It should start with https://" : "")) { input.focus(); return; }
+    check($("#first-find"), $("#first-status"), "Looking it up…", 1000, () => { $("#first-status").hidden = true; $("#first-preview").hidden = false; $("#first-add").focus(); });
+  });
+  $("#first-add").addEventListener("click", async () => {
+    $("#first-preview").hidden = true; $("#first-form").hidden = true; $("#first-none").hidden = true; $("#first-progress").hidden = false;
+    await runSteps($("#first-steps"), ["Done", "Done", "Done", "Delivered"]);
+    added = true;
+    say($("#first-result"), "ok", "<p><b>Saved to your library.</b></p>");
+    done("first", "Closing Set at Harbor Lights");
+    $("#first-next").hidden = false; $("#first-next").focus();
+  });
+  $("#first-none").addEventListener("click", () => { added = false; go("done"); });
+
+  // Done
+  $("#done").addEventListener("step:enter", () => {
+    $("#done-kv").hidden = !added; $("#done-chapters").hidden = !added; $("#skip").hidden = true;
+    $("#done-title").textContent = added ? "Your recording is saved" : "Boardtape is set up";
+    $("#done-lead").textContent = added
+      ? (server ? `It is in your library, and ${server === "other" ? "your server" : server} has been told.` : "It is in your library. Your media server will show it at its next scan.")
+      : "Add your first recording when you have a link. Your archive has the button.";
+    $("#done-srv").textContent = server ? `${server === "other" ? "Your server" : server}: delivered` : "None connected";
+    done("done");
+  });
+})();
+</script>
+</body>
+</html>

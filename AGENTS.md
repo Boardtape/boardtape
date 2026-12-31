@@ -61,7 +61,7 @@ Never infer a decision from a chat message, an emoji reaction, a pull request ap
 
 - The name is **Boardtape**: one word, capital B only, never plural.
 - No emojis, in code, comments, documentation, commit messages or UI text.
-- British spelling in prose ("licence", "colour"), as in the existing documents.
+- American English in everything people read ("license", "color"): prose, UI text, messages and comments (ADR-0033). Names that programs read keep their spelling, such as the job state `cancelled`. Accepted ADRs, a PRD's revision history and released changelog sections are not rewritten. Older text is still British until its sweep; a change does not have to convert the text around it.
 - Home Assistant calls its add-ons *apps* since 2026. Write "Home Assistant app", and mention "add-on" only to help a reader who knows the old name.
 - State what exists as it is today. Never describe a Phase 2 or Phase 3 feature, or anything unbuilt, as if it ships in v0.1.
 - Relative links between documents. Check that every link and anchor you add resolves.
@@ -93,7 +93,7 @@ The second `node` command gives the server its copy of the bookmarklet, which Gi
 |---|---|
 | `docs/roadmap.md` | What each phase is for |
 | `docs/prd/` | Product requirements |
-| `docs/adr/` | Technical decisions. ADR-0001 to ADR-0005 and ADR-0007 to ADR-0032 are accepted; ADR-0006 is superseded. |
+| `docs/adr/` | Technical decisions. ADR-0001 to ADR-0005 and ADR-0007 to ADR-0033 are accepted; ADR-0006 is superseded. |
 | `docs/plans/` | Implementation plans |
 | `docs/spikes/` | Spike reports (from now on; older ones are inside ADRs) |
 | `docs/templates/` | Templates for a brief, a PRD and an ADR |

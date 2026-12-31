@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ADR-0026: Inside Home Assistant, the UI takes Home Assistant's design
 
-- **Status:** accepted (2026-12-19). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users see, which needs the change request [#193](https://github.com/Boardtape/boardtape/issues/193) against HA-7, and it widens what the UI reads from Home Assistant's page, a security boundary that [ADR-0023](0023-serving-inside-home-assistant.md) set.
+- **Status:** accepted (2026-12-19). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): it changes what users see, which needs the change request [#193](https://github.com/Boardtape/boardtape/issues/193) against HA-7, and it widens what the UI reads from Home Assistant's page, a security boundary that [ADR-0023](0023-serving-inside-home-assistant.md) set. Superseded in part by [ADR-0033](0033-american-english.md) (2026-12-31): the acceptance's decision 2 and the spelling clause of point 6 below, on British spelling in the UI's text.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) HA-7 and HA-13 (revision 13, from [#193](https://github.com/Boardtape/boardtape/issues/193)), with UI-3 and UI-6.
 - **Supersedes:** the fourth use in [ADR-0023](0023-serving-inside-home-assistant.md) decision 25 (read `hass.themes.darkMode` "and keep its own accent"). The rest of decision 25 stands: one module names `window.top` and `window.parent`, and a test fails on any other.

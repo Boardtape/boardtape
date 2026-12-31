@@ -259,7 +259,7 @@ When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-h
 - **Fields:** filled, 56px high, with 4px top corners and a 1px strong line along the bottom only, which gives the edge its 3:1. The label sits inside, above the value, and the hint below the field. A file field keeps its label above it.
 - **Tables and tabs:** a 56px head, rows of at least 52px with their content in the middle, 14px text and 16px at each side of a cell (8px in a table of nine columns or more), and 56px tabs.
 - **The meter** becomes a plain, continuous progress bar (a native `<progress>`), and the pixel mark is left out: Home Assistant shows the app's own icon in its sidebar.
-- **What stays:** 44px targets, confirmation before every destructive action (UI-6), British spelling, and the words beside every colour.
+- **What stays:** 44px targets, confirmation before every destructive action (UI-6), American English (ADR-0033), and the words beside every colour.
 
 `scripts/check_home_assistant_theme.py` checks the variable list against the Home Assistant frontend release it names, in CI. Renovate moves that release.
 

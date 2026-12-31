@@ -47,6 +47,7 @@ from ..errors import (
     SetupTokenRefused,
     ValidationFailed,
 )
+from ..openapi import PUBLIC
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
@@ -103,7 +104,7 @@ async def _open_setup(request: Request) -> SetupState:
     return setup
 
 
-@router.get("", operation_id="setup_status")
+@router.get("", operation_id="setup_status", openapi_extra=PUBLIC)
 async def setup_status(request: Request) -> SetupStatus:
     """Whether setup is open to this request, and what the form must say."""
     await _open_setup(request)
@@ -114,7 +115,7 @@ async def setup_status(request: Request) -> SetupStatus:
     )
 
 
-@router.post("", status_code=201, operation_id="setup_create_admin")
+@router.post("", status_code=201, operation_id="setup_create_admin", openapi_extra=PUBLIC)
 async def setup_create_admin(
     form: CreateAdmin, request: Request, response: Response, db: DbSession
 ) -> Administrator:

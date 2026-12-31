@@ -20,3 +20,82 @@
 #   GET /api/v1/example API path removed without deprecation
 #
 # Add new lines at the end.
+
+# The schema now declares how each operation authenticates. Before, it said
+# nothing, which oasdiff reads as anonymous access. No route's access changed:
+# each of these answered 401 without a credential already.
+GET /api/v1/audit-log the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/auth/end-other-sessions the endpoint no longer allows anonymous access and now only accepts `session`
+POST /api/v1/auth/first-password the endpoint no longer allows anonymous access and now only accepts `homeAssistant`
+GET /api/v1/auth/keys the endpoint no longer allows anonymous access and now only accepts `session`
+POST /api/v1/auth/keys the endpoint no longer allows anonymous access and now only accepts `session`
+DELETE /api/v1/auth/keys/{key_id} the endpoint no longer allows anonymous access and now only accepts `session`
+POST /api/v1/auth/password the endpoint no longer allows anonymous access and now only accepts `session`
+POST /api/v1/auth/reset-password the endpoint no longer allows anonymous access and now only accepts `homeAssistant`
+GET /api/v1/auth/session the endpoint no longer allows anonymous access and now only accepts `session`
+POST /api/v1/auth/sign-out the endpoint no longer allows anonymous access and now only accepts `session`
+GET /api/v1/bookmarklet the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/events the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/ingest/import-roots the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/ingest/recognise the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/jobs the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/jobs/{job_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/jobs/{job_id}/cancel the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/jobs/{job_id}/log the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/jobs/{job_id}/retry the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/libraries the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/layout-preview the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/libraries/{library_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+PATCH /api/v1/libraries/{library_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/check the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/libraries/{library_id}/check-schedule the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+PUT /api/v1/libraries/{library_id}/check-schedule the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/imports the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/imports/scan the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/previews the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/libraries/{library_id}/ingest/previews/{job_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/previews/{job_id}/confirm the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscribe the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/previews/{job_id}/subscription-estimate the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/libraries/{library_id}/ingest/previews/{job_id}/thumbnail the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/tracklists the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/ingest/tracklists/preview the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/libraries/{library_id}/relayout the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/performances the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+DELETE /api/v1/performances/{performance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/performances/{performance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+PATCH /api/v1/performances/{performance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+DELETE /api/v1/performances/{performance_id}/artwork the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/performances/{performance_id}/artwork the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+PUT /api/v1/performances/{performance_id}/artwork the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/check the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/download the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/republish the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/restore the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/performances/{performance_id}/tracklists the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/performances/{performance_id}/tracklists/{tracklist_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/tracklists/{tracklist_id}/activate the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/tracklists/{tracklist_id}/edits the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/performances/{performance_id}/tracklists/{tracklist_id}/edits/preview the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins/instances the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/plugins/instances the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+DELETE /api/v1/plugins/instances/{instance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins/instances/{instance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+PATCH /api/v1/plugins/instances/{instance_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins/instances/{instance_id}/downloader the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/plugins/instances/{instance_id}/health the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins/instances/{instance_id}/library-sources the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/plugins/instances/{instance_id}/test-notification the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/plugins/music-assistant/found the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/plugins/youtube/yt-dlp/update the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/settings the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/subscriptions the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/subscriptions/schedule-check the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+DELETE /api/v1/subscriptions/{subscription_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/subscriptions/{subscription_id} the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/subscriptions/{subscription_id}/pause the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/subscriptions/{subscription_id}/resume the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+POST /api/v1/subscriptions/{subscription_id}/run the endpoint no longer allows anonymous access and now only accepts `apiKey | session`
+GET /api/v1/system/diagnostics the endpoint no longer allows anonymous access and now only accepts `apiKey | session`

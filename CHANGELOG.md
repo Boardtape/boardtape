@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - The README links to a 37-second trailer that shows what Boardtape does.
+- The OpenAPI schema (`/api/v1/openapi.json`) says how each request authenticates: with an API key (`Authorization: Bearer bt_...`) or a session, with a session only, through Home Assistant only, or not at all. Clients and samples generated from it can now send the key, and the opt-in page at `/api/docs` has an **Authorize** button. No route's access has changed: a tool that compares schemas reports that 75 operations no longer allow anonymous access, but they never did.
 
 ### Changed
 

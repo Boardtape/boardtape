@@ -9,6 +9,7 @@ import datetime as dt
 import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
@@ -58,6 +59,7 @@ from .guards import (
     allowed_host_names,
 )
 from .ingress import IngressGate
+from .openapi import declare_security
 from .security import SECURITY_HEADERS, SecurityHeadersMiddleware
 from .setup_gate import add_setup_gate
 from .ui import mount_ui, url_prefix
@@ -89,6 +91,11 @@ class _App(FastAPI):
             enabled=settings.home_assistant.enabled,
             own_port=settings.home_assistant.port,
         )
+
+    def openapi(self) -> dict[str, Any]:
+        if self.openapi_schema is None:
+            self.openapi_schema = declare_security(super().openapi())
+        return self.openapi_schema
 
 
 #: How long running jobs get to finish when the server stops, then how long a

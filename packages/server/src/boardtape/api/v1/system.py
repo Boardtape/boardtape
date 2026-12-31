@@ -42,6 +42,7 @@ from ...diagnostics import (
 )
 from ...jobs import Scheduler, Worker, WorkerState
 from ..deps import require
+from ..openapi import PUBLIC
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/system", tags=["system"])
@@ -76,7 +77,7 @@ class Health(BaseModel):
     )
 
 
-@router.get("/health", operation_id="system_health")
+@router.get("/health", operation_id="system_health", openapi_extra=PUBLIC)
 async def health(request: Request) -> Health:
     """Whether the server, its database, its worker and its scheduler are working."""
     state = request.app.state

@@ -96,6 +96,7 @@ from ..errors import (
     ValidationFailed,
 )
 from ..ingress import ingress_of
+from ..openapi import HOME_ASSISTANT_ONLY, PUBLIC, SESSION_ONLY
 from ..paging import Page, PageQuery, Sort, fetch_page
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -231,7 +232,7 @@ def _password_refused(err: PasswordRejected, field: str) -> ValidationFailed:
 # ---- Signing in and out -------------------------------------------------------------
 
 
-@router.post("/sign-in", status_code=204, operation_id="auth_sign_in")
+@router.post("/sign-in", status_code=204, operation_id="auth_sign_in", openapi_extra=PUBLIC)
 async def sign_in(form: SignIn, request: Request, response: Response, db: DbSession) -> None:
     """Sign in with a username and password, and start a session (AUTH-1, AUTH-3, AUTH-4)."""
     if ingress_of(request.scope) is not None:
@@ -267,7 +268,7 @@ async def sign_in(form: SignIn, request: Request, response: Response, db: DbSess
     set_session_cookie(response, request, token, session.expires_at)
 
 
-@router.get("/session", operation_id="auth_session")
+@router.get("/session", operation_id="auth_session", openapi_extra=SESSION_ONLY)
 async def get_session(actor: Annotated[Actor, require(ACCOUNT_READ)], db: DbSession) -> SessionInfo:
     """Who the request is signed in as: ``401`` when it is not signed in."""
     _not_a_key(actor)
@@ -283,7 +284,7 @@ async def get_session(actor: Annotated[Actor, require(ACCOUNT_READ)], db: DbSess
     )
 
 
-@router.post("/sign-out", status_code=204, operation_id="auth_sign_out")
+@router.post("/sign-out", status_code=204, operation_id="auth_sign_out", openapi_extra=SESSION_ONLY)
 async def sign_out(
     actor: Annotated[Actor, require(ACCOUNT_SIGN_OUT)],
     request: Request,
@@ -301,7 +302,9 @@ async def sign_out(
 # ---- The password and sessions --------------------------------------------------------
 
 
-@router.post("/password", status_code=204, operation_id="auth_change_password")
+@router.post(
+    "/password", status_code=204, operation_id="auth_change_password", openapi_extra=SESSION_ONLY
+)
 async def change_password(
     form: ChangePassword,
     actor: Annotated[Actor, require(ACCOUNT_CHANGE_PASSWORD)],
@@ -352,7 +355,12 @@ async def change_password(
     await db.commit()
 
 
-@router.post("/first-password", status_code=204, operation_id="auth_first_password")
+@router.post(
+    "/first-password",
+    status_code=204,
+    operation_id="auth_first_password",
+    openapi_extra=HOME_ASSISTANT_ONLY,
+)
 async def first_password(
     form: FirstPassword,
     actor: Annotated[Actor, require(ACCOUNT_FIRST_PASSWORD)],
@@ -390,7 +398,12 @@ async def first_password(
         raise _username_taken() from None
 
 
-@router.post("/reset-password", status_code=204, operation_id="auth_reset_password")
+@router.post(
+    "/reset-password",
+    status_code=204,
+    operation_id="auth_reset_password",
+    openapi_extra=HOME_ASSISTANT_ONLY,
+)
 async def reset_password(
     form: ResetPassword,
     actor: Annotated[Actor, require(ACCOUNT_RESET_PASSWORD)],
@@ -436,7 +449,9 @@ def _username_taken() -> UsernameTaken:
     return UsernameTaken(fields=[field])
 
 
-@router.post("/end-other-sessions", operation_id="auth_end_other_sessions")
+@router.post(
+    "/end-other-sessions", operation_id="auth_end_other_sessions", openapi_extra=SESSION_ONLY
+)
 async def end_other_sessions(
     actor: Annotated[Actor, require(ACCOUNT_END_OTHER_SESSIONS)], db: DbSession
 ) -> EndedSessions:
@@ -457,7 +472,7 @@ async def end_other_sessions(
 # ---- API keys ---------------------------------------------------------------------
 
 
-@router.get("/keys", operation_id="auth_list_keys")
+@router.get("/keys", operation_id="auth_list_keys", openapi_extra=SESSION_ONLY)
 async def list_keys(
     actor: Annotated[Actor, require(API_KEYS_READ)], page: PageQuery, db: DbSession
 ) -> Page[ApiKeyInfo]:
@@ -468,7 +483,7 @@ async def list_keys(
     return Page(items=[ApiKeyInfo.of(row) for row in rows], next_cursor=cursor)
 
 
-@router.post("/keys", status_code=201, operation_id="auth_create_key")
+@router.post("/keys", status_code=201, operation_id="auth_create_key", openapi_extra=SESSION_ONLY)
 async def create_api_key(
     form: NewApiKey, actor: Annotated[Actor, require(API_KEYS_CREATE)], db: DbSession
 ) -> CreatedApiKey:
@@ -482,7 +497,9 @@ async def create_api_key(
     return CreatedApiKey(**ApiKeyInfo.of(row).model_dump(), key=key)
 
 
-@router.delete("/keys/{key_id}", status_code=204, operation_id="auth_revoke_key")
+@router.delete(
+    "/keys/{key_id}", status_code=204, operation_id="auth_revoke_key", openapi_extra=SESSION_ONLY
+)
 async def revoke_api_key(
     key_id: int, actor: Annotated[Actor, require(API_KEYS_REVOKE)], db: DbSession
 ) -> None:

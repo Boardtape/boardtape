@@ -59,7 +59,7 @@ A self-hosted, open-source archiver for live sets that treats the tracklist as f
 - Boardtape, the software, is an **archiver**, never "an archive". The **archive** is what it creates: the user's collection of recordings.
 - The brand is defined by the [boardtape.org](https://github.com/Boardtape/boardtape.org) design system (its `DESIGN.md`): the 16 by 20 pixel "B" mark, Overused Grotesk and Commit Mono, Broadcast Cobalt on putty neutrals, square geometry and no shadows. The app's standalone UI derives from it; see this repository's `DESIGN.md`.
 - Inside Home Assistant, Boardtape sets its own tokens aside and takes Home Assistant's design: its theme, typeface, shapes, spacing and type on Boardtape's own components, and it keeps matching as they change (HA-7, HA-13).
-- Voice: plain, exact and calm. British spelling. No emojis anywhere.
+- Voice: plain, exact and calm. American English (ADR-0033). No emojis anywhere.
 
 ## Evidence on Hand
 

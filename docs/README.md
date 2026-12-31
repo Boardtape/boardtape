@@ -55,6 +55,7 @@ These docs are plain Markdown, read directly on GitHub: the plans, the decisions
   | [0030](adr/0030-home-assistant-app-runtime.md) | How the Home Assistant app runs: a root start that prepares the folders, and the sidecar inside |
   | [0031](adr/0031-subscription-seen-items.md) | A subscription remembers the items it has seen |
   | [0032](adr/0032-own-port-password-reset.md) | Resetting the own port's password through Home Assistant |
+  | [0033](adr/0033-american-english.md) | Boardtape's text is in American English |
 
 ## Phase 0 spikes
 

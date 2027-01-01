@@ -43,7 +43,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 
 | Requirement | Priority | Checks | Note |
 |---|---|---|---|
-| S1 | Success criterion | `e2e/tests/s1-setup-and-sign-in.spec.ts::a fresh instance is set up and opens on the empty Archive, signed in`<br>release check 6<br>`.github/workflows/ci.yml#docker` |  |
+| S1 | Success criterion | `e2e/tests/s1-setup-and-sign-in.spec.ts::a fresh instance is set up and opens on the empty Archive, signed in`<br>release check 6<br>`.github/workflows/ci.yml#docker`<br>work package 8.9 | Partly: the browser test still ends on the empty Archive; 8.9 brings the guided first run and changes it. |
 | S2 | Success criterion | `e2e/tests/s2-url-to-published-file.spec.ts::a pasted URL becomes a published .m4a with tags and artwork, and the player is notified, after one confirmation`<br>`.github/workflows/ci.yml#compose`<br>release check 1 |  |
 | S3 | Success criterion | `e2e/tests/s3-tracklist-to-chapters.spec.ts::S3: a bookmarklet export for a published recording gives it chapters and a CUE sidecar after one confirmation, and its cover is not rewritten`<br>release check 2 | The browser test runs against a native server; the Compose smoke test does not run it, and release check 2 covers real browsers. |
 | S4 | Success criterion | `packages/server/tests/test_pipeline_faults.py::test_a_server_killed_at_any_point_restarts_to_the_same_published_result`<br>`packages/server/tests/test_pipeline_faults.py::test_a_server_killed_around_a_republish_s_move_restarts_to_the_same_published_result` |  |

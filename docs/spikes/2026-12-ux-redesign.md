@@ -13,7 +13,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 - **Prototypes:** four clickable pages on the branch [`spike/ux-redesign-prototypes`](https://github.com/Boardtape/boardtape/tree/spike/ux-redesign-prototypes), at commit [`549057a`](https://github.com/Boardtape/boardtape/tree/549057a330a326abdb819911ce4a4a878d4fd0a4/prototypes). Not merged; see [Prototypes](#prototypes).
 - **Tool:** the Impeccable skill, version 4.13.21
 
-This report changes no product: nothing under `web/src`, `packages/` or `clients/`. It edits no PRD and no accepted ADR, and it opens no change request. Everything in it is research or a proposal. Merging it accepts nothing; the decisions are listed under [For the product owner to decide](#for-the-product-owner-to-decide-in-order).
+This report changes no product: nothing under `web/src`, `packages/` or `clients/`. It edits no PRD and no accepted ADR. Everything in it is research or a proposal. Two of its candidate change requests were opened at the product owner's request once the draft had been read: [#637](https://github.com/Boardtape/boardtape/issues/637) (A1) and [#638](https://github.com/Boardtape/boardtape/issues/638) (A2). The others are not opened. Merging it accepts nothing; the decisions are listed under [For the product owner to decide](#for-the-product-owner-to-decide-in-order).
 
 ## Questions
 
@@ -65,7 +65,7 @@ Earlier, on 2026-12-31, the product owner decided that `0.1.0` waits for the red
 Later items depend on earlier ones. None is decided by merging this report.
 
 1. **Whether this proposal is the basis for `0.1.0`.** Everything below assumes it.
-2. **Change requests A1 and A2**, because every other part builds on them: a guided first run inside Home Assistant (HA-8, PD-11), and the four places with their new names and order (PD-2).
+2. **Change requests A1 and A2**, because every other part builds on them: a guided first run ([#637](https://github.com/Boardtape/boardtape/issues/637)), and the four places with their new names and order ([#638](https://github.com/Boardtape/boardtape/issues/638)). Both are open and wait for the product owner's comment.
 3. **How to read ADR-0023, decision 17.** If it is about account setup only, A1 needs no new ADR. If it forbids any guided run inside Home Assistant, A1 needs one.
 4. **The vocabulary as a whole** (A4), since requirement texts name the words people read. The table is in [the proposal, section 3](#3-vocabulary).
 5. **The other change requests to open:** A3 and A5 to A15, then the new capabilities B1 to B9. Section [Candidate change requests](#candidate-change-requests) has each with its size.
@@ -807,7 +807,7 @@ In reading order. "Today" names what changes.
 
 ## Candidate change requests
 
-None of these is opened. Each row is one candidate *Requirement change request*; the product owner decides which to open. "Size" is the work the change would add to the redesign: S a day or two, M up to a week, L up to two weeks, for one person with agents. Requirement texts are quoted from [PRD-0001](../prd/0001-phase1-v0.1.md) as it stands on `main`.
+Each row is one candidate *Requirement change request*; the product owner decides which to open. A1 and A2 are open, as [#637](https://github.com/Boardtape/boardtape/issues/637) and [#638](https://github.com/Boardtape/boardtape/issues/638); #637 also covers the standalone run (SETUP-5) and suggests a new requirement for the run itself, and #638 covers CFG-1. The others are not opened. "Size" is the work the change would add to the redesign: S a day or two, M up to a week, L up to two weeks, for one person with agents. Requirement texts are quoted from [PRD-0001](../prd/0001-phase1-v0.1.md) as it stands on `main`.
 
 ### A. Changes to existing requirements
 
@@ -822,7 +822,7 @@ None of these is opened. Each row is one candidate *Requirement change request*;
 | A7 | ING-8, SET-8 | A tracklist with no timings "still publishes" | The same, and before it is confirmed the preview says how many chapters the file will get and that tracks without a start time cannot become chapters. (As SET-2 already requires when an import would give fewer chapters.) | Problem 3: 19 tracks, 18 without a time, accepted with no plain statement, 1 chapter. | S |
 | A8 | ARC-4 | "attach a tracklist (which opens Ingest ...)" | Add chapters opens the chapters flow from the recording's page. | Problem 3. | with B1 |
 | A9 | ARC-1, ARC-3, ARC-5 | A list with state; a page with metadata, tracklists, chapter plan, publication; five named problem states | The list adds the chapter count and one status that reflects the last file check and the last delivery. The page leads with status, chapters, files, media servers. The five states stay, as causes under Needs attention, each with its repair. PLY-2 stands: a failed delivery does not change the file's own status; the line shows both. | Problem 5: "Published" with a missing file. | M |
-| A10 | ACT-1, ACT-2 | Jobs listed with operation, target, library, status, stage, progress, attempt count, three times | One entry per recording with its named steps; the jobs open from it with today's detail. Stage is not shown. 20 at a time. | Problems 4, 7, 8: seven jobs per recording; about 20,000 px at 360 px. | M to L |
+| A10 | ACT-1, ACT-2 | Jobs listed with operation, target, library, status, stage, progress, attempt count, three times | One entry per recording with its named steps; the jobs open from it with today's detail. Stage is not shown. 20 at a time. | Problems 4, 7, 8: seven jobs per recording; about 20,000 px at 360 px. An open change request from the earlier audit, [#537](https://github.com/Boardtape/boardtape/issues/537), already proposes this for ACT-1. | M to L |
 | A11 | PLY-6 | "Settings lists the Music Assistant library sources to choose from" | Boardtape chooses the folder that reads the library when exactly one does, and says which; it lists them only when several do. | Problem 2: a second choice and a second save after the connection is made. | S |
 | A12 | SUB-4 | "paused, resumed, run now and deleted" | And changed: how often, how far back, the filter. | IG-05: the only way to change one is to delete it. | M |
 | A13 | UI-6 | "Every destructive action asks for confirmation and says what will happen to files." | Name "Move files to the new naming" under it: it shows the count and one example, and asks once. | SU-07: one press starts it today. | S |

@@ -56,6 +56,7 @@ These docs are plain Markdown, read directly on GitHub: the plans, the decisions
   | [0031](adr/0031-subscription-seen-items.md) | A subscription remembers the items it has seen |
   | [0032](adr/0032-own-port-password-reset.md) | Resetting the own port's password through Home Assistant |
   | [0033](adr/0033-american-english.md) | Boardtape's text is in American English |
+  | [0034](adr/0034-audio-in-the-browser.md) | How a recording's audio reaches the browser, to mark times while listening (proposed) |
 
 ## Phase 0 spikes
 

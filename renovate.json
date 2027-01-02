@@ -10,7 +10,7 @@
   ],
   "commitBody": "Signed-off-by: Renovate Bot <bot@renovateapp.com>",
   "constraints": {
-    "uv": "==0.13.12"
+    "uv": "==0.14.0"
   },
   "labels": [
     "dependencies"

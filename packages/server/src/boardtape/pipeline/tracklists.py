@@ -29,7 +29,7 @@ change to republish, as a new active tracklist is.
 
 **Fewer chapters** (SET-2, revision 21). An import that would replace the
 active tracklist, by that order, but would give fewer chapters is asked about
-in Ingest first (``boardtape.api.v1.ingest_tracklists``);
+on the Add screen first (``boardtape.api.v1.ingest_tracklists``);
 ``replaced_active`` says which active tracklist an import would replace. The
 operator's answer travels with the import (``ImportRequest.fewer_chapters``):
 ``keep_active`` stores the import and leaves the active tracklist as it is,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The main way each screen fails, on the real server: an address that names
-// nothing, in the Archive and in Activity; a file Ingest cannot read; a name
+// nothing, in the Archive and in Activity; a file Add cannot read; a name
 // Settings refuses; and a session that ended underneath an open screen. Each
 // says what happened in words, keeps the way on, and changes nothing. With the
 // other browser tests these run in every engine, at desktop width and at 360
@@ -55,14 +55,14 @@ test("a job that does not exist says so, with why, and the way back leads to Act
   await expect(page).toHaveURL(/\/activity$/);
 });
 
-test("a file Ingest cannot read as a tracklist is refused in words, and nothing is queued", async ({
+test("a file Add cannot read as a tracklist is refused in words, and nothing is queued", async ({
   page,
   instance,
   signedIn,
 }) => {
   void signedIn;
   await library(page.request, instance, "Synthetic Sets");
-  await page.goto("/ingest");
+  await page.goto("/add");
   await expect(page.getByText("Library: Synthetic Sets").first()).toBeVisible();
   await page.getByLabel("Tracklist file").setInputFiles({
     name: "notes.txt",

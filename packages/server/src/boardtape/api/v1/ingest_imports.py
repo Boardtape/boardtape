@@ -3,7 +3,7 @@
 
 """The local import routes: scan an import root and queue what it holds (ING-15, work package 6.7).
 
-The Ingest screen does what ``boardtape import-dir`` does (CLI-6), with the
+The Add screen does what ``boardtape import-dir`` does (CLI-6), with the
 same report (IMP-2):
 
 - ``GET /api/v1/ingest/import-roots``: the import roots that ``imports.roots``

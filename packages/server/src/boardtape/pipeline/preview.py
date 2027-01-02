@@ -3,7 +3,7 @@
 
 """The ingest preview job: what a URL would add, before anything is queued (ING-3, ING-4).
 
-The Ingest screen recognises a URL offline (``claims``), then asks for its
+The Add screen recognises a URL offline (``claims``), then asks for its
 preview, which is a job of its own (``ingest.preview``) so that fetching it is
 visible, cancellable and explained like any other job when it fails (ING-3).
 Its payload names the library, the source instance and the ref the route

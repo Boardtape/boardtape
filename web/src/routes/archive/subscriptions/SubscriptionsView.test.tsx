@@ -11,10 +11,10 @@ import { byText, click, render, servePage, settle, unmount, violations } from ".
 import { mockServer } from "../../../test/mock-server";
 import type { Fetch } from "../../../session/http";
 import { job } from "../../ingest/test-support";
-import { POLL_MS } from "./SubscriptionsSection";
+import { POLL_MS } from "./SubscriptionsView";
 
-// The Settings screen's subscriptions (work package 6.4; SUB-4, SUB-5) against
-// an in-memory server: each with its schedule, its last check and that
+// The Archive's Subscriptions tab (CFG-1, SUB-4, SUB-5) against an in-memory
+// server: each with its schedule, its last check and that
 // check's counts, its next check or Paused, and a mark when its last three
 // checks failed; run now, pause, resume, and delete after a confirmation that
 // says what is kept. All data is synthetic.
@@ -132,7 +132,7 @@ let server: Server;
 async function open(
   rows: SubscriptionOut[] = [playlist(), channel()],
   libraries = ["Synthetic Library 1", "Synthetic Library 2"],
-  at: `/${string}` = "/settings/subscriptions",
+  at: `/${string}` = "/archive/subscriptions",
 ) {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username, libraries });
   server = subscriptionServer(session.fetch, rows);
@@ -182,9 +182,9 @@ function status(): string {
   return document.querySelector(".settings-said")?.textContent ?? "";
 }
 
-test("Settings lists each subscription with its schedule, its last and next checks, and what needs attention (SUB-5)", async () => {
+test("the Archive lists each subscription with its schedule, its last and next checks, and what needs attention (SUB-5)", async () => {
   await open();
-  expect(document.querySelector("h1")?.textContent).toBe("Settings");
+  expect(document.querySelector("h1")?.textContent).toBe("Archive");
   expect(document.querySelector("h2")?.textContent).toBe("Subscriptions");
   expect(server.requests).toEqual(["GET /api/v1/subscriptions"]);
 
@@ -210,9 +210,42 @@ test("Settings lists each subscription with its schedule, its last and next chec
   expect(await violations()).toEqual([]);
 });
 
-test("a subscription's own address marks it, as Ingest links to it", async () => {
-  await open(undefined, undefined, "/settings/subscriptions/8");
-  expect(document.querySelector("h1")?.textContent).toBe("Settings");
+test("the Archive's tabs lead from the recordings to the subscriptions and back, and say which is open (CFG-1)", async () => {
+  await open(undefined, undefined, "/archive");
+  const tabs = () =>
+    [...document.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Archive sections"] a')].map((a) => [
+      a.textContent,
+      a.getAttribute("href"),
+      a.getAttribute("aria-current"),
+    ]);
+  const screen = () => document.querySelector('nav[aria-label="Screens"] [aria-current="page"]')?.textContent;
+  expect(tabs()).toEqual([
+    ["Recordings", url("/archive"), "page"],
+    ["Subscriptions", url("/archive/subscriptions"), null],
+  ]);
+  expect(document.title).toBe("Archive - Boardtape");
+
+  await click(byText("nav a", "Subscriptions"));
+  await settle();
+  expect(window.location.pathname).toBe(url("/archive/subscriptions"));
+  expect(row("Synthetic Playlist")).toBeTruthy();
+  expect(tabs().map((tab) => tab[2])).toEqual([null, "page"]);
+  expect(screen()).toBe("Archive");
+  expect(document.title).toBe("Subscriptions - Archive - Boardtape");
+  // The tab is announced, not the page's heading, which has not changed (UI-3).
+  expect(document.activeElement).toBe(document.querySelector("h2"));
+
+  await click(byText("nav a", "Recordings"));
+  await settle();
+  expect(window.location.pathname).toBe(url("/archive"));
+  expect(document.querySelector("h2")).toBeNull();
+  expect(tabs().map((tab) => tab[2])).toEqual(["page", null]);
+  expect(document.activeElement).toBe(document.querySelector("h1"));
+});
+
+test("a subscription's own address marks it, as the Add screen links to it", async () => {
+  await open(undefined, undefined, "/archive/subscriptions/8");
+  expect(document.querySelector("h1")?.textContent).toBe("Archive");
   const current = document.querySelector('[aria-current="true"]');
   expect(current?.id).toBe("subscription-8");
   expect(current?.textContent).toContain("The subscription linked to");
@@ -221,7 +254,7 @@ test("a subscription's own address marks it, as Ingest links to it", async () =>
 });
 
 test("an address naming a subscription that is gone says so, and lists the rest", async () => {
-  await open(undefined, undefined, "/settings/subscriptions/99");
+  await open(undefined, undefined, "/archive/subscriptions/99");
   expect(document.querySelector("main")?.textContent).toContain("There is no subscription 99. It may have been deleted.");
   expect(row("Synthetic Playlist")).toBeTruthy();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
@@ -235,10 +268,10 @@ test("with one library, the library is not repeated on each subscription", async
 test("with none, it says how to subscribe", async () => {
   await open([]);
   expect(document.querySelector("main")?.textContent).toContain(
-    "No subscriptions yet. Paste a playlist or a channel in Ingest, and choose Subscribe.",
+    "No subscriptions yet. Paste a playlist or a channel on the Add screen, and choose Subscribe.",
   );
-  await click(byText("main a", "Ingest"));
-  expect(window.location.pathname).toBe(url("/ingest"));
+  await click(byText("main a", "Add screen"));
+  expect(window.location.pathname).toBe(url("/add"));
 });
 
 test("a subscription is paused and resumed, and its next check follows (SUB-4)", async () => {

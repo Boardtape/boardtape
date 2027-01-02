@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The bookmarklet's hand-off to the Ingest screen (ADR-0004, ING-6, ING-7).
+// The bookmarklet's hand-off to the Add screen (ADR-0004, ING-6, ING-7).
 // The bookmarklet opens <base>/ingest#tracklist=<payload>, where the payload
 // is the export, gzip-compressed and base64url-encoded; or, when it fell back
 // to a download, <base>/ingest#paste=<reason>. One made for Home Assistant opens
@@ -13,7 +13,7 @@
 //     soon as the page loads, valid or not (takeHandoff, through
 //     takeFragment in home-assistant.ts, the module that may reach Home
 //     Assistant's page), before the sign-in page can drop it; what it held
-//     waits in this tab's session storage until the Ingest screen reads it
+//     waits in this tab's session storage until the Add screen reads it
 //     (pendingHandoff), so signing in first does not lose it;
 //   - it is inflated only up to MAX_BYTES, 2 MiB, however much it would expand
 //     to (inflate);
@@ -27,6 +27,7 @@
 // The opener is cut before any of this runs (public/cut-opener.js), so the
 // page that opened the tab cannot redirect it afterwards.
 
+import { currentPath, isHandoffAddress } from "../router/routes";
 import { insideHomeAssistant, openedByBookmarklet, takeFragment } from "./home-assistant";
 import { prefix } from "./prefix";
 
@@ -92,13 +93,12 @@ export function parseFragment(hash: string): Handoff | null {
   return null;
 }
 
-// The bookmarklet's destinations outside Home Assistant: a bare origin's
-// (ADR-0004), and one with a path's (ADR-0023 decision 22).
-const HANDOFF_PATHS = new Set(["ingest", "ingest/bookmarklet"]);
-
-// Whether the address takeFragment() reads is one a bookmarklet opens.
+// Whether the address takeFragment() reads is one a bookmarklet opens, or,
+// outside Home Assistant, the Add screen's own, which takes its place.
 function atHandoffAddress(win: Window): boolean {
-  return insideHomeAssistant() ? openedByBookmarklet(win) : HANDOFF_PATHS.has(pathBelowPrefix(win));
+  if (insideHomeAssistant()) return openedByBookmarklet(win);
+  const path = currentPath(win.location.pathname, prefix());
+  return path === "add" || isHandoffAddress(path);
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -111,15 +111,9 @@ function sessionStore(): Store | null {
   }
 }
 
-function pathBelowPrefix(win: Window): string {
-  const base = prefix();
-  const { pathname } = win.location;
-  return (pathname.startsWith(base) ? pathname.slice(base.length) : pathname).replace(/^\/+|\/+$/g, "");
-}
-
 // On an address the bookmarklet opens, take the fragment out of the address at
 // once and keep a hand-off it held for the screen. Called as the page loads
-// (takeHandoffOnLoad), and by the Ingest screen when the fragment changes under
+// (takeHandoffOnLoad), and by the Add screen when the fragment changes under
 // it. Anything else in the fragment is cleared and dropped. Returns the hand-off.
 export function takeHandoff(win: Window = window, store: Store | null = sessionStore()): Handoff | null {
   if (!atHandoffAddress(win)) return null;
@@ -151,7 +145,7 @@ function keep(handoff: Handoff, store: Store | null): Handoff {
 // refused it.
 let pending: Handoff | null = null;
 
-// The hand-off waiting for the Ingest screen, removed as it is read: each is
+// The hand-off waiting for the Add screen, removed as it is read: each is
 // shown once.
 export function pendingHandoff(store: Store | null = sessionStore()): Handoff | null {
   let found: Handoff | null = null;

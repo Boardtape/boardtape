@@ -11,7 +11,7 @@
 // starts, as a password set in Settings inside Home Assistant would make one.
 //
 // The bookmarklet made there opens the own port's address under /boardtape/,
-// and Ingest reads the export from it (HA-10: the port is for the bookmarklet).
+// and Add reads the export from it (HA-10: the port is for the bookmarklet).
 
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
@@ -168,7 +168,7 @@ async function signIn(page: Page, own: string): Promise<void> {
   expect(response.status(), await response.text()).toBe(204);
 }
 
-// Ingest previews a tracklist for a library.
+// Add previews a tracklist for a library.
 async function createLibrary(page: Page, own: string, instance: Instance): Promise<void> {
   const root = join(instance.dataDir, "library");
   await mkdir(root);
@@ -197,7 +197,7 @@ async function clickBookmarklet(context: BrowserContext, link: string): Promise<
   return opened;
 }
 
-test("the bookmarklet made on the own port opens it under /boardtape/, and Ingest reads the export", async ({
+test("the bookmarklet made on the own port opens it under /boardtape/, and Add reads the export", async ({
   page,
   context,
   instance,
@@ -218,8 +218,8 @@ test("the bookmarklet made on the own port opens it under /boardtape/, and Inges
   expect(link).toContain(encodeURIComponent(JSON.stringify(`${own}/boardtape`)));
 
   const ingest = await clickBookmarklet(context, link!);
-  await expect(ingest.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
+  await expect(ingest.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
   await expect(ingest.getByText("Second Tune").first()).toBeVisible();
   await expect(ingest.getByText("did not come with the bookmarklet")).toHaveCount(0);
-  await expect(ingest).toHaveURL(`${own}/boardtape/ingest`); // the export is out of the address
+  await expect(ingest).toHaveURL(`${own}/boardtape/add`); // the export is out of the address
 });

@@ -22,7 +22,7 @@ import {
 } from "../harness/home-assistant";
 import { lowContrast, lowControlContrast, narrowCaptions, selectCaret, smallTargets, textContrast } from "../harness/measure";
 import { screens, settled, sideways } from "../harness/screens";
-import { openIngest } from "../harness/shell";
+import { openAdd } from "../harness/shell";
 import { installStandInSource, STAND_IN } from "../harness/stand-in-source";
 
 test.use({ instanceOptions: { env: FAKE_JOBS_ENV, prepare: installStandInSource } });
@@ -57,8 +57,8 @@ test("standalone, every pointer target is at least 44 by 44 pixels", async ({ pa
     expect.soft(width, "the caret's width").toBeGreaterThan(5);
   }
 
-  // What Ingest shows on the way: the preview, and what adding it did.
-  await openIngest(page);
+  // What Add shows on the way: the preview, and what adding it did.
+  await openAdd(page);
   await page.getByLabel("Address", { exact: true }).fill(STAND_IN.closingSet.url);
   await page.getByRole("button", { name: "Preview" }).click();
   const preview = page.getByRole("region", { name: "Preview" });
@@ -200,13 +200,13 @@ test("inside Home Assistant, when its dark mode cannot be read, every text and b
   expectNothing(found);
 });
 
-test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and Ingest's dropped export and fewer-chapters question read well", async ({
+test("inside Home Assistant, surfaces, tables, tabs and fields have its measurements, and Add's dropped export and fewer-chapters question read well", async ({
   page,
   instance,
   fakeJobs,
 }) => {
   const filled = await fillArchive(page.request, instance, fakeJobs);
-  // What Ingest says when Home Assistant's sign-in dropped the bookmarklet's export.
+  // What Add says when Home Assistant's sign-in dropped the bookmarklet's export.
   const found = nothing();
   await page.setViewportSize(DESKTOP);
   for (const theme of [LIGHT, DARK]) {
@@ -224,7 +224,7 @@ test("inside Home Assistant, surfaces, tables, tabs and fields have its measurem
   for (const size of [DESKTOP, PHONE]) {
     await page.setViewportSize(size);
     for (const theme of [LIGHT, DARK]) {
-      const frame = await openInHomeAssistant(page, `/ingest/attach/${filled.performanceId}`, theme);
+      const frame = await openInHomeAssistant(page, `/add/attach/${filled.performanceId}`, theme);
       await settled(frame, "Or paste the tracklist");
       await frame.getByLabel("Or paste the tracklist").fill(oneChapter.join("\n"));
       // By keyboard: a pointer left over the page would hover what the measuring scrolls under it.
@@ -281,10 +281,16 @@ test("inside Home Assistant, surfaces, tables, tabs and fields have its measurem
   expect.soft(caret.width).toBeGreaterThan(5);
 
   // The sections of Settings are tabs too, not links in the text.
-  const settings = await openInHomeAssistant(page, "/settings/subscriptions", LIGHT);
+  const settings = await openInHomeAssistant(page, "/settings/sources", LIGHT);
   const section = settings.getByRole("navigation", { name: "Settings sections" }).getByRole("link").first();
   expect.soft(await height(section)).toBe(56);
   await expect.soft(section).toHaveCSS("margin-left", "0px");
+
+  // So are the Archive's recordings and subscriptions.
+  const subscriptions = await openInHomeAssistant(page, "/archive/subscriptions", LIGHT);
+  const tab = subscriptions.getByRole("navigation", { name: "Archive sections" }).getByRole("link").first();
+  expect.soft(await height(tab)).toBe(56);
+  await expect.soft(tab).toHaveCSS("margin-left", "0px");
 
   // Its labels are not in capitals, a log line's level included.
   const logged = await fakeJobs.queue({ warn: true });

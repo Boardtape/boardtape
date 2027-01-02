@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The local import half of the Ingest screen (work package 6.7, ING-15): what
+// The local import half of the Add screen (work package 6.7, ING-15): what
 // `boardtape import-dir` does, from the browser. The import roots are read
-// only when the operator asks for them, so opening Ingest asks the server
+// only when the operator asks for them, so opening Add asks the server
 // nothing more. A scan is the dry run: each file that would be imported, with
 // the performance it would become, and each that would be skipped, with why
 // (IMP-2). Nothing is queued until the operator confirms; then one job per

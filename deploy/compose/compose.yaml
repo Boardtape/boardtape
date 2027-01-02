@@ -29,7 +29,7 @@
 # Downloads go to /data/work (work_dir), on disk: /tmp is a small tmpfs.
 #
 # /import is the import root (imports.roots): `boardtape import-dir /import
-# --library NAME`, run with `docker compose exec`, and the Ingest screen
+# --library NAME`, run with `docker compose exec`, and the Add screen
 # import the .m4a files in it (BT_IMPORT, ./import by default). It is mounted
 # read-only, because an import only ever copies from it. Docker creates an
 # empty ./import if it is missing, which is harmless.

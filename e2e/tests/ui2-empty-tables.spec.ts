@@ -15,7 +15,7 @@ import { LIGHT, openInHomeAssistant } from "../harness/home-assistant";
 const EMPTY: [path: `/${string}`, message: string][] = [
   ["/activity", "No jobs yet."],
   ["/settings/libraries", "No libraries yet."],
-  ["/settings/subscriptions", "No subscriptions yet."],
+  ["/archive/subscriptions", "No subscriptions yet."],
 ];
 
 // The message's own lines, by the boxes of its text: it stands on one line, or

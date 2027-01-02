@@ -10,14 +10,14 @@ test("a section of Settings is reached from the navigation, and a reload returns
   void signedIn;
   await page.goto("/settings");
   const sections = page.getByRole("navigation", { name: "Settings sections" });
-  await sections.getByRole("link", { name: "Subscriptions" }).click();
-  await expect(page).toHaveURL(/\/settings\/subscriptions$/);
+  await sections.getByRole("link", { name: "Sources" }).click();
+  await expect(page).toHaveURL(/\/settings\/sources$/);
 
-  for (const again of [() => page.reload(), () => page.goto("/settings/subscriptions")]) {
+  for (const again of [() => page.reload(), () => page.goto("/settings/sources")]) {
     await again();
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 2, name: "Subscriptions" })).toBeVisible();
-    await expect(sections.getByRole("link", { name: "Subscriptions" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { level: 2, name: "Sources" })).toBeVisible();
+    await expect(sections.getByRole("link", { name: "Sources" })).toHaveAttribute("aria-current", "page");
   }
 
   await page.goto("/settings/no-such-section");

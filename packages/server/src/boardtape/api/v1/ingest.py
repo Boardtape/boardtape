@@ -135,7 +135,7 @@ PipelineDep = Annotated[Pipeline, Depends(get_pipeline)]
 
 
 class IngestUrl(BaseModel):
-    """A URL pasted into the Ingest screen."""
+    """A URL pasted into the Add screen."""
 
     url: Annotated[
         str,

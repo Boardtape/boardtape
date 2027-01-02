@@ -29,7 +29,7 @@ export function BookmarkletSection() {
     <>
       <p>
         The bookmarklet is a bookmark that reads the 1001tracklists page you have open and hands its tracklist to
-        Boardtape&rsquo;s Ingest screen. It is made for one address, and holds that address and no password.
+        Boardtape&rsquo;s Add screen. It is made for one address, and holds that address and no password.
       </p>
       {insideHomeAssistant() ? <HomeAssistantGenerator /> : <Generator />}
     </>

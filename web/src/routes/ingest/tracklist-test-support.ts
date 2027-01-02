@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Stand-ins for the tracklist half of the Ingest screen's tests only; never
+// Stand-ins for the tracklist half of the Add screen's tests only; never
 // part of a build: an in-memory server for the tracklist preview and
 // submission routes of 5.6 (#210), the job route and the performance routes
 // the screen reads, answered as the real ones are, in front of the address

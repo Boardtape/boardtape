@@ -9,7 +9,7 @@
 // operator opens the chapter editor and switches the active tracklist (ARC-4,
 // work package 5.7), edits the title, performer and date and replaces the
 // artwork (PUB-3, PUB-5, work package 5.8, PerformanceEdits.tsx), and attaches
-// a tracklist, on the Ingest screen with the performance chosen (ARC-4, work
+// a tracklist, on the Add screen with the performance chosen (ARC-4, work
 // package 5.5), deletes it to the library's trash or restores it from
 // there (REC-7, REC-8, work package 6.6, PerformanceTrash.tsx), and checks and
 // republishes it, each repair beside the problem it repairs (ARC-4, work
@@ -21,7 +21,7 @@ import type { ErrorResponse, JobSummary, PerformanceDetail, Problem } from "../.
 import { DataTable, type Column } from "../../components/DataTable";
 import { StatusBadge } from "../../components/StatusBadge";
 import { Link } from "../../router/router";
-import { activityJobPath, archiveEditorPath, ingestAttachPath } from "../../router/routes";
+import { activityJobPath, archiveEditorPath, addAttachPath } from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
 import { JobStatus } from "../activity/format";
@@ -405,7 +405,7 @@ function Tracklists({ performance: p, onChanged }: { performance: PerformanceDet
         </p>
       )}
       <p className="archive-edit">
-        <Link to={ingestAttachPath(p.id)}>Attach a tracklist</Link> on the Ingest screen, with this performance chosen.
+        <Link to={addAttachPath(p.id)}>Attach a tracklist</Link> on the Add screen, with this performance chosen.
       </p>
     </section>
   );

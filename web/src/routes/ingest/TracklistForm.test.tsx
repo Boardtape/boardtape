@@ -15,7 +15,7 @@ import { TRACKLIST_DRAFT_KEY } from "./tracklist-draft";
 import { IMPORT_POLL_MS, SEARCH_DELAY_MS } from "./TracklistForm";
 import { CUE_SHEET, exportOf, IMPORT_JOB, tracklistServer, type TracklistServer } from "./tracklist-test-support";
 
-// The tracklist half of the Ingest screen against an in-memory server (work
+// The tracklist half of the Add screen against an in-memory server (work
 // package 5.5; ING-6 to ING-11, ING-13, ARC-4): the bookmarklet's hand-off
 // read from the address and cleared from it, each #paste= reason explained,
 // a file chosen or text pasted, the preview row by row, a performance picked
@@ -118,7 +118,7 @@ test("the hand-off is read from the address, cleared from it, and previewed; not
   await open({ at: `/ingest#tracklist=${payload}` });
   // ING-6: gone from the address, and from storage once read.
   expect(window.location.hash).toBe("");
-  expect(window.location.pathname).toBe(`${PREFIX}/ingest`);
+  expect(window.location.pathname).toBe(`${PREFIX}/add`);
   await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
   expect(window.sessionStorage.getItem(HANDOFF_KEY)).toBeNull();
 
@@ -171,7 +171,7 @@ test("the hand-off is read from the address, cleared from it, and previewed; not
   await reload();
   await sleep(50);
   await settle();
-  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(document.querySelector("h1")?.textContent).toBe("Add");
   expect(section().querySelector(".ingest-preview")).toBeNull();
   expect(text()).not.toContain("Synthetic One");
   expect(server.posted).toHaveLength(sends);
@@ -378,7 +378,7 @@ test("Discard empties the draft and sends nothing", async () => {
   await reload();
   await sleep(50);
   await settle();
-  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(document.querySelector("h1")?.textContent).toBe("Add");
   expect(section().querySelector(".ingest-preview")).toBeNull();
   expect(server.posted.map((p) => p.route)).toEqual(["preview"]);
 });
@@ -437,7 +437,7 @@ test("a session that ended keeps the draft, and signing in again brings it back 
   await type(field("Username"), ADMIN.username);
   await type(field("Password"), ADMIN.password);
   await click(button("Sign in"));
-  await until(() => document.querySelector("h1")?.textContent === "Ingest");
+  await until(() => document.querySelector("h1")?.textContent === "Add");
   await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
   expect(text()).toContain("A tracklist from the bookmarklet.");
   await click(button("Attach to Synthetic Artist - Closing Set"));
@@ -458,13 +458,13 @@ test("a hand-off that arrives signed out waits through the sign-in page (ING-6, 
   await type(field("Username"), ADMIN.username);
   await type(field("Password"), ADMIN.password);
   await click(button("Sign in"));
-  await until(() => document.querySelector("h1")?.textContent === "Ingest");
+  await until(() => document.querySelector("h1")?.textContent === "Add");
   await until(() => text().includes("Attach to Synthetic Artist - Closing Set"));
 });
 
 test("Attach a tracklist opens the screen with the performance chosen, at the screen's own address (ARC-4)", async () => {
-  await open({ at: "/ingest/attach/8" });
-  await until(() => window.location.pathname === `${PREFIX}/ingest`);
+  await open({ at: "/add/attach/8" });
+  await until(() => window.location.pathname === `${PREFIX}/add`);
   await pick(new File([JSON.stringify(exportOf())], "SyntheticC3.json", { type: "application/json" }));
   // The performance chosen wins over the recording the tracklist names, and
   // the preview says the two differ, without blocking the confirmation.
@@ -489,12 +489,12 @@ test("with more than one library, the tracklist's library is chosen apart", asyn
 });
 
 test.each<[string, string, Record<string, unknown>]>([
-  ["names the chosen performance's own recording", "/ingest/attach/7", {}],
-  ["names a recording in no performance of the library", "/ingest/attach/8", { media: [{ source: "fake", id: "SyntheticZ9" }] }],
-  ["names no recording", "/ingest/attach/8", { media: [] }],
+  ["names the chosen performance's own recording", "/add/attach/7", {}],
+  ["names a recording in no performance of the library", "/add/attach/8", { media: [{ source: "fake", id: "SyntheticZ9" }] }],
+  ["names no recording", "/add/attach/8", { media: [] }],
 ])("no warning when the tracklist %s (ING-9)", async (_, at, fields) => {
   await open({ at: at as `/${string}` });
-  await until(() => window.location.pathname === `${PREFIX}/ingest`);
+  await until(() => window.location.pathname === `${PREFIX}/add`);
   await pasteText(JSON.stringify(exportOf(fields)));
   await until(() => text().includes("You chose "));
   await sleep(50);

@@ -13,15 +13,17 @@ export type Screen = [path: `/${string}`, settled: string];
 // Each screen, and a text that is there once it has loaded.
 export function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
   return [
+    ["/add", "Or paste the tracklist"],
+    [`/add/attach/${performanceId}`, "Or paste the tracklist"],
+    // The bookmarklet's addresses, which lead to Add.
     ["/ingest", "Or paste the tracklist"],
-    [`/ingest/attach/${performanceId}`, "Or paste the tracklist"],
     ["/ingest/bookmarklet", "Or paste the tracklist"],
     ["/activity", "Waits for"],
     [`/activity/${waitingJobId}`, "Waits for"],
     ["/archive", "Published"],
+    ["/archive/subscriptions", "No subscriptions yet"],
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
-    ["/settings/subscriptions", "No subscriptions yet"],
     ["/settings/libraries", "{performer}/{date}"],
     ["/settings/libraries/new", "For example"],
     [`/settings/libraries/${libraryId}`, "checked only when you ask"],

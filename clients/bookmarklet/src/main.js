@@ -34,12 +34,12 @@ export var PROMPT =
 
 var REASONS = {
   "popup-blocked": "the browser blocked the new tab",
-  "tab-closed": "the new tab was closed, or would not open the Ingest screen",
+  "tab-closed": "the new tab was closed, or would not open the Add screen",
   "no-compression": "this browser cannot compress the export",
   "too-long": "the export is too large for a link",
 };
 
-/** What the fallback saved, and what to do with it on the Ingest screen. */
+/** What the fallback saved, and what to do with it on the Add screen. */
 function saved(result, name) {
   var file = result.downloaded ? "downloaded as " + name : null;
   if (file && result.copied) return "It is on your clipboard, and it was " + file + ". Paste it, or drop the file,";
@@ -120,13 +120,13 @@ export function run(env, base) {
     var answer = win.prompt(hint + PROMPT, found[0] || "");
     if (answer === null) {
       // A suppressed prompt was never shown, so no one cancelled it: export
-      // with no recording, as for an empty answer, and let the Ingest screen
+      // with no recording, as for an empty answer, and let the Add screen
       // ask which performance it is for (ADR-0004). A real cancel exports nothing.
       if (allFast(asked, readClocks(clocks))) break;
       return Promise.resolve(null);
     }
     // An empty answer names no recording: the export's media is [], and the
-    // Ingest screen asks which performance it is for (ING-9).
+    // Add screen asks which performance it is for (ING-9).
     if (answer.trim() === "") break;
     youtubeId = parseYouTubeId(answer);
     if (!youtubeId) {
@@ -146,7 +146,7 @@ export function run(env, base) {
       win.alert(
         "Boardtape: exported " + doc.tracks.length + " rows (" + rows.withCount + " w/, " +
           rows.missingCount + " without timestamp), but " + (REASONS[result.reason] || result.reason) +
-          ".\n" + saved(result, exportFileName(doc)) + " on the Ingest screen at " + screen + "."
+          ".\n" + saved(result, exportFileName(doc)) + " on the Add screen at " + screen + "."
       );
     }
     return result;

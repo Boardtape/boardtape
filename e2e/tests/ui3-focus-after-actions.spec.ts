@@ -107,7 +107,7 @@ test("Preview keeps the focus while the source is asked, and the preview's arriv
 }) => {
   void signedIn;
   await publishSet(page.request, instance);
-  await page.goto("/ingest");
+  await page.goto("/add");
   await page.getByLabel("Address", { exact: true }).fill(STAND_IN.closingSet.url);
   const button = page.getByRole("button", { name: "Preview", exact: true });
   await press(button);

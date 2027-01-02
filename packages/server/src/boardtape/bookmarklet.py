@@ -76,7 +76,7 @@ class TemplateMissing(RuntimeError):
 
 @dataclass(frozen=True)
 class Bookmarklet:
-    #: The Ingest screen it opens, without the fragment.
+    #: The address it opens, which leads to the Add screen, without the fragment.
     opens: str
     #: The ``javascript:`` link itself.
     link: str

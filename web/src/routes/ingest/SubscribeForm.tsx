@@ -19,7 +19,7 @@ import type { ErrorResponse } from "../../api/schema";
 import { ErrorSummary, FormField } from "../../components/FormField";
 import type { LibraryOut } from "../../lib/libraries";
 import { Link } from "../../router/router";
-import { settingsSectionPath, settingsSubscriptionPath } from "../../router/routes";
+import { ARCHIVE_SUBSCRIPTIONS, archiveSubscriptionPath } from "../../router/routes";
 import { fieldError, useFetch } from "../../session/http";
 import { Time } from "../../components/Time";
 import { useOnDenied } from "../archive/performances";
@@ -343,13 +343,13 @@ function NextRuns({ schedule }: { schedule: Answer<ScheduleOut> | null }) {
   );
 }
 
-// A link to the library's subscription in Settings, or to the subscriptions when
+// A link to the library's subscription in the Archive, or to them all when
 // which one is not known.
 function SubscriptionLink({ id }: { id: number | "unknown" }) {
   return id === "unknown" ? (
-    <Link to={settingsSectionPath("subscriptions")}>find it in Settings</Link>
+    <Link to={ARCHIVE_SUBSCRIPTIONS}>find it in the Archive</Link>
   ) : (
-    <Link to={settingsSubscriptionPath(id)}>see the subscription in Settings</Link>
+    <Link to={archiveSubscriptionPath(id)}>see the subscription in the Archive</Link>
   );
 }
 

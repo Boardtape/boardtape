@@ -48,7 +48,7 @@ test("through a panel, the alert names the screen a person can open", async () =
   const { env, events } = fakeEnv({ blockPopup: true });
   env.document = Object.assign(tracklistPage(SELECTORS), { body: env.document.body, createElement: env.document.createElement });
   await run(env, "https://ha.example/boardtape");
-  assert.match(events.find((e) => e.startsWith("alert:")), /on the Ingest screen at https:\/\/ha\.example\/boardtape\/ingest\.$/);
+  assert.match(events.find((e) => e.startsWith("alert:")), /on the Add screen at https:\/\/ha\.example\/boardtape\/add\.$/);
 });
 
 test("preopen opens about:blank and tolerates blockers", () => {
@@ -70,7 +70,7 @@ test("run opens the tab synchronously, before any await", async () => {
   const doc = JSON.parse(decode(tab.location.href.split("#tracklist=")[1]));
   assert.deepEqual(doc.media, [{ source: "youtube", id: "SyntheticB2", url: "https://www.youtube.com/watch?v=SyntheticB2" }]);
   assert.equal(doc.tracks.length, 4);
-  assert.ok(!events.includes("tab.close"), "the Ingest tab must stay open");
+  assert.ok(!events.includes("tab.close"), "the Add tab must stay open");
 });
 
 test("blocked popup falls back to download + clipboard and explains", async () => {
@@ -90,7 +90,7 @@ test("when no copy works, the alert still says the file was downloaded", async (
   assert.deepEqual([result.method, result.reason, result.copied], ["fallback", "popup-blocked", false]);
   const alerts = events.filter((e) => e.startsWith("alert:"));
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /\.\nIt was downloaded as SyntheticB2\.json\. Drop the file on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
+  assert.match(alerts[0], /\.\nIt was downloaded as SyntheticB2\.json\. Drop the file on the Add screen at https:\/\/bt\.example\/add\.$/);
   assert.doesNotMatch(alerts[0], /clipboard|[Pp]aste/);
 });
 
@@ -136,7 +136,7 @@ test("a failed download still copies, and the alert says only the clipboard has 
   assert.deepEqual([result.method, result.downloaded, result.copied], ["fallback", false, true]);
   const alerts = events.filter((e) => e.startsWith("alert:"));
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /could not be downloaded, but it is on your clipboard\. Paste it on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
+  assert.match(alerts[0], /could not be downloaded, but it is on your clipboard\. Paste it on the Add screen at https:\/\/bt\.example\/add\.$/);
   assert.doesNotMatch(alerts[0], /\.json/);
 });
 
@@ -242,7 +242,7 @@ test("run never fails silently when the hand-off throws", async () => {
   };
   const result = await run(env, "https://bt.example");
   assert.equal(result.method, "error");
-  assert.ok(events.some((e) => e.startsWith("alert:") && e.includes("hand-off failed") && e.includes("https://bt.example/ingest")));
+  assert.ok(events.some((e) => /^alert:.*hand-off failed.*; drop it on https:\/\/bt\.example\/add\.$/s.test(e)));
 });
 
 /** A run() whose deliver() rejects: no compression, so it falls back, and the download throws. */
@@ -464,7 +464,7 @@ test("an instant null is read as suppressed when the clocks agree, and exports n
     const { result, media, alerted } = await promptWithClocks(t, { perf, dateMs: 0 });
     assert.equal(result.method, "open", `performance ${name}: a prompt never shown is not a cancel`);
     assert.deepEqual(media, [], `performance ${name}: it names no recording`);
-    assert.ok(!alerted, `performance ${name}: nothing to explain once the Ingest screen opens`);
+    assert.ok(!alerted, `performance ${name}: nothing to explain once the Add screen opens`);
   }
 });
 
@@ -619,5 +619,5 @@ test("run explains a too-long export in its alert", async () => {
   const alerts = events.filter((e) => e.startsWith("alert:"));
   assert.equal(alerts.length, 1);
   assert.match(alerts[0], /exported 400 rows \(0 w\/, 0 without timestamp\), but the export is too large for a link\./);
-  assert.match(alerts[0], /on your clipboard, and it was downloaded as SyntheticB2\.json\. Paste it, or drop the file, on the Ingest screen at https:\/\/bt\.example\/ingest\.$/);
+  assert.match(alerts[0], /on your clipboard, and it was downloaded as SyntheticB2\.json\. Paste it, or drop the file, on the Add screen at https:\/\/bt\.example\/add\.$/);
 });

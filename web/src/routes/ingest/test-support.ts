@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Stand-ins for the Ingest screen's tests only; never part of a build: an
+// Stand-ins for the Add screen's tests only; never part of a build: an
 // in-memory server for the ingest routes of work package 4.7 (#143), the
 // subscribe routes of 6.4 (#217), the job cancel route and the library list,
 // answered as the real ones are, and builders for their bodies. All data is
@@ -329,7 +329,7 @@ export function ingestServer({
             "subscription.exists",
             `This library is already subscribed to this ${found.kind}, as subscription ${existing.id}: ` +
               `api/v1/subscriptions/${existing.id}.`,
-            "Find it in Settings, under Subscriptions, to run, pause or delete it.",
+            "Find it in the Archive, under Subscriptions, to run, pause or delete it.",
           );
         }
         const id = 70 + server.subscriptions.length;

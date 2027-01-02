@@ -21,7 +21,7 @@ import {
   type IngestServer,
 } from "./test-support";
 
-// The Ingest screen's URL half against an in-memory server (ING-1 to ING-5,
+// The Add screen's URL half against an in-memory server (ING-1 to ING-5,
 // ING-12, ING-13): recognising an address at once, the preview as a job with
 // its progress, cancel and failure, an item's details and a playlist's count,
 // a live item refused, confirming, and a draft that survives a session that
@@ -46,7 +46,7 @@ afterEach(() => unmount());
 async function open({ libraries = [library(1)] }: { libraries?: LibraryOut[] } = {}) {
   session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = ingestServer({ libraries, fallback: session.fetch, prefix: PREFIX });
-  window.history.replaceState(null, "", url("/ingest"));
+  window.history.replaceState(null, "", url("/add"));
   await render(<App fetch={server.fetch} />);
 }
 
@@ -98,7 +98,7 @@ function inFigures(label: string): boolean {
 
 test("the screen opens on an address field, with the only library chosen and named, and queues nothing", async () => {
   await open();
-  expect(document.querySelector("h1")?.textContent).toBe("Ingest");
+  expect(document.querySelector("h1")?.textContent).toBe("Add");
   expect(field("Address").value).toBe("");
   expect(text()).toContain("Library: Synthetic Library 1");
   await paste(ITEM_URL);
@@ -438,7 +438,7 @@ test("a session that ended keeps the draft, and signing in again brings it back 
   await type(field("Username"), ADMIN.username);
   await type(field("Password"), ADMIN.password);
   await click(button("Sign in"));
-  await until(() => document.querySelector("h1")?.textContent === "Ingest");
+  await until(() => document.querySelector("h1")?.textContent === "Add");
   expect(field("Address").value).toBe(ITEM_URL);
   await until(() => detail("Title") === "Synthetic Artist - Closing Set");
   await click(button("Add to Synthetic Library 1"));

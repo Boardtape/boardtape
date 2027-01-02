@@ -251,6 +251,8 @@ input[type="radio"] { accent-color: var(--bt-accent); }
   align-items: center;
   justify-content: center;
   height: 100%;
+  /* A short word, such as Add, is a whole target too (UI-3). */
+  min-width: var(--bt-target);
   min-height: var(--bt-tab-height);
   padding: 0 var(--bt-space-2);
   color: var(--bt-ink-2);
@@ -262,6 +264,33 @@ input[type="radio"] { accent-color: var(--bt-accent); }
 
 /* The open screen: bold, in ink, over an accent bar; not the colour alone (UI-3). */
 .screen-nav a[aria-current="page"] {
+  color: var(--bt-ink);
+  font-weight: var(--bt-weight-strong);
+  border-bottom-color: var(--bt-accent);
+}
+
+/* A screen's own sections (shell/SectionLinks.tsx): words in a row that wraps,
+   marked as the screens are: bold, over an accent bar, not by the colour alone
+   (UI-3). */
+.section-nav { border-bottom: var(--bt-rule-width) solid var(--bt-rule); }
+.section-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
+.section-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--bt-target);
+  /* A tab's height, where the theme sets one (Home Assistant's are 56px). */
+  min-height: var(--bt-tab-height, var(--bt-target));
+  /* A box of its own: not the padding and margin a link in the text has. */
+  margin-inline: 0;
+  padding: 0;
+  color: var(--bt-ink-2);
+  text-decoration: none;
+  border-block: 3px solid transparent;
+}
+.section-nav a:focus-visible { outline-offset: 2px; }
+.section-nav a:hover { color: var(--bt-ink); border-bottom-color: var(--bt-rule); }
+.section-nav a[aria-current="page"] {
   color: var(--bt-ink);
   font-weight: var(--bt-weight-strong);
   border-bottom-color: var(--bt-accent);

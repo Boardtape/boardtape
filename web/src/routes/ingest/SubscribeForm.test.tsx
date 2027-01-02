@@ -85,7 +85,7 @@ async function asked() {
   await settle();
 }
 
-// The Ingest screen with a playlist's preview ready, and the form open;
+// The Add screen with a playlist's preview ready, and the form open;
 // `before` sets the server up first.
 // With `libraries`, more than one, the first is chosen.
 async function subscribeForm(before: (server: IngestServer) => void = () => {}, libraries?: LibraryOut[]) {
@@ -93,7 +93,7 @@ async function subscribeForm(before: (server: IngestServer) => void = () => {}, 
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = ingestServer({ fallback: session.fetch, prefix: PREFIX, ...(libraries ? { libraries } : {}) });
   before(server);
-  window.history.replaceState(null, "", url("/ingest"));
+  window.history.replaceState(null, "", url("/add"));
   await render(<App fetch={server.fetch} />);
   if (libraries) await choose(libraryPicker(), String(libraries[0].id));
   await type(field("Address"), address);
@@ -112,7 +112,7 @@ async function subscribeForm(before: (server: IngestServer) => void = () => {}, 
 test("a single recording offers no Subscribe", async () => {
   const session = mockServer({ prefix: PREFIX, administrator: ADMIN, signedIn: ADMIN.username });
   server = ingestServer({ fallback: session.fetch, prefix: PREFIX });
-  window.history.replaceState(null, "", url("/ingest"));
+  window.history.replaceState(null, "", url("/add"));
   await render(<App fetch={server.fetch} />);
   await type(field("Address"), ITEM_URL);
   await sleep(RECOGNISE_DELAY_MS + 25);
@@ -215,7 +215,7 @@ test("a cron expression shows its next three runs, and one that cannot be read i
   expect(await violations()).toEqual([]);
 });
 
-test("subscribing creates the subscription, says when it is next checked, and points to Settings (SUB-4)", async () => {
+test("subscribing creates the subscription, says when it is next checked, and points to the Archive (SUB-4)", async () => {
   const id = await subscribeForm();
   await click(field("Every day"));
   await click(field("The most recent"));
@@ -235,8 +235,8 @@ test("subscribing creates the subscription, says when it is next checked, and po
   expect(text()).toContain("Its first check runs now.");
   expect(text()).toContain("Then it is checked every day");
   expect(document.querySelector("main time")?.getAttribute("datetime")).toBe("2026-11-02T00:00:00Z");
-  await click(byText("main a", "Manage subscriptions in Settings"));
-  expect(window.location.pathname).toBe(url("/settings/subscriptions"));
+  await click(byText("main a", "Manage subscriptions in the Archive"));
+  expect(window.location.pathname).toBe(url("/archive/subscriptions"));
 });
 
 test("the message goes on naming the library that was subscribed, when another is chosen afterwards (#513)", async () => {
@@ -271,12 +271,12 @@ test("a library already subscribed is told so, with a link to that subscription,
   await subscribeForm((s) => {
     s.subscriptions.push(subscriptionOut({ id: 74 }));
   });
-  expect(count()).toBe("This library is already subscribed to this playlist: see the subscription in Settings.");
-  const link = byText<HTMLAnchorElement>(".ingest-count a", "see the subscription in Settings");
-  expect(link.getAttribute("href")).toBe(url("/settings/subscriptions/74"));
+  expect(count()).toBe("This library is already subscribed to this playlist: see the subscription in the Archive.");
+  const link = byText<HTMLAnchorElement>(".ingest-count a", "see the subscription in the Archive");
+  expect(link.getAttribute("href")).toBe(url("/archive/subscriptions/74"));
   await click(link);
-  expect(window.location.pathname).toBe(url("/settings/subscriptions/74"));
-  expect(document.querySelector("h1")?.textContent).toBe("Settings");
+  expect(window.location.pathname).toBe(url("/archive/subscriptions/74"));
+  expect(document.querySelector("h1")?.textContent).toBe("Archive");
 });
 
 test("subscribing again is refused, saying so and linking to the subscription (SUB-4)", async () => {
@@ -288,7 +288,7 @@ test("subscribing again is refused, saying so and linking to the subscription (S
   const alert = document.querySelector('.ingest-subscribe [role="alert"]')!;
   expect(alert.textContent).toContain("This library is already subscribed to this playlist.");
   expect(alert.textContent).toContain("Nothing was changed.");
-  expect(alert.querySelector("a")?.getAttribute("href")).toBe(url("/settings/subscriptions/75"));
+  expect(alert.querySelector("a")?.getAttribute("href")).toBe(url("/archive/subscriptions/75"));
   expect(server.subscriptions.map((s) => s.id)).toEqual([75]);
   expect(await violations()).toEqual([]);
 });

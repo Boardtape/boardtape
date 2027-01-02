@@ -1605,7 +1605,7 @@ export interface components {
         BookmarkletOut: {
             /**
              * Opens
-             * @description The Ingest screen it opens, without the export.
+             * @description The address it opens, which leads to the Add screen, without the export.
              */
             opens: string;
             /**
@@ -2519,7 +2519,7 @@ export interface components {
         };
         /**
          * IngestUrl
-         * @description A URL pasted into the Ingest screen.
+         * @description A URL pasted into the Add screen.
          */
         IngestUrl: {
             /**
@@ -4117,12 +4117,12 @@ export interface components {
          */
         TracklistDetail: {
             tracklist: components["schemas"]["TracklistOut"];
-            /** @description Its rows and plan, as the Ingest preview gives them. */
+            /** @description Its rows and plan, as the Add screen's preview gives them. */
             content: components["schemas"]["DraftTracklist"];
         };
         /**
          * TracklistDraft
-         * @description A tracklist handed in on the Ingest screen, and the performance it is for (ING-9).
+         * @description A tracklist handed in on the Add screen, and the performance it is for (ING-9).
          *
          *     The document is ``content``, its bytes in base64, or ``data``, a JSON
          *     value, or both; at most 2 MiB in all.

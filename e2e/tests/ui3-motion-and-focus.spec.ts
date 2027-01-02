@@ -40,7 +40,7 @@ test("with reduced motion nothing moves, and without it the controls still ease"
   const job = await fakeJobs.queue({ steps: 600, step_seconds: 1 });
   const screens: [string, string][] = [
     ["/archive", "Archive"],
-    ["/ingest", "Ingest"],
+    ["/add", "Add"],
     ["/activity", "Activity"],
     [`/activity/${job.id}`, `Job ${job.id}`],
     ["/settings/libraries", "Settings"],

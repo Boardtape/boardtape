@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen, its URL half (work package 4.7; ING-1 to ING-5, ING-12,
+// The Add screen, its URL half (work package 4.7; ING-1 to ING-5, ING-12,
 // ING-13). The operator pastes an address; the screen says at once which
 // source recognises it and what it is (ING-2), with the library it would go
 // to (LIB-4: the only library is chosen without asking, and named). Fetching
@@ -19,7 +19,7 @@
 // from the address (ING-1), is TracklistForm (work package 5.5): the
 // bookmarklet's hand-off, a dropped, picked or pasted tracklist, its preview
 // and the performance it is for; a performance's page opens it at
-// ingest/attach/<id> with that performance chosen (ARC-4).
+// add/attach/<id> with that performance chosen (ARC-4).
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -32,10 +32,10 @@ import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
 import {
   activityJobPath,
+  addAttachOf,
+  ARCHIVE_SUBSCRIPTIONS,
   archivePerformancePath,
-  INGEST_BOOKMARKLET,
-  ingestAttachOf,
-  settingsSectionPath,
+  isHandoffAddress,
   SETUP_LIBRARY,
 } from "../../router/routes";
 import { Time } from "../../components/Time";
@@ -113,9 +113,9 @@ export function IngestScreen() {
 
   useEffect(() => writeDraft(draft), [draft]);
 
-  // Opened by a bookmarklet at ingest/bookmarklet: on to the screen's own address.
+  // Opened at a bookmarklet's address: on to the screen's own.
   useEffect(() => {
-    if (path === INGEST_BOOKMARKLET) navigate("ingest", { replace: true, quiet: true });
+    if (isHandoffAddress(path)) navigate("add", { replace: true, quiet: true });
   }, [path, navigate]);
 
   // Recognise the address once the typing pauses (ING-2).
@@ -257,7 +257,7 @@ export function IngestScreen() {
   };
 
   return (
-    <Page title="Ingest" className="ingest">
+    <Page title="Add" className="ingest">
       <section className="ingest-url" aria-labelledby="ingest-url-heading">
         <h2 id="ingest-url-heading">Add from an address</h2>
         {libraries.kind === "failed" && (
@@ -335,7 +335,7 @@ export function IngestScreen() {
       {added && <AddedView added={added.result} preview={added.preview} library={added.library} />}
       {subscribed && <SubscribedView subscription={subscribed.subscription} library={subscribed.library} />}
 
-      {!(libraries.kind === "loaded" && list.length === 0) && <TracklistForm libraries={list} attach={ingestAttachOf(path)} />}
+      {!(libraries.kind === "loaded" && list.length === 0) && <TracklistForm libraries={list} attach={addAttachOf(path)} />}
       {libraries.kind === "loaded" && list.length > 0 && <ImportForm libraries={list} />}
     </Page>
   );
@@ -657,7 +657,7 @@ function SubscribedView({ subscription, library }: { subscription: SubscriptionO
           </p>
         )}
         <p>
-          <Link to={settingsSectionPath("subscriptions")}>Manage subscriptions in Settings</Link>
+          <Link to={ARCHIVE_SUBSCRIPTIONS}>Manage subscriptions in the Archive</Link>
         </p>
       </div>
     </section>

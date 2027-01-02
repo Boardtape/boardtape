@@ -48,6 +48,7 @@
 .archive-back { margin: 0; }
 .archive-section { display: grid; gap: var(--bt-space-2); }
 .archive-section .data-table { width: 100%; }
+.archive-subscriptions > p { margin: 0; }
 
 .archive-facts {
   margin: 0;

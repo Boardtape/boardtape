@@ -60,10 +60,11 @@ type Screen = [path: `/${string}`, settled: string];
 
 function screens({ libraryId, performanceId, waitingJobId, playerId }: FilledArchive): Screen[] {
   return [
-    ["/ingest", "Or paste the tracklist"],
+    ["/add", "Or paste the tracklist"],
     ["/activity", "Waits for"],
     [`/activity/${waitingJobId}`, "Waits for"],
     ["/archive", "Published"],
+    ["/archive/subscriptions", "No subscriptions yet"],
     [`/archive/${performanceId}`, "Latest jobs"],
     [`/archive/${performanceId}/editor`, "Chapter plan"],
     ["/settings/libraries", "{performer}/{date}"],

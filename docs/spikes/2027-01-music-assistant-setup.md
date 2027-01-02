@@ -12,7 +12,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 - **Read, not run:** Music Assistant's source at 2.10.0, 2.10.16, 2.11.0 and 2.11.2, and its public documentation
 - **Earlier spike:** [Music Assistant scoped rescan and chapters](2026-12-music-assistant-sync.md)
 
-This report changes no product, no PRD and no ADR. The two change requests in it are drafts and have not been opened.
+This report changes no product, no PRD and no ADR. Its two draft change requests were opened at the product owner's request once the report was written: [#656](https://github.com/Boardtape/boardtape/issues/656) and [#657](https://github.com/Boardtape/boardtape/issues/657). Neither is decided.
 
 ## Answer
 
@@ -238,9 +238,11 @@ SETUP-6 may already cover this ("Each step checks what it set and says the resul
 
 ## Draft change requests
 
-Not opened. They follow the *Requirement change request* form.
+As drafted for the *Requirement change request* form. The issues are what the product owner decides on.
 
 ### Draft 1: choose the folder, and offer to add it
+
+Opened as [#656](https://github.com/Boardtape/boardtape/issues/656).
 
 **Requirement:** PRD-0001 PLY-6, and a new PLY-9
 
@@ -257,6 +259,8 @@ A user would notice: after they paste the token, one button adds the folder, and
 **Effect on work already done or planned:** the Music Assistant player and its tests against a recorded exchange; the players' section of Settings; the Music Assistant step of 8.9 (#645). The documentation keeps the steps by hand. No new permission, host or stored secret. Adding the folder is outside the [decided cut for `0.1.0`](https://github.com/Boardtape/boardtape/issues/393#issuecomment-8293960054), so accepting PLY-9 for `0.1.0` changes that cut. Size: S for PLY-6, S to M for PLY-9.
 
 ### Draft 2: say "listed" only when it is
+
+Opened as [#657](https://github.com/Boardtape/boardtape/issues/657).
 
 **Requirement:** PRD-0001 SETUP-6
 

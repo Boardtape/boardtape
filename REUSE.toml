@@ -129,3 +129,9 @@ path = ["web/.impeccable/config.json"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 The Boardtape contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Trial only (spike #648): this branch is never merged.
+[[annotations]]
+path = ["spike/**", "packages/server/src/boardtape/api/v1/trial_static/**"]
+SPDX-FileCopyrightText = "2027 The Boardtape contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

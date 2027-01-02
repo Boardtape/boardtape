@@ -26,6 +26,7 @@ from . import (
     system,
     tracklists,
     trash,
+    trial_audio,
     youtube,
 )
 
@@ -52,5 +53,6 @@ router.include_router(ingest_tracklists.router)
 router.include_router(ingest_imports.router)
 router.include_router(subscriptions.router)
 router.include_router(development.router)
+router.include_router(trial_audio.router)
 
 __all__ = ["router"]

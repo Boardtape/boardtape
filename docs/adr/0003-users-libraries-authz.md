@@ -1,6 +1,6 @@
 # ADR-0003: Users, libraries and authorization
 
-- **Status:** accepted (2026-12-04).
+- **Status:** accepted (2026-12-04). Superseded in part by [ADR-0034](0034-audio-in-the-browser.md) (2027-01-01): the sentence "Playback stays in the media players" has one exception, listening while marking times.
 
 ## Context
 

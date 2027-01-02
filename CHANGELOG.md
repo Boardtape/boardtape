@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A screen reader says when the preview of an address has arrived on the Ingest screen, with the recording's title or how many recordings a playlist would queue, and when a preview was cancelled. The preview appeared without a word while the focus was still on **Preview**.
 - After a tracklist is attached on the Ingest screen, the line that links to its import no longer says "Its import is queued" beside a job that is running or has finished. It reads "Its job:", and the status beside it says where the job is.
 - When a webhook's receiver answers 401 or 403 and the request used no secret, the message says so and where to put the key. It said to check the secret, even when none was set.
+- A recording published while Music Assistant was already scanning the same folder could stay missing there until the next publication or Music Assistant's next scan, up to 12 hours later, although Boardtape said that it had been told. Music Assistant ignores a rescan during a scan, so Boardtape now waits up to a minute for the scan to end before it asks, and tries again later if the scan takes longer.
 
 ### Internal
 

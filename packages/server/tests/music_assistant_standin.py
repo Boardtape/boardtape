@@ -12,11 +12,16 @@ every identifier, name and address in them is synthetic, and the token is
 ``<redacted>`` (the right one) or ``<redacted-wrong>``.
 
 :class:`StandIn` answers a command with the replies recorded after it, under
-the client's own message id. It answers two commands from its own state rather
+the client's own message id. It answers three commands from its own state rather
 than the recording, as Music Assistant does: ``providers``, from
-:attr:`StandIn.providers`, and ``music/sync``, which starts nothing for a
-source it does not have or that is not available. A command the recording does not hold is answered
+:attr:`StandIn.providers`; ``music/sync``, which starts nothing for a
+source it does not have or that is not available; and ``tasks/get``, from
+:attr:`StandIn.scans`. A command the recording does not hold is answered
 with error 999 and kept in :attr:`StandIn.unrecorded`.
+
+``tasks/get`` is not in the recording. Its answers, and a ``music/sync`` that is
+answered as usual but scans nothing while the source is being scanned, follow
+Music Assistant 2.10.16's source and what the spike of issue #649 saw on 2.11.2.
 
 The same stand-in serves an in-memory connection (:meth:`StandIn.connect`,
 which a player takes as its ``connect``) or a real WebSocket server on
@@ -82,6 +87,11 @@ class StandIn:
         recorded = self.replies[_key("providers", {"provider_type": "music"})]
         #: The sources it has; a test may change them.
         self.providers: list[Message] = [dict(p) for p in recorded[-1]["result"]]
+        #: The scans that are running: each task's id, and how many more times
+        #: ``tasks/get`` says that it runs before it has ended.
+        self.scans: dict[str, int] = {}
+        #: How many times ``music/sync`` started a scan, rather than being dropped.
+        self.rescans = 0
         #: Every message it received, the token replaced as in the recording.
         self.received: list[Message] = []
         #: Commands it had no recording for.
@@ -122,6 +132,8 @@ class StandIn:
             return [{"message_id": message_id, "error_code": code, "details": details}]
         if command == "providers":
             return self._result(message_id, [dict(p) for p in self.providers])
+        if command == "tasks/get":
+            return [self._task(message_id, str(args.get("task_id")))]
         recorded = self.replies.get(_key(str(command), args))
         if command == "music/sync":
             wanted = set(args.get("providers") or [])
@@ -129,6 +141,8 @@ class StandIn:
             if not wanted & working:
                 # Music Assistant skips a source it does not have, or has not loaded.
                 return self._result(message_id, [])
+            if not any(self.scans.values()):
+                self.rescans += 1
         if recorded is None:
             self.unrecorded.append(message)
             return [
@@ -143,6 +157,19 @@ class StandIn:
             else:
                 replies.append({**reply, "message_id": message_id})
         return replies
+
+    def _task(self, message_id: object, task_id: str) -> Message:
+        """The answer to ``tasks/get``; a scan that runs is one look nearer its end."""
+        if task_id not in self.scans:
+            return {
+                "message_id": message_id,
+                "error_code": 3,
+                "details": f"Task {task_id} not found",
+            }
+        left = self.scans[task_id]
+        self.scans[task_id] = max(0, left - 1)
+        status = "running" if left else "success"
+        return {"message_id": message_id, "result": {"id": task_id, "status": status, "logs": []}}
 
     def _result(self, message_id: object, result: Any) -> list[Message]:
         if self.partial and isinstance(result, list) and len(result) > 1:

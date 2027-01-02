@@ -61,6 +61,7 @@ def make_player(
     if stand_in is not None:
         player.connect = stand_in.connect
     player.clock = lambda: NOW
+    player.scan_poll = 0
     return player
 
 
@@ -108,9 +109,12 @@ async def test_a_delivery_is_the_recorded_exchange(stand_in: StandIn, ctx: FakeJ
     assert result == NotifyResult(
         delivered=True, detail=f"Music Assistant 2.10.16 is rescanning {SOURCE_NAME}."
     )
-    assert [{k: v for k, v in m.items() if k != "message_id"} for m in stand_in.received] == (
-        sent_in("delivery")
-    )
+    # The recording was made before the player looked for a scan that is running.
+    assert [
+        {k: v for k, v in m.items() if k != "message_id"}
+        for m in stand_in.received
+        if m["command"] != "tasks/get"
+    ] == sent_in("delivery")
     assert stand_in.unrecorded == []
     assert stand_in.urls == ["ws://192.0.2.20:8095/ws"]
 
@@ -128,6 +132,53 @@ async def test_a_test_notification_sends_the_same_rescan(stand_in: StandIn, ctx:
     result = await make_player(stand_in).notify((), ctx)
     assert result.delivered
     assert stand_in.commands() == ["auth", "music/sync", "providers"]
+
+
+def scan_of(media_type: str) -> str:
+    return f"music_sync_{SOURCE}_{media_type}"
+
+
+@pytest.mark.parametrize(
+    "scans",
+    [
+        pytest.param({"track": 3, "playlist": 0}, id="music, first scan"),
+        pytest.param({"track": 0, "playlist": 3}, id="music, second scan"),
+        pytest.param({"audiobook": 3}, id="audiobooks"),
+    ],
+)
+async def test_a_rescan_waits_for_the_scan_that_is_running(
+    stand_in: StandIn, ctx: FakeJobContext, scans: dict[str, int]
+):
+    """Music Assistant drops a rescan sent during a scan, and answers it as usual."""
+    stand_in.scans = {scan_of(media_type): looks for media_type, looks in scans.items()}
+    result = await make_player(stand_in).notify(CHANGES, ctx)
+    assert result.delivered, result.detail
+    assert stand_in.commands().count("music/sync") == 1
+    assert stand_in.rescans == 1, "the rescan was sent during the scan, and dropped"
+
+
+async def test_a_scan_that_outlasts_the_wait_is_retryable(stand_in: StandIn, ctx: FakeJobContext):
+    stand_in.scans = {scan_of("track"): 1_000_000}
+    player = make_player(stand_in)
+    player.scan_wait = 0
+    result = await player.notify(CHANGES, ctx)
+    assert not result.delivered and result.retryable
+    assert f"Music Assistant 2.10.16 is still scanning {SOURCE_NAME}" in (result.detail or "")
+    assert "music/sync" not in stand_in.commands()
+
+
+async def test_a_scan_that_cannot_be_looked_up_does_not_stop_the_rescan(
+    stand_in: StandIn, ctx: FakeJobContext
+):
+    stand_in.errors["tasks/get"] = (22, "This command requires the system.read scope")
+    assert (await make_player(stand_in).notify(CHANGES, ctx)).delivered
+    assert stand_in.rescans == 1
+
+
+async def test_a_test_notification_does_not_wait_for_a_scan(stand_in: StandIn, ctx: FakeJobContext):
+    """Nothing was published, and whoever asked for it waits for the answer (PLY-7)."""
+    stand_in.scans = {scan_of("track"): 1_000_000}
+    assert (await make_player(stand_in).notify((), ctx)).delivered
 
 
 async def test_each_delivery_opens_its_own_connection(stand_in: StandIn, ctx: FakeJobContext):
@@ -465,7 +516,8 @@ async def test_a_delivery_over_a_real_websocket(stand_in: StandIn, ctx: FakeJobC
         result = await player.notify(CHANGES, ctx)
         sources = await player.library_sources()
     assert result.delivered, result.detail
-    assert stand_in.commands()[:3] == ["auth", "music/sync", "providers"]
+    looks = ["tasks/get"] * 3
+    assert stand_in.commands()[:6] == ["auth", *looks, "music/sync", "providers"]
     assert [s.id for s in sources if s.chosen] == [SOURCE]
 
 

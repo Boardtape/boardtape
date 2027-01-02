@@ -148,6 +148,7 @@ At a milestone's exit, `python3 scripts/check_requirements.py --exit M7` also fa
 | SET-6 | Must | `web/src/routes/archive/editor/ChapterEditor.test.tsx::the plan beside the rows is the server's, for the rows as they are now`<br>`packages/server/tests/test_tracklists_api.py::test_the_preview_marks_each_problem_on_its_row_and_stores_nothing` |  |
 | SET-7 | Must | `packages/server/tests/test_tracklists_api.py::test_a_saved_edit_is_a_new_active_tracklist_that_keeps_the_original_and_republishes`<br>`web/src/routes/archive/editor/ChapterEditor.test.tsx::a saved edit becomes the tracklist the editor starts from, and names its republish`<br>`e2e/tests/m5-chapter-editor.spec.ts::the operator edits the active tracklist from the performance's page, and the edit is published` |  |
 | SET-8 | Must | `packages/server/tests/test_tracklists_api.py::test_an_untimed_edit_publishes_its_rows_as_skipped_and_no_chapters`<br>`packages/server/tests/test_validation.py::test_confidence_threshold_skips_estimated_timings`<br>`packages/server/tests/test_render.py::test_a_plan_with_no_tracks_is_one_track_with_every_row_skipped` |  |
+| SET-9 | Must | release check 9<br>work package 8.15 | Release check 9 is the check by ear; 8.15 brings the tests. |
 
 ## 9.7 Renditions and publication
 

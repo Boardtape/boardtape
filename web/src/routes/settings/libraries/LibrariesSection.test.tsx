@@ -238,7 +238,7 @@ test("the first library is made from a name, a folder and the server's defaults 
   ]);
   expect(address()).toBe("/settings/libraries/5");
   expect(said()).toContain("Created First Sets.");
-  expect(byText("a", "Ingest").getAttribute("href")).toBe(`${PREFIX}/ingest`);
+  expect(byText("a", "Add screen").getAttribute("href")).toBe(`${PREFIX}/add`);
 });
 
 test("inside Home Assistant the first library starts from the folder the app makes (HA-3)", async () => {

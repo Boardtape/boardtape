@@ -7,7 +7,9 @@
 // it is empty, the steps that fill it stand there instead (FirstSteps, ARC-2).
 // Each performance has its own page at archive/<id> (PerformanceView, ARC-3 to
 // ARC-5), and its chapter editor at archive/<id>/editor (ChapterEditor, SET-4
-// to SET-7). Long titles wrap rather than hide (ARC-6).
+// to SET-7). Beside the list, at archive/subscriptions, are the subscriptions
+// that add to it (SubscriptionsView, CFG-1). Long titles wrap rather than hide
+// (ARC-6).
 
 import "./archive.css";
 
@@ -21,9 +23,17 @@ import { useLibraries } from "../../lib/libraries";
 import { LibraryPicker } from "../../lib/LibraryPicker";
 import { useRouter } from "../../router/context";
 import { Link } from "../../router/router";
-import { activityJobPath, archiveEditorOf, archivePerformanceOf, archivePerformancePath } from "../../router/routes";
+import {
+  activityJobPath,
+  ARCHIVE_SUBSCRIPTIONS,
+  archiveEditorOf,
+  archivePerformanceOf,
+  archivePerformancePath,
+  archiveSubscriptionOf,
+} from "../../router/routes";
 import { useFetch } from "../../session/http";
 import { Page } from "../../shell/Page";
+import { SectionLinks } from "../../shell/SectionLinks";
 import { Time } from "../../components/Time";
 import { isFiltered, listPerformances, NO_FILTERS, type Filters } from "./calls";
 import { ChapterEditor } from "./editor/ChapterEditor";
@@ -31,6 +41,7 @@ import { ConnectPlayerHint, FirstSteps } from "./FirstSteps";
 import { useHasPlayer } from "./has-player";
 import { attentionText, dateText, durationText, performanceTitle, stateName, STATES, useOnDenied } from "./performances";
 import { PerformanceView } from "./PerformanceView";
+import { SubscriptionsView } from "./subscriptions/SubscriptionsView";
 
 // How long the search waits for typing to pause before it asks the server.
 export const SEARCH_DELAY_MS = 300;
@@ -51,7 +62,43 @@ export function ArchiveScreen() {
   if (id !== null) return <PerformanceView key={id} id={id} />;
   const edited = archiveEditorOf(path);
   if (edited !== null) return <ChapterEditor key={edited} performanceId={edited} />;
-  return <PerformanceList />;
+  return <Tabs subscriptions={path === ARCHIVE_SUBSCRIPTIONS || archiveSubscriptionOf(path) !== null} />;
+}
+
+// The Archive's two tabs (CFG-1): the recordings it holds, and the
+// subscriptions that add to it.
+function Tabs({ subscriptions }: { subscriptions: boolean }) {
+  const { changes } = useRouter();
+  // On arriving, the page's heading takes the focus (Page.tsx), and on moving to
+  // the recordings too. On moving to the subscriptions theirs does, so that the
+  // tab is announced (UI-3): this effect runs after the page's.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const arrived = useRef(changes);
+  useEffect(() => {
+    if (changes !== arrived.current) heading.current?.focus();
+  }, [changes]);
+  return (
+    <Page title="Archive" documentTitle={subscriptions ? "Subscriptions - Archive" : "Archive"} className="archive">
+      <nav className="section-nav" aria-label="Archive sections">
+        <SectionLinks
+          links={[
+            { to: "archive", title: "Recordings", current: !subscriptions },
+            { to: ARCHIVE_SUBSCRIPTIONS, title: "Subscriptions", current: subscriptions },
+          ]}
+        />
+      </nav>
+      {subscriptions ? (
+        <section className="archive-section archive-subscriptions" aria-labelledby="archive-subscriptions-heading">
+          <h2 id="archive-subscriptions-heading" ref={heading} tabIndex={-1}>
+            Subscriptions
+          </h2>
+          <SubscriptionsView />
+        </section>
+      ) : (
+        <PerformanceList />
+      )}
+    </Page>
+  );
 }
 
 interface Shown {
@@ -136,7 +183,7 @@ function PerformanceList() {
   };
 
   return (
-    <Page title="Archive" className="archive">
+    <>
       {/* An empty archive has nothing to filter. Until the first answer it is
           not known to be empty, and filters that came and went would only flash. */}
       {(filtersOpened || (shown === null ? error !== null : !empty)) && (
@@ -194,7 +241,7 @@ function PerformanceList() {
           </button>
         )}
       </section>
-    </Page>
+    </>
   );
 }
 

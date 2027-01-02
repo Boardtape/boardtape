@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The tracklist half of Ingest: a draft's preview, and its submission (work package 5.6).
+"""The tracklist half of the Add screen: a draft's preview, and its submission (work package 5.6).
 
-A *draft* is a tracklist the operator handed in, as the Ingest screen holds it
+A *draft* is a tracklist the operator handed in, as the Add screen holds it
 before it is confirmed: a document (a bookmarklet export, dropped, pasted or
 handed over in the address), and, when the tracklist names no recording or
 one that is not in the library, the performance the operator picked or the
@@ -38,7 +38,7 @@ The operator's answer comes with the submission, in the draft's own
 asks again: with no answer, a submission the question applies to is refused
 with ``409`` ``tracklist.fewer_chapters``; an answer about a tracklist that is
 no longer the active one is refused with ``409`` ``tracklist.active_changed``.
-Either way the Ingest screen previews the draft again and asks anew. An
+Either way the Add screen previews the draft again and asks anew. An
 answer about the tracklist still active is applied as given, since it is the
 operator's choice (``boardtape.pipeline.tracklists``, "Fewer chapters").
 
@@ -185,7 +185,7 @@ class FewerChaptersAnswer(BaseModel):
 
 
 class TracklistDraft(BaseModel):
-    """A tracklist handed in on the Ingest screen, and the performance it is for (ING-9).
+    """A tracklist handed in on the Add screen, and the performance it is for (ING-9).
 
     The document is ``content``, its bytes in base64, or ``data``, a JSON
     value, or both; at most 2 MiB in all.

@@ -39,9 +39,9 @@ import { ThemeProvider } from "./theme/theme";
 // Each screen's component. A new screen goes in router/routes.ts's SCREENS and
 // here, in its own folder under routes/.
 const SCREEN_COMPONENTS: Record<ScreenId, ComponentType> = {
-  ingest: IngestScreen,
-  activity: ActivityScreen,
   archive: ArchiveScreen,
+  add: IngestScreen,
+  activity: ActivityScreen,
   settings: SettingsScreen,
 };
 

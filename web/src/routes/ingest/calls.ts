@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen's calls to the ingest routes (work package 4.7, #143, and
+// The Add screen's calls to the ingest routes (work package 4.7, #143, and
 // the tracklist routes of 5.6, #210),
 // through the generated client with the page's fetch (clientFor), so that the
 // tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in

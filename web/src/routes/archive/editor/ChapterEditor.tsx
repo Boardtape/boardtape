@@ -191,7 +191,7 @@ export function ChapterEditor({ performanceId }: { performanceId: number }) {
         {loaded.kind === "loading" && <p>Loading the tracklist.</p>}
         {loaded.kind === "missing" && <p>{loaded.error.message} It may have been removed from the archive.</p>}
         {loaded.kind === "none" && (
-          <p>This performance has no tracklist to edit yet. Attach one on the Ingest screen first.</p>
+          <p>This performance has no tracklist to edit yet. Attach one on the Add screen first.</p>
         )}
         {loaded.kind === "failed" && (
           <div className="archive-failed" role="alert">

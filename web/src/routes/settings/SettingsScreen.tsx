@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Settings screen's frame (work package 7.1; CFG-1, UI-5): the navigation
-// between its sections, and the one its address names, settings/<section>. The
+// The Settings screen's frame (work packages 7.1 and 8.8; CFG-1, UI-5): the
+// navigation between its sections, grouped under headings that say what a person
+// comes to do, and the one its address names, settings/<section>. The
 // bare address, settings, shows the first section. Each section is in a folder
 // of its own; sections.ts says how to add one, and what becomes of one that is
 // not built.
@@ -10,10 +11,16 @@
 import { useEffect, useRef } from "react";
 
 import { useRouter } from "../../router/context";
-import { Link } from "../../router/router";
-import { SETTINGS_SECTIONS, settingsSectionOf, settingsSectionPath, type SettingsSectionId } from "../../router/routes";
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_SECTIONS,
+  settingsSectionOf,
+  settingsSectionPath,
+  type SettingsSectionId,
+} from "../../router/routes";
 import { NotFound } from "../../shell/NotFound";
 import { Page } from "../../shell/Page";
+import { SectionLinks } from "../../shell/SectionLinks";
 import { BUILT_SECTIONS, type SettingsSections } from "./sections";
 
 import "./settings.css";
@@ -29,7 +36,13 @@ export function SettingsScreen({ sections = BUILT_SECTIONS }: { sections?: Setti
 
 function Frame({ current, sections }: { current: SettingsSectionId; sections: SettingsSections }) {
   const { changes } = useRouter();
-  const built = SETTINGS_SECTIONS.filter((s) => sections[s.id]);
+  // A group none of whose sections is built has no heading.
+  const groups = SETTINGS_GROUPS.map((group) => ({
+    title: group.title,
+    links: group.sections
+      .filter((s) => sections[s.id])
+      .map((s) => ({ to: settingsSectionPath(s.id), title: s.title, current: s.id === current })),
+  })).filter((group) => group.links.length > 0);
   const title = SETTINGS_SECTIONS.find((s) => s.id === current)?.title ?? "";
   const Component = sections[current]!.Component;
 
@@ -44,17 +57,18 @@ function Frame({ current, sections }: { current: SettingsSectionId; sections: Se
 
   return (
     <Page title="Settings" documentTitle={`${title} - Settings`} className="settings">
-      <nav className="settings-nav" aria-label="Settings sections">
-        {/* list-style: none drops list semantics in WebKit/VoiceOver; role restores them. */}
-        <ul role="list">
-          {built.map((s) => (
-            <li key={s.id}>
-              <Link to={settingsSectionPath(s.id)} aria-current={s.id === current ? "page" : undefined}>
-                {s.title}
-              </Link>
-            </li>
-          ))}
-        </ul>
+      <nav className="section-nav settings-nav" aria-label="Settings sections">
+        {groups.map(({ title: name, links }) => {
+          const id = `settings-group-${links[0].to.slice("settings/".length)}`;
+          return (
+            <div key={id} className="settings-group">
+              <h2 id={id} className="settings-group-name">
+                {name}
+              </h2>
+              <SectionLinks links={links} labelledBy={id} />
+            </div>
+          );
+        })}
       </nav>
       <section className="settings-section" aria-labelledby="settings-section-heading">
         <h2 id="settings-section-heading" ref={heading} tabIndex={-1}>

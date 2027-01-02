@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The tracklist half of the Ingest screen (work package 5.5; ING-6 to ING-11,
+// The tracklist half of the Add screen (work package 5.5; ING-6 to ING-11,
 // ING-13, ARC-4). A tracklist arrives from the bookmarklet in the page's
 // address (lib/handoff.ts: taken out of the address at once, inflated only up
 // to 2 MiB and held to the parser's limits, ING-6), or is dropped, picked or
@@ -16,7 +16,7 @@
 // draft is kept in the tab's session storage, so a submission that fails
 // because the session ended, or the server did not answer, keeps it, and
 // signing in again brings it back (ING-13). A performance's page opens the
-// screen at ingest/attach/<id>, with that performance chosen (ARC-4). When the
+// screen at add/attach/<id>, with that performance chosen (ARC-4). When the
 // tracklist would replace the performance's active one but give fewer
 // chapters, the preview says so with both counts, and the operator confirms by
 // choosing which stays active (SET-2); a confirm the server refuses because
@@ -185,7 +185,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const { navigate } = useRouter();
-  // Opened at ingest/attach/<id> (ARC-4): a fresh draft for that performance.
+  // Opened at add/attach/<id> (ARC-4): a fresh draft for that performance.
   const [draft, setDraft] = useState<TracklistDraft>(() => attached(readTracklistDraft(), attach));
   const [attachedTo, setAttachedTo] = useState(attach);
   if (attach !== null && attach !== attachedTo) {
@@ -267,7 +267,7 @@ export function TracklistForm({ libraries, attach }: { libraries: readonly Libra
 
   // Then the screen's own address.
   useEffect(() => {
-    if (attach !== null) navigate("ingest", { replace: true, quiet: true });
+    if (attach !== null) navigate("add", { replace: true, quiet: true });
   }, [attach, navigate]);
 
   // The chosen performance's title and library.

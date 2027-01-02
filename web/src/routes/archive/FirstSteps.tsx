@@ -63,11 +63,11 @@ export function FirstSteps({
           </li>
         )}
         <li>
-          <Link to="ingest" className="first-steps-action">
+          <Link to="add" className="first-steps-action">
             Add a recording
           </Link>
           <p>
-            {hasLibrary === false ? "Once there is a library, paste" : "Paste"} a link to it on the Ingest screen, and
+            {hasLibrary === false ? "Once there is a library, paste" : "Paste"} a link to it on the Add screen, and
             Boardtape downloads, tags and publishes it to your library. It appears here as soon as it is added.
           </p>
         </li>
@@ -91,13 +91,13 @@ export function FirstSteps({
         <p className="archive-empty-import">
           Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
           <code>Title [id].m4a</code> as yt-dlp names them, in Home Assistant&apos;s <code>share</code> folder, or a
-          folder in it, for example with the Samba share app, and import them on the Ingest screen.
+          folder in it, for example with the Samba share app, and import them on the Add screen.
         </p>
       ) : (
         <p className="archive-empty-import">
           Recordings you already have can be imported: put the <code>.m4a</code> files, named{" "}
           <code>Title [id].m4a</code> as yt-dlp names them, in an import root, and run <code>boardtape import-dir</code>{" "}
-          with the folder and the library, or import them on the Ingest screen.
+          with the folder and the library, or import them on the Add screen.
         </p>
       )}
     </div>

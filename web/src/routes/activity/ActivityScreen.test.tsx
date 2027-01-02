@@ -108,7 +108,7 @@ test("each job's target links to its performance or subscription, and its queued
   const targetLink = (id: number) =>
     [...row(id).querySelectorAll("a")].filter((a) => !a.textContent?.startsWith("Job ")).map((a) => [a.textContent, a.getAttribute("href")]);
   expect(targetLink(1)).toEqual([["Performance 7", url("/archive/7")]]);
-  expect(targetLink(2)).toEqual([["Subscription 3", url("/settings/subscriptions/3")]]);
+  expect(targetLink(2)).toEqual([["Subscription 3", url("/archive/subscriptions/3")]]);
   expect(targetLink(3)).toEqual([]);
   expect(rowOf(3)).toContain("None");
   // Queued, started and last updated, in that order; a job not yet started has no start.
@@ -386,12 +386,12 @@ test("the status and library filters ask the server, and live events respect the
   expect(await violations()).toEqual([]);
 });
 
-test("an empty list says so and links to Ingest", async () => {
+test("an empty list says so and links to Add", async () => {
   await open("/activity", []);
   await ready();
   const empty = document.querySelector(".data-table-empty")!;
   expect(empty.textContent).toContain("No jobs yet.");
-  expect(empty.querySelector("a")?.getAttribute("href")).toBe(url("/ingest"));
+  expect(empty.querySelector("a")?.getAttribute("href")).toBe(url("/add"));
 });
 
 test("older jobs load page by page", async () => {

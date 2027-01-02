@@ -13,7 +13,7 @@ import { Redirect, RouterProvider } from "./router";
 // address Home Assistant names can arrive in between: in a browser under load,
 // its first answer, once a bookmarklet had opened Home Assistant, landed after
 // the page at the frame's root was drawn and before the root's redirect to the
-// Archive ran, and the Archive took the place of Ingest. Here the answer is a
+// Archive ran, and the Archive took the place of Add. Here the answer is a
 // layout effect, which runs after the drawing and before the redirect's effect,
 // as that message did.
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen's draft: the address, the library and the preview being
+// The Add screen's draft: the address, the library and the preview being
 // looked at, kept in this tab's session storage, so that a submission that
 // fails because the session expired, or the server was unreachable, leaves it
 // on screen, and signing in again brings it back (ING-13). It holds nothing

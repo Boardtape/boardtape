@@ -3,7 +3,7 @@
 
 // The bookmarklet made in Settings (PRD-0001 CFG-7), used: the link the real
 // server makes for an address the operator confirms runs on a tracklist page
-// and opens the Ingest screen with the page's tracklist. The page is a
+// and opens the Add screen with the page's tracklist. The page is a
 // synthetic one, answered by the test under 1001tracklists' name, which is the
 // only name the bookmarklet runs on; nothing reaches the network.
 //
@@ -32,7 +32,7 @@ const PAGE = `<!doctype html><html lang="en"><title>Synthetic</title>
   <iframe data-src="https://www.youtube.com/embed/SyntheticC3"></iframe>
   <script type="application/ld+json">{"embedUrl":"https://www.youtube.com/embed/SyntheticC3"}</script></html>`;
 
-// Ingest previews a tracklist for a library.
+// Add previews a tracklist for a library.
 async function createLibrary(page: Page, instance: Instance): Promise<void> {
   const root = join(instance.dataDir, "library");
   await mkdir(root);
@@ -61,7 +61,7 @@ async function clickBookmarklet(context: BrowserContext, link: string): Promise<
   return opened;
 }
 
-test("the bookmarklet made in Settings hands a tracklist page to Ingest", async ({ page, context, instance, signedIn }) => {
+test("the bookmarklet made in Settings hands a tracklist page to Add", async ({ page, context, instance, signedIn }) => {
   void signedIn;
   await createLibrary(page, instance);
 
@@ -83,12 +83,12 @@ test("the bookmarklet made in Settings hands a tracklist page to Ingest", async 
   await expect(page.getByLabel("The bookmarklet's link")).toHaveValue(link!);
 
   const ingest = await clickBookmarklet(context, link!);
-  await expect(ingest.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
+  await expect(ingest.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
   await expect(ingest.getByText("Second Tune").first()).toBeVisible();
-  expect(ingest.url()).toBe(`${instance.url}/ingest`); // the export is out of the address
+  expect(ingest.url()).toBe(`${instance.url}/add`); // the export is out of the address
 });
 
-test("inside Home Assistant, the bookmarklet opens Home Assistant's own address, and Ingest reads the export there", async ({
+test("inside Home Assistant, the bookmarklet opens Home Assistant's own address, and Add reads the export there", async ({
   page,
   context,
   instance,
@@ -108,10 +108,10 @@ test("inside Home Assistant, the bookmarklet opens Home Assistant's own address,
   await serveHomeAssistant(context, "/", LIGHT, { address: true });
   const tab = await clickBookmarklet(context, link!);
   const ingest = await frameOf(tab);
-  await expect(ingest.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
+  await expect(ingest.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
   await expect(ingest.getByText("Second Tune").first()).toBeVisible();
   await expect(ingest.getByText("did not come with the bookmarklet")).toHaveCount(0);
-  await expect(tab).toHaveURL(`${instance.url}${PANEL}/ingest`);
+  await expect(tab).toHaveURL(`${instance.url}${PANEL}/add`);
 });
 
 test("inside Home Assistant, an export its sign-in dropped is explained once, and Back leaves", async ({
@@ -127,14 +127,14 @@ test("inside Home Assistant, an export its sign-in dropped is explained once, an
   await expect(notice.getByText("its sign-in page dropped the tracklist")).toBeVisible();
   await expect(notice.getByText("Click the bookmarklet again")).toBeVisible();
   await expect(notice.getByText("If the bookmarklet downloaded a file")).toBeVisible();
-  await expect(page).toHaveURL(`${instance.url}${PANEL}/ingest`);
+  await expect(page).toHaveURL(`${instance.url}${PANEL}/add`);
 
   // The bookmarklet's address left no entry behind to be sent on from.
   await page.goBack();
   await expect(page).toHaveURL(`${instance.url}/archive`);
 
   await page.goForward();
-  await expect(page).toHaveURL(`${instance.url}${PANEL}/ingest`);
+  await expect(page).toHaveURL(`${instance.url}${PANEL}/add`);
   const again = await frameOf(page);
   await expect(again.getByRole("heading", { level: 2, name: "Attach a tracklist" })).toBeVisible();
   await expect(again.getByText("did not come with the bookmarklet")).toHaveCount(0);

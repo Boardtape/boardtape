@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
 /*
- * The local import half of the Ingest screen (work package 6.7): its own
+ * The local import half of the Add screen (work package 6.7): its own
  * part of the page, apart from the address and the tracklist, as the
  * tracklist half is. Paths wrap, so a long one never scrolls the page
  * sideways (UI-2).

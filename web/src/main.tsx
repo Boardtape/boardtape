@@ -17,7 +17,7 @@ import "./theme/home-assistant.css";
 window.opener = null;
 
 // The bookmarklet's hand-off, taken out of the address before anything else
-// runs, and kept for the Ingest screen, so that signing in first loses
+// runs, and kept for the Add screen, so that signing in first loses
 // nothing (ADR-0004, ING-6).
 takeHandoffOnLoad();
 

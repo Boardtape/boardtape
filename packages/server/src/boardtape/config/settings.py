@@ -361,7 +361,7 @@ class YouTubeSettings(_Section):
 
 class ImportSettings(_Section):
     #: The import roots (IMP-1): directories on this machine that ``import-dir``
-    #: and the Ingest screen may scan and copy ``.m4a`` files from. Nothing
+    #: and the Add screen may scan and copy ``.m4a`` files from. Nothing
     #: outside them is ever read for an import, and nothing in them is ever
     #: changed. Empty (the default), local import is off. Each must be an
     #: absolute path; the container's Compose file mounts one at ``/import``.

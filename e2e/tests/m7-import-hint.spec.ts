@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// What the empty Archive (ARC-2) and the Ingest screen's import section
+// What the empty Archive (ARC-2) and the Add screen's import section
 // (ING-15) say about importing files already on disk. Outside Home Assistant
 // they name `boardtape import-dir`; inside it there is no shell to run it in
 // (HA-2), so they name Home Assistant's share folder, the app's import root, and
-// the Ingest screen instead (issue 396). Home Assistant is a stand-in
+// the Add screen instead (issue 396). Home Assistant is a stand-in
 // (harness/home-assistant.ts), not the real one.
 
 import { mkdir } from "node:fs/promises";
@@ -17,7 +17,7 @@ import { expect, test } from "../harness/fixtures";
 import { LIGHT, openInHomeAssistant } from "../harness/home-assistant";
 import type { Instance } from "../harness/instance";
 
-// The Ingest screen shows its import section only once there is a library.
+// The Add screen shows its import section only once there is a library.
 async function createLibrary(page: Page, instance: Instance): Promise<void> {
   const root = join(instance.dataDir, "library");
   await mkdir(root);
@@ -35,7 +35,7 @@ async function importSection(where: Page | Frame): Promise<string> {
   return (await section.textContent()) ?? "";
 }
 
-test("outside Home Assistant, the empty Archive and Ingest name boardtape import-dir", async ({
+test("outside Home Assistant, the empty Archive and Add name boardtape import-dir", async ({
   page,
   instance,
   signedIn,
@@ -47,11 +47,11 @@ test("outside Home Assistant, the empty Archive and Ingest name boardtape import
   await expect(empty).not.toContainText("share folder");
 
   await createLibrary(page, instance);
-  await page.goto("/ingest");
+  await page.goto("/add");
   expect(await importSection(page)).toContain("boardtape import-dir does the same from the command line.");
 });
 
-test("inside Home Assistant, the empty Archive and Ingest name the share folder and no command", async ({
+test("inside Home Assistant, the empty Archive and Add name the share folder and no command", async ({
   page,
   instance,
   signedIn,
@@ -65,7 +65,7 @@ test("inside Home Assistant, the empty Archive and Ingest name the share folder 
   await expect(empty).not.toContainText("import-dir");
 
   await createLibrary(page, instance);
-  frame = await openInHomeAssistant(page, "/ingest", LIGHT, { address: true });
+  frame = await openInHomeAssistant(page, "/add", LIGHT, { address: true });
   const lead = await importSection(frame);
   expect(lead).toContain("Home Assistant's share folder");
   expect(lead).not.toContain("import-dir");

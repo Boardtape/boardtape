@@ -236,7 +236,7 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 **Inputs and selects.** A sheet-coloured field, 44px high, with a 1px strong border. A select's caret is a small solid triangle in the text's colour, as far from the edge as the text is. An invalid field takes a 2px fault-red border, and its message sits below in fault red after a small square mark. The error summary is a sheet with a full fault-red frame, announced when it appears: a title in fault red that says what went wrong, then whatever helps. Most often that is the message and a hint, and sometimes only the title. The chapter editor lists its invalid rows there, each a link to its field. It stands in a form that was refused, and wherever something could not be loaded or done.
 
-**Navigation.** A wordmark (pixel mark, then "BOARDTAPE" in 800 uppercase), then the screen links. The current screen is bold, with a 3px cobalt bar on its lower edge.
+**Navigation.** A wordmark (pixel mark, then "BOARDTAPE" in 800 uppercase), then the screen links. The current screen is bold, with a 3px cobalt bar on its lower edge. A screen with parts of its own, the Archive and Settings, has a second row of links in the same style below its title. In Settings they stand in groups, each under a small muted heading that says what a person comes to do.
 
 **Data table.** A sheet in a 2px frame. The head is the panel tone in stamp type. Rows are divided by hairlines and numeric columns align to the end in figures type. When the table's container is 40rem wide or less, each row becomes a card.
 

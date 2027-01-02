@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 
 import { clearDraft, DRAFT_KEY, EMPTY_DRAFT, readDraft, writeDraft } from "./draft";
 
-// The Ingest draft in session storage (ING-13): it round-trips, an empty one
+// The Add screen's draft in session storage (ING-13): it round-trips, an empty one
 // is removed, and anything unreadable or refused is no draft, never an error.
 
 function memory(): Storage & { items: Map<string, string> } {

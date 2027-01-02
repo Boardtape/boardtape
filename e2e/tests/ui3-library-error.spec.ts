@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // UI-3 and LIB-4 in a browser: with two libraries and none chosen, Preview on
-// Ingest says so on the library's own field, which takes the focus and is in the
+// Add says so on the library's own field, which takes the focus and is in the
 // window, standalone and inside a stand-in for Home Assistant (#521). Nothing is
 // fetched: the address is recognised offline, and the preview is never asked for.
 
@@ -43,8 +43,8 @@ async function expectAskedOnTheField(where: Page | Frame): Promise<void> {
 test("Preview without a library says so on the library's field, and goes there", async ({ page, instance, signedIn }) => {
   void signedIn;
   await createLibraries(page, instance.dataDir);
-  await page.goto("/ingest");
+  await page.goto("/add");
   await expectAskedOnTheField(page);
   await page.evaluate(() => sessionStorage.clear());
-  await expectAskedOnTheField(await openInHomeAssistant(page, "/ingest", LIGHT));
+  await expectAskedOnTheField(await openInHomeAssistant(page, "/add", LIGHT));
 });

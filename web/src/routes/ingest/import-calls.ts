@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen's calls to the local import routes (work package 6.7,
+// The Add screen's calls to the local import routes (work package 6.7,
 // ING-15), through the generated client with the page's fetch, so that the
 // tests answer them. A 401 or a 403 is `denied`, as in calls.ts.
 

@@ -8,30 +8,18 @@
  * The sections share these classes; what only one needs goes in its folder.
  */
 
-/* The sections' navigation: words in a row that wraps, marked as the shell's
-   screens are: bold, over an accent bar, not by the colour alone (UI-3). */
-.settings-nav { border-bottom: var(--bt-rule-width) solid var(--bt-rule); }
-.settings-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--bt-space-3); }
-.settings-nav a {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--bt-target);
-  /* A tab's height, where the theme sets one (Home Assistant's are 56px). */
-  min-height: var(--bt-tab-height, var(--bt-target));
-  /* A box of its own: not the padding and margin a link in the text has. */
-  margin-inline: 0;
-  padding: 0;
-  color: var(--bt-ink-2);
-  text-decoration: none;
-  border-block: 3px solid transparent;
+/* The sections' navigation (.section-nav in styles.css), in groups: each has a
+   small heading over its tabs. In a row where there is room, and two to a row
+   on a phone, so that the section itself starts on the first screen. */
+.settings-nav { display: flex; flex-wrap: wrap; gap: var(--bt-space-2) var(--bt-space-4); }
+.settings-nav .settings-group-name {
+  color: var(--bt-muted);
+  font-size: var(--bt-text-sm);
+  font-weight: normal;
+  letter-spacing: normal;
 }
-.settings-nav a:focus-visible { outline-offset: 2px; }
-.settings-nav a:hover { color: var(--bt-ink); border-bottom-color: var(--bt-rule); }
-.settings-nav a[aria-current="page"] {
-  color: var(--bt-ink);
-  font-weight: var(--bt-weight-strong);
-  border-bottom-color: var(--bt-accent);
+@media (max-width: 30rem) {
+  .settings-nav { display: grid; grid-template-columns: 1fr 1fr; column-gap: var(--bt-space-3); }
 }
 
 .settings-section { display: grid; gap: var(--bt-space-2); }

@@ -20,8 +20,8 @@ The chapter editor (work package 5.7, SET-4 to SET-7):
 
 - ``GET /api/v1/performances/{performance_id}/tracklists/{tracklist_id}``:
   one tracklist with its rows, and the chapter plan it gives the recording,
-  in the shape of the Ingest preview (``DraftTracklist``), so the editor and
-  Ingest show the planner's answer the same way (SET-6).
+  in the shape of the Add screen's preview (``DraftTracklist``), so the editor and
+  that screen show the planner's answer the same way (SET-6).
 - ``POST .../tracklists/{tracklist_id}/edits/preview``: the plan an edit of
   that tracklist would give, and what is wrong with its rows (SET-5, SET-6).
   It stores nothing and queues nothing. Rows that would be refused on saving
@@ -180,7 +180,7 @@ class TracklistDetail(BaseModel):
 
     tracklist: TracklistOut
     content: DraftTracklist = Field(
-        description="Its rows and plan, as the Ingest preview gives them."
+        description="Its rows and plan, as the Add screen's preview gives them."
     )
 
 

@@ -135,7 +135,7 @@ export function LibrariesSection() {
             <p role="status">
               {created === library.id && (
                 <>
-                  Created {library.name}. Add recordings to it on <Link to="ingest">Ingest</Link>.
+                  Created {library.name}. Add recordings to it on the <Link to="add">Add screen</Link>.
                 </>
               )}
             </p>

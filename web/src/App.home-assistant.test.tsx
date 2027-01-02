@@ -91,7 +91,7 @@ test("inside Home Assistant the shell is a compact switcher, signed in through H
   expect(queryText("button", "Sign out")).toBeUndefined();
   // Home Assistant's own setting decides the theme: no choice here.
   expect(document.querySelector(".theme-select")).toBeNull();
-  expect(byText("nav a", "Ingest").getAttribute("href")).toBe(`${INGRESS}/ingest`);
+  expect(byText("nav a", "Add").getAttribute("href")).toBe(`${INGRESS}/add`);
 });
 
 test("it opens the screen Home Assistant's address names, and tells Home Assistant each new one", async () => {
@@ -198,10 +198,10 @@ test("there is no setup or sign-in page inside Home Assistant", async () => {
 
 test("when Home Assistant's session has ended, the page says so and offers a reload", async () => {
   const signedOut = mockServer({ prefix: INGRESS, administrator: { username: "x", password: "y" } });
-  window.history.replaceState(null, "", url("/ingest"));
+  window.history.replaceState(null, "", url("/add"));
   await render(<App fetch={signedOut.fetch} />);
   expect(heading()).toBe("Signed out of Home Assistant");
-  expect(window.location.pathname).toBe(`${INGRESS}/ingest`);
+  expect(window.location.pathname).toBe(`${INGRESS}/add`);
   expect(queryText("button", "Reload")).toBeDefined();
 });
 
@@ -246,16 +246,16 @@ function loadedAt(address: string, hash = "") {
   return { location, win: { document, location: window.location, parent: top, top } as unknown as Window };
 }
 
-test("a bookmarklet's address opens Ingest, leaves no entry of its own, and says once that signing in dropped the export", async () => {
+test("a bookmarklet's address opens Add, leaves no entry of its own, and says once that signing in dropped the export", async () => {
   takeHandoffOnLoad(loadedAt(`${PANEL}/ingest/bookmarklet`).win);
   const answering = mockServer({ prefix: INGRESS, homeAssistantUser: USER, libraries: ["Synthetic Sets"] });
   await render(<App fetch={answering.fetch} />);
   await answer("/ingest/bookmarklet");
-  expect(heading()).toBe("Ingest");
-  expect(window.location.pathname).toBe(`${INGRESS}/ingest`);
+  expect(heading()).toBe("Add");
+  expect(window.location.pathname).toBe(`${INGRESS}/add`);
   // Not put in Home Assistant's address again, and replaced there.
   expect(posted.slice(1)).toEqual([
-    { type: "home-assistant/navigate", path: `${PANEL}/ingest`, options: { replace: true } },
+    { type: "home-assistant/navigate", path: `${PANEL}/add`, options: { replace: true } },
   ]);
   const notice = document.querySelector(".ingest-fell-back")!.textContent;
   expect(notice).toContain("You were not signed in to Home Assistant");
@@ -265,7 +265,19 @@ test("a bookmarklet's address opens Ingest, leaves no entry of its own, and says
   // The next screen is a new entry again, and the notice is not repeated.
   await click(byText("nav a", "Activity"));
   expect(posted.at(-1)).toEqual({ type: "home-assistant/navigate", path: `${PANEL}/activity` });
-  await click(byText("nav a", "Ingest"));
+  await click(byText("nav a", "Add"));
+  expect(document.querySelector(".ingest-fell-back")).toBeNull();
+});
+
+test("the screen's old address in Home Assistant leads to Add, and is replaced there", async () => {
+  const answering = mockServer({ prefix: INGRESS, homeAssistantUser: USER, libraries: ["Synthetic Sets"] });
+  await render(<App fetch={answering.fetch} />);
+  await answer("/ingest");
+  expect(heading()).toBe("Add");
+  expect(window.location.pathname).toBe(`${INGRESS}/add`);
+  expect(posted.slice(1)).toEqual([
+    { type: "home-assistant/navigate", path: `${PANEL}/add`, options: { replace: true } },
+  ]);
   expect(document.querySelector(".ingest-fell-back")).toBeNull();
 });
 

@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Settings screen's subscriptions section (work package 6.4;
-// SUB-4, SUB-5). Each shows what it follows, its schedule, its last check with
+// The Archive's Subscriptions tab (CFG-1, SUB-4, SUB-5; work packages 6.4 and
+// 8.8), at archive/subscriptions. Each shows what it follows, its schedule, its last check with
 // that check's outcome and counts, and its next check; one whose last three
 // checks failed is marked as needing attention. Each can be run now, paused,
 // resumed and deleted; deleting asks first, and keeps what it added (UI-6). The
 // list is read again after every action, and every few seconds while a check
 // is in progress. A subscription has its own address,
-// settings/subscriptions/<id>, which Ingest links to when a library is already
-// subscribed: there that subscription is marked, and scrolled to. The frame
-// (../SettingsScreen.tsx) gives it its heading.
+// archive/subscriptions/<id>, which the Add screen links to when a library is
+// already subscribed: there that subscription is marked, and scrolled to. The
+// Archive's frame (../ArchiveScreen.tsx) gives it its heading.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -22,20 +22,23 @@ import { StatusBadge } from "../../../components/StatusBadge";
 import { useLibraries } from "../../../lib/libraries";
 import { useRouter } from "../../../router/context";
 import { Link } from "../../../router/router";
-import { activityJobPath, settingsSubscriptionOf } from "../../../router/routes";
+import { activityJobPath, archiveSubscriptionOf } from "../../../router/routes";
 import { useFetch } from "../../../session/http";
 import { JobStatus } from "../../activity/format";
 import { Time } from "../../../components/Time";
-import { useOnDenied, webAddress } from "../../archive/performances";
+import { useOnDenied, webAddress } from "../performances";
 import { backfillText, filterText, recordings, scheduleText, subscriptionName as nameOf } from "../../ingest/subscription";
 import { act, allSubscriptions, deleteSubscription, type Action, type SubscriptionOut } from "./calls";
+
+// The rows of this list are made of the same parts as those of Settings'.
+import "../../settings/settings.css";
 
 // How often the list is read again while a check is in progress.
 export const POLL_MS = 2000;
 
 type State = { kind: "loading" } | { kind: "loaded"; rows: SubscriptionOut[] } | { kind: "failed"; error: ErrorResponse };
 
-export function SubscriptionsSection() {
+export function SubscriptionsView() {
   const fetchFn = useFetch();
   const onDenied = useOnDenied();
   const libraries = useLibraries();
@@ -46,7 +49,7 @@ export function SubscriptionsSection() {
   const [deleting, setDeleting] = useState<SubscriptionOut | null>(null);
   const [reads, setReads] = useState(0);
   const { path } = useRouter();
-  const named = settingsSubscriptionOf(path);
+  const named = archiveSubscriptionOf(path);
   const shown = useRef<number | null>(null);
 
   const reload = useCallback(() => setReads((n) => n + 1), []);
@@ -187,8 +190,8 @@ export function SubscriptionsSection() {
   return (
     <>
       <p className="settings-muted">
-        Playlists and channels that are checked on a schedule, each new recording added to its library. Subscribe from{" "}
-        <Link to="ingest">Ingest</Link>.
+        Playlists and channels that are checked on a schedule, each new recording added to its library. Subscribe from
+        the <Link to="add">Add screen</Link>.
       </p>
       <p className="settings-said" role="status">
         {said}
@@ -215,7 +218,7 @@ export function SubscriptionsSection() {
           columns={columns}
           rows={state.rows}
           rowKey={(s) => s.id}
-          empty="No subscriptions yet. Paste a playlist or a channel in Ingest, and choose Subscribe."
+          empty="No subscriptions yet. Paste a playlist or a channel on the Add screen, and choose Subscribe."
         />
       )}
       <ConfirmDialog
@@ -229,7 +232,7 @@ export function SubscriptionsSection() {
       >
         <p>
           {deleting ? nameOf(deleting) : ""} will no longer be checked, and a check in progress is cancelled. To follow it
-          again, subscribe from Ingest.
+          again, subscribe from the Add screen.
         </p>
       </ConfirmDialog>
     </>

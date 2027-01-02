@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 
 /*
- * The Ingest screen, on the shell's tokens and components (styles.css).
+ * The Add screen, on the shell's tokens and components (styles.css).
  * Targets stay 44px square (UI-3), and everything fits from 360px wide
  * (UI-2). Addresses and titles wrap, so the whole value is always shown.
  */

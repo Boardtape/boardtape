@@ -4,7 +4,7 @@
 // The libraries' section of Settings, on the real server (PRD-0001 LIB-1 to
 // LIB-5, PUB-6, PUB-12, HA-3): a library's layout is changed, and its published
 // files move only when that is asked for; and inside Home Assistant's frame,
-// which is a stand-in (harness/home-assistant.ts), Ingest leads from no library
+// which is a stand-in (harness/home-assistant.ts), Add leads from no library
 // to a first one, whose form starts from the folder the Home Assistant app makes.
 // All data is synthetic.
 
@@ -65,10 +65,10 @@ test("a layout is changed, and the files move when that is pressed", async ({ pa
   await expect(page.getByText("Move files to new layout").first()).toBeVisible();
 });
 
-test("inside Home Assistant, Ingest leads from no library to a first one", async ({ page, instance, signedIn }) => {
+test("inside Home Assistant, Add leads from no library to a first one", async ({ page, instance, signedIn }) => {
   void signedIn;
   const folder = join(instance.dataDir, "library");
-  const frame = await openInHomeAssistant(page, "/ingest", LIGHT, { address: true });
+  const frame = await openInHomeAssistant(page, "/add", LIGHT, { address: true });
   await expect(frame.getByText("There is no library to add recordings to yet.")).toBeVisible();
   await frame.getByRole("link", { name: "Create a library" }).click();
   await expect(page).toHaveURL(new RegExp(`${PANEL}/settings/libraries/new$`));
@@ -111,7 +111,7 @@ test("inside Home Assistant, Ingest leads from no library to a first one", async
   const kinds = ((await instances.json()) as { items: { kind: string }[] }).items.map((i) => i.kind);
   expect(kinds.filter((k) => k === "storage")).toHaveLength(1);
 
-  await frame.getByRole("link", { name: "Ingest", exact: true }).last().click();
-  await expect(page).toHaveURL(new RegExp(`${PANEL}/ingest$`));
+  await frame.getByRole("link", { name: "Add screen", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${PANEL}/add$`));
   await expect(frame.getByLabel("Address", { exact: true })).toBeVisible();
 });

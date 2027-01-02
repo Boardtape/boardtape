@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 The Boardtape contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The Ingest preview's thumbnail fetch stays on the source's hosts (PRD-0001 SEC-5, SEC-2).
+"""The Add screen's preview's thumbnail fetch stays on the source's hosts (PRD-0001 SEC-5, SEC-2).
 
 The image host is an ``httpx.MockTransport`` that records every request it is
 sent, so nothing here uses the network, and a refused URL is shown never to

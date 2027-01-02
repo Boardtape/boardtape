@@ -29,7 +29,7 @@ export interface NavigateOptions {
 }
 
 export interface Router {
-  // The path below the app's root ("ingest"), and the page it names.
+  // The path below the app's root ("add"), and the page it names.
   path: string;
   page: Page;
   note: RouteNote;

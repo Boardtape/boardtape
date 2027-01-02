@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The bookmarklet's fallbacks on the Ingest screen (work package 5.5, ING-7,
+// The bookmarklet's fallbacks on the Add screen (work package 5.5, ING-7,
 // ADR-0004), through the real UI against a real server. When the bookmarklet
 // cannot hand the tracklist over in the address, it downloads the export and
 // points its tab at <base>/ingest#paste=<reason>. For each reason it names,
@@ -53,7 +53,7 @@ test("each #paste= reason is explained, the downloaded file first, and the file 
 
   for (const [reason, why] of REASONS) {
     await page.goto(`/ingest#paste=${reason}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
     const notice = page.getByRole("status").filter({ hasText: "The tracklist did not come with the bookmarklet." });
     await expect(notice.getByText(why)).toBeVisible();
     await expect(notice.getByText("Use the file it downloaded:")).toBeVisible();

@@ -64,7 +64,7 @@ async function expectFits(ui: Page | Frame): Promise<void> {
 
 async function expectEveryScreenOpens(page: Page, where: Where): Promise<void> {
   for (const [path, heading] of [
-    ["/ingest", "Ingest"],
+    ["/add", "Add"],
     ["/activity", "Activity"],
     ["/archive", "Archive"],
     ["/settings/players", "Settings"],

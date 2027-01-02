@@ -297,7 +297,7 @@ function JobTable({ feed, names, filtered }: { feed: Feed; names: Names; filtere
   ) : (
     <>
       {filtered ? "No jobs match these filters. " : "No jobs yet. "}
-      Jobs appear here when you add a recording on the <Link to="ingest">Ingest screen</Link>.
+      Jobs appear here when you add a recording on the <Link to="add">Add screen</Link>.
     </>
   );
   return (

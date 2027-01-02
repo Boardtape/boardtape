@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Ingest screen's tracklist draft (work package 5.5): the document the
+// The Add screen's tracklist draft (work package 5.5): the document the
 // operator handed in, by the bookmarklet, a dropped or picked file, or a
 // paste, and the library and the performance it is for (ING-9), kept in this
 // tab's session storage as draft.ts keeps the address half's, so that a

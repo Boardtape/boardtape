@@ -56,16 +56,16 @@ test("the root opens the Archive once signed in, and each screen has its own add
 
   const nav = document.querySelector('nav[aria-label="Screens"]')!;
   const links = [...nav.querySelectorAll("a")];
-  expect(links.map((a) => a.textContent)).toEqual(["Ingest", "Activity", "Archive", "Settings"]);
+  expect(links.map((a) => a.textContent)).toEqual(["Archive", "Add", "Activity", "Settings"]);
   expect(links.map((a) => a.getAttribute("href"))).toEqual(
-    ["/ingest", "/activity", "/archive", "/settings"].map((p) => url(p as `/${string}`)),
+    ["/archive", "/add", "/activity", "/settings"].map((p) => url(p as `/${string}`)),
   );
   expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Archive");
 
-  await click(byText("nav a", "Ingest"));
-  expect(window.location.pathname).toBe(url("/ingest"));
-  expect(heading()).toBe("Ingest");
-  expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Ingest");
+  await click(byText("nav a", "Add"));
+  expect(window.location.pathname).toBe(url("/add"));
+  expect(heading()).toBe("Add");
+  expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Add");
   // A change of page moves focus to its heading, so it is announced.
   expect(document.activeElement).toBe(document.querySelector("h1"));
 
@@ -74,13 +74,13 @@ test("the root opens the Archive once signed in, and each screen has its own add
   await settle();
   window.history.back();
   await settle();
-  expect(window.location.pathname).toBe(url("/ingest"));
-  expect(heading()).toBe("Ingest");
+  expect(window.location.pathname).toBe(url("/add"));
+  expect(heading()).toBe("Add");
 });
 
 test("a reload opens the screen in the address", async () => {
   for (const [path, title] of [
-    ["/ingest", "Ingest"],
+    ["/add", "Add"],
     ["/activity", "Activity"],
     ["/archive", "Archive"],
     ["/settings", "Settings"],
@@ -94,6 +94,18 @@ test("a reload opens the screen in the address", async () => {
   }
 });
 
+// A bookmarklet installed before the screen was renamed holds these (PD-2, ADR-0004).
+test.each(["/ingest", "/ingest/bookmarklet"] as const)("the bookmarklet's address %s leads to Add", async (path) => {
+  at(path);
+  const entries = window.history.length;
+  await signedIn();
+  expect(heading()).toBe("Add");
+  expect(window.location.pathname).toBe(url("/add"));
+  expect(window.history.length).toBe(entries);
+  expect(document.querySelector('nav[aria-label="Screens"] [aria-current="page"]')?.textContent).toBe("Add");
+  expect(document.activeElement).toBe(document.body);
+});
+
 test("an unknown address shows the not-found page inside the shell", async () => {
   at("/no-such-screen");
   await signedIn();
@@ -105,7 +117,7 @@ test("an unknown address shows the not-found page inside the shell", async () =>
 });
 
 test("signed out, any screen opens sign-in, and signing in returns to it", async () => {
-  at("/settings/subscriptions");
+  at("/archive/subscriptions");
   const server = mockServer({ prefix: PREFIX, administrator: ADMIN });
   await render(<App fetch={server.fetch} />);
   expect(window.location.pathname).toBe(url("/sign-in"));
@@ -129,8 +141,8 @@ test("signed out, any screen opens sign-in, and signing in returns to it", async
 
   await type(field("Password"), ADMIN.password);
   await click(byText("button", "Sign in"));
-  expect(window.location.pathname).toBe(url("/settings/subscriptions"));
-  expect(heading()).toBe("Settings");
+  expect(window.location.pathname).toBe(url("/archive/subscriptions"));
+  expect(heading()).toBe("Archive");
   expect(document.querySelector(".account-user")?.textContent).toBe(`Signed in as ${ADMIN.username}`);
   expect(document.activeElement).toBe(document.querySelector("h1"));
   expect(server.requests).toEqual([
@@ -138,7 +150,7 @@ test("signed out, any screen opens sign-in, and signing in returns to it", async
     "POST api/v1/auth/sign-in",
     "POST api/v1/auth/sign-in",
     "GET api/v1/auth/session",
-    // The section's libraries and subscriptions.
+    // The tab's libraries and subscriptions.
     "GET api/v1/libraries",
     "GET api/v1/subscriptions",
   ]);
@@ -155,7 +167,7 @@ test("signing out returns to sign-in", async () => {
 });
 
 test("before setup, every page opens setup, which signs in and returns to the screen asked for", async () => {
-  at("/ingest");
+  at("/add");
   const server = mockServer({ prefix: PREFIX, setupToken: "synthetic-token-0001" });
   await render(<App fetch={server.fetch} />);
   expect(window.location.pathname).toBe(url("/setup"));
@@ -189,8 +201,8 @@ test("before setup, every page opens setup, which signs in and returns to the sc
   expect(heading()).toBe("Create the first library");
   expect(document.activeElement).toBe(document.querySelector("h1"));
   await click(byText("button", "Skip for now"));
-  expect(window.location.pathname).toBe(url("/ingest"));
-  expect(heading()).toBe("Ingest");
+  expect(window.location.pathname).toBe(url("/add"));
+  expect(heading()).toBe("Add");
   expect(document.activeElement).toBe(document.querySelector("h1"));
   expect(server.state.libraries).toEqual([]);
   expect(server.state.instances).toEqual([]);

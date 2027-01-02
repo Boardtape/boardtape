@@ -368,7 +368,7 @@ async def test_subscribing_twice_is_refused(
         f"This library is already subscribed to this channel, as subscription "
         f"{subscription_id}: /api/v1/subscriptions/{subscription_id}."
     )
-    assert "Settings" in refused["hint"]
+    assert "in the Archive, under Subscriptions" in refused["hint"]
     # The estimate names it before the operator tries.
     assert (await estimate(client, world, preview_id)).json()["subscribed"] == subscription_id
 

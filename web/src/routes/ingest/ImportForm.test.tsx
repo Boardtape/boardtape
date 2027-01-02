@@ -12,7 +12,7 @@ import { byText, choose, click, describedError, field, render, servePage, settle
 import { mockServer } from "../../test/mock-server";
 import { ingestServer, job, library } from "./test-support";
 
-// The local import half of the Ingest screen (work package 6.7, ING-15): the
+// The local import half of the Add screen (work package 6.7, ING-15): the
 // import roots are read only when asked for, a scan is the dry run with a
 // reason for each skipped file (IMP-2), and importing queues one job per file
 // (IMP-3), with nothing queued twice (IMP-5). All data is synthetic.
@@ -151,7 +151,7 @@ function button(name: string): HTMLButtonElement {
 
 async function open(roots: ImportRoots = { roots: [{ path: ROOT }], hint: null }, libraries = [library(1)]) {
   server = importServer(roots, libraries);
-  window.history.replaceState(null, "", url("/ingest"));
+  window.history.replaceState(null, "", url("/add"));
   await render(<App fetch={server.fetch} />);
   await settle();
 }
@@ -161,7 +161,7 @@ async function findRoots() {
   await settle();
 }
 
-test("opening Ingest asks nothing about import roots until asked (ING-15)", async () => {
+test("opening Add asks nothing about import roots until asked (ING-15)", async () => {
   await open();
   expect(section()).toContain("Import files from a folder");
   expect(section()).toContain("boardtape import-dir");

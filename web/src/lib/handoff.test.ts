@@ -21,7 +21,7 @@ import {
 } from "./handoff";
 
 // The bookmarklet's hand-off (ADR-0004, ING-6, ING-7): the fragment is taken
-// out of the address at once, valid or not, and kept for the Ingest screen;
+// out of the address at once, valid or not, and kept for the Add screen;
 // the payload is inflated only up to 2 MiB however much it would expand to;
 // the export is held to the parser's limits. All data is synthetic.
 
@@ -144,7 +144,14 @@ test("a #paste= reason is cleared and kept the same way", () => {
   expect(pendingHandoff()).toEqual({ kind: "paste", reason: "popup-blocked" });
 });
 
-test("only the Ingest screen's address takes a fragment", () => {
+test("the Add screen's own address takes one too", () => {
+  window.history.replaceState(null, "", "/add#paste=error");
+  expect(takeHandoff()).toEqual({ kind: "paste", reason: "error" });
+  expect(window.location.hash).toBe("");
+  expect(pendingHandoff()).not.toBeNull();
+});
+
+test("no other screen's address takes a fragment", () => {
   window.history.replaceState(null, "", "/archive#tracklist=SyntheticPayload");
   expect(takeHandoff()).toBeNull();
   expect(window.location.hash).toBe("#tracklist=SyntheticPayload");

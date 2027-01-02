@@ -48,20 +48,21 @@ export async function encodePayload(json) {
   return bytesToBase64Url(new Uint8Array(buf));
 }
 
-/** The Ingest screen's own address, which a person can open: <base>/ingest. */
+/** The Add screen's own address, which a person can open: <base>/add. */
 export function screenUrl(base) {
-  return base.replace(/\/+$/, "") + "/ingest";
+  return base.replace(/\/+$/, "") + "/add";
 }
 
 /**
- * <screen>#tracklist=<payload>, or <screen>#paste[=<reason>] for the fallback,
- * so the Ingest screen can say why even if the alert lands in a background
- * tab. The screen is <base>/ingest when base is an origin, and
- * <base>/ingest/bookmarklet when it has a path, Home Assistant's panel's.
+ * <address>#tracklist=<payload>, or <address>#paste[=<reason>] for the
+ * fallback, so the Add screen can say why even if the alert lands in a
+ * background tab. The address is <base>/ingest when base is an origin, and
+ * <base>/ingest/bookmarklet when it has a path, Home Assistant's panel's. Both
+ * are ADR-0004's and ADR-0023's, and lead to the Add screen.
  */
 export function ingestUrl(base, payload, reason) {
   var panel = /^https?:\/\/[^/]+\/[^/]/.test(base);
-  var root = screenUrl(base) + (panel ? "/bookmarklet" : "");
+  var root = base.replace(/\/+$/, "") + (panel ? "/ingest/bookmarklet" : "/ingest");
   if (payload) return root + "#tracklist=" + payload;
   return root + "#paste" + (reason ? "=" + encodeURIComponent(reason) : "");
 }
@@ -164,7 +165,7 @@ export function download(env, value, filename) {
 }
 
 /**
- * Navigate the pre-opened tab to the Ingest screen, or fall back.
+ * Navigate the pre-opened tab to the Add screen, or fall back.
  * Resolves to {method: "open"|"fallback", reason?, downloaded?, copied?, url?},
  * and rejects only when the export could be neither downloaded nor copied.
  * reason is
@@ -205,7 +206,7 @@ export async function deliver(env, tab, doc, base) {
   }
   var copied = await copyWithin(env, json, env.copyTimeoutMs || COPY_TIMEOUT_MS);
   if (failure && !copied) throw failure; // nothing saved: run() reports the error
-  // Still open the Ingest screen so the user can paste or drop the file there;
+  // Still open the Add screen so the user can paste or drop the file there;
   // a tab that won't take it is closed rather than left blank.
   if (!navigate(tab, ingestUrl(base, null, reason))) closeTab(tab);
   return { method: "fallback", reason: reason, downloaded: !failure, copied: copied };

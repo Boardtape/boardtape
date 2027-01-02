@@ -145,12 +145,12 @@ function steps(): [string, string | null][] {
   return [...document.querySelectorAll(".first-steps-list a")].map((a) => [a.textContent ?? "", a.getAttribute("href")]);
 }
 
-test("an empty archive offers Ingest (ARC-2)", async () => {
+test("an empty archive offers Add (ARC-2)", async () => {
   await open("/archive");
   const empty = document.querySelector(".archive-empty")!;
   expect(empty.textContent).toContain("The archive is empty.");
   expect(steps()).toEqual([
-    ["Add a recording", url("/ingest")],
+    ["Add a recording", url("/add")],
     ["Connect Music Assistant", url("/settings/players")],
   ]);
   expect(empty.textContent).toContain("Optional: to listen to your recordings there.");
@@ -159,7 +159,7 @@ test("an empty archive offers Ingest (ARC-2)", async () => {
   expect(queryText("button", "Show deleted performances")).toBeUndefined();
   expect(await violations()).toEqual([]);
   await click(byText("a", "Add a recording"));
-  expect(window.location.pathname).toBe(url("/ingest"));
+  expect(window.location.pathname).toBe(url("/add"));
 });
 
 test.each([
@@ -170,7 +170,7 @@ test.each([
   await open("/archive", { libraries: [] });
   expect(steps()).toEqual([
     ["Create a library", url(address)],
-    ["Add a recording", url("/ingest")],
+    ["Add a recording", url("/add")],
     ["Connect Music Assistant", url("/settings/players")],
   ]);
   expect(document.querySelector(".archive-empty-import")).not.toBeNull();
@@ -226,7 +226,7 @@ test("inside Home Assistant, an empty archive names the share folder and no comm
   expect(sentence).toContain("Title [id].m4a");
   expect(sentence).toContain("Home Assistant's share folder");
   expect(sentence).toContain("Samba share app");
-  expect(sentence).toContain("import them on the Ingest screen");
+  expect(sentence).toContain("import them on the Add screen");
   expect(sentence).not.toContain("boardtape");
   expect(sentence).not.toContain("import-dir");
   expect(sentence).not.toContain("import root");

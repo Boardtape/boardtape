@@ -97,17 +97,17 @@ test("no screen scrolls sideways with a long library name and a long performer n
   }
 });
 
-test("neither does Ingest at its later steps, nor a screen that lists two such libraries", async ({
+test("neither does Add at its later steps, nor a screen that lists two such libraries", async ({
   page,
   instance,
   fakeJobs,
 }) => {
   const filled = await fillArchive(page.request, instance, fakeJobs);
   await rename(page.request, filled);
-  const ingest: Screen = ["/ingest", "Or paste the tracklist"];
+  const add: Screen = ["/add", "Or paste the tracklist"];
 
   for (const place of PLACES) {
-    const ui = await open(page, place, ingest);
+    const ui = await open(page, place, add);
     await ui.getByRole("textbox", { name: "Address", exact: true }).fill(PLAYLIST);
     await ui.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(ui.getByRole("button", { name: `Add 1 recording to ${LIBRARY}` })).toBeVisible();
@@ -129,11 +129,11 @@ test("neither does Ingest at its later steps, nor a screen that lists two such l
 
   await addLibrary(page.request, instance, filled.playerId);
   const listing: Screen[] = [
-    ingest,
+    add,
     ["/archive", "Published"],
     ["/settings/players", `${LIBRARY}, ${LIBRARY}Two`],
     [`/settings/players/${filled.playerId}`, `${LIBRARY}Two`],
-    ["/settings/subscriptions", `Library: ${LIBRARY}`],
+    ["/archive/subscriptions", `Library: ${LIBRARY}`],
   ];
   for (const place of PLACES) {
     for (const screen of listing) {

@@ -28,7 +28,7 @@ published years ago. Each item it lists is then decided (``plan_run``):
   queued once it has ended (ING-5);
 - left out by the title filter (SUB-7): skipped;
 - already in the library, whoever added it: skipped (PIPE-3);
-- otherwise queued, through ``Pipeline.add_item``, as Ingest adds a
+- otherwise queued, through ``Pipeline.add_item``, as Add adds a
   playlist's items once (ING-4), and the new performance records the
   subscription that produced it.
 
@@ -69,7 +69,7 @@ no cursor, so that the source reads as deep as for a first run, queues what
 is listed above the old cursor's item, as the older version would have, and
 takes everything else for seen. If the cursor's item is no longer listed, it
 queues nothing: an item the older version missed cannot be told from one that
-was there before the subscription, so it is not added by itself, and Ingest
+was there before the subscription, so it is not added by itself, and Add
 adds it by its address.
 
 **Outages** (SUB-6). Missed run times are not replayed: the scheduler queues
@@ -357,7 +357,7 @@ class SubscriptionExists(BoardtapeError):
     """The library already has a subscription to this playlist or channel.
 
     The message names that subscription and its address in the API, so that
-    an API client can find it, and the UI links to it in Settings.
+    an API client can find it, and the UI links to it in the Archive.
     """
 
     code = "subscription.exists"
@@ -366,7 +366,7 @@ class SubscriptionExists(BoardtapeError):
         super().__init__(
             f"This library is already subscribed to this {kind}, as subscription "
             f"{subscription_id}: /api/v1/subscriptions/{subscription_id}.",
-            hint="Find it in Settings, under Subscriptions, to run, pause or delete it.",
+            hint="Find it in the Archive, under Subscriptions, to run, pause or delete it.",
         )
         self.subscription_id = subscription_id
 
@@ -584,7 +584,7 @@ async def _snapshot(services: Services, subscription_id: int) -> _Snapshot | Non
         if row is None or row.kind != PluginKind.SOURCE:
             raise SourceInstanceMissing(
                 "The source instance this subscription lists with was deleted.",
-                hint="Delete the subscription, and subscribe again from Ingest.",
+                hint="Delete the subscription, and subscribe again on the Add screen.",
             )
         live = cast(SourcePlugin, await services.instances.get(db, row))
         seen = await db.scalars(
@@ -668,7 +668,7 @@ async def run_discover(
         ctx.log.info(
             "This subscription was last checked by a version of Boardtape that kept no list of "
             "the items it had seen. %d of the %d items listed now are taken for seen. An item "
-            "that version missed is not added by itself: add it from Ingest, by its address.",
+            "that version missed is not added by itself: add it on the Add screen, by its address.",
             len(seen),
             len(listing),
         )

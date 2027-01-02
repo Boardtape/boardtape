@@ -31,7 +31,7 @@ function Screens() {
   return (
     <main id="main">
       <h1>{path}</h1>
-      <Link to="ingest">Ingest</Link>
+      <Link to="add">Add</Link>
       <Link to="activity">Activity</Link>
       <Link to="settings/plugins/1">One</Link>
       <a href="#main">Main</a>
@@ -82,9 +82,9 @@ function closingAsks(): boolean {
   return event.defaultPrevented;
 }
 
-// archive, ingest, [settings/plugins/1], activity: the form, with a way each way.
+// archive, add, [settings/plugins/1], activity: the form, with a way each way.
 async function openForm() {
-  await press("Ingest");
+  await press("Add");
   await press("One");
   await press("Activity");
   await go(-1);
@@ -94,7 +94,7 @@ async function openForm() {
 test("a link asks first, Stay keeps the page and the focus, and Leave follows it", async () => {
   await openForm();
   await press("Edit");
-  const link = byText<HTMLAnchorElement>("a", "Ingest");
+  const link = byText<HTMLAnchorElement>("a", "Add");
   link.focus();
   await click(link);
   expect(asks()).toBe(true);
@@ -105,9 +105,9 @@ test("a link asks first, Stay keeps the page and the focus, and Leave follows it
   expect(document.activeElement).toBe(link);
   expect(queryText("button", "Undo")).toBeDefined(); // still edited
 
-  await press("Ingest");
+  await press("Add");
   await press("Leave");
-  expect([asks(), heading(), address()]).toEqual([false, "ingest", url("/ingest")]);
+  expect([asks(), heading(), address()]).toEqual([false, "add", url("/add")]);
   // The form has gone, and what it held with it.
   await press("Activity");
   expect([asks(), heading()]).toEqual([false, "activity"]);
@@ -115,7 +115,7 @@ test("a link asks first, Stay keeps the page and the focus, and Leave follows it
 });
 
 test.each([
-  ["Back", -1, "ingest"],
+  ["Back", -1, "add"],
   ["Forward", 1, "activity"],
   ["two back", -2, "archive"],
 ])("%s asks first, Stay leaves the history as it was, and Leave goes there", async (_, by, to) => {
@@ -138,7 +138,7 @@ test.each([
   await go(1);
   expect(heading()).toBe("activity");
   await go(-2);
-  expect(heading()).toBe("ingest");
+  expect(heading()).toBe("add");
 });
 
 test("the browser's button back to the page, before an answer, takes the question away", async () => {
@@ -218,7 +218,7 @@ test("a reload in the middle of the history changes nothing of it", async () => 
 test("nothing asks before an edit, once it is undone, or after a save", async () => {
   await openForm();
   await go(-1);
-  expect([asks(), heading()]).toEqual([false, "ingest"]);
+  expect([asks(), heading()]).toEqual([false, "add"]);
   await go(1);
   await press("Edit");
   expect(closingAsks()).toBe(true);

@@ -197,7 +197,7 @@ test("a form with unsaved edits is not left without asking, by a link or by Canc
   await open("/settings/plugins/5");
   await type(field("Lamp address"), "other.invalid");
   for (const [selector, words] of [
-    ["a", "Subscriptions"],
+    ["a", "Libraries"],
     ["a", "All plugins"],
     ["button", "Cancel"],
   ]) {

@@ -10,7 +10,7 @@
 
 import type { Tone } from "../../components/StatusBadge";
 import type { JobSummary } from "../../api/schema";
-import { archivePerformancePath, settingsSubscriptionPath } from "../../router/routes";
+import { archivePerformancePath, archiveSubscriptionPath } from "../../router/routes";
 
 export type { JobSummary };
 
@@ -207,8 +207,8 @@ export function waitingFor(job: JobSummary): Waiting | null {
   return null;
 }
 
-// What a job works on (ACT-1), and the page of it: a performance's on the
-// Archive screen, a subscription's in Settings. `titles` are the performances'
+// What a job works on (ACT-1), and the page of it, a performance's or a
+// subscription's, both on the Archive screen. `titles` are the performances'
 // (names.ts); one that is not among them is called by its number.
 export function targetText(
   job: Pick<JobSummary, "performance_id" | "subscription_id">,
@@ -221,7 +221,7 @@ export function targetText(
 
 export function targetPath(job: Pick<JobSummary, "performance_id" | "subscription_id">): string | null {
   if (job.performance_id !== null) return archivePerformancePath(job.performance_id);
-  if (job.subscription_id !== null) return settingsSubscriptionPath(job.subscription_id);
+  if (job.subscription_id !== null) return archiveSubscriptionPath(job.subscription_id);
   return null;
 }
 

@@ -6,7 +6,7 @@
 // its cover is not rewritten. Through the real UI: the bookmarklet's primary
 // route opens <base>/ingest#tracklist=<payload>, the export gzip-compressed
 // and base64url-encoded as clients/bookmarklet/src/handoff.js encodes it; the
-// Ingest screen takes the fragment out of the address at once (ING-6), shows
+// Add screen takes the fragment out of the address at once (ING-6), shows
 // the server's preview row by row (ING-8), and finds the performance from the
 // recording the export names (ING-9). After the one confirmation the server's
 // import job stores the tracklist and republishes, crediting the export's DJ
@@ -15,7 +15,7 @@
 // folder: the audio, whose tags changed, is written there, and the cover, whose
 // content did not change, is moved, not written again (the same bytes, inode
 // and modification time at its new path). Then, from the
-// performance's page, Attach a tracklist opens Ingest with the performance
+// performance's page, Attach a tracklist opens Add with the performance
 // chosen (ARC-4). Before that, a later export with one timed row, which would
 // give the set fewer chapters, is asked about with both counts, and the
 // operator keeps the set's chapters: nothing is published again (SET-2).
@@ -165,10 +165,10 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
 
   // The bookmarklet's primary route: the export in the address's fragment.
   await page.goto(`/ingest#tracklist=${payloadOf(EXPORT)}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
   // ING-6: out of the address as soon as it is read.
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
-  expect(new URL(page.url()).pathname).toBe("/ingest");
+  expect(new URL(page.url()).pathname).toBe("/add");
 
   // ING-8, ING-9: the preview, row by row, for the published performance.
   const preview = page.getByRole("region", { name: "The tracklist" });
@@ -218,7 +218,7 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
   expect(after.ino).toBe(coverStat.ino);
 
   // SET-2: a later export with one timed row would give the set fewer chapters
-  // than it has. Ingest says so with both counts before the confirm, and the
+  // than it has. Add says so with both counts before the confirm, and the
   // operator keeps the set's chapters by keyboard: the export is stored,
   // inactive, and nothing is published again.
   const jobsNow = async () =>
@@ -257,12 +257,12 @@ test("S3: a bookmarklet export for a published recording gives it chapters and a
     "Synthetic Two - Second Tune",
   ]);
 
-  // ARC-4: from the performance's page, Attach a tracklist opens Ingest with it chosen.
+  // ARC-4: from the performance's page, Attach a tracklist opens Add with it chosen.
   await sent.getByRole("link", { name: STAND_IN.closingSet.title }).click();
   await expect(page.getByRole("heading", { level: 1, name: STAND_IN.closingSet.title })).toBeVisible();
   await page.getByRole("link", { name: "Attach a tracklist" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Ingest" })).toBeVisible();
-  await expect.poll(() => new URL(page.url()).pathname).toBe("/ingest");
+  await expect(page.getByRole("heading", { level: 1, name: "Add" })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/add");
   await page.getByLabel("Tracklist file").setInputFiles({
     name: "hand-sheet.cue",
     mimeType: "application/x-cue",

@@ -33,7 +33,7 @@ A self-hosted, open-source archiver for live sets that treats the tracklist as f
 
 ## Operating Context
 
-- **Four screens:** Ingest (add by URL or tracklist), Activity (live jobs), Archive (performances and the chapter editor) and Settings, plus first-run setup and sign-in.
+- **Four screens:** Archive (performances, the chapter editor and subscriptions), which the UI opens on, Add (by URL or tracklist), Activity (live jobs) and Settings, plus first-run setup and sign-in.
 - **Inside Home Assistant:** served through Ingress in an `<iframe>` on Home Assistant's own origin, under a per-session path prefix, beside Home Assistant's sidebar and toolbar ([ADR-0023](docs/adr/0023-serving-inside-home-assistant.md)). The standalone masthead gives way to a compact screen switcher (HA-7).
 - **Standalone:** a browser on the local network, usually behind a TLS reverse proxy when exposed further.
 - **Neighbouring tools:** the 1001tracklists bookmarklet, Music Assistant, YouTube, the user's media server.

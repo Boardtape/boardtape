@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// How the Ingest screen follows a job it queued: it asks for the job's state
+// How the Add screen follows a job it queued: it asks for the job's state
 // again a little later, until the job has ended. A request that fails (the
 // network dropped, the server is restarting) does not end that (#507): it is
 // asked again, each time after twice as long, up to RETRY_MAX_MS, so that a

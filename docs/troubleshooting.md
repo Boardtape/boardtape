@@ -36,7 +36,7 @@ These come from the ingest, preview, download and subscription check jobs.
 
 | Code | Cause | What to do |
 |---|---|---|
-| `pipeline.source_instance_missing` | The source instance that recognised the address, that a subscription lists with, or that an existing recording came from, was deleted. | If no instance of the source is left, add one in Settings, *Sources*. Then paste the address again on the Ingest screen. For a subscription, delete it and subscribe again. |
+| `pipeline.source_instance_missing` | The source instance that recognised the address, that a subscription lists with, or that an existing recording came from, was deleted. | If no instance of the source is left, add one in Settings, *Sources*. Then paste the address again on the Add screen. For a subscription, delete it and subscribe again. |
 | `pipeline.performance_gone` | The performance the job was about no longer exists. | Nothing: the job has nothing left to do. |
 | `ingest.live_or_upcoming`, `youtube.live_or_upcoming` | The address is a live stream, or a premiere or stream that has not started: there is nothing whole to download yet. | Add it again once the stream has ended, or the premiere has been published. |
 | `pipeline.not_enough_space` | The library's disk has too little free space for what the recording will need once published. Checked before the download starts. | Free some space on the library's disk, or [move the library](https://docs.boardtape.org/users/how-to/organise-a-library/#move-a-library-to-another-disk) to a larger one, then retry. |

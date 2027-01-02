@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Boardtape contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The Settings screen's calls to the subscription routes (work package 6.4),
+// The Archive screen's calls to the subscription routes (work package 6.4),
 // through the generated client with the page's fetch (clientFor), so that the
 // tests answer them. A 401 or a 403 is `denied`: the session has ended, or, in
 // Home Assistant, its sign-in has.

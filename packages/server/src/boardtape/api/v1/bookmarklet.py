@@ -33,7 +33,9 @@ router = APIRouter(prefix="/bookmarklet", tags=["bookmarklet"])
 class BookmarkletOut(BaseModel):
     """A bookmarklet, and where it hands its export to."""
 
-    opens: str = Field(description="The Ingest screen it opens, without the export.")
+    opens: str = Field(
+        description="The address it opens, which leads to the Add screen, without the export."
+    )
     link: str = Field(description="The `javascript:` link to save as a bookmark.")
 
 

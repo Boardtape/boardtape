@@ -3,7 +3,7 @@
 
 """The subscription routes (work package 6.4; SUB-1 to SUB-7, ING-4).
 
-Subscribing starts from Ingest, as adding a playlist's items once does: the
+Subscribing starts on the Add screen, as adding a playlist's items once does: the
 operator pastes the address of a playlist or a channel, and its preview
 (``boardtape.api.v1.ingest``) says what it holds. Then:
 

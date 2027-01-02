@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ADR-0034: How a recording's audio reaches the browser
 
-- **Status:** proposed (2027-01-01). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): the server would send a recording's audio to browsers and API clients for the first time, which changes what data is sent and what users and API clients can observe.
+- **Status:** accepted (2027-01-01). Approver: the engineering lead and the product owner ([escalation rule](../process.md#escalation)): the server would send a recording's audio to browsers and API clients for the first time, which changes what data is sent and what users and API clients can observe.
 - **Deciders:** the Boardtape maintainers.
 - **Serves:** [PRD-0001](../prd/0001-phase1-v0.1.md) SET-9 (revision 36, from [#667](https://github.com/Boardtape/boardtape/issues/667)), with AUTH-6, AUTH-7, HA-8, REC-6, SEC-1, UI-4 and PERF-4, for issue [#669](https://github.com/Boardtape/boardtape/issues/669). Work package 8.15 builds it.
 - **Informed by:** the [spike on audio in the browser](../spikes/2027-01-browser-audio.md) ([#648](https://github.com/Boardtape/boardtape/issues/648)).
@@ -49,7 +49,17 @@ The spike found no technical blocker. An `<audio>` element plays the recording e
 
 ## Decision
 
-**Proposed, not decided.** [#670](https://github.com/Boardtape/boardtape/issues/670) tracks the decision. The recommendation is options C, F and J, as follows.
+Accepted on 2027-01-01 by the product owner, @aegenes, who is also the project's engineering lead, in a [comment on #670](https://github.com/Boardtape/boardtape/issues/670#issuecomment-8295027300):
+
+> Decision (2027-01-01): ADR-0034 accepted as recommended. I decide this as product owner and engineering lead.
+>
+> 1. An API key may fetch a recording's audio, as AUTH-7 says for every other API request.
+> 2. The page pauses the audio after five minutes hidden, and plays on only when the operator asks.
+> 3. I accept that a person who may listen can also save a copy of the audio.
+>
+> ADR-0003's "Playback stays in the media players" gets this one exception: listening while marking times.
+
+Options C, F and J. The decisions below are the decision.
 
 ### The source
 

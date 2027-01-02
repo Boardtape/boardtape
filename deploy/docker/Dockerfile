@@ -37,7 +37,7 @@ COPY clients/bookmarklet/ /src/clients/bookmarklet/
 RUN node /src/clients/bookmarklet/build.mjs --template /src/bookmarklet.txt
 
 FROM denoland/deno:bin-2.9.10@sha256:dcadea25f8b10026c9242f00d966e51563ef3adaee5d25cc9d2ae416835980c6 AS deno
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # ---------------------------------------------------------------- ffmpeg
 # FFmpeg from upstream source with its native codecs, formats and filters only

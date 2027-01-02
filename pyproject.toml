@@ -6,7 +6,7 @@
 # One uv everywhere: setup-uv in CI installs this version, and it must equal the
 # ghcr.io/astral-sh/uv tag in deploy/docker/Dockerfile (scripts/check_pins.py;
 # Renovate bumps both in one PR).
-required-version = "==0.13.12"
+required-version = "==0.14.0"
 
 [tool.uv.workspace]
 members = ["packages/*"]

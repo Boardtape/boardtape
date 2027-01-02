@@ -27,7 +27,7 @@ that did not change.
 running already, and answers as usual. A *Music* folder has two tasks that each
 scan all of it, tracks and playlists, and only one scan runs at a time, so one of
 them is always still to come and finds the new files. An *Audiobooks* folder has
-one, as has a *Music* folder with the import of playlists or tracks turned off: a
+one, as has a *Music* folder with the import of playlists turned off: a
 file published during its scan could stay unlisted until the next one, up to 12
 hours later (seen on 2.11.2; 2.10.16 has the same code). Before a delivery the
 player therefore asks for the source's scanning tasks (``tasks/get``) and, if there

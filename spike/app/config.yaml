@@ -1,0 +1,16 @@
+# Trial only (spike Boardtape/boardtape#648), for the development VM. Never published.
+name: Boardtape audio trial
+version: "0.0.1"
+slug: boardtape_audio_trial
+description: Trial of audio in the browser with synthetic recordings, for the development VM only.
+arch: [amd64]
+stage: experimental
+startup: application
+boot: manual
+init: false
+timeout: 30
+ingress: true
+ingress_port: 8000
+panel_icon: mdi:waveform
+panel_title: Audio trial
+panel_admin: true

@@ -141,9 +141,8 @@ def scan_of(media_type: str) -> str:
 @pytest.mark.parametrize(
     "scans",
     [
-        pytest.param({"track": 3, "playlist": 0}, id="music, first scan"),
-        pytest.param({"track": 0, "playlist": 3}, id="music, second scan"),
         pytest.param({"audiobook": 3}, id="audiobooks"),
+        pytest.param({"track": 3}, id="music without playlists"),
     ],
 )
 async def test_a_rescan_waits_for_the_scan_that_is_running(
@@ -157,8 +156,21 @@ async def test_a_rescan_waits_for_the_scan_that_is_running(
     assert stand_in.rescans == 1, "the rescan was sent during the scan, and dropped"
 
 
+@pytest.mark.parametrize("running", ["track", "playlist"])
+async def test_a_source_with_another_scan_to_come_is_not_waited_for(
+    stand_in: StandIn, ctx: FakeJobContext, running: str
+):
+    """A Music folder is scanned twice, one scan at a time: the later one finds the files."""
+    stand_in.scans = {scan_of("track"): 0, scan_of("playlist"): 0, scan_of(running): 1_000_000}
+    player = make_player(stand_in)
+    player.scan_wait = 0
+    result = await player.notify(CHANGES, ctx)
+    assert result.delivered, result.detail
+    assert stand_in.rescans == 1
+
+
 async def test_a_scan_that_outlasts_the_wait_is_retryable(stand_in: StandIn, ctx: FakeJobContext):
-    stand_in.scans = {scan_of("track"): 1_000_000}
+    stand_in.scans = {scan_of("audiobook"): 1_000_000}
     player = make_player(stand_in)
     player.scan_wait = 0
     result = await player.notify(CHANGES, ctx)
@@ -177,8 +189,10 @@ async def test_a_scan_that_cannot_be_looked_up_does_not_stop_the_rescan(
 
 async def test_a_test_notification_does_not_wait_for_a_scan(stand_in: StandIn, ctx: FakeJobContext):
     """Nothing was published, and whoever asked for it waits for the answer (PLY-7)."""
-    stand_in.scans = {scan_of("track"): 1_000_000}
-    assert (await make_player(stand_in).notify((), ctx)).delivered
+    stand_in.scans = {scan_of("audiobook"): 1_000_000}
+    player = make_player(stand_in)
+    player.scan_wait = 0
+    assert (await player.notify((), ctx)).delivered
 
 
 async def test_each_delivery_opens_its_own_connection(stand_in: StandIn, ctx: FakeJobContext):

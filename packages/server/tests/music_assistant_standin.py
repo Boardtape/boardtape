@@ -20,8 +20,8 @@ source it does not have or that is not available; and ``tasks/get``, from
 with error 999 and kept in :attr:`StandIn.unrecorded`.
 
 ``tasks/get`` is not in the recording. Its answers, and a ``music/sync`` that is
-answered as usual but scans nothing while the source is being scanned, follow
-Music Assistant 2.10.16's source and what the spike of issue #649 saw on 2.11.2.
+answered as usual but scans nothing while the source's only scanning task runs,
+follow Music Assistant 2.10.16's source and what 2.11.2 did.
 
 The same stand-in serves an in-memory connection (:meth:`StandIn.connect`,
 which a player takes as its ``connect``) or a real WebSocket server on
@@ -87,8 +87,8 @@ class StandIn:
         recorded = self.replies[_key("providers", {"provider_type": "music"})]
         #: The sources it has; a test may change them.
         self.providers: list[Message] = [dict(p) for p in recorded[-1]["result"]]
-        #: The scans that are running: each task's id, and how many more times
-        #: ``tasks/get`` says that it runs before it has ended.
+        #: The source's scanning tasks: each one's id, and how many more times
+        #: ``tasks/get`` says that it is running; 0 for one that is not.
         self.scans: dict[str, int] = {}
         #: How many times ``music/sync`` started a scan, rather than being dropped.
         self.rescans = 0
@@ -141,7 +141,8 @@ class StandIn:
             if not wanted & working:
                 # Music Assistant skips a source it does not have, or has not loaded.
                 return self._result(message_id, [])
-            if not any(self.scans.values()):
+            # Only one scan runs at a time, so of two tasks one is still to come.
+            if len(self.scans) != 1 or not any(self.scans.values()):
                 self.rescans += 1
         if recorded is None:
             self.unrecorded.append(message)

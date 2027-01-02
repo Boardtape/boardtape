@@ -23,14 +23,18 @@ changes and a test notification (an empty batch, PLY-7) send the same rescan:
 Music Assistant scans the whole source, not single files, and skips the files
 that did not change.
 
-**A scan that is already running.** Music Assistant drops a rescan sent while it
-scans the same source, and answers it as usual, so a file published during that
-scan could stay unlisted until its next one, up to 12 hours later (seen on
-2.11.2 by the spike of issue #649; 2.10.16 has the same code). Before a delivery the player
-therefore asks for the source's scanning tasks (``tasks/get``) and waits for
-those that run to end, for at most :data:`SCAN_WAIT` seconds. After that the
-delivery fails as retryable, and nothing is sent. A test notification does not
-wait: nothing was published, and a person waits for its answer.
+**A scan that is already running.** Music Assistant starts no task that is
+running already, and answers as usual. A *Music* folder has two tasks that each
+scan all of it, tracks and playlists, and only one scan runs at a time, so one of
+them is always still to come and finds the new files. An *Audiobooks* folder has
+one, as has a *Music* folder with the import of playlists or tracks turned off: a
+file published during its scan could stay unlisted until the next one, up to 12
+hours later (seen on 2.11.2; 2.10.16 has the same code). Before a delivery the
+player therefore asks for the source's scanning tasks (``tasks/get``) and, if there
+is only one and it is running, waits for it to end, for at most :data:`SCAN_WAIT`
+seconds. After that the delivery fails as retryable, and nothing is sent. A test
+notification does not wait: nothing was published, and a person waits for its
+answer.
 
 Music Assistant starts nothing, without an error, for a source it does not
 have. An answer with no tasks is therefore checked against its list of
@@ -477,7 +481,7 @@ class MusicAssistant(BuiltinPlugin):
         try:
             async with self._session() as session:
                 if changes:
-                    await self._wait_for_running_scans(session, source)
+                    await self._wait_for_running_scan(session, source)
                 tasks = await self._call(session, "music/sync", {"providers": [source]})
                 if not isinstance(tasks, list):
                     raise _Failure(
@@ -700,16 +704,18 @@ class MusicAssistant(BuiltinPlugin):
             retryable=exc.code in RETRYABLE_ERRORS,
         )
 
-    async def _wait_for_running_scans(self, session: _Session, source: str) -> None:
-        """Wait until every scan of ``source`` that is running now has ended.
-
-        A scan that starts later sees the published files, so it is not waited for.
-        """
-        running = [f"music_sync_{source}_{media_type}" for media_type in SCANNING_MEDIA_TYPES]
-        running = [task for task in running if await self._is_running(session, task)]
+    async def _wait_for_running_scan(self, session: _Session, source: str) -> None:
+        """Wait for a running scan of ``source`` to end, if no other is still to come."""
+        tasks = [f"music_sync_{source}_{media_type}" for media_type in SCANNING_MEDIA_TYPES]
+        found = {task: await self._task_status(session, task) for task in tasks}
+        scans = [task for task, status in found.items() if status is not None]
+        if len(scans) != 1:
+            return
+        (scan,) = scans
+        status = found[scan]
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.scan_wait
-        while running:
+        while status == "running":
             if loop.time() >= deadline:
                 name = await self._source_name(session, source)
                 raise _Failure(
@@ -719,15 +725,16 @@ class MusicAssistant(BuiltinPlugin):
                     retryable=True,
                 )
             await asyncio.sleep(self.scan_poll)
-            running = [task for task in running if await self._is_running(session, task)]
+            status = await self._task_status(session, scan)
 
-    async def _is_running(self, session: _Session, task_id: str) -> bool:
-        """Whether a background task runs; False when Music Assistant does not say."""
+    async def _task_status(self, session: _Session, task_id: str) -> str | None:
+        """A background task's status; None when Music Assistant has no such task."""
         try:
             task = await session.call("tasks/get", {"task_id": task_id})
         except _ApiError:
-            return False  # most often error 3: the source has no such task
-        return isinstance(task, dict) and task.get("status") == "running"
+            return None  # normally error 3, for a task it does not have
+        status = task.get("status") if isinstance(task, dict) else None
+        return status if isinstance(status, str) else None
 
     async def _providers(self, session: _Session) -> list[dict[str, Any]]:
         listed = await self._call(session, "providers", {"provider_type": "music"})

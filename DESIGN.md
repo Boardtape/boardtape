@@ -248,6 +248,24 @@ Square corners everywhere (0px). Two rule weights: 1px hairlines inside a sheet,
 
 **Progress meter (signature).** Sixteen square segments in a row, unlit in the hairline colour and lit in cobalt, as the site's stepped LCD meter. Any progress lights at least one segment, and only a finished job lights all sixteen. It is hidden from assistive technology, because the percentage beside it says the same.
 
+### Guided flows
+
+Five parts that the guided flows and the screens around them share. No screen uses them yet: the first run, Add, a recording's page and the chapters flow are built from them. Their styles are in `web/src/components/guided.css`. Every state in them is a status badge, so a word always stands beside the mark.
+
+**Step flow** (`StepFlow`, `Step`). One step at a time. The body is 720px wide (`--bt-flow-width`) and centered on the page on every step, with or without the list of steps, so it never moves sideways between them. The list hangs in the margin beside the body when the flow itself is 68rem wide or more, which standalone is a window of about 1120px and up. Inside Home Assistant its sidebar takes part of the window, so the list needs a wider one. Anywhere narrower, the list folds to one line above the body: "Step 2 of 4: Music Assistant". The open step is bold and marked *Now*, a finished one says *Done* and what it settled, and one that was passed over says *Skipped*.
+
+A step is a page: its title is the `h1`. Below the title come its content, the result of its check, and its buttons in the order they are reached: **Back**, the one primary button, and at the far end the way past the step. The primary button reads **Next**, unless it first does what the step is for, such as **Create library**. It is then the same button that becomes **Next**, so the focus stays on it. **Next** is not offered while the step has not done what the next one needs. On **Next** and **Back** the page goes to its top and the focus to the new step's title, and a screen reader also hears which step it is. A step that has been open keeps everything entered in it.
+
+**Check result** (`CheckResult`). One line in a sheet where the check was started: *Working* and what is being done, *Done* and the evidence, or *Failed* with the reason and the way on, in a fault-red frame. Below about 20rem the words go under the badge. Each result is announced as it comes, and the focus stays where it was.
+
+**Recording steps** (`RecordingSteps`). A recording's progress as a list with hairlines between the steps. The name says what a step does ("Save to your library"), and the badge how far it is: *Waiting*, *Working*, *Done*, *Failed* or *Canceled*. A file that is in the library is *Saved*, and a media server is *Delivered* or *Not delivered* (UI-9). The component holds these words, so they are the same wherever it stands. Each step is announced as it ends, and its progress is not.
+
+**Task row** (`TaskRows`). A sheet-colored row at least 4rem high that starts a task: its title, underlined as a link is, and one line on what it needs. The whole row is the target. It is a control, so its edge is a button's and not a sheet's, and on hover it sinks to the panel tone. A task with a page of its own is a link, and a choice inside a flow is a button.
+
+**Problem alert** (`ProblemAlert`). A sheet with a *Needs attention* badge, what is wrong as an `h2`, what it affects, and the button that starts the repair. Its frame is fault red when the recording or the task did not come about, and amber when it did and something around it needs attention. It is not announced when the page opens: what goes wrong while the page is open is said by the check result or the recording steps.
+
+Nothing in these parts moves. Only a button's and a row's colors ease on hover, and not with reduced motion.
+
 ## Home Assistant mode
 
 When the UI is served through Home Assistant's Ingress, `theme.tsx` sets `data-host="home-assistant"` on `<html>` and copies a fixed list of Home Assistant's theme variables (`web/src/theme/home-assistant/variables.json`) from Home Assistant's page. `home-assistant.css` then maps the `--bt-*` tokens for colour, shape, type and space onto them. Where a variable cannot be read, a colour falls back to Boardtape's own, and a size, weight or typeface to Home Assistant's default. The screens and their components are the same; what tokens cannot say is a few rules in the same file (the label inside a field, the meter, the table's corners), and a compact screen switcher takes the masthead's place.

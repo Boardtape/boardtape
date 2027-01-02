@@ -33,6 +33,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Internal
 
+- The UI has the five parts that the guided flows will share: a step flow, the result of a check, a recording's steps, rows that start a task, and a problem with its repair. `DESIGN.md` describes them. No screen uses them yet.
 - The UI's lint tooling takes `minimatch` 11.0.28 in place of 11.0.10, for a security advisory (GHSA-p9q2-3w37-w9wr: a crafted pattern can keep it busy for seconds). `minimatch` is used when the UI is linted and is not in what Boardtape ships.
 - A change to `docs/webhook-player.md` runs the server tests, which read its examples. A change to `README.md` alone no longer does: no test reads it now.
 - The browser tests for the trash and for a performance's metadata wait until the performance is published before they read the library's files. They went on as soon as one file was there, while the server was still writing the ones after it, so the trash test failed now and then with the cover as one file too many.

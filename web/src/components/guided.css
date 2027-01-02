@@ -1,0 +1,144 @@
+/* SPDX-FileCopyrightText: 2026 The Boardtape contributors */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
+/*
+ * The parts that the guided flows share (DESIGN.md, Guided flows): StepFlow,
+ * CheckResult, RecordingSteps, TaskRows and ProblemAlert. On the --bt-* tokens
+ * only, so they take Home Assistant's look with the rest (ADR-0026). Targets
+ * stay 44px (UI-3), and everything fits from 360px wide (UI-2): a long name or
+ * message wraps.
+ */
+
+/* Only a failure's badge has a frame. The padding of the others would set their
+   marks in from the words above and below them. */
+:is(.step-flow-steps, .check-result, .recording-steps, .problem-alert) .status-badge:not([data-tone="failure"]) { padding-inline: 0; }
+
+/* --- The step flow -------------------------------------------------------- */
+
+/* The body is centered at its own width, with or without the list. The list
+   stands in the margin beside it only where the flow itself has the room, which
+   in the standalone look is a window of about 1120px and up; inside Home
+   Assistant its sidebar takes some of the window. */
+.step-flow { container-type: inline-size; }
+.step-flow-layout { display: grid; grid-template-columns: minmax(0, var(--bt-flow-width)); justify-content: center; }
+.step-flow-steps ol { display: none; }
+.step-flow-now { margin: 0; color: var(--bt-ink-2); font-size: var(--bt-text-sm); overflow-wrap: anywhere; }
+.step-flow-now:not(:empty) { margin-bottom: var(--bt-space-3); }
+
+@container (min-width: 68rem) {
+  .step-flow-layout { grid-template-columns: minmax(0, 1fr) minmax(0, var(--bt-flow-width)) minmax(0, 1fr); }
+  .step-flow-steps { grid-column: 1; grid-row: 1; }
+  .step-flow-body { grid-column: 2; grid-row: 1; }
+  /* Out of sight, and still read out when it changes. */
+  .step-flow-now,
+  .step-flow-now:not(:empty) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .step-flow-steps ol {
+    display: block;
+    max-width: 14rem;
+    margin: 0;
+    margin-inline-start: auto;
+    padding: 0;
+    padding-inline-end: var(--bt-space-4);
+    list-style: none;
+  }
+  .step-flow-steps li { display: grid; gap: var(--bt-space-1); justify-items: start; padding-block: var(--bt-space-2); color: var(--bt-ink-2); }
+  .step-flow-steps li + li { border-top: var(--bt-rule-width) solid var(--bt-rule); }
+  /* The open step: in bold, in ink, and in words (UI-3). */
+  .step-flow-steps li[aria-current] .step-flow-name { color: var(--bt-ink); font-weight: var(--bt-weight-strong); }
+  .step-flow-name,
+  .step-flow-note { max-width: 100%; overflow-wrap: anywhere; }
+  .step-flow-note { color: var(--bt-muted); font-size: var(--bt-text-sm); }
+}
+
+/* Back and Next side by side, and the way past the step at the far end, or on a
+   line of its own where they do not fit. Read and reached in the order shown. */
+.step-actions { display: flex; flex-wrap: wrap; gap: var(--bt-space-2) var(--bt-space-3); }
+.step-skip { margin-inline-start: auto; }
+.step-actions button,
+.check-result button,
+.problem-alert button { max-width: 100%; padding-block: var(--bt-space-1); overflow-wrap: anywhere; }
+
+/* --- The result of a check ------------------------------------------------ */
+
+.check-result {
+  display: grid;
+  gap: var(--bt-space-2);
+  justify-items: start;
+  padding: var(--bt-space-2) var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-frame);
+  border-radius: var(--bt-radius);
+}
+/* With nothing to say it takes no room, nor the gap around it, but is there. */
+.check-result:not([data-state]) { position: absolute; padding: 0; border: 0; }
+.check-result[data-state="failed"] { border-color: var(--bt-fail); }
+.check-result-said { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--bt-space-1) var(--bt-space-2); }
+/* Beside the badge, or all of it below: not one result so and the next other. */
+.check-result-words { flex: 1 1 18rem; min-width: 0; display: grid; gap: var(--bt-space-1); }
+.check-result-text { font-weight: var(--bt-weight-strong); }
+
+/* --- A recording's steps -------------------------------------------------- */
+
+.recording-steps ol { margin: 0; padding: 0; list-style: none; }
+.recording-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--bt-space-3);
+  align-items: baseline;
+  padding-block: var(--bt-space-2);
+}
+.recording-steps li + li { border-top: var(--bt-rule-width) solid var(--bt-rule); }
+.recording-steps-name { overflow-wrap: anywhere; }
+.recording-steps li[data-state="waiting"] .recording-steps-name { color: var(--bt-muted); }
+.recording-steps li[data-state="working"] .recording-steps-name { font-weight: var(--bt-weight-strong); }
+.recording-steps-note { grid-column: 1 / -1; color: var(--bt-ink-2); font-size: var(--bt-text-sm); overflow-wrap: anywhere; }
+
+/* --- The rows that start a task ------------------------------------------- */
+
+.task-rows { display: grid; gap: var(--bt-space-2); margin: 0; padding: 0; list-style: none; }
+/* A control, so its edge is a button's, which stands 3:1 from the page. */
+.task-rows .task-row {
+  display: grid;
+  gap: var(--bt-space-1);
+  align-content: center;
+  width: 100%;
+  min-height: 4rem;
+  margin: 0;
+  padding: var(--bt-space-2) var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-control-border) solid var(--bt-button-border);
+  border-radius: var(--bt-radius);
+  color: var(--bt-ink);
+  font-weight: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition: background-color var(--bt-duration) var(--bt-ease);
+}
+.task-rows .task-row:hover { background: var(--bt-panel); color: var(--bt-ink); }
+.task-rows .task-row:focus-visible { outline-offset: 2px; }
+.task-row-title { font-weight: var(--bt-weight-strong); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+.task-row-needs { color: var(--bt-ink-2); font-size: var(--bt-text-sm); }
+
+/* --- A problem with its repair -------------------------------------------- */
+
+.problem-alert {
+  display: grid;
+  gap: var(--bt-space-2);
+  justify-items: start;
+  padding: var(--bt-space-3);
+  background: var(--bt-sheet);
+  border: var(--bt-rule-strong-width) solid var(--bt-fail);
+  border-radius: var(--bt-radius);
+  overflow-wrap: anywhere;
+}
+.problem-alert[data-tone="warning"] { border-color: var(--bt-warn); }
+.problem-alert > :is(ul, ol) { margin: 0; padding-inline-start: var(--bt-space-4); }

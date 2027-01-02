@@ -120,6 +120,8 @@
   --bt-space-5: var(--space-8);
 
   --bt-content-width: 72rem;
+  /* The body of a guided flow: 720px, in both looks. */
+  --bt-flow-width: 45rem;
 
   /* Buttons: the secondary look, at rest and on hover. */
   --bt-button-bg: var(--bt-sheet);

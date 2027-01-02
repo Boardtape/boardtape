@@ -242,7 +242,7 @@ test("run never fails silently when the hand-off throws", async () => {
   };
   const result = await run(env, "https://bt.example");
   assert.equal(result.method, "error");
-  assert.ok(events.some((e) => e.startsWith("alert:") && e.includes("hand-off failed") && e.includes("https://bt.example/add")));
+  assert.ok(events.some((e) => /^alert:.*hand-off failed.*; drop it on https:\/\/bt\.example\/add\.$/s.test(e)));
 });
 
 /** A run() whose deliver() rejects: no compression, so it falls back, and the download throws. */

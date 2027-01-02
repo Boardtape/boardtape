@@ -11,7 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 - **Tested against:** Boardtape `0.1.0rc4` and `main` at `b9d64a5`, each with a trial route; Home Assistant Core 2026.12.2 and Supervisor 2026.12.4 on the [development VM](../development/home-assistant-dev-vm.md)
 - **Trial code:** the branch [`spike/browser-audio-trial`](https://github.com/Boardtape/boardtape/tree/spike/browser-audio-trial), which is never merged
 
-This report changes no product, no PRD and no ADR, and decides nothing.
+This report changes no product, no PRD and no ADR, and decides nothing. Its draft change request was opened at the product owner's request once the report was written: [#667](https://github.com/Boardtape/boardtape/issues/667). It is not decided.
 
 ## Answer
 
@@ -197,7 +197,7 @@ The ADR can be written at once. It can be accepted only after the change request
 
 ## Draft change request
 
-For the *Requirement change request* form. It has not been opened; that is the product owner's call.
+For the *Requirement change request* form. Opened as [#667](https://github.com/Boardtape/boardtape/issues/667), which is what the product owner decides on.
 
 **Title:** Change request: play a recording's audio in the browser, to mark when each track starts
 
